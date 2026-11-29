@@ -159,7 +159,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const venue = input.venue || null;
 
   const record = await getRecord(client, orgId, input.applicationId);
-  if (!canUseCandidate(await candidateConsent(client, orgId, record.candidateId))) throw new CandidateActionError(409, "Check the candidate's consent before scheduling an interview.");
+  if (!canUseCandidate(await candidateConsent(client, orgId, record.candidateId))) throw new CandidateActionError(409, "This candidate is unavailable for scheduling an interview.");
   const positionId = await assertInPosition(client, orgId, record.candidateId, input.positionId);
   const { data: member, error: memberError } = await client.from("candidate_position_members").select("id")
     .eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();

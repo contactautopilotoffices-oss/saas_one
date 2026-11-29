@@ -96,7 +96,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                     {data.roles.slice(0, 5).map(role => <div key={role.id} className="mb-3">
                         <div className="mb-1 flex justify-between gap-1 text-xs font-bold"><span>{role.title}</span><span className={`shrink-0 ${role.ageing ? 'text-error' : 'text-primary'}`}>{role.daysOpen}d / {role.targetDays}d</span></div>
                         <div className={`relative h-2 rounded-full ${TRACK}`}>
-                            <div className={`h-full rounded-full ${role.ageing ? 'bg-red-500' : 'bg-indigo-600'}`} style={{ width: `${role.daysOpen / maxAge * 100}%` }} />
+                            <div className={`h-full rounded-full ${role.ageing ? 'bg-red-500' : 'bg-[#087f9c]'}`} style={{ width: `${role.daysOpen / maxAge * 100}%` }} />
                             <span aria-hidden className="absolute -top-0.5 h-3 w-px bg-current" style={{ left: `min(calc(100% - 1px), ${role.targetDays / maxAge * 100}%)` }} />
                         </div>
                     </div>)}
@@ -114,7 +114,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                                 {m.rejectionReasons.slice(0, 6).map(r => (
                                     <div key={r.reason}>
                                         <div className="mb-1 flex gap-2 text-sm"><span className="grow truncate font-semibold" title={r.reason}>{r.reason}</span><span className="font-extrabold tabular-nums">{r.count}</span></div>
-                                        <div className={`h-2 rounded ${TRACK}`}><div className="h-2 rounded bg-[#f87171]" style={{ width: `${(r.count / reasonMax) * 100}%` }} /></div>
+                                        <div className={`h-2 rounded ${TRACK}`}><div className="h-2 rounded bg-[#b91c1c]" style={{ width: `${(r.count / reasonMax) * 100}%` }} /></div>
                                     </div>
                                 ))}
                             </div>

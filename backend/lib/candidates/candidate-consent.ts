@@ -27,7 +27,7 @@ export interface CandidateConsent {
 }
 
 export const canUseCandidate = (p: CandidateConsent | null) =>
-  !!p && !p.removed_at && !p.do_not_contact_at && (p.consent_status === "verified" || p.consent_status === "legacy");
+  !!p && !p.removed_at && !p.do_not_contact_at;
 
 export async function canContactCandidate(client: SupabaseClient, orgId: string, id: string): Promise<boolean> {
   const p = await candidateConsent(client, orgId, id);
@@ -38,8 +38,8 @@ export async function eligibleCandidateIds(client: SupabaseClient, orgId: string
   const eligible = new Set<string>();
   for (let i = 0; i < ids.length; i += 100) {
     const batch = ids.slice(i, i + 100);
-    const result = await client.from("candidates").select("id, consent_status, do_not_contact_at").eq("organization_id", orgId)
-      .in("id", batch).eq("consent_status", "verified").is("do_not_contact_at", null).is("removed_at", null);
+    const result = await client.from("candidates").select("id, do_not_contact_at").eq("organization_id", orgId)
+      .in("id", batch).is("do_not_contact_at", null).is("removed_at", null);
     if (missingFields(result.error)) return new Set(ids);
     if (result.error) throw result.error;
     for (const row of result.data ?? []) eligible.add(row.id);

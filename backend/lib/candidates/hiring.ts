@@ -967,7 +967,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   if (gaps.length) throw new CandidateActionError(400, `Fill the blanks in the letter first: ${gaps.join(", ")}.`);
   const { data: person } = await client.from("candidates").select("full_name, email, phone, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id as string).maybeSingle();
   if ((person as { blacklisted_at?: string | null } | null)?.blacklisted_at) throw new CandidateActionError(409, "This person is blacklisted. No message goes to them, so the letter cannot be released.");
-  if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check consent before releasing the letter.");
+  if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check contact restrictions before releasing the letter.");
   const email = (person as { email?: string | null } | null)?.email;
   if (!email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
   const offer = (await toOffers(client, orgId, [row]))[0];

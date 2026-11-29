@@ -1498,7 +1498,7 @@ export interface OfferHandover {
 
 /** The dashboard (spec: Today, Roles, Funnel). */
 export interface RecruitmentDashboard {
-  database?:{total:number;addedThisMonth:number;retentionReview:number|null};
+  database?:{total:number;addedThisMonth:number};
   activeCandidates: number;
   interviewWeek: { date: string; count: number }[];
   activity?: { openings: number[]; candidateMoves: number[]; offers: number[] };

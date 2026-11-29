@@ -23,8 +23,8 @@ import {
  * approver (approve with the in-plan tick, reject with reason, send back for change, put on hold) and the request's
  * history for everyone else. Nothing here decides anything by itself.
  * Owner 2026-11-20: "it is for the HR team to see who raised a requisition" / "it must be only for the logins": HR's
- * tab is the tracker only (no "Raise a request"); requests are raised from the "Hiring requests" page in the sidebar of
- * the people the Tech team picked (access.canRaise).
+ * standalone tracker has no form; the recruitment workspace embeds request creation for logins the Tech team picked
+ * (access.canRaise).
  * Owner 2026-11-21 ("go ahead with all"): the tracker filters by department, location and status and shows the
  * candidates in each approved role's pipeline; the form keeps what was typed through a page refresh (spec: "unsaved
  * form data survives a page refresh"); a department head sees their departments' requests here and may endorse them;
@@ -81,7 +81,7 @@ const toBody = (f: FormState) => ({
 /** The select's value for a role typed under "Others". */
 const OTHER_ROLE = '__other__';
 
-export default function RequisitionsView({ orgId, mode, refreshVersion = 0 }: { orgId: string; mode: 'hr' | 'manager'; refreshVersion?: number }) {
+export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allowCreate = false }: { orgId: string; mode: 'hr' | 'manager'; refreshVersion?: number; allowCreate?: boolean }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionListResponse | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -144,7 +144,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0 }: { 
 
             <PageHeader title={mode === 'hr' ? 'Requisitions' : 'My requests'}
                 sub={state ? `${all.length} ${all.length === 1 ? 'request' : 'requests'} · ${openCount} open · ${approvedCount} approved${forMe ? ` · ${forMe} waiting on you` : ''}` : 'Loading'}
-                actions={mode === 'manager' && access?.canRaise ? <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button> : undefined} />
+                actions={(mode === 'manager' || allowCreate) && access?.canRaise ? <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button> : undefined} />
 
             <div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Request priorities">
                 {priorities.map(({ label, count, icon: Icon, color, selected, run }) => (

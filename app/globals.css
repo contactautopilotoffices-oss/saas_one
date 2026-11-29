@@ -3948,26 +3948,39 @@ body:has([data-recruitment-workspace]) {
   font-family: 'Manrope', sans-serif;
   --success: #15803d;
   --color-success: var(--success);
-  --info: #737373;
+  --info: #3a80f6;
   --color-info: var(--info);
-  --primary: #5145e4;
-  --primary-light: #7868f0;
-  --primary-dark: #4335c8;
-  --primary-rgb: 81, 69, 228;
-  --accent: #5145e4;
-  --accent-light: #7868f0;
-  --accent-dark: #4335c8;
-  --background: #f7f7f5;
+  --warning: #f5b81e;
+  --error: #b91c1c;
+  --danger: var(--error);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --color-danger: var(--danger);
+  --primary: #087f9c;
+  --primary-light: #20b7d6;
+  --primary-dark: #0e6278;
+  --primary-rgb: 8, 127, 156;
+  --secondary: #f87214;
+  --secondary-light: #fff2e8;
+  --secondary-dark: #9a3412;
+  --color-secondary: var(--secondary);
+  --color-secondary-light: var(--secondary-light);
+  --color-secondary-dark: var(--secondary-dark);
+  --accent: #8055e8;
+  --accent-light: #f0eaff;
+  --accent-dark: #5b21b6;
+  --background: #f4f4f5;
+  --canvas-bg: var(--background);
   --surface: #ffffff;
-  --surface-elevated: #fafaf9;
+  --surface-elevated: #fafafa;
   --card: #ffffff;
-  --border: #e5e5e3;
-  --border-subtle: #f0f0ee;
-  --muted: #f5f5f3;
-  --text-primary: #17152e;
-  --text-secondary: #575757;
-  --text-tertiary: #737373;
-  --text-muted: #737373;
+  --border: #e4e4e7;
+  --border-subtle: #f0f0f1;
+  --muted: #f4f4f5;
+  --text-primary: #18181b;
+  --text-secondary: #525866;
+  --text-tertiary: #717580;
+  --text-muted: #717580;
   --w-shadow: 0 0 0 1px rgba(90, 90, 80, .09), 0 16px 38px -14px rgba(45, 45, 40, .14);
   --w-shadow-hover: 0 0 0 1px rgba(53, 53, 53, .22), 0 12px 30px -10px rgba(45, 45, 40, .18);
   --w-shadow-drag: 0 0 0 1px #e5e5e3, 0 24px 60px -16px rgba(35, 35, 30, .24);
@@ -3989,11 +4002,16 @@ body:has([data-recruitment-workspace]) {
   --color-text-tertiary: var(--text-tertiary);
 }
 .dark body:has([data-recruitment-workspace]) {
-  --primary: #b6aaff;
-  --primary-light: #d8ceff;
-  --primary-dark: #d8ceff;
-  --primary-rgb: 182, 170, 255;
-  --accent: #b6aaff;
+  --primary: #67d8ed;
+  --primary-light: #67d8ed;
+  --primary-dark: #b9eefa;
+  --primary-rgb: 103, 216, 237;
+  --accent: #c4b5fd;
+  --accent-light: #ddd6fe;
+  --accent-dark: #c4b5fd;
+  --success: #86efac;
+  --info: #93c5fd;
+  --error: #fca5a5;
   --background: #171717;
   --surface: #222222;
   --surface-elevated: #2b2b2a;
@@ -4106,10 +4124,16 @@ body:has([data-recruitment-workspace]) [role="dialog"] > div:first-of-type {
 [data-recruitment-screen="email"] .recruitment-inbox { border-radius: 24px; }
 [data-recruitment-screen="email"] .recruitment-inbox > div > div:first-child { background: var(--surface-elevated); }
 
-/* One accent family across the workspace, with color reserved for decisions and exceptions. */
-body:has([data-recruitment-workspace]) { --recruitment-gradient: linear-gradient(120deg, #5145e4, #4a38dd); }
+/* Reel palette: teal actions, purple AI, blue/cyan charts and semantic green/amber/orange/red. */
+body:has([data-recruitment-workspace]) { --recruitment-gradient: #087f9c; }
 [data-recruitment-workspace] :is(.recruitment-primary, button.bg-primary, nav button[aria-current="page"]),
 body:has([data-recruitment-workspace]) [role="dialog"] .recruitment-primary { background: var(--recruitment-gradient); color: white; }
+body:has([data-recruitment-workspace]) button.recruitment-ai,
+body:has([data-recruitment-workspace]) .recruitment-primary.recruitment-ai {
+  background: linear-gradient(110deg, #2563eb, #9333ea 65%, #c026d3);
+  border-color: #9333ea;
+  color: white;
+}
 [data-recruitment-workspace] .recruitment-hero {
   background: linear-gradient(120deg, var(--surface-elevated), var(--surface));
   border: 1px solid var(--border);
@@ -4142,7 +4166,7 @@ body:has([data-recruitment-workspace]) [role="dialog"] .recruitment-primary { ba
 [data-recruitment-workspace] .recruitment-card,
 [data-recruitment-workspace] .recruitment-queue > button,
 [data-recruitment-workspace] .recruitment-section-nav {
-  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  background: var(--surface);
   border-color: color-mix(in srgb, var(--surface) 88%, var(--border));
   box-shadow: var(--w-shadow);
   backdrop-filter: blur(20px);
@@ -4160,24 +4184,18 @@ body:has([data-recruitment-workspace]) [role="dialog"] .recruitment-primary { ba
 [data-recruitment-workspace] .halo-person { border-radius: 30px; }
 
 
-[data-recruitment-workspace] {
-  background-image: radial-gradient(ellipse at 70% 0%, #7569f20d, transparent 58%), radial-gradient(ellipse at 40% 100%, #9faaff18, transparent 65%);
-}
 [data-recruitment-workspace] .hub-split { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 900px) {
   [data-recruitment-workspace] .hub-split { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
 }
-[data-recruitment-workspace] .hub-bubbles {
-  background: radial-gradient(ellipse at center, #7868f022, transparent 68%);
-}
-[data-recruitment-workspace] .hub-bubble { box-shadow: 0 6px 17px #5145e43b; transition: transform 180ms ease, box-shadow 180ms ease; }
+[data-recruitment-workspace] .hub-bubble { box-shadow: 0 6px 17px #18181b24; transition: transform 180ms ease, box-shadow 180ms ease; }
 [data-recruitment-workspace] .hub-bubble[aria-pressed="true"] { outline: 2px solid var(--primary); outline-offset: 3px; }
 [data-recruitment-workspace] .hub-interview-hero {
-  background: linear-gradient(112deg, #4236bc, #5145d9 62%, #793ae6);
-  box-shadow: 0 12px 28px #5145e433;
+  background: #27272a;
+  box-shadow: 0 12px 28px #18181b1f;
 }
 [data-recruitment-workspace] .hub-tile { transition: transform 180ms ease, box-shadow 180ms ease; }
-[data-recruitment-workspace] .hub-tile:hover { box-shadow: 0 14px 34px #5145e429; }
+[data-recruitment-workspace] .hub-tile:hover { box-shadow: 0 14px 34px #18181b1a; }
 @media (prefers-reduced-motion: no-preference) {
   [data-recruitment-workspace] [id^="hub-panel-"] { animation: recruitment-enter 220ms ease-out; }
   [data-recruitment-workspace] :is(.hub-bubble, .hub-tile):hover { transform: translateY(-3px); }

@@ -12,7 +12,7 @@ test('dashboard exports require auditing and HR can map the supplied joining tem
  page.on('download',()=>downloads++);
  await page.route('**/api/**',route=>{const r=route.request(),url=r.url();if(url.includes('/audit'))return route.fulfill({status:allowed?200:503,json:allowed?{ok:true}:{error:'Unavailable'}});
  if(url.includes('/integrations')){if(r.method()==='PATCH'){saved=r.postDataJSON();return route.fulfill({json:{ok:true}});}if(r.method()==='POST')return route.fulfill({json:{headers:['Employee','Work email']}});return route.fulfill({json:{columns:[],health:[]}});}
- return route.fulfill({json:{roles:[],today:{interviews:[],scorecardsPending:[],waiting:[],offersAwaiting:[]},funnel:[],sources:[],database:{total:3,addedThisMonth:2,retentionReview:1}}});});
+ return route.fulfill({json:{roles:[],today:{interviews:[],scorecardsPending:[],waiting:[],offersAwaiting:[]},funnel:[],sources:[],database:{total:3,addedThisMonth:2}}});});
  await page.goto(`http://127.0.0.1:${server.address().port}`);await page.getByRole('button',{name:'Export Today to Excel',exact:true}).click();await page.getByText('Export stopped: the audit record could not be saved.',{exact:true}).waitFor();assert.equal(downloads,0);
  allowed=true;const download=page.waitForEvent('download');await page.getByRole('button',{name:'Export Today to Excel',exact:true}).click();await download;assert.equal(downloads,1);
  await page.getByRole('button',{name:'Database',exact:true}).click();await page.getByText('Added this month',{exact:true}).waitFor();

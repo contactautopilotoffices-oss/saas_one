@@ -15,7 +15,7 @@ import RequisitionsView from './RequisitionsView';
  * roles and people (the Tech dashboard's HR Configs tab). Raise a hiring request, follow it, change and resubmit
  * it when sent back; an approver also decides here. HR follows every request in Recruitment -> Requisitions.
  */
-export default function HiringRequestsPage({ orgId }: { orgId: string }) {
+export default function HiringRequestsPage({ orgId, embedded = false, mode = 'manager' }: { orgId: string; embedded?: boolean; mode?: 'hr' | 'manager' }) {
     const [refreshVersion, setRefreshVersion] = useState(0);
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info'; id: number } | null>(null);
     const [visible, setVisible] = useState(false);
@@ -32,14 +32,14 @@ export default function HiringRequestsPage({ orgId }: { orgId: string }) {
 
     return (
         <UiProvider value={ui}>
-            <main data-recruitment-workspace="" className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:py-8">
-                <Link href={orgId ? `/${orgId}/dashboard` : '/dashboard'} className={`${BTN_SECONDARY} mb-4`}><ArrowLeft className="h-4 w-4" aria-hidden />Back to dashboard</Link>
+            <section data-recruitment-workspace="" className={embedded ? 'space-y-4' : 'mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:py-8'}>
+                {!embedded && <><Link href={orgId ? `/${orgId}/dashboard` : '/dashboard'} className={`${BTN_SECONDARY} mb-4`}><ArrowLeft className="h-4 w-4" aria-hidden />Back to dashboard</Link>
                 <header className="mb-6 flex flex-wrap items-center justify-between gap-2">
                     <h1 className="text-2xl font-bold tracking-tight text-text-primary sm:text-3xl">Hiring requests</h1>
                     {orgId && <button type="button" className={BTN_SECONDARY} onClick={() => setRefreshVersion(n => n + 1)}><RefreshCw className="h-4 w-4" aria-hidden />Refresh</button>}
-                </header>
-                {orgId ? <><RequisitionsView orgId={orgId} mode="manager" refreshVersion={refreshVersion} /><HiringManagerCandidates orgId={orgId} refreshVersion={refreshVersion} /></> : <p className="text-sm text-text-secondary">Open this page from your organisation.</p>}
-            </main>
+                </header></>}
+                {orgId ? <><RequisitionsView orgId={orgId} mode={mode} allowCreate={embedded} refreshVersion={refreshVersion} /><HiringManagerCandidates orgId={orgId} refreshVersion={refreshVersion} /></> : <p className="text-sm text-text-secondary">Open this page from your organisation.</p>}
+            </section>
             <ModalPortal>
                 <Toast key={toast?.id} visible={visible && !!toast} message={toast?.message ?? ''} type={toast?.type ?? 'info'}
                     onClose={() => setVisible(false)} duration={toast?.type === 'error' ? 6000 : 3000} />

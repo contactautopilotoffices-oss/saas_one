@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 
 import type { PGlite } from "@electric-sql/pglite";
@@ -13,7 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { filterRecords } from "../../backend/lib/candidates/filter-search";
 import { EMPTY_FILTERS, type SearchFilters } from "../../backend/lib/candidates/filters";
 import type { JsonCaller, JsonRequest } from "../../backend/lib/candidates/models";
-import { createRecord } from "../../backend/lib/candidates/records";
+import { createRecord, listRecords } from "../../backend/lib/candidates/records";
 import {
   EXTRACT_JSON_SCHEMA, extractResume, maskContacts, nameFromFileName, parseExtractReply, confirmExtraction, processResumeExtraction, processResumeExtractionAll,
   type ExtractedResume,
@@ -146,6 +147,10 @@ describe("details read into candidates", () => {
 
   before(async () => {
     db = await freshDb();
+    await db.exec('create role service_role');
+    for (const migration of ['20261128000004_recruitment_followups', '20261128000005_recruitment_sourcing_reports', '20261128000006_recruitment_privacy', '20261129000011_remove_candidate_consent_review']) {
+      await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
+    }
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     client = pgliteSupabase(db);
@@ -173,10 +178,11 @@ describe("details read into candidates", () => {
     assert.equal((await resumeSummary(client, ORG)).extractPending, 3);
 
     const result = await processResumeExtraction(client, ORG, { caller, budgetMs: 30_000 });
-    assert.deepEqual({ done: result.done, created: result.created, failed: result.failed, paused: result.paused, remaining: result.remaining }, { done: 2, created: 0, failed: 0, paused: false, remaining: 1 });
+    assert.deepEqual({ done: result.done, created: result.created, failed: result.failed, paused: result.paused, remaining: result.remaining }, { done: 2, created: 1, failed: 0, paused: false, remaining: 1 });
 
-    assert.equal((await fileRow('zed.pdf')).candidate_id,null,'Parsing alone does not create a candidate');
-    assert.equal((await person(asha)).current_organization,null,'Parsing alone does not update a candidate');
+    assert.ok((await fileRow('zed.pdf')).candidate_id, 'Parsing creates a candidate automatically');
+    assert.equal((await person(asha)).current_organization,'Harbour Realty Ltd');
+    assert.ok((await listRecords(client, ORG, {})).records.some(r => r.fullName === 'Zed Alam'), 'Parsed profiles appear in Candidates without confirmation');
     await confirmExtraction(client,ORG,files['asha.pdf'],USER);
     await confirmExtraction(client,ORG,files['zed.pdf'],USER);
     const a = await person(asha);
@@ -232,5 +238,13 @@ describe("details read into candidates", () => {
     assert.deepEqual(zed?.extras?.skills, ["BMS", "HVAC", "Fire systems", "Honeywell"]);
     assert.equal(zed?.extras?.pastCompanies[0]?.company, "Northgate Workspaces");
     assert.match(zed?.extras?.resumeSummary ?? "", /coworking/);
+  });
+
+  it("keeps duplicate resumes from automatically replacing an existing profile", async () => {
+    await db.query("update candidates set resume_summary = 'Keep this summary' where id = $1", [asha]);
+    await db.query("update candidate_resume_files set extract_status = 'pending', duplicate_state = 'pending', extraction_confirmed_at = null where id = $1", [files['asha.pdf']]);
+    assert.equal((await processResumeExtraction(client, ORG, { caller, budgetMs: 30_000 })).done, 1);
+    assert.equal((await person(asha)).resume_summary, 'Keep this summary');
+    await assert.rejects(confirmExtraction(client, ORG, files['asha.pdf'], USER), { status: 409 });
   });
 });

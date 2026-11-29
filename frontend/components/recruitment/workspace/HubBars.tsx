@@ -1,4 +1,4 @@
-export default function HubBars({ values, label, color = '#5145e4' }: { values?: number[]; label: string; color?: string }) {
+export default function HubBars({ values, label, color = '#20b7d6' }: { values?: number[]; label: string; color?: string }) {
     if (!values?.length) return null;
     const peak = Math.max(1, ...values);
     return <span role="img" aria-label={`${label}: ${values.join(', ')}`} title={label} className="flex h-9 shrink-0 items-end gap-[3px]">

@@ -177,7 +177,7 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: keyof typeo
  */
 const TAG_TONE = {
     success: 'bg-success/15 text-green-800',
-    info: 'bg-info/10 text-stone-800',
+    info: 'bg-info/10 text-blue-800 dark:text-blue-200',
     warn: 'bg-warning/15 text-amber-800',
     neutral: 'bg-muted text-text-secondary',
 } as const;

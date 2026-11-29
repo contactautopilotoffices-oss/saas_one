@@ -200,6 +200,7 @@ interface FileRow {
   phones: string[] | null;
   uploaded_by: string | null;
   extract_attempts: number | string;
+  duplicate_state?: string | null;
 }
 
 const CANDIDATE_COLUMNS =
@@ -244,7 +245,7 @@ export async function applyExtraction(
     if (error) throw error;
   }
 
-  const { data: row, error } = await client.from("candidates").select(CANDIDATE_COLUMNS).eq("organization_id", orgId).eq("id", candidateId).maybeSingle();
+  const { data: row, error } = await client.from("candidates").select(CANDIDATE_COLUMNS).eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).maybeSingle();
   if (error) throw error;
   if (!row) throw new Error("the candidate no longer exists");
   const current = row as unknown as Record<string, unknown>;
@@ -429,7 +430,7 @@ export async function processResumeExtraction(client: SupabaseClient, orgId: str
       .eq("organization_id", orgId)
       .eq("extract_status", "pending")
       .in("id", ids)
-      .select("id, file_name, candidate_id, downloaded_at, resume_text, emails, phones, uploaded_by, extract_attempts");
+      .select("id, file_name, candidate_id, downloaded_at, resume_text, emails, phones, uploaded_by, extract_attempts, duplicate_state");
     if (claimed.error) {
       console.error("[candidates] resume details: claim failed", message(claimed.error));
       break;
@@ -491,11 +492,13 @@ async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, c
   }
   try {
     if (await resumeReadingStopped(client, orgId, row.id)) return;
-    const applied = {created:false,filled:["Awaiting HR confirmation"]};
-    await update({
+    const applied = row.duplicate_state === "pending" ? { created: false, filled: [] } : await applyExtraction(client, orgId, row, reply.data);
+    const saved = await update({
       extract_status: "done", extract_error: null, extracted: reply.data, extract_model: reply.model, extracted_at: at(),
+      extraction_confirmed_at: row.duplicate_state === "pending" ? null : at(),
       tokens_in: reply.usage?.input ?? null, tokens_out: reply.usage?.output ?? null,
     });
+    if (saved.error) throw saved.error;
     result.done += 1;
     if (applied.created) result.created += 1;
     console.info(`[candidates] resume details: ${row.file_name} -> ${applied.created ? "new candidate" : "filled"} ${applied.filled.join(", ") || "nothing new"} (${reply.model}, ${reply.usage?.input ?? "?"} in / ${reply.usage?.output ?? "?"} out)`);

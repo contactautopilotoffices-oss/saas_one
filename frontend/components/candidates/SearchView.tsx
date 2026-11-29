@@ -414,7 +414,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
-                    <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={BTN_PRIMARY}>
+                    <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
                         {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
                     </button>
                 </div>

@@ -13,7 +13,6 @@ import { api, qs } from './api';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
 import { MessageLog, RemoveDataButton } from './PrivacyControls';
-import { CandidateConsentPanel } from './RecruitmentPrivacyView';
 import AssessmentSender from './AssessmentSender';
 import { formatDate, formatInr, formatMonths, formatNotice, STATUS_DOT } from './format';
 import { InterviewsList } from './InterviewScheduler';
@@ -402,7 +401,6 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </section>
                 )}
 
-                {tab === 'overview' && open && <CandidateConsentPanel orgId={orgId} candidateId={r.candidateId} name={r.fullName} />}
                 {tab === 'overview' && (
                     <>
                         {score && <CandidateScore score={score} />}

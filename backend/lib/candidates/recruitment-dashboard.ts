@@ -29,13 +29,11 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   const approved=await allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b));
   const approvedAt=new Map(approved.map(r=>[r.position_id,r.decided_at]));
   const month=indiaDay(now).slice(0,7);
-  const [total,added,retention]=await Promise.all([
+  const [total,added]=await Promise.all([
    client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null),
-   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString()),
-   client.from('recruitment_retention_queue').select('candidate_id',{count:'exact',head:true}).eq('organization_id',orgId).eq('month',`${month}-01`)
+   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString())
   ]);
   if(total.error || added.error)throw total.error??added.error;
-  if(retention.error && !['42P01','PGRST205'].includes(retention.error.code))throw retention.error;
   const columns = boardColumns(stages, () => true);
   const columnOf = new Map(columns.flatMap((c, i) => c.stages.map((s) => [s.key, i] as const)));
   const byId = new Map(positions.map(p => [p.id, p]));
@@ -159,7 +157,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   });
 
   return {
-    database:{total:total.count??0,addedThisMonth:added.count??0,retentionReview:retention.error?null:retention.count??0},
+    database:{total:total.count??0,addedThisMonth:added.count??0},
     activeCandidates: new Set(active.map(m => m.candidate_id)).size,
     interviewWeek,
     activity: includeSpotlight ? {
