@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     if (error) throw error;
     if (!data) return NextResponse.json({ error: "Scorecard not found." }, { status: 404 });
     await requirePositionResource(auth, "recruitment_interviews", data.interview_id);
-    return NextResponse.json(await shareScorecard(auth.admin, auth.orgId, body.scorecardId, body.action, defaultFlowDeps()), { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(await shareScorecard(auth.admin, auth.orgId, body.scorecardId, body.action, defaultFlowDeps(auth.orgId)), { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return errorResponse(error, "Could not share this scorecard."); }
 }
 
@@ -39,7 +39,7 @@ export async function PATCH(request: Request) {
   try {
     await requirePositionResource(auth, "recruitment_interviews", body.id);
     const by = await actorFor(auth.admin, auth.user);
-    const deps = defaultFlowDeps();
+    const deps = defaultFlowDeps(auth.orgId);
     if (typeof body.reschedule === "string") return NextResponse.json(await rescheduleInterview(auth.admin, auth.orgId, by, String(body.id), { at: body.reschedule, reason: body.reason, notify: body.notify }, deps));
     return NextResponse.json(await setInterviewStatus(auth.admin, auth.orgId, by, String(body.id), { status: body.status, reason: body.reason, notify: body.notify }, deps));
   } catch (error) {

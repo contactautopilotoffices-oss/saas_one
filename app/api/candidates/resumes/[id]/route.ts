@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 
 import { RESUME_RATE_LIMIT, WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { confirmExtraction } from "@/backend/lib/candidates/resume-extract";
 import { setResumeCandidate } from "@/backend/lib/candidates/resume-text";
-import { audit } from "@/backend/lib/candidates/audit";
+import { requireAudit } from "@/backend/lib/candidates/audit";
 import { cancelResumeReading, deleteResumeFile, resumeFileText, resumeLink, resumeOpen, resumeStorage, updateResumeMetadata } from "@/backend/lib/candidates/resumes";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
@@ -25,6 +26,11 @@ export async function GET(request: Request, { params }: Params) {
   const limited = rateLimited("resumes", auth.user.id, RESUME_RATE_LIMIT);
   if (limited) return limited;
   try {
+    if(query.get('parsed')==='1'){
+      const result=await auth.admin.from('candidate_resume_files').select('extracted,extraction_confirmed_at').eq('organization_id',auth.orgId).eq('id',id).maybeSingle();
+      if(result.error) throw result.error;
+      return NextResponse.json(result.data,{headers:{'Cache-Control':'no-store'}});
+    }
     if (query.get("text") === "1") {
       return NextResponse.json(await resumeFileText(auth.admin, auth.orgId, id), { headers: { "Cache-Control": "no-store" } });
     }
@@ -44,7 +50,7 @@ export async function GET(request: Request, { params }: Params) {
       return NextResponse.redirect(opened.url, { status: 302, headers: { "Cache-Control": "no-store" } });
     }
     const { url } = await resumeLink(auth.admin, resumeStorage(auth.admin), auth.orgId, id);
-    await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "resume_download", entityType: "resume", entityId: id, after: { count: 1 } });
+    await requireAudit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "resume_download", entityType: "resume", entityId: id, after: { count: 1 } });
     return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error, "Couldn't open the resume");
@@ -61,7 +67,8 @@ export async function PATCH(request: Request, { params }: Params) {
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
-    if (body.cancelReading === true) await cancelResumeReading(auth.admin, auth.orgId, id);
+    if(body.confirmExtraction===true) await confirmExtraction(auth.admin,auth.orgId,id,auth.user.id);
+    else if (body.cancelReading === true) await cancelResumeReading(auth.admin, auth.orgId, id);
     else if ('metadata' in body) await updateResumeMetadata(auth.admin, auth.orgId, id, body.metadata);
     else await setResumeCandidate(auth.admin, auth.orgId, id, body.candidateId ?? null);
     return NextResponse.json({ ok: true });

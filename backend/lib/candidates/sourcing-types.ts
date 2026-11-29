@@ -4,7 +4,8 @@ export const POSTING_CHANNELS = {
 
 export interface JobPosting {
   id: string;
-  channel: keyof typeof POSTING_CHANNELS;
+  channel: string;
+  channelLabel?: string | null;
   channelDetail: string | null;
   postedAt: string;
   postUrl: string | null;
@@ -13,6 +14,7 @@ export interface JobPosting {
 }
 
 export interface PositionSourcing {
+  channels: Record<string, string>;
   searchedAt: string | null;
   matchCount: number | null;
   completedAt: string | null;

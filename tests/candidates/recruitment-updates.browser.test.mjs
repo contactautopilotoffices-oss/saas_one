@@ -16,6 +16,7 @@ import {createRoot} from 'react-dom/client';
 import BulkOutreachDialog from './frontend/components/candidates/BulkOutreachDialog';
 import PipelineView from './frontend/components/candidates/PipelineView';
 import OutreachView from './frontend/components/candidates/OutreachView';
+import PositionForm from './frontend/components/candidates/PositionForm';
 import ScreeningPanel from './frontend/components/candidates/ScreeningPanel';
 import {DEFAULT_OUTREACH, APPLICATION_TARGETS, PLACEHOLDERS} from './backend/lib/candidates/outreach-settings';
 import ResumesView from './frontend/components/candidates/ResumesView';
@@ -30,6 +31,7 @@ function Harness(){
  if(location.pathname === '/pipeline') return <PipelineView {...common} dataVersion={0} onDataChanged={()=>{}}/>;
  if(location.pathname === '/offers') return <OffersView {...common}/>;
  if(location.pathname === '/documents') return <ApplyPage params={candidateParams}/>;
+ if(location.pathname === '/position-create') return <PositionForm {...common} open onClose={()=>{}} onSaved={()=>{}}/>;
  if(location.pathname === '/applications') return <OutreachView {...common}/>;
  if(location.pathname === '/screening') return <ScreeningPanel {...common} record={{id:'record-1',candidateId:'person-1',fullName:'Asha Rao'}}/>;
  return <>
@@ -108,7 +110,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
                 if (searchParams.has('handovers') && handoverUnavailable) return route.fulfill({status:503,json:{error:'Handover service unavailable'}});
                 json = searchParams.has('handovers') ? { handovers:handoverRows } : { canManageOffers, offers:[{ ...offer, status:offerStatus, letterFileName }] };
                 if (method === 'PATCH') {
-                    if (body.action === 'retry_handover') handoverRows = [{id:'handover-1',offerId:'offer-1',candidateName:candidate.fullName,positionTitle:position.title,joiningDate:offer.joiningDate,status:'pending',snapshot:{documents:[]}}];
+                    if (body.action === 'retry_handover') handoverRows = [{id:'handover-1',offerId:'offer-1',candidateName:candidate.fullName,positionTitle:position.title,joiningDate:offer.joiningDate,status:'pending',onboardingCase:{id:'case-1',status:'open'},snapshot:{documents:[]}}];
                     else handoverRows = handoverRows.map(h => ({...h,status:'taken',takenByName:'HR Operations',takenAt:'2035-11-23T11:00:00Z'}));
                     json = {ok:true};
                 }
@@ -267,7 +269,38 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         for (const width of [1150, 390]) {
             await page.setViewportSize({width,height:850});
             screeningMetadata.settings.screening.enabled = false;
+            screeningMetadata.settings.headcountPlan = {enabled:false,activatedAt:null,entries:[]};
+            await page.evaluate(()=>sessionStorage.removeItem("recruitment-draft:org:outreach-settings"));
             await page.goto(`${base}/applications`);
+            await page.getByRole('button', {name:'Headcount plan',exact:true}).click();
+            const plan = page.getByRole('region', {name:'Headcount plan',exact:true});
+            assert.equal(await plan.getByRole('checkbox', {name:'Use the configured headcount plan'}).isChecked(), false);
+            await plan.getByRole('button', {name:'Add plan row',exact:true}).click();
+            await plan.getByRole('textbox', {name:'Role title',exact:true}).fill('Engineer');
+            await plan.getByRole('textbox', {name:'Department',exact:true}).fill('Operations');
+            await plan.getByRole('textbox', {name:'Location',exact:true}).fill('Mumbai');
+            await plan.getByRole('spinbutton', {name:'Approved openings',exact:true}).fill('2');
+            await plan.getByRole('checkbox', {name:'Use the configured headcount plan'}).check();
+            await page.getByRole('button', {name:'Save',exact:true}).click();
+            await page.getByText('All changes saved', {exact:true}).waitFor();
+            assert.equal(screeningMetadata.settings.headcountPlan.enabled, true);
+            assert.deepEqual(screeningMetadata.settings.headcountPlan.entries, [{role:'Engineer',department:'Operations',location:'Mumbai',openings:2}]);
+            await page.getByRole('button', {name:'Sources',exact:true}).click();
+            const categories = page.getByRole('group', {name:'Candidate sources',exact:true});
+            await categories.getByRole('button', {name:'Add source',exact:true}).click();
+            await categories.getByRole('textbox').last().fill(`Employee network ${width}`);
+            await page.getByRole('button', {name:'Save',exact:true}).click();
+            await page.getByText('All changes saved', {exact:true}).waitFor();
+            assert.ok(Object.values(screeningMetadata.settings.sources).includes(`Employee network ${width}`));
+            await page.getByRole('button', {name:'Deadlines',exact:true}).click();
+            await page.getByRole('spinbutton', {name:'First approval reminder (working hours)',exact:true}).fill('12');
+            const holiday = width === 1150 ? '2026-12-25' : '2026-12-26';
+            await page.getByLabel('Company holiday', {exact:true}).fill(holiday);
+            await page.getByRole('button', {name:'Add holiday',exact:true}).click();
+            await page.getByRole('button', {name:'Save',exact:true}).click();
+            await page.getByText('All changes saved', {exact:true}).waitFor();
+            assert.equal(screeningMetadata.settings.requisitionTiming.firstReminderHours, 12);
+            assert.ok(screeningMetadata.settings.holidays.includes(holiday));
             await page.getByRole('button', {name:'Screening & interviews',exact:true}).click();
             const enable = page.getByRole('checkbox', {name:'Send the screening questions on the move'});
             assert.equal(await enable.isChecked(), false);
@@ -284,6 +317,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             await page.getByText('Waiting for answers', {exact:true}).waitFor();
         }
         await page.setViewportSize({width:1150,height:850});
+        await page.goto(`${base}/position-create`);
+        const gate = page.getByRole('dialog', {name:'An approved hiring request is required'});
+        assert.equal(await gate.getByRole('link', {name:'Open hiring requests'}).getAttribute('href'), '/org/hiring-requests');
+        assert.equal(await gate.getByRole('button', {name:/Save position|Create position/}).count(), 0);
         await page.goto(`${base}/documents`);
         await page.getByText('Please send a clearer photo.', { exact: true }).waitFor();
         assert.equal(await page.locator('#f-doc_2').count(), 0);
@@ -312,9 +349,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await page.getByRole('button', { name:'Attach PDF', exact:true }).click();
         await page.getByRole('link', { name:'Offer letter.pdf', exact:true }).waitFor();
         assert.ok(requests.some(request => request.pathname.endsWith('/offers/offer-1') && request.method === 'POST' && request.body.includes('Offer letter.pdf')));
+        offer.joiningDate = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
         offerStatus = 'accepted';
         await page.reload();
-        await page.getByText(/Their onboarding handover still needs to be created/).waitFor();
+        await page.getByText(/onboarding preparation needs a retry/).waitFor();
         await page.getByRole('button', {name:'Retry handover',exact:true}).click();
         await page.getByRole('button', {name:'Taken by onboarding',exact:true}).click();
         await page.getByText(/Taken by HR Operations/).waitFor();

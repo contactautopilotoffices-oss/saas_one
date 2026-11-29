@@ -38,7 +38,7 @@ describe("fieldForHeader", () => {
   it("maps common variants", () => {
     assert.equal(fieldForHeader("Total Experience"), "totalExp");
     assert.equal(fieldForHeader("Mobile No."), "phone");
-    assert.equal(fieldForHeader("Current CTC"), "currentInhand");
+    assert.equal(fieldForHeader("Current CTC"), "currentAnnualCtc");
     assert.equal(fieldForHeader("Expected Salary"), "expectedInhand");
     assert.equal(fieldForHeader("Position"), "role");
     assert.equal(fieldForHeader("Company"), "currentOrganization");
@@ -55,6 +55,7 @@ describe("parseSheet", () => {
     assert.deepEqual(
       { ...amit.clean, status: amit.clean?.status },
       {
+        legacyNotes: "Sr No.: 1",
         fullName: "Amit Babu",
         email: "er.babu.amit@gmail.com",
         emailKey: "er.babu.amit@gmail.com",
@@ -142,7 +143,7 @@ describe("parseSheet", () => {
 
 describe("cleanRow: real-sheet cases (owner 2026-11-03: too many rows were flagged)", () => {
   const row = (over: Record<string, unknown>) =>
-    cleanRow({ fullName: "A", sourcingDate: "30-06-2026", currentInhand: "30K", remark: "Not responding", ...over });
+    cleanRow({ fullName: "A", email:"a@example.test", sourcingDate: "30-06-2026", currentInhand: "30K", remark: "Not responding", ...over });
 
   it("keeps word answers in the remark, unflagged, and takes the status from the remark as written", () => {
     const r = row({ expectedInhand: "Negotiable", notice: "NP ( Negotiable )" });
@@ -183,7 +184,8 @@ describe("cleanRow: real-sheet cases (owner 2026-11-03: too many rows were flagg
 describe("de-duplication helpers", () => {
   const row = (emailKey: string | null, phoneKey: string | null) => ({ clean: { emailKey, phoneKey } as never });
   it("groups rows by email or phone", () => {
-    assert.deepEqual(groupPeople([row("a@x.com", null), row(null, "9999999999"), row("a@x.com", "9999999999"), row(null, null)]), [0, 1, 0, 2]);
+    assert.deepEqual(groupPeople([row("a@x.com", "9999999999"), row(null, "9999999999"), row("a@x.com", null), row(null, null)]), [0, 0, 0, 1]);
+    assert.throws(()=>groupPeople([row("a@x.com", null),row(null,"9999999999"),row("a@x.com","9999999999")]), /Conflicting/);
   });
   it("recordKey ignores role case and spacing at the ends", () => {
     assert.equal(recordKey("c1", " BMS Operator "), recordKey("c1", "bms operator"));

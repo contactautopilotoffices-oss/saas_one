@@ -386,33 +386,33 @@ Sent when HR moves someone to the screening stage (Recruitment → Outreach → 
 
 #### Template: Interview invite (with the interview page) — owner 2026-11-24
 Replaces `candidate_interview_invite_v1` in the app once approved (the app falls back to v1 when no page or template is set).
-* **Template Name**: `hr_candidate_interview_invite_v1` · **Category**: UTILITY · **Language**: `en`
+* **Template Name**: `hr_candidate_interview_invite_v3` · **Category**: UTILITY · **Language**: `en`
 * **Body Text**:
   ```text
   Hello {{1}},
 
-  Your {{2}} interview for the {{3}} role at {{4}} is on {{5}}.
+  Your interview for the {{2}} role at {{3}} is on {{4}}.
 
-  The job description, our company profile, the interview guidelines and how to join are here: {{6}}
+  The job description, our company profile, the interview guidelines and how to join are here: {{5}}
 
   Please confirm on the same page that you will attend.
   ```
-* `{{1}}` first name · `{{2}}` round · `{{3}}` role · `{{4}}` company · `{{5}}` when · `{{6}}` the interview page link
+* `{{1}}` first name · `{{2}}` role · `{{3}}` company · `{{4}}` when · `{{5}}` the interview page link
 
 #### Template: Interview reminder (guidelines and Yes / No) — owner 2026-11-24
 Sent the day before, in working hours, unless the candidate already said they cannot attend.
-* **Template Name**: `hr_candidate_interview_reminder_v1` · **Category**: UTILITY · **Language**: `en`
+* **Template Name**: `hr_candidate_interview_reminder_v2` · **Category**: UTILITY · **Language**: `en`
 * **Body Text**:
   ```text
   Hello {{1}},
 
-  A reminder of your {{2}} interview on {{3}}.
+  This is a reminder of your interview on {{2}}.
 
-  {{4}}
+  {{3}}
 
-  Please confirm you will attend: {{5}}
+  Please review the interview details and confirm your attendance here: {{4}}
   ```
-* `{{1}}` first name · `{{2}}` round · `{{3}}` when · `{{4}}` the guidelines on one line (e.g. "Use earphones. Sit in a quiet place. Dress formally.") · `{{5}}` the interview page link
+* `{{1}}` first name · `{{2}}` when · `{{3}}` the guidelines on one line (e.g. "Use earphones. Sit in a quiet place. Dress formally.") · `{{4}}` the interview page link
 
 #### Template: Hiring request update (for your information) — owner 2026-11-24
 Sent to the department head, the HR Head and the Director when a request is raised and when it is decided (not to the person who decided, and not to the approver it now waits on: they get the "awaiting" message). Campaign: `AISENSY_REQUISITION_UPDATE_CAMPAIGN`; unset, these go by email and in-app only.

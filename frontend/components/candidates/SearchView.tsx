@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, ListFilter, Send, Sparkles, X } from 'lucide-react';
+import { CircleAlert, Download,ListFilter, Send, Sparkles, X } from 'lucide-react';
 import {
     allKeywordTerms, blankFields, EMPTY_FILTERS, filterChips, hasActiveFilter, SORT_LABELS, SORTS,
     type ConflictChoice, type FieldAvailability, type FilterResponse, type FilterSort, type PreferredItem, type SearchFilters, type UnderstandResponse,
@@ -9,6 +9,7 @@ import {
 import type { Preferences } from '@/backend/lib/candidates/query-spec';
 import { type CandidateRecord, type Position, type RecordStatus, type SearchResponse, type SearchResult } from '@/backend/lib/candidates/types';
 import Skeleton from '@/frontend/components/ui/Skeleton';
+import { downloadCsv,recordsToCsv } from './export-csv';
 import { SavedSearches } from './PrivacyControls';
 import { api, type ApiResult } from './api';
 import BulkOutreachDialog from './BulkOutreachDialog';
@@ -94,6 +95,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     loadPosition?: { position: Position; nonce: number } | null;
 }) {
     const { notify, reportError } = useUi();
+    const [exporting,setExporting]=useState(false);
     const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS);
     const [page, setPage] = useState(1);
     const [list, setList] = useState<{ key: string; total: number; blankCount: number; records: CandidateRecord[] } | null>(null);
@@ -375,6 +377,13 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     // Bulk actions on the ticked candidates (owner 2026-11-11).
     const picked = pickedState.key === filterKey ? pickedState.ids : [];
     const pickedRecords = results.map(x => x.record).filter(r => picked.includes(r.id));
+    const exportSelected=async()=>{
+        if(exporting||!pickedRecords.length)return;setExporting(true);
+        const rows=[...pickedRecords];const audited=await api('/api/candidates/audit',{json:{orgId,action:'export',count:rows.length,what:'selected search results'}});
+        setExporting(false);if(!audited.ok){notify('Export stopped: the audit record could not be saved.','error');return;}
+        downloadCsv(`candidate-search-${new Date().toISOString().slice(0,10)}.csv`,recordsToCsv(rows));
+        notify(`${rows.length} search results exported`,'success');
+    };
     const allPicked = results.length > 0 && results.every(x => picked.includes(x.record.id));
     const pick = (record: CandidateRecord, on: boolean) => setPickedState({ key: filterKey, ids: on ? [...picked.filter(id => id !== record.id), record.id] : picked.filter(id => id !== record.id) });
     const pickAll = (on: boolean) => setPickedState({ key: filterKey, ids: on ? results.map(x => x.record.id) : [] });
@@ -405,7 +414,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
-                    <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={BTN_PRIMARY}>
+                    <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
                         {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
                     </button>
                 </div>
@@ -577,6 +586,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                             {/* Workspace skin (owner 2026-11-25): the bar takes a light teal tint while something is ticked. */}
                             {pickedRecords.length > 0 && (
                                 <>
+                                    <button type="button" onClick={()=>void exportSelected()} disabled={exporting} className={BTN_BAR}><Download className="h-4 w-4"/>Export to Excel</button>
                                     <button type="button" onClick={() => setBulkSend(true)} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Send message</button>
                                     <button type="button" onClick={() => pickAll(false)} className={`ml-auto inline-flex h-8 items-center gap-x-1 rounded-lg px-2 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-text-primary ${FOCUS}`}><X className="h-3.5 w-3.5" aria-hidden />Clear</button>
                                 </>

@@ -10,7 +10,7 @@ import type { CandidateListResponse, Position, ResumeFilesResponse, ResumeSummar
 import type { ApiFailure } from './api';
 import { api, NO_ACCESS_MESSAGE, qs } from './api';
 import { formatCount } from './format';
-import RequisitionsView from '@/frontend/components/recruitment/RequisitionsView';
+import HiringRequestsPage from '@/frontend/components/recruitment/HiringRequestsPage';
 import OfferLetterSettings from './OfferLetterSettings';
 import OffersView from './OffersView';
 import RecruitmentDashboardView from './RecruitmentDashboardView';
@@ -247,7 +247,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                       <Activity mode={(view === id && refreshingView !== id) || id === 'resumes' || id === 'sheets' ? 'visible' : 'hidden'}>
                         {id === 'search' && <SearchView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
                         {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
-                        {id === 'requisitions' && <RequisitionsView key={requisitionVersion} orgId={orgId} mode="hr" />}
+                        {id === 'requisitions' && <HiringRequestsPage key={requisitionVersion} orgId={orgId} embedded mode="hr" />}
                         {id === 'offers' && <OffersView orgId={orgId} />}
                         {id === 'positions' && <PositionsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} onSearch={openSearch} onPipeline={openPipeline} />}
                         {id === 'pipeline' && <PipelineView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} selectPosition={pipelineRequest} onSearch={openSearch} />}

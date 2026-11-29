@@ -32,11 +32,11 @@ describe("keyword groups, phrases and counts", () => {
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     client = pgliteSupabase(db);
-    await createRecord(client, ORG, USER, { fullName: "Khyati", currentDesignation: "Digital Marketing Executive", currentOrganization: "Education Street", location: "Mumbai", role: "Marketing" });
-    await createRecord(client, ORG, USER, { fullName: "Manoj", currentDesignation: "Technical Executive", currentOrganization: "Table Space", location: "Bengaluru", role: "Technical Executive" });
-    await createRecord(client, ORG, USER, { fullName: "Priya", currentDesignation: "BMS Operator", location: "Bengaluru", role: "Technical Executive" });
-    await createRecord(client, ORG, USER, { fullName: "Suresh", currentDesignation: "MEP Supervisor", location: "Bengaluru", role: "Facility", remark: "DG and UPS" });
-    await createRecord(client, ORG, USER, { fullName: "Lakshmi", currentDesignation: "Electrical Engineer", location: "Bengaluru", role: "Facility", remark: "HVAC maintenance" });
+    await createRecord(client, ORG, USER, { fullName: "Khyati", email:"khyati@example.test", currentDesignation: "Digital Marketing Executive", currentOrganization: "Education Street", location: "Mumbai", role: "Marketing" });
+    await createRecord(client, ORG, USER, { fullName: "Manoj", email:"manoj@example.test", currentDesignation: "Technical Executive", currentOrganization: "Table Space", location: "Bengaluru", role: "Technical Executive" });
+    await createRecord(client, ORG, USER, { fullName: "Priya", email:"priya@example.test", currentDesignation: "BMS Operator", location: "Bengaluru", role: "Technical Executive" });
+    await createRecord(client, ORG, USER, { fullName: "Suresh", email:"suresh@example.test", currentDesignation: "MEP Supervisor", location: "Bengaluru", role: "Facility", remark: "DG and UPS" });
+    await createRecord(client, ORG, USER, { fullName: "Lakshmi", email:"lakshmi@example.test", currentDesignation: "Electrical Engineer", location: "Bengaluru", role: "Facility", remark: "HVAC maintenance" });
     await resume("Khyati", "Brand strategist with strong technical skills. Executive presence and campaign planning.");
     await resume("Manoj", "Worked as Technical Executive at Table Space handling PPM and breakdowns.");
     await resume("Suresh", "MEP supervisor. HVAC, DG and UPS upkeep for a 52-week PPM calendar.");

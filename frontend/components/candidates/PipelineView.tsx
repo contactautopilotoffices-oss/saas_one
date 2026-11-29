@@ -1,6 +1,6 @@
 'use client';
 
-import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from '@dnd-kit/core';
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useReducedMotion } from 'framer-motion';
@@ -22,7 +22,7 @@ import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
 import SourcingDialog from './SourcingDialog';
 import { RemarkDialog } from './Remarks';
 import { retryStages, StageChip, StageOptions, stagesFailed, TONE_CHIP, TONE_DOT, useRejectionReasons, useStages } from './stage-ui';
-import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, Dialog, EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
+import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD,  EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
 
 /*
  * The pipeline per position (owner 2026-11-15, to the mockup). One position at a time: the numbers a recruiter acts
@@ -308,10 +308,8 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         return () => ctrl.abort();
     }, [orgId, positionId, dataVersion, nonce, memberAttempt]);
 
-    const list = useMemo(() => {
-        if (!members || members.id !== positionId) return null;
-        return moving && moving.positionId === positionId ? [moving, ...members.list.filter(m => m.id !== moving.id)] : members.list;
-    }, [members, moving, positionId]);
+    const list = !members || members.id !== positionId ? null
+        : moving && moving.positionId === positionId ? [moving, ...members.list.filter(m => m.id !== moving.id)] : members.list;
     const refresh = () => { setNonce(n => n + 1); onDataChanged(); };
 
     const canNotify = (member: PositionMember, stage: StageDef) =>
@@ -369,16 +367,16 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         refresh();
     };
-    const exportMembers = () => {
+    const exportMembers = async () => {
         const records = (list ?? []).map(m => m.record).filter((r): r is CandidateRecord => !!r);
         if (!records.length || !position) return;
+        const audited = await api('/api/candidates/audit', { json: { orgId, action: 'export', count: records.length, what: `people in the ${position.title} pipeline` } });
+        if (!audited.ok) { notify('Export stopped: the audit record could not be saved.', 'error'); return; }
         downloadCsv(`${position.title.replace(/[^\w-]+/g, '_')}-pipeline-${new Date().toISOString().slice(0, 10)}.csv`, recordsToCsv(records));
-        // Owner 2026-11-24: every export is kept in the audit log.
-        void api('/api/candidates/audit', { json: { orgId, action: 'export', count: records.length, what: `people in the ${position.title} pipeline` } });
         notify(`${formatCount(records.length)} exported (logged)`, 'success');
     };
 
-    const byStage = useMemo(() => {
+    const byStage = (() => {
         const groups = new Map<Stage, PositionMember[]>();
         for (const member of list ?? []) {
             const group = groups.get(member.stage);
@@ -386,7 +384,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
             else groups.set(member.stage, [member]);
         }
         return groups;
-    }, [list]);
+    })();
     const inStage = (stage: Stage) => byStage.get(stage) ?? [];
     // The board's stages: HR's list, plus any stage people are in that is no longer on it (shown until they move).
     const listed = stageList?.stages ?? [];

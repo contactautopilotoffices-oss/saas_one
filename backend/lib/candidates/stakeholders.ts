@@ -32,11 +32,11 @@ export async function alertPositionStakeholders(orgId: string, positionId: strin
   const ids = await positionStakeholders(client, orgId, positionId, alert.exceptUserIds);
   if (!ids.length) return;
   const { data } = await client.from("users").select("id, email").in("id", ids);
-  const [{ EmailService }, { NotificationService }] = await Promise.all([import("@/backend/services/EmailService"), import("@/backend/services/NotificationService")]);
+  const [{companyEmail},{NotificationService}]=await Promise.all([import("./company-email"),import("@/backend/services/NotificationService")]);
   for (const u of (data ?? []) as { id: string; email: string | null }[]) {
     if (!u.email) continue;
     try {
-      await EmailService.sendEmail({ to: u.email, subject: alert.title, html: `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p>${esc(alert.message)}</p><p style="color:#64748b;font-size:12px">For your information. Open Recruitment in the app for the details.</p></div>` });
+      await companyEmail(client,orgId,u.email,alert.title, `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p>${esc(alert.message)}</p><p style="color:#64748b;font-size:12px">For your information. Open Recruitment in the app for the details.</p></div>`);
     } catch (e) {
       console.error("[candidates] stakeholder email failed", e);
     }

@@ -65,7 +65,7 @@ export async function PATCH(request: Request, { params }: Params) {
         assigned = fields.recruiterId;
       }
     }
-    const position = await updatePosition(auth.admin, auth.orgId, id, fields);
+    const position = await updatePosition(auth.admin, auth.orgId, id, fields, await actorFor(auth.admin, auth.user));
     if (assigned && assigned !== auth.user.id) await notifyRecruiterAssigned(auth.admin, { id: position.id, title: position.title }, assigned, (await actorFor(auth.admin, auth.user)).name);
     if (jdLibrary === undefined) return NextResponse.json({ position });
     const link = await linkPositionJd(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), {

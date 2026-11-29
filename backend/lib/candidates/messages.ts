@@ -14,6 +14,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface MessageEntry {
   id: string; at: string; channel: "whatsapp" | "email"; direction: "out" | "in"; what: string; to: string | null;
+  content?:string|null;templateId?:string|null;
   status: string; error: string | null; by: string | null;
 }
 
@@ -29,7 +30,7 @@ export async function candidateMessages(client: SupabaseClient, orgId: string, c
     client.from("recruitment_outreach_sends").select("id, channel, recipient, status, error, sent_at, attempted_at, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).in("status", ["sent", "failed", "unknown"]).limit(100),
     client.from("recruitment_mail_messages").select("id, direction, subject, sender, recipient, status, received_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("received_at", { ascending: false }).limit(100),
     client.from("recruitment_screenings").select("id, status, error, sent_at, sent_by_name, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).limit(50),
-    client.from("recruitment_message_log").select("id, channel, kind, recipient, subject, status, error, sent_by_name, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }).limit(100),
+    client.from("recruitment_message_log").select("id, channel, kind, recipient, subject, status, error, sent_by_name, created_at,content,template_id,source_ref").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }).limit(100),
   ]);
   const out: MessageEntry[] = [];
   for (const r of (outreach.error ? [] : outreach.data ?? []) as { id: string; kind: string; campaign: string; phone: string; status: string; error: string | null; created_by_name: string | null; created_at: string }[]) {
@@ -45,8 +46,9 @@ export async function candidateMessages(client: SupabaseClient, orgId: string, c
   for (const r of (screenings.error ? [] : screenings.data ?? []) as { id: string; status: string; error: string | null; sent_at: string | null; sent_by_name: string | null; created_at: string }[]) {
     out.push({ id: `q-${r.id}`, at: r.sent_at ?? r.created_at, channel: "whatsapp", direction: "out", what: "Screening questions", to: null, status: r.status === "failed" ? "failed" : "sent", error: r.error, by: r.sent_by_name });
   }
-  for (const r of (log.error ? [] : log.data ?? []) as { id: string; channel: "whatsapp" | "email"; kind: string; recipient: string | null; subject: string | null; status: string; error: string | null; sent_by_name: string | null; created_at: string }[]) {
-    out.push({ id: `l-${r.id}`, at: r.created_at, channel: r.channel, direction: "out", what: r.subject || KIND_WORDS[r.kind] || r.kind.replace(/_/g, " "), to: r.recipient, status: r.status, error: r.error, by: r.sent_by_name });
+  for (const r of (log.error ? [] : log.data ?? []) as { content:string|null;template_id:string|null;source_ref:string|null;id: string; channel: "whatsapp" | "email"; kind: string; recipient: string | null; subject: string | null; status: string; error: string | null; sent_by_name: string | null; created_at: string }[]) {
+    out.push({ content:r.content,templateId:r.template_id,id: `l-${r.id}`, at: r.created_at, channel: r.channel, direction: "out", what: r.subject || KIND_WORDS[r.kind] || r.kind.replace(/_/g, " "), to: r.recipient, status: r.status, error: r.error, by: r.sent_by_name });
   }
-  return out.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300);
+  const replaced=new Set((log.data??[]).map(r=>r.source_ref));
+  return out.filter(r=>!replaced.has(r.id)).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 300);
 }

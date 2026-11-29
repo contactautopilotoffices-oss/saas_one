@@ -1,5 +1,7 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
+import IntegrationFiles from './IntegrationFiles';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, ExternalLink, FileText, Inbox, Link2, PanelRightOpen, Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
 import type { ApplicationEntry } from '@/backend/lib/candidates/applications';
@@ -16,7 +18,7 @@ import { CopyButton, Drawer, Spinner, useUi } from './ui';
 import { useCandidateProfile } from './useCandidateProfile';
 import {
     EmptyBlock, K_AREA, K_BTN, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_FIELD, K_ICON_BTN, K_ICON_BTN_DANGER, K_LABEL, K_WELL,
-    Loading, PageHeader, type PillTone, Segmented, SelectPill, StatusPill,
+    Loading, PageHeader, type PillTone, SelectPill, StatusPill,
 } from './page-kit';
 
 /*
@@ -29,11 +31,13 @@ import {
  *   Automatic        : what happens when a hiring request is approved.
  */
 
-type Section = 'sends' | 'applications' | 'form' | 'screening' | 'offer' | 'deadlines' | 'templates' | 'auto';
+type Section = 'sends' | 'applications' | 'form' | 'screening' | 'offer' | 'sources' | 'headcount' | 'deadlines' | 'templates' | 'auto' | 'integrations';
 const SECTIONS: { id: Section; label: string }[] = [
     { id: 'sends', label: 'Sends' }, { id: 'applications', label: 'Applications' }, { id: 'form', label: 'Application form' },
     { id: 'screening', label: 'Screening & interviews' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
     { id: 'deadlines', label: 'Deadlines' },
+    { id: 'sources', label: 'Sources' },
+    { id: 'headcount', label: 'Headcount plan' },{id:'integrations',label:'Integrations'},
 ];
 const TYPE_LABELS: Record<ApplicationField['type'], string> = { text: 'Short answer', textarea: 'Paragraph', number: 'Number', email: 'Email', phone: 'Mobile number', select: 'Choice', date: 'Date', file: 'File (resume)' };
 const STATUS_TONE: Record<CampaignSummary['status'], PillTone> = { queued: 'amber', sending: 'blue', done: 'green', cancelled: 'grey' };
@@ -57,7 +61,8 @@ export default function OutreachView({ orgId, onSearch }: { orgId: string; onSea
             {section === 'sends' && <div className="recruitment-hero"><h2 className="text-xl font-semibold">Reach the right people</h2><p className="mt-2 text-sm text-text-secondary">Build a shortlist, choose a message, and review every recipient before sending.</p>{onSearch && <button type="button" className={`${K_BTN_PRIMARY} mt-4`} onClick={onSearch}>Choose candidates</button>}</div>}
             {section === 'sends' && <SendsPanel orgId={orgId} />}
             {section === 'applications' && <ApplicationsPanel orgId={orgId} />}
-            {section !== 'sends' && section !== 'applications' && <SettingsPanel key={orgId} orgId={orgId} section={section} />}
+            {section==='integrations' && <IntegrationFiles orgId={orgId}/>}
+            {section !== 'integrations' && section !== 'sends' && section !== 'applications' && <SettingsPanel key={orgId} orgId={orgId} section={section} />}
             </div></div>
         </div>
     );
@@ -290,6 +295,7 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
 // Settings: form, templates, automatic ----------------------------------------------------------------------------------
 
 const DEADLINE_LABELS: Record<keyof OutreachSettings['deadlines'], string> = {
+    requisitionApproval: 'Complete the whole hiring-request approval chain',
     screening: 'First screening reminder',
     shortlist: 'Escalate if the interview has not been booked',
     feedback: 'Collect panel feedback',
@@ -301,14 +307,23 @@ const DEADLINE_LABELS: Record<keyof OutreachSettings['deadlines'], string> = {
     vacancyEscalation: 'Escalate an open vacancy to the Director',
 };
 
-function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Section, 'sends' | 'applications'> }) {
+const APPROVAL_TIMING_LABELS: Record<keyof OutreachSettings['requisitionTiming'], string> = {
+ releaseEscalationDays:'Approved offer release escalation (days)', contactEscalationDays:'No joining contact escalation (days)',contactReminderDays:'Joining contact reminder (days)',candidateOfferReminderHours:'Candidate offer reminder interval (hours)',offerResponseEscalationDays:'Offer response escalation (days)',scorecardFirstReminderHours:'First feedback reminder (hours)',scorecardEscalationHours:'Feedback escalation (hours)',screeningFirstReminderHours:'First screening reminder (hours)',screeningSecondReminderHours:'Second screening reminder (hours)',interviewReminderHours:'Interview reminder (hours before)',interviewFinalReminderHours:'Final interview reminder (hours before)',interviewMarkHours:'Attendance prompt (hours after)',interviewMarkEscalationHours:'Attendance escalation (hours after)',
+    firstReminderHours: 'First approval reminder (working hours)', secondReminderHours: 'Second approval reminder (working hours)',
+    escalationHours: 'Approval escalation (working hours)', hodDecisionHours: 'HR may take over from department head (working hours)',
+    firstHoldDays: 'First hold reminder (working days)', secondHoldDays: 'Second hold reminder (working days)',
+    holdEscalationDays: 'Hold escalation (working days)', offerReminderHours: 'First offer approval reminder (working hours)', unassignedHours: 'Escalate an unassigned recruiter (working hours)',
+};
+
+function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Section, 'sends' | 'applications' | 'integrations'> }) {
     const { notify } = useUi();
     const [meta, setMeta] = useState<Omit<SettingsResponse, 'settings'> | null>(null);
     const [saved, setSaved] = useState<OutreachSettings | null>(null);
-    const [draft, setDraft] = useState<OutreachSettings | null>(null);
+    const [draft,setDraft,clearDraft]=useDraftState<OutreachSettings|null>(`${orgId}:outreach-settings`,null);
     const [files, setFiles] = useState<Record<string, File | undefined>>({});
     const setFile = (id: string, file: File | null) => setFiles(f => ({ ...f, [id]: file ?? undefined }));
     const [busy, setBusy] = useState(false);
+    const [holiday, setHoliday] = useState('');
     useEffect(() => {
         const ctrl = new AbortController();
         void api<SettingsResponse>(`/api/candidates/outreach/settings${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
@@ -317,10 +332,10 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Sec
             setFiles({});
             setMeta({ placeholders: res.data.placeholders, targets: res.data.targets });
             setSaved(res.data.settings);
-            setDraft(res.data.settings);
+            setDraft(d=>d??res.data.settings);
         });
         return () => ctrl.abort();
-    }, [orgId, notify]);
+    }, [orgId, notify,setDraft]);
     const dirty = useMemo(() => !!saved && !!draft && (draft.assignment.library.some(t => files[t.id]) || JSON.stringify(saved) !== JSON.stringify(draft)), [saved, draft, files]);
     const badDeadline = !!draft && Object.entries(draft.deadlines).some(([id, days]) => !Number.isInteger(days) || days < (id === 'shortlist' ? 2 : 1) || days > 365);
     const save = async () => {
@@ -339,7 +354,7 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Sec
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         setSaved(res.data.settings);
-        setDraft(res.data.settings);
+        setDraft(res.data.settings);clearDraft();
         setFiles({});
         notify('Saved', 'success');
     };
@@ -351,6 +366,38 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Sec
             {section === 'offer' && <OfferSettingsEditor value={draft} onChange={setDraft} files={files} setFile={setFile} />}
             {section === 'templates' && <TemplatesEditor value={draft.templates} placeholders={meta.placeholders} onChange={templates => setDraft(d => d && { ...d, templates })} />}
             {section === 'auto' && <AutoEditor value={draft} onChange={setDraft} />}
+            {section === 'headcount' && <section className={`${K_CARD} space-y-4 p-4`} aria-label="Headcount plan">
+                <h2 className={H}>Approved hiring openings</h2>
+                <p className="text-sm text-text-secondary">Leave this off until the plan data is ready. Until then, managers declare plan status and HR confirms it as before. Enter remaining vacancies for recruitment, not total employee headcount.</p>
+                <label className="flex items-center gap-2"><input type="checkbox" className={CHECK} checked={draft.headcountPlan.enabled}
+                    onChange={e => setDraft(d => d && ({ ...d, headcountPlan: { ...d.headcountPlan, enabled: e.target.checked } }))} />Use the configured headcount plan</label>
+                <p className="text-xs text-text-secondary">When enabled, the system matches role, department and location, and subtracts openings in requests approved since activation. Out-of-plan requests require Director approval. Disabling and re-enabling starts a new allocation period.</p>
+                {draft.headcountPlan.activatedAt && <p className="text-xs text-text-secondary">Last activated: {formatDate(draft.headcountPlan.activatedAt)}</p>}
+                {draft.headcountPlan.entries.map((entry, index) => <fieldset key={index} className={`${K_WELL} grid gap-3 p-3 sm:grid-cols-2`}>
+                    <legend className="sr-only">Plan row {index + 1}</legend>
+                    {(['role', 'department', 'location'] as const).map(key => <label key={key} className="block"><span className={K_LABEL}>{key === 'role' ? 'Role title' : key === 'department' ? 'Department' : 'Location'}</span>
+                        <input className={INPUT} maxLength={key === 'role' ? 120 : 80} value={entry[key]} onChange={e => setDraft(d => d && ({ ...d, headcountPlan: { ...d.headcountPlan, entries: d.headcountPlan.entries.map((row, i) => i === index ? { ...row, [key]: e.target.value } : row) } }))} /></label>)}
+                    <label className="block"><span className={K_LABEL}>Approved openings</span><input className={INPUT} type="number" min={0} max={100000} value={entry.openings}
+                        onChange={e => { const openings = Number(e.target.value); setDraft(d => d && ({ ...d, headcountPlan: { ...d.headcountPlan, entries: d.headcountPlan.entries.map((row, i) => i === index ? { ...row, openings } : row) } })); }} /></label>
+                    <button type="button" className={K_BTN_GHOST_DANGER} aria-label={`Remove plan row ${index + 1}`} onClick={() => setDraft(d => d && ({ ...d, headcountPlan: { ...d.headcountPlan, entries: d.headcountPlan.entries.filter((_, i) => i !== index) } }))}>Remove row</button>
+                </fieldset>)}
+                <button type="button" className={K_BTN} disabled={draft.headcountPlan.entries.length >= 200} onClick={() => setDraft(d => d && ({ ...d, headcountPlan: { ...d.headcountPlan, entries: [...d.headcountPlan.entries, { role: '', department: '', location: '', openings: 1 }] } }))}>Add plan row</button>
+            </section>}
+            {section === 'sources' && <section className={`${K_CARD} space-y-5 p-4`} aria-label="Source categories">
+                <h2 className={H}>Sources and posting channels</h2>
+                <p className="text-sm text-text-secondary">Names can be changed without changing existing records. Removing a category stops it appearing in new-entry menus; historical records remain.</p>
+                {(['sources', 'postingChannels'] as const).map(group => <fieldset key={group} className="space-y-2">
+                    <legend className="font-semibold">{group === 'sources' ? 'Candidate sources' : 'Job posting channels'}</legend>
+                    {Object.entries(draft[group]).map(([key, label]) => <div key={key} className="flex items-center gap-2">
+                        <label className="flex-1"><span className="sr-only">Category name</span><input className={INPUT} maxLength={120} value={label}
+                            onChange={e => setDraft(d => d && ({ ...d, [group]: { ...d[group], [key]: e.target.value } }))} /></label>
+                        <button type="button" className={K_BTN_GHOST_DANGER} disabled={Object.keys(draft[group]).length <= 1} aria-label={`Remove ${label || key}`}
+                            onClick={() => setDraft(d => { if (!d) return d; const next = { ...d[group] }; delete next[key]; return { ...d, [group]: next }; })}><Trash2 className="h-4 w-4" /></button>
+                    </div>)}
+                    <button type="button" className={K_BTN} disabled={Object.keys(draft[group]).length >= 50}
+                        onClick={() => setDraft(d => d && ({ ...d, [group]: { ...d[group], [`custom_${crypto.randomUUID().replaceAll('-', '')}`]: '' } }))}>Add {group === 'sources' ? 'source' : 'channel'}</button>
+                </fieldset>)}
+            </section>}
             {section === 'deadlines' && (
                 <section className={`${K_CARD} space-y-4 px-4 py-3`} aria-labelledby="recruitment-deadlines-title">
                     <div>
@@ -367,6 +414,21 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Sec
                             </label>
                         ))}
                     </div>
+                    <h3 className="font-semibold">Hiring request approvals and reminders</h3>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        {(Object.keys(APPROVAL_TIMING_LABELS) as (keyof OutreachSettings['requisitionTiming'])[]).map(key => <label key={key} className="block">
+                            <span className={K_LABEL}>{APPROVAL_TIMING_LABELS[key]}</span>
+                            <input type="number" min={1} max={key.endsWith('Hours') ? 8760 : 365} className={`${INPUT} mt-1`} value={draft.requisitionTiming[key] || ''}
+                                onChange={e => { const value = Number(e.target.value); setDraft(d => d && ({ ...d, requisitionTiming: { ...d.requisitionTiming, [key]: value } })); }} />
+                        </label>)}
+                    </div>
+                    <p className="text-xs text-text-secondary">Reminder 1 must come before reminder 2, then escalation. The same order applies to hold reminders.</p>
+                    <h3 className="font-semibold">Company holidays</h3>
+                    <p className="text-sm text-text-secondary">Sundays and these dates are excluded from recruitment working days in India time. Changes apply to open deadlines and ageing calculations.</p>
+                    <div className="flex gap-2"><input type="date" aria-label="Company holiday" className={INPUT} value={holiday} onChange={e => setHoliday(e.target.value)} />
+                        <button type="button" className={K_BTN} disabled={!holiday || draft.holidays.includes(holiday)} onClick={() => { setDraft(d => d && ({ ...d, holidays: [...d.holidays, holiday].sort() })); setHoliday(''); }}>Add holiday</button></div>
+                    <ul className="space-y-1">{draft.holidays.map(date => <li key={date} className="flex items-center gap-2"><span>{date}</span>
+                        <button type="button" className={K_BTN_GHOST_DANGER} aria-label={`Remove holiday ${date}`} onClick={() => setDraft(d => d && ({ ...d, holidays: d.holidays.filter(value => value !== date) }))}><Trash2 className="h-4 w-4" /></button></li>)}</ul>
                     {badDeadline && <p role="status" className="text-sm text-error">Enter 1 to 365 working days. Interview escalation starts at 2 working days.</p>}
                 </section>
             )}
@@ -485,12 +547,7 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
                     </label>
                     <label className="block"><span className={K_LABEL}>Most questions per position (standard ones included)</span><input type="number" min={5} max={40} value={s.maxQuestions} onChange={e => setS({ maxQuestions: Math.max(5, Math.min(40, Number(e.target.value) || 25)) })} className={`${INPUT} mt-1`} /></label>
                     <label className="block"><span className={K_LABEL}>No answer after (hours, excluding Sundays)</span><input type="number" min={24} max={336} value={s.noResponseAfterHours} onChange={e => setS({ noResponseAfterHours: Math.max(24, Math.min(336, Number(e.target.value) || 72)) })} className={`${INPUT} mt-1`} /></label>
-                    <label className="block"><span className={K_LABEL}>Then move them to</span>
-                        <select value={s.noResponseStageKey} onChange={e => setS({ noResponseStageKey: e.target.value })} className={`${INPUT} mt-1`}>
-                            <option value="">Leave them where they are</option>
-                            {stageOptions(s.noResponseStageKey).filter(x => x.key !== s.stageKey).map(x => <option key={x.key} value={x.key}>{x.name}</option>)}
-                        </select>
-                    </label>
+                    <p className="text-sm text-text-secondary">No response is flagged for HR review. The candidate stays in the current stage until a person decides.</p>
                     <label className="block sm:col-span-2"><span className={K_LABEL}>Introduction on the questions page</span><input value={s.intro} onChange={e => setS({ intro: e.target.value })} maxLength={1000} className={`${INPUT} mt-1`} /></label>
                 </div>
                 <FieldsEditor fields={s.fields} targets={targets} onChange={fields => setS({ fields })} screening />

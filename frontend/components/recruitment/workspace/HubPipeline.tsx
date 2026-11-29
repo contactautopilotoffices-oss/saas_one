@@ -24,8 +24,8 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
     const allInPipeline = data.roles.reduce((n, r) => n + r.inPipeline, 0);
 
     const chips = [
-        { id: 'all', label: 'All roles', sub: plural(data.roles.length, 'open role', 'open roles'), n: allInPipeline, color: '#5145e4' },
-        ...data.roles.map(r => ({ id: r.id, label: r.title, sub: [r.location, r.recruiterName ?? 'No recruiter'].filter(Boolean).join(' · '), n: r.inPipeline, color: r.ageing ? '#f87171' : r.daysOpen >= r.targetDays * 0.8 ? '#f59e0b' : '#5145e4' })),
+        { id: 'all', label: 'All roles', sub: plural(data.roles.length, 'open role', 'open roles'), n: allInPipeline, color: '#20b7d6' },
+        ...data.roles.map(r => ({ id: r.id, label: r.title, sub: [r.location, r.recruiterName ?? 'No recruiter'].filter(Boolean).join(' · '), n: r.inPipeline, color: r.ageing ? '#b91c1c' : r.daysOpen >= r.targetDays * 0.8 ? '#f5b81e' : '#20b7d6' })),
     ];
 
     const aging = data.roles.slice(0, 8);
@@ -158,7 +158,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                     {aging.length === 0 && <p className={`m-0 text-sm ${INK3}`}>No open roles.</p>}
                     {aging.map(r => {
                         const tone: Tone = r.ageing ? 'c' : r.daysOpen >= r.targetDays * 0.8 ? 'a' : 'v';
-                        const bar = r.ageing ? '#f87171' : tone === 'a' ? '#f59e0b' : '#5145e4';
+                        const bar = r.ageing ? '#b91c1c' : tone === 'a' ? '#f5b81e' : '#20b7d6';
                         return (
                             <button key={r.id} type="button" onClick={() => setRoleId(r.id)} className={`flex w-full items-center gap-3 rounded-2xl p-2 text-left ${ROW_HOVER}`}>
                                 <span className={`w-14 shrink-0 rounded-[14px] py-[9px] text-center text-[13px] font-extrabold tabular-nums ${TONE[tone]}`}>{r.daysOpen}d</span>

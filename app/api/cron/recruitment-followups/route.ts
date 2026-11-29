@@ -1,3 +1,5 @@
+import { checkIntegrationHealth } from "@/backend/lib/candidates/integration-health";
+import { allRows } from "@/backend/lib/candidates/paged-rows";
 import { NextRequest, NextResponse } from "next/server";
 
 import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
@@ -14,16 +16,22 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const now = new Date();
-  if (indiaWeekday(now) === 0) return NextResponse.json({ sent: 0, failed: 0 });
+
   const admin = getCandidatesAdmin();
-  const deps = defaultFlowDeps();
   const deadline = +now + 50_000;
   let sent = 0;
   let failed = 0;
+  for(const row of await allRows<{organization_id:string}>((a,b)=>admin.from('organization_settings').select('organization_id').not('recruitment_config','is',null).order('organization_id').range(a,b))){
+   if(Date.now()>=deadline)break;
+   try{await checkIntegrationHealth(admin,row.organization_id,defaultFlowDeps(row.organization_id),now);}catch(error){failed++;console.error("Recruitment integration check failed",error);}
+  }
+
+
+  if(indiaWeekday(now)===0)return NextResponse.json({sent,failed},{status:failed?500:200});
   for (const orgId of await organisationsWithRecruitmentFollowups(admin)) {
     if (Date.now() >= deadline) break;
     try {
-      sent += await runRecruitmentFollowups(admin, orgId, deps, now, undefined, deadline);
+      sent += await runRecruitmentFollowups(admin, orgId, defaultFlowDeps(orgId), now, undefined, deadline);
     } catch (error) {
       failed += 1;
       console.error(`[candidates] recruitment follow-ups failed for ${orgId}`, error);

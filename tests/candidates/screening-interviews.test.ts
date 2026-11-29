@@ -10,6 +10,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { listActions } from "../../backend/lib/candidates/actions";
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";
 import { publicForm, submitApplication } from "../../backend/lib/candidates/applications";
 import { fileInterview } from "../../backend/lib/candidates/hiring";
 import { publicInterview, rsvpInterview } from "../../backend/lib/candidates/interview-page";
@@ -113,9 +114,19 @@ describe("screening and interview pages", () => {
     const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
     assert.deepEqual((await runScreeningJobs(client, ORG, send, at(settings.screening.noResponseAfterHours + 1))).noResponse, 1);
     const now = (await listMembers(client, ORG, positionId)).find((m) => m.id === member.id)!;
-    assert.equal(now.stage, "not_responding", "moved to HR's no-response stage");
+    assert.equal(now.stage, "screening_pending", "a timeout leaves the hiring decision and stage with HR");
     const { views } = await screeningViews(client, ORG, record.candidateId);
     assert.equal(views[0].screening?.status, "no_response");
+  });
+
+  it("stops questionnaire chasers and no-response flags after a phone screening review", async () => {
+    const { record, member } = await memberFor({ fullName: "Reviewed by phone", phone: "9876512399" });
+    const moved = await moveMember(client, ORG, ME, positionId, member.id, "screening_pending", null);
+    await onStageMove(client, ORG, ME, positionId, moved, send);
+    await db.query("update recruitment_screenings set sent_at='2026-11-23T05:30:00Z' where candidate_id=$1", [record.candidateId]);
+    await completeScreeningReview(client, ORG, ME, member.id, { note: "Completed screening by phone", currentAnnualCtc: null, expectedAnnualCtc: 600000 });
+    assert.deepEqual(await runScreeningJobs(client, ORG, send, new Date("2026-11-27T05:30:00Z")), { chased: 0, noResponse: 0 });
+    assert.equal((await screeningViews(client, ORG, record.candidateId)).views[0].screening?.status, "sent");
   });
 
   it("can be switched off, and leaves a blacklisted person alone", async () => {
@@ -143,6 +154,7 @@ describe("screening and interview pages", () => {
     }
     await db.query("update public.recruitment_application_links set disabled_at = now() where candidate_id = $1", [people[0].record.candidateId]);
     await db.query("update public.candidates set blacklisted_at = now() where id = $1", [people[1].record.candidateId]);
+    await completeScreeningReview(client, ORG, ME, people[2].member.id, { note: "Ready for manager review", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, people[2].member.id, "l1_pending", "Ready for manager review");
     await db.query("update public.recruitment_screenings set sent_at = '2026-11-23T05:30:00Z' where status = 'sent'");
     const before = sent.length;

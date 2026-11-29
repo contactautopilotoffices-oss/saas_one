@@ -21,6 +21,11 @@ export class CandidateActionError extends Error {
 
 /** A row of the candidate_records view. */
 export interface RecordRow {
+  alternate_phone?: string | null; state?: string | null; willing_to_relocate?: boolean | null;
+  certifications?: string[]; date_of_birth?: string | null; last_working_day?: string | null;
+  current_ctc?: number | null; expected_ctc?: number | null; legacy_notes?: string | null;
+  updated_by_name?: string;
+  last_contacted_at?: string | null; incomplete?: boolean;
   id: string;
   organization_id: string;
   candidate_id: string;
@@ -71,7 +76,14 @@ export interface RecordRow {
 export const RECORD_COLUMNS =
   "id, organization_id, candidate_id, sheet_id, sheet_name, source_row, full_name, email, phone, current_organization, " +
   "current_designation, location, total_exp_months, role, candidate_source, sourcing_date, relevant_exp_months, " +
-  "notice_period_days, current_inhand, expected_inhand, remark, status, indexed, created_at, updated_at, deleted_at, sheet_live";
+  "notice_period_days, current_inhand, expected_inhand, remark, status, indexed, created_at, updated_at, deleted_at, sheet_live, " +
+  "alternate_phone, state, willing_to_relocate, certifications, date_of_birth, last_working_day, current_ctc, expected_ctc, legacy_notes, last_contacted_at, incomplete, updated_by_name";
+const LEGACY_RECORD_COLUMNS=RECORD_COLUMNS.split(", alternate_phone")[0];
+/** Older views lack the additional profile fields; keep their existing read contract. */
+export async function readRecordColumns<T extends {error:{message?:string;code?:string}|null}>(run:(columns:string)=>PromiseLike<T>):Promise<T>{
+  const result=await run(RECORD_COLUMNS);
+  return result.error?.code==='42703' && /alternate_phone|willing_to_relocate|certifications|date_of_birth|last_working_day|current_ctc|expected_ctc|legacy_notes|last_contacted_at|incomplete|updated_by_name|\bstate\b/.test(result.error.message??'') ? run(LEGACY_RECORD_COLUMNS) : result;
+}
 
 /**
  * The fields resumes will fill (migration 20261107000001) and has_resume (20261110000001). Selected only by the filter
@@ -85,12 +97,18 @@ export function toRecord(row: RecordRow): CandidateRecord {
   return {
     id: row.id,
     candidateId: row.candidate_id,
+    updatedByName: row.updated_by_name,
     sheetId: row.sheet_id,
     sheetName: row.sheet_name,
     sourceRow: row.source_row,
     fullName: row.full_name,
     email: row.email,
     phone: row.phone,
+    ...(row.alternate_phone === undefined ? {} : { alternatePhone: row.alternate_phone, state: row.state, willingToRelocate: row.willing_to_relocate,
+      certifications: row.certifications ?? [], dateOfBirth: row.date_of_birth ? new Date(row.date_of_birth).toISOString().slice(0,10) : null, lastWorkingDay: row.last_working_day ? new Date(row.last_working_day).toISOString().slice(0,10) : null,
+      currentAnnualCtc: row.current_ctc === null || row.current_ctc === undefined ? null : Number(row.current_ctc),
+      expectedAnnualCtc: row.expected_ctc === null || row.expected_ctc === undefined ? null : Number(row.expected_ctc),
+      legacyNotes: row.legacy_notes, lastContactedAt: row.last_contacted_at, incomplete: row.incomplete }),
     currentOrganization: row.current_organization,
     currentDesignation: row.current_designation,
     location: row.location,
@@ -157,11 +175,18 @@ const words = (max: number, each: number) =>
     .optional();
 const months = z.number().int().min(0).max(720).nullable().optional();
 const rupees = z.number().int().min(0).max(10_000_000).nullable().optional();
+const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
+  const date = new Date(`${s}T00:00:00Z`); return Number.isFinite(+date) && date.toISOString().slice(0, 10) === s;
+}, "Give a real calendar date.").nullable().optional();
 
 const InputSchema = z.object({
   fullName: z.string().max(120).transform((value) => value.replace(/\s+/g, " ").trim()),
   email: text(200),
   phone: text(40),
+  alternatePhone: text(40), state: text(120), willingToRelocate: z.boolean().nullable().optional(),
+  certifications: words(40, 120), dateOfBirth: calendarDate, lastWorkingDay: calendarDate,
+  currentAnnualCtc: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  expectedAnnualCtc: z.number().int().min(0).max(1_000_000_000).nullable().optional(), legacyNotes: text(20000),
   currentOrganization: text(200),
   currentDesignation: text(200),
   location: text(120),
@@ -212,6 +237,14 @@ export function validateInput(body: unknown, partial: boolean): Partial<ValidInp
 function personColumns(input: Partial<ValidInput>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (input.fullName !== undefined) out.full_name = input.fullName;
+  if (input.alternatePhone !== undefined) out.alternate_phone = parsePhone(input.alternatePhone).value;
+  if (input.state !== undefined) out.state = input.state;
+  if (input.willingToRelocate !== undefined) out.willing_to_relocate = input.willingToRelocate;
+  if (input.certifications !== undefined) out.certifications = input.certifications;
+  if (input.dateOfBirth !== undefined) out.date_of_birth = input.dateOfBirth;
+  if (input.lastWorkingDay !== undefined) out.last_working_day = input.lastWorkingDay;
+  if (input.currentAnnualCtc !== undefined) out.current_ctc = input.currentAnnualCtc;
+  if (input.expectedAnnualCtc !== undefined) out.expected_ctc = input.expectedAnnualCtc;
   if (input.email !== undefined) {
     const email = parseEmail(input.email);
     out.email = email.value;
@@ -240,6 +273,7 @@ function personColumns(input: Partial<ValidInput>): Record<string, unknown> {
 
 function recordColumns(input: Partial<ValidInput>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  if (input.legacyNotes !== undefined) out.legacy_notes = input.legacyNotes;
   if (input.role !== undefined) out.role = input.role;
   if (input.candidateSource !== undefined) out.candidate_source = input.candidateSource;
   if (input.sourcingDate !== undefined) out.sourcing_date = input.sourcingDate;
@@ -323,11 +357,11 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
   // Owner 2026-11-15: the blacklist lives on the filter view. Hiding (the default) or showing only the blacklisted
   // reads that view; before the migration, or for "all", the table's own view as before.
   const useFilterView = Date.now() - listBlacklistMissingAt >= LIST_RECHECK_MS;
-  const run = (view: string, columns: string, withBlacklist: boolean) => {
-    let q = client.from(view).select(columns, { count: "exact" }).eq("organization_id", orgId);
+  const run = (view: string, columns: string, withBlacklist: boolean) => readRecordColumns(recordColumns=>{
+    let q = client.from(view).select(columns.replace(RECORD_COLUMNS,recordColumns), { count: "exact" }).eq("organization_id", orgId);
     if (withBlacklist && mode !== "all") q = q.eq("blacklisted", mode === "only");
     return applyFilters(q, options).order("updated_at", { ascending: false }).order("id").range(from, from + pageSize - 1);
-  };
+  });
   let { data, error, count } = useFilterView
     ? await run("candidate_filter_records", `${RECORD_COLUMNS}, blacklisted`, true)
     : await run("candidate_records", RECORD_COLUMNS, false);
@@ -365,7 +399,7 @@ export async function markResumes(client: SupabaseClient, orgId: string, records
 
 export async function getRecordRows(client: SupabaseClient, orgId: string, ids: string[]): Promise<RecordRow[]> {
   if (!ids.length) return [];
-  const { data, error } = await client.from("candidate_records").select(RECORD_COLUMNS).eq("organization_id", orgId).in("id", ids);
+  const { data, error } = await readRecordColumns(columns=>client.from("candidate_records").select(columns).eq("organization_id", orgId).in("id", ids));
   if (error) fail("load candidates", error);
   return (data ?? []) as unknown as RecordRow[];
 }
@@ -456,8 +490,8 @@ export async function findCandidateByContact(
   phoneKey: string | null,
 ): Promise<string | null> {
   for (const [column, value] of [
-    ["email_key", emailKey],
     ["phone_key", phoneKey],
+    ["email_key", emailKey],
   ] as const) {
     if (!value) continue;
     const { data, error } = await client
@@ -494,13 +528,21 @@ export async function createRecord(
   );
 
   let candidateId = existingId;
-  if (existingId) {
+  if (!candidateId && input.dateOfBirth) {
+    const found=await client.from('candidates').select('id,full_name').eq('organization_id',orgId).eq('date_of_birth',input.dateOfBirth);
+    if (found.error) fail('check name and birth date',found.error);
+    const sameName=(found.data??[]).filter(p=>p.full_name.trim().toLowerCase()===input.fullName!.trim().toLowerCase());
+    if (sameName.length>1) throw new CandidateActionError(409,'More than one person has this name and birth date; review the candidates before adding.');
+    candidateId=sameName[0]?.id ?? null;
+  }
+  const matchedExisting=Boolean(candidateId);
+  if (candidateId) {
     // Only overwrite with values that were actually typed.
     const update = Object.fromEntries(Object.entries(person).filter(([, value]) => value !== null && value !== undefined && !(Array.isArray(value) && !value.length)));
     const { error } = await client
       .from("candidates")
-      .update({ ...update, updated_at: new Date().toISOString() })
-      .eq("id", existingId)
+      .update({ ...update, updated_by: userId, updated_at: new Date().toISOString() })
+      .eq("id", candidateId)
       .eq("organization_id", orgId);
     if (error) fail("save the candidate", error);
   } else {
@@ -521,7 +563,7 @@ export async function createRecord(
   if (appError || !app) fail("save the candidate", appError);
 
   await refreshSearchText(client, orgId, [candidateId as string]);
-  return { record: await getRecord(client, orgId, app.id as string), matchedExisting: Boolean(existingId) };
+  return { record: await getRecord(client, orgId, app.id as string), matchedExisting };
 }
 
 /** Edit a record. Person fields (name, contact, company, designation, location, total experience) apply to every record of that person. */
@@ -540,7 +582,7 @@ export async function updateRecord(
   if (Object.keys(person).length) {
     const { error } = await client
       .from("candidates")
-      .update({ ...person, updated_at: now })
+      .update({ ...person, updated_by: userId, updated_at: now })
       .eq("id", current.candidateId)
       .eq("organization_id", orgId);
     if (error) fail("save the changes", error);
@@ -658,21 +700,10 @@ export async function matchingRecordIds(client: SupabaseClient, orgId: string, o
   return ids;
 }
 
-/**
- * Delete records for good. Only records already deleted (from "Show deleted") are removed; people left with no record
- * anywhere go too. Needs migration 20261103000001.
- */
-export async function purgeRecords(client: SupabaseClient, orgId: string, ids: string[]): Promise<{ records: number; people: number }> {
-  let records = 0;
-  let people = 0;
-  for (let i = 0; i < ids.length; i += ID_CHUNK) {
-    const { data, error } = await client.rpc("candidate_purge_records", { p_organization_id: orgId, p_ids: ids.slice(i, i + ID_CHUNK) });
-    if (error) rpcFail("delete the records permanently", error);
-    const d = (data ?? {}) as { records?: number; people?: number };
-    records += Number(d.records) || 0;
-    people += Number(d.people) || 0;
-  }
-  return { records, people };
+/** Old clients receive a refusal; ordinary recruitment records are only archived. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Preserve the refusal response for old callers.
+export async function purgeRecords(_client: SupabaseClient, _orgId: string, _ids: string[]): Promise<{ records: number; people: number }> {
+  throw new CandidateActionError(409, "Recruitment records are retained. Restore archived records or use the candidate privacy-removal workflow.");
 }
 
 export async function restoreRecord(client: SupabaseClient, orgId: string, userId: string, id: string): Promise<CandidateRecord> {

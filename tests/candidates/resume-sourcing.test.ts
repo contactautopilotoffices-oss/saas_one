@@ -86,7 +86,7 @@ describe('resume sourcing and assigned designations', () => {
         const person = await db.query<{ current_designation: string }>('select current_designation from public.candidates where id=$1', [candidateId]);
         assert.equal(person.rows[0].current_designation, 'Executive');
         await assert.rejects(updateResumeMetadata(client, ORG, f.id, { ...metadata, sourcedRole: 'x'.repeat(201) }), /Check/);
-        await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { device: 'HR user', files: [file(0, 'Bad.pdf', { source: { kind: 'invalid', name: null } })] }), /Send files/);
+        await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { device: 'HR user', files: [file(0, 'Bad.pdf', { source: { kind: 'invalid', name: null } })] }), /configured source category/);
     });
 });
 

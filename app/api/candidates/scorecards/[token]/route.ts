@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { scorecardContext, SCORECARD_ENTITY, submitScorecard } from "@/backend/lib/candidates/hiring";
 import { requireAssignedReviewer } from "@/app/api/recruitment/_lib/reviewer";
-import { audit } from "@/backend/lib/candidates/audit";
+import { requireAudit } from "@/backend/lib/candidates/audit";
 import { resumeLink, resumeStorage } from "@/backend/lib/candidates/resumes";
 import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (request.nextUrl.searchParams.get("resume") === "1") {
     if (!context.resume.id) return gone();
     const file = await resumeLink(admin, resumeStorage(admin), peek.organizationId, context.resume.id, context.candidateId).catch(() => null);
-    if (file) await audit(admin, peek.organizationId, { id: peek.userId, name: context.panelName }, { action: "resume_download", entityType: "resume", entityId: context.resume.id, after: { count: 1 } });
+    if (file) await requireAudit(admin, peek.organizationId, { id: peek.userId, name: context.panelName }, { action: "resume_download", entityType: "resume", entityId: context.resume.id, after: { count: 1 } });
     return file ? NextResponse.redirect(file.url, { headers: privateHeaders }) : gone();
   }
   return html(form(context, null, {}));

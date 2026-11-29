@@ -1,9 +1,11 @@
+import { candidateFlowMessage } from "./flow-message";
+import { defaultFlowDeps,type FlowDeps } from "./hiring";
 /**
  * Screening (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000003):
  *   "When a candidate moves to screening, a WhatsApp message with the screening questions should go out" — the
  *   message names the HR person, and carries the candidate's own link to HR's screening questions (Recruitment →
  *   Outreach → Screening). Their answers fill the record. No answer: a reminder at 24 h and 48 h (in working hours),
- *   then "No response" (the stage HR picked) after the time HR set.
+ *   then flags "No response" for HR review after the time HR set.
  *   On the HR side the candidate's Calls tab shows the job description, the questions and the answers beside the call
  *   upload (option A: the call is recorded on the phone and uploaded; a calling service comes later).
  *
@@ -14,16 +16,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { recordAction, type Actor } from "./actions";
 import { screeningForm, screeningLink, systemActor } from "./applications";
-import { markContacted } from "./audit";
+import { logMessage,markContacted } from "./audit";
 import { parsePhone } from "./normalize";
-import { whatsappParams, type ApplicationField, type OutreachSettings } from "./outreach-settings";
+import { fillTemplate,whatsappParams, type ApplicationField, type OutreachSettings } from "./outreach-settings";
 import { workingHoursBetween } from "./workdays";
 import { canContactCandidate } from "./candidate-consent";
 import { withinSendingHours } from "./outreach";
-import { moveMember } from "./positions";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
 import { questionsFor } from "./screening-questions";
+import { screeningReviews, type ScreeningReview } from "./screening-review";
 
 const SCREENINGS = "recruitment_screenings";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -52,7 +54,7 @@ async function context(client: SupabaseClient, orgId: string, candidateId: strin
   return { fullName: (p?.full_name ?? "").trim(), phoneKey: parsePhone(p?.phone ?? "").key, blacklisted: !contactAllowed, role: q?.title ?? null, location: q?.location ?? null };
 }
 
-async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender): Promise<{ ok: boolean; note: string | null; uncertain?: boolean }> {
+async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender): Promise<{ ok: boolean; note: string | null; uncertain?: boolean;templateId?:string;content?:string;recipient?:string }> {
   const t = settings.templates.find((x) => x.id === settings.screening.whatsappTemplateId && x.channel === "whatsapp");
   if (!t) return { ok: false, note: "The screening WhatsApp template is missing (Outreach → Screening)." };
   if (!ctx.phoneKey) return { ok: false, note: "No valid Indian mobile number on record." };
@@ -61,9 +63,10 @@ async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderN
     role: ctx.role, location: ctx.location, screening_link: link, company_profile: settings.companyProfileUrl || null,
   });
   if (gaps.length) return { ok: false, note: `Nothing to fill ${gaps.map((g) => `{{${g}}}`).join(", ")}${gaps.includes("location") ? ": give the position a location" : ""}.` };
+  const details={templateId:t.id,recipient:`91${ctx.phoneKey}`,content:fillTemplate(t.body,{first_name:ctx.fullName.split(/\s+/)[0],full_name:ctx.fullName,recruiter_name:senderName,company:settings.companyName,role:ctx.role,location:ctx.location,screening_link:link,company_profile:settings.companyProfileUrl}).text};
   try {
     const r = await send({ phone: `91${ctx.phoneKey}`, campaignName: t.campaign ?? "", templateParams: params, userName: ctx.fullName || undefined });
-    return r.success ? { ok: true, note: null } : { ok: false, note: `WhatsApp did not accept the message: ${(r.error ?? "unknown error").slice(0, 200)}` };
+    return r.success ? { ...details,ok: true, note: null } : { ...details,ok: false, note: `WhatsApp did not accept the message: ${(r.error ?? "unknown error").slice(0, 200)}` };
   } catch (e) {
     return { ok: false, uncertain: true, note: `WhatsApp delivery is uncertain. Check AiSensy before retrying: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}` };
   }
@@ -73,7 +76,7 @@ async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderN
  * Sends the screening questions to the person in this position, once. Called when HR moves someone to the screening
  * stage (and from the Calls tab's "Send"). Returns what happened, in words for HR; never throws for a send problem.
  */
-export async function startScreening(client: SupabaseClient, orgId: string, by: Actor, a: { positionId: string; candidateId: string; applicationId: string | null; memberId?: string | null }, send: ScreeningSender = defaultScreeningSender): Promise<ScreeningResult> {
+export async function startScreening(client: SupabaseClient, orgId: string, by: Actor, a: { positionId: string; candidateId: string; applicationId: string | null; memberId?: string | null }, send: ScreeningSender = defaultScreeningSender, sendEmail:FlowDeps["sendEmail"]|undefined=send===defaultScreeningSender?defaultFlowDeps(orgId).sendEmail:undefined): Promise<ScreeningResult> {
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   if (!settings.screening.enabled) return { status: "skipped", note: "Screening messages are switched off in Outreach settings." };
   const { data: member, error: memberError } = await client.from("candidate_position_members").select("id, application_id").eq("organization_id", orgId).eq("position_id", a.positionId).eq("candidate_id", a.candidateId).is("deleted_at", null).maybeSingle();
@@ -110,6 +113,7 @@ export async function startScreening(client: SupabaseClient, orgId: string, by: 
   // Uncertain delivery keeps the claim: another click must not send the same message again.
   const { error: savedError } = await client.from(SCREENINGS).update(sent.ok ? { status: "sent", sent_at: now, error: null } : { status: sent.uncertain ? "sending" : "failed", error: sent.note }).eq("organization_id", orgId).eq("id", id);
   if (savedError) throw new CandidateActionError(500, "Check WhatsApp delivery before retrying: the screening status could not be saved.");
+  await logMessage(client,orgId,{candidateId:a.candidateId,channel:'whatsapp',kind:'screening',sourceRef:`q-${id}`,by:by.name,senderId:by.id,...sent});
   if (sent.ok) {
     await markContacted(client, orgId, a.candidateId);
     await recordAction(client, orgId, by, {
@@ -117,6 +121,7 @@ export async function startScreening(client: SupabaseClient, orgId: string, by: 
       toValue: "WhatsApp: screening questions", meta: { kind: "screening", screeningId: id, channel: "whatsapp" },
     });
   }
+  if(sendEmail) await candidateFlowMessage(client,orgId,{sendEmail},'screening',a.candidateId,{role:ctx.role,screening_link:linkUrl});
   return sent.ok ? { status: "sent", note: null } : { status: "failed", note: sent.note };
 }
 
@@ -131,7 +136,7 @@ export async function onStageMove(client: SupabaseClient, orgId: string, by: Act
 
 /**
  * For the hourly job: each screening still waiting gets a reminder at 24 h and 48 h (in working hours), and after the
- * time HR set it is "No response" (the person moves to HR's no-response stage, if they are still at screening).
+ * time HR set it is "No response"; HR decides whether to change the stage.
  */
 export async function runScreeningJobs(client: SupabaseClient, orgId: string, send: ScreeningSender = defaultScreeningSender, now = new Date()): Promise<{ chased: number; noResponse: number }> {
   let chased = 0;
@@ -140,15 +145,16 @@ export async function runScreeningJobs(client: SupabaseClient, orgId: string, se
   if (error) { if (!missing(error)) console.error("[candidates] screening jobs: read failed", error); return { chased, noResponse }; }
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   if (!settings.screening.enabled) return { chased, noResponse };
+  const reviews = await screeningReviews(client, orgId);
   for (const row of (data ?? []) as { id: string; candidate_id: string; application_id: string | null; position_id: string; member_id: string | null; link_id: string | null; sent_at: string; sent_by: string | null; sent_by_name: string | null; chased_24_at: string | null; chased_48_at: string | null }[]) {
     const ctx = await context(client, orgId, row.candidate_id, row.position_id);
-    if (ctx.blacklisted || !row.member_id || !row.link_id) continue;
+    if (ctx.blacklisted || !row.member_id || !row.link_id || reviews.has(row.member_id)) continue;
     const [{ data: member }, { data: link }] = await Promise.all([
       client.from("candidate_position_members").select("stage").eq("organization_id", orgId).eq("id", row.member_id).is("deleted_at", null).maybeSingle(),
       client.from("recruitment_application_links").select("token, disabled_at").eq("organization_id", orgId).eq("id", row.link_id).maybeSingle(),
     ]);
     if (member?.stage !== settings.screening.stageKey || !link || link.disabled_at) continue;
-    const hours = workingHoursBetween(new Date(row.sent_at), now);
+    const hours = workingHoursBetween(new Date(row.sent_at), now, settings.holidays);
     if (hours >= settings.screening.noResponseAfterHours) {
       const { data: claimed } = await client.from(SCREENINGS).update({ status: "no_response", no_response_at: now.toISOString() }).eq("id", row.id).eq("status", "sent").select("id");
       if (!(claimed ?? []).length) continue;
@@ -158,19 +164,10 @@ export async function runScreeningJobs(client: SupabaseClient, orgId: string, se
         candidateId: row.candidate_id, applicationId: row.application_id, positionId: row.position_id, action: "remark",
         toValue: `No answer to the screening questions in ${settings.screening.noResponseAfterHours} hours`, meta: { kind: "screening_no_response", screeningId: row.id },
       });
-      if (settings.screening.noResponseStageKey && row.member_id && row.sent_by) {
-        const { data: member } = await client.from("candidate_position_members").select("stage").eq("organization_id", orgId).eq("id", row.member_id).is("deleted_at", null).maybeSingle();
-        if ((member as { stage?: string } | null)?.stage === settings.screening.stageKey) {
-          try {
-            await moveMember(client, orgId, { id: row.sent_by, name: "Automatic (no answer to screening)" }, row.position_id, row.member_id, settings.screening.noResponseStageKey, `No answer to the screening questions in ${settings.screening.noResponseAfterHours} hours.`);
-          } catch (e) {
-            console.error("[candidates] screening: could not move to no response", e);
-          }
-        }
-      }
+      // HR decides the next stage; a timeout records no response without rejecting or moving the candidate.
       continue;
     }
-    const step = hours >= 48 && !row.chased_48_at ? "chased_48_at" : hours >= 24 && !row.chased_24_at ? "chased_24_at" : null;
+    const step = hours >= settings.requisitionTiming.screeningSecondReminderHours && !row.chased_48_at ? "chased_48_at" : hours >= settings.requisitionTiming.screeningFirstReminderHours && !row.chased_24_at ? "chased_24_at" : null;
     if (!step || !withinSendingHours(now) || !row.link_id) continue;
     const token = (link as { token?: string } | null)?.token;
     if (!token) continue;
@@ -179,6 +176,7 @@ export async function runScreeningJobs(client: SupabaseClient, orgId: string, se
     if (!(stamped ?? []).length) continue;
     const { applicationUrl } = await import("./applications");
     const r = await sendQuestions(settings, ctx, row.sent_by_name, applicationUrl(token), send);
+    await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'whatsapp',kind:'screening_reminder',by:row.sent_by_name,senderId:row.sent_by,...r});
     if (r.ok) chased += 1;
   }
   return { chased, noResponse };
@@ -195,6 +193,7 @@ export async function organisationsWithScreenings(client: SupabaseClient): Promi
 
 export type ScreeningStatus = "sending" | "sent" | "failed" | "answered" | "no_response";
 export interface ScreeningView {
+  review?: ScreeningReview | null;
   positionId: string; positionTitle: string; location: string | null; stage: string | null; jd: string | null;
   /** Owner 2026-11-25: the questions for this position (its own after the standard ones, when it has any). */
   questions?: ApplicationField[];
@@ -208,13 +207,15 @@ export interface ScreeningView {
 export async function screeningViews(client: SupabaseClient, orgId: string, candidateId: unknown): Promise<{ questions: ApplicationField[]; views: ScreeningView[] }> {
   if (typeof candidateId !== "string" || !UUID.test(candidateId)) throw new CandidateActionError(404, "That candidate no longer exists.");
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
-  const { data: members } = await client.from("candidate_position_members").select("position_id, stage").eq("organization_id", orgId).eq("candidate_id", candidateId).is("deleted_at", null);
-  const ms = (members ?? []) as { position_id: string; stage: string | null }[];
+  const { data: members, error: membersError } = await client.from("candidate_position_members").select("id, position_id, stage").eq("organization_id", orgId).eq("candidate_id", candidateId).is("deleted_at", null);
+  if (membersError) throw new CandidateActionError(500, "Couldn't load the screening positions.");
+  const ms = (members ?? []) as { id: string; position_id: string; stage: string | null }[];
   if (!ms.length) return { questions: screeningForm(settings).fields, views: [] };
-  const [{ data: positions }, screenings] = await Promise.all([
+  const [{ data: positions }, screenings, reviews] = await Promise.all([
     client.from("candidate_positions").select("id, title, location, summary, jd_text, screening_fields").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id))
       .then((r) => (r.error ? client.from("candidate_positions").select("id, title, location, summary, jd_text").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id)) : r)),
     client.from(SCREENINGS).select("id, position_id, status, error, sent_at, sent_by_name, answered_at, answers, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }),
+    screeningReviews(client, orgId, undefined, candidateId),
   ]);
   const rows = (screenings.error ? [] : (screenings.data ?? [])) as { id: string; position_id: string; status: ScreeningStatus; error: string | null; sent_at: string | null; sent_by_name: string | null; answered_at: string | null; answers: Record<string, string | number | null> | null }[];
   const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : typeof v === "string" ? v : null);
@@ -222,6 +223,7 @@ export async function screeningViews(client: SupabaseClient, orgId: string, cand
     const s = rows.find((r) => r.position_id === p.id) ?? null;
     return {
       positionId: p.id, positionTitle: p.title, location: p.location, stage: ms.find((m) => m.position_id === p.id)?.stage ?? null,
+      review: reviews.get(ms.find(m => m.position_id === p.id)!.id) ?? null,
       jd: [p.summary, p.jd_text].filter((x): x is string => Boolean(x && x.trim())).join("\n\n").slice(0, 20_000) || null,
       // Owner 2026-11-25: this position's questions (its own after the standard ones, when it has any).
       questions: questionsFor(settings, Array.isArray(p.screening_fields) && p.screening_fields.length ? p.screening_fields : null),

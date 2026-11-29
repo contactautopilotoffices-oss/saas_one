@@ -19,7 +19,7 @@ import { addMembers, createPosition, getPosition, listMembers } from "../../back
 import { interviewsBetween, recruitmentDashboard } from "../../backend/lib/candidates/recruitment-dashboard";
 import { createRecord } from "../../backend/lib/candidates/records";
 import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings";
-import { saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
+import { saveDepartmentHeads, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { addWorkingDays, DAY, indiaWeekday } from "../../backend/lib/candidates/workdays";
 
 import { freshDb } from "./db-stub";
@@ -52,7 +52,7 @@ describe("the hiring flow after booking", () => {
   before(async () => {
     db = await freshDb();
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
-    for (const [id, name, email, role] of [[RECRUITER, "Roohi", "roohi@example.com", "hr"], [HR_HEAD, "Anita Verma", "anita@example.com", "hr_head"], [DIRECTOR, "Sunil Mehta", "sunil@example.com", "org_super_admin"], [PANEL, "Priya Shah", "priya@example.com", "manager"], [PANEL2, "Kunal Rao", "kunal@example.com", "manager"]] as const) {
+    for (const [id, name, email, role] of [[RECRUITER, "Roohi", "roohi@example.com", "hr"], [HR_HEAD, "Anita Verma", "anita@example.com", "hr_head"], [DIRECTOR, "Sunil Mehta", "sunil@example.com", "director"], [PANEL, "Priya Shah", "priya@example.com", "manager"], [PANEL2, "Kunal Rao", "kunal@example.com", "manager"]] as const) {
       await db.query("insert into auth.users (id) values ($1)", [id]);
       await db.query("insert into public.users (id, full_name, email) values ($1, $2, $3)", [id, name, email]);
       await db.query("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, $3)", [id, ORG, role]);
@@ -63,6 +63,7 @@ describe("the hiring flow after booking", () => {
     const { record } = await createRecord(client, ORG, RECRUITER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accounts Executive" });
     farah = { id: record.id, candidateId: record.candidateId };
     await addMembers(client, ORG, ME, positionId, [farah.id]);
+    await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", farah.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     // The position came from a hiring request with a budget band of 3 to 4 LPA.
     await db.query("insert into public.recruitment_requisitions (organization_id, role_title, status, budget_min_ctc, budget_max_ctc, position_id, requisition_no) values ($1, 'Accounts Executive', 'approved', 300000, 400000, $2, 'REQ-2026-0009')", [ORG, positionId]);
   });
@@ -83,7 +84,7 @@ describe("the hiring flow after booking", () => {
     const run = (hoursBefore: number) => runInterviewJobs(client, ORG, { ...deps, now: () => new Date(at - hoursBefore * 3_600_000) });
     assert.equal((await run(30)).reminders, 0);
     assert.equal((await run(20)).reminders, 1);
-    assert.ok(sent.some((s) => s.to === "farah@example.com" && /tomorrow/.test(s.subject)) && sent.some((s) => s.to === "priya@example.com"), "the candidate and the panel");
+    assert.ok(sent.some((s) => s.to === "farah@example.com" && /Interview/.test(s.subject)) && sent.some((s) => s.to === "priya@example.com"), "the candidate and the panel");
     assert.equal((await run(19)).reminders, 0, "once");
     assert.equal((await run(1.5)).reminders, 1, "the 2 h reminder");
     sent.length = 0;
@@ -196,7 +197,7 @@ describe("the hiring flow after booking", () => {
     const [offer] = await listOffers(client, ORG, { userId: RECRUITER }, { candidateId: farah.candidateId });
     sent.length = 0;
     await runOfferJobs(client, ORG, deps, addWorkingDays(new Date(offer.releasedAt!), 2));
-    assert.ok(sent.some((s) => s.to === "farah@example.com" && /Reminder: your offer/.test(s.subject)));
+    assert.ok(sent.some((s) => s.to === "farah@example.com" && /Your offer/.test(s.subject)));
     await assert.rejects(recordResponse(client, ORG, ME, offer.id, { response: "declined" }), /reason/);
     const accepted = await recordResponse(client, ORG, ME, offer.id, { response: "accepted" });
     assert.deepEqual([accepted.status, accepted.joiningDate], ["accepted", "2026-12-15"]);
@@ -209,11 +210,15 @@ describe("the hiring flow after booking", () => {
   });
 
   it("reopens the position and alerts the HR Head and Director when an accepted offer drops", async () => {
-    await db.query("update public.candidate_positions set status = 'open', closed_at = null where id = $1", [positionId]);
+    await db.query("update public.recruitment_requisitions set positions=2 where position_id=$1", [positionId]);
+    await db.query("update public.candidate_positions set status = 'open', openings=2, closed_at = null where id = $1", [positionId]);
     const { record } = await createRecord(client, ORG, RECRUITER, { fullName: "Imran Shaikh", phone: "9876500003", email: "imran@example.com", role: "Accounts Executive" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
-    // Owner 2026-11-24: the Director approves every offer by default; with that switched off, within the band it is the HR Head only.
-    await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, offer: { ...DEFAULT_OUTREACH.offer, directorAlways: false } });
+    await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
+    // Within-band offers use the HR Head only by default.
+    await saveOutreachSettings(client, ORG, DEFAULT_OUTREACH);
+    await saveDepartmentHeads(client, ORG, { heads: [{ department: "Finance", userId: PANEL2 }] });
+    await db.query("update recruitment_requisitions set department='Finance', raised_by=$1 where position_id=$2", [PANEL, positionId]);
     const proposal = { applicationId: record.id, positionId, proposedCtc: 350_000 };
     await assert.rejects(createOffer(client, ORG, ME, proposal, deps), /Complete an interview/);
     const id = "22222222-2222-4222-8222-222222222222";
@@ -222,7 +227,8 @@ describe("the hiring flow after booking", () => {
     await setInterviewStatus(client, ORG, ME, id, { status: "done" }, deps);
     const offer = await createOffer(client, ORG, ME, { applicationId: record.id, positionId, proposedCtc: 350_000, joiningDate: "2026-12-20" }, deps);
     assert.equal(offer.needsDirector, false, "within the band: the HR Head only");
-    await decideOffer(client, ORG, by(HR_HEAD, "Anita Verma"), offer.id, { decision: "approve" }, deps);
+    assert.equal(offer.currentLevel, "hr_head");
+    assert.equal((await decideOffer(client, ORG, by(HR_HEAD, "Anita Verma"), offer.id, { decision: "approve" }, deps)).status, "approved");
     await editLetter(client, ORG, ME, offer.id, { letter: "Dear Imran, welcome aboard as Accounts Executive. Roohi" });
     await releaseOffer(client, ORG, ME, offer.id, deps);
     await recordResponse(client, ORG, ME, offer.id, { response: "accepted" });
@@ -265,3 +271,4 @@ describe("the hiring flow after booking", () => {
     await assert.rejects(interviewsBetween(client, ORG, new Date("2026-01-01"), new Date("2026-03-01")), /42 days/);
   });
 });
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

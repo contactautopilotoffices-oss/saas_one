@@ -3,8 +3,8 @@
  *
  *   candidate_actions   : insert-only. Every status change, stage move, remark, blacklist, resume attach is one row
  *                         with who and when; the timeline on the candidate's panel reads it newest first. Writing it
- *                         never fails the action it records: before the migration the table is missing, and the
- *                         status change (say) still goes through, with a warning in the log.
+ *                         reports write failures. Database change auditing (20261129000001) also retains mutations
+ *                         atomically, even if this richer timeline entry cannot be written.
  *   candidates.blacklist*: a blacklisted PERSON is hidden from every search path (filter-search.ts, the SQL function)
  *                         unless HR ticks "Show blacklisted". Any HR user may blacklist or undo it; both are history.
  *
@@ -43,6 +43,7 @@ export interface CandidateAction {
 
 /** Who did it, as the history shows it. */
 export interface Actor {
+  ip?: string | null;
   id: string;
   name: string | null;
 }
@@ -89,8 +90,7 @@ export function cleanRemark(value: unknown): string | null {
 }
 
 /**
- * One history row. Never throws for a missing table (the migration not applied): the action it records has already
- * happened, and a warning is logged instead.
+ * One history row. Never report a remark or timeline entry as saved when its write failed.
  */
 export async function recordAction(
   client: SupabaseClient,
@@ -107,7 +107,7 @@ export async function recordAction(
     meta?: Record<string, unknown>;
   },
 ): Promise<void> {
-  if (historyKnownMissing()) return;
+  if (historyKnownMissing()) throw new CandidateActionError(503, "Recruitment history needs migration 20261115000002 before saving changes.");
   const { error } = await client.from("candidate_actions").insert({
     organization_id: orgId,
     candidate_id: entry.candidateId,
@@ -124,10 +124,10 @@ export async function recordAction(
   if (!error) return;
   if (missingRelation(error)) {
     historyMissingAt = Date.now();
-    console.warn("[candidates] history not recorded: migration 20261115000002 not applied");
-    return;
+    throw new CandidateActionError(503, "Recruitment history needs migration 20261115000002 before saving changes.");
   }
   console.error("[candidates] history not recorded", error);
+  throw new CandidateActionError(500, "Couldn't save the recruitment history. Refresh to check the current record before retrying.");
 }
 
 /**
@@ -350,7 +350,7 @@ export async function setBlacklist(client: SupabaseClient, orgId: string, by: Ac
   const now = new Date().toISOString();
   const { data, error } = await client
     .from("candidates")
-    .update({ blacklisted_at: now, blacklisted_by: by.id, blacklist_reason: parsed.data.reason, blacklist_remark: remark, updated_at: now })
+    .update({ updated_by: by.id, blacklisted_at: now, blacklisted_by: by.id, blacklist_reason: parsed.data.reason, blacklist_remark: remark, updated_at: now })
     .eq("organization_id", orgId)
     .eq("id", candidateId)
     .select(BLACKLIST_COLUMNS)
@@ -375,7 +375,7 @@ export async function clearBlacklist(client: SupabaseClient, orgId: string, by: 
   const now = new Date().toISOString();
   const { error } = await client
     .from("candidates")
-    .update({ blacklisted_at: null, blacklisted_by: null, blacklist_reason: null, blacklist_remark: null, updated_at: now })
+    .update({ updated_by: by.id, blacklisted_at: null, blacklisted_by: null, blacklist_reason: null, blacklist_remark: null, updated_at: now })
     .eq("organization_id", orgId)
     .eq("id", candidateId);
   if (error) {

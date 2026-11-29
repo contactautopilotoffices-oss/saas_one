@@ -32,12 +32,12 @@ describe("recruitment migration: Others, blacklist, positions, history", () => {
   const names = async (filters: SearchFilters) => (await filterRecords(client, ORG, filters, 1, 50, TODAY)).records.map((r) => r.fullName).sort();
 
   before(async () => {
-    db = await freshDb();
+    db = await freshDb({requisitionFollowups:false});
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     client = pgliteSupabase(db);
     const add = async (fullName: string, fields: Record<string, unknown>) => {
-      const { record } = await createRecord(client, ORG, USER, { fullName, ...fields });
+      const { record } = await createRecord(client, ORG, USER, { fullName, email:fullName.toLowerCase()+"@example.test", ...fields });
       return { id: record.id, candidateId: record.candidateId };
     };
     asha = await add("Asha", { role: "BMS Operator", currentDesignation: "BMS Operator", location: "Thane", remark: "bms" });

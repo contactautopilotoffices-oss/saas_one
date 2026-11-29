@@ -147,6 +147,17 @@ describe("connected trackers", () => {
     const again = await syncTracker(client, ORG, tracker.id, { trigger: "schedule", fetchImpl: fetchSheet });
     assert.deepEqual([again.rowsChanged, again.rowsUnchanged, again.recordsAdded], [0, 2, 0], "nothing changed: nothing imported");
 
+    // A changed source sheet cannot overwrite an existing profile or decide a pipeline stage on schedule.
+    const newCandidate = [3, "Referral", "New Person", "new-person@example.test", "9876543210", "Noida", "Technician", "15 Days", "Rejected", "Final Select"];
+    sheet = [[...AMIT.slice(0, 7), "90 Days", "Rejected", "Final Select"], CHITRA, NONAME, newCandidate];
+    const unattended = await syncTracker(client, ORG, tracker.id, { trigger: "schedule", fetchImpl: fetchSheet });
+    assert.equal(unattended.recordsUpdated, 0);
+    assert.equal(unattended.recordsAdded, 1);
+    assert.equal(unattended.stageMoves, 0);
+    assert.notEqual((await member())?.stage, "final_select");
+    assert.equal((await q<{ status: string }>("select a.status from candidate_applications a join candidates c on c.id = a.candidate_id where c.email = 'new-person@example.test'"))[0].status, "new");
+    assert.notEqual((await q<{ notice_period_days: number }>("select notice_period_days from candidate_applications where sheet_id = $1 and role = 'BMS Operator'", [saved.sheetId]))[0].notice_period_days, 90);
+
     // HR edits the remark in the app; the sheet then changes only the notice period. The app's remark stays.
     await q("update public.candidate_applications set remark = 'Edited in the app' where sheet_id = $1 and role = 'BMS Operator'", [saved.sheetId]);
     sheet = [[...AMIT.slice(0, 7), "30 Days", ...AMIT.slice(8)], CHITRA, NONAME];
@@ -160,7 +171,7 @@ describe("connected trackers", () => {
     const fourth = await syncTracker(client, ORG, tracker.id, { trigger: "manual", by: ME, fetchImpl: fetchSheet });
     assert.equal(fourth.stageMoves, 1);
     assert.equal((await member())?.stage, "screening_pending");
-    assert.equal((await q<{ n: number }>("select count(*)::int as n from public.candidate_tracker_syncs where connection_id = $1", [tracker.id]))[0].n, 4, "every sync is in the history");
+    assert.equal((await q<{ n: number }>("select count(*)::int as n from public.candidate_tracker_syncs where connection_id = $1", [tracker.id]))[0].n, 5, "every sync is in the history");
   });
 
   it("records a failed sync on the card, and runs on schedule only when due", async () => {

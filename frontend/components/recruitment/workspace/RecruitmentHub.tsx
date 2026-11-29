@@ -50,7 +50,7 @@ export function HubTabs({ tab, setTab }: { tab: HubTab; setTab: (tab: HubTab) =>
                             }}
                             aria-controls={`hub-panel-${x.id}`}
                             onClick={() => setTab(x.id)}
-                            className={`inline-flex min-h-11 shrink-0 grow items-center justify-center whitespace-nowrap rounded-full px-2 text-xs font-bold transition-colors focus-visible:outline-offset-[-3px] sm:px-3 sm:text-sm xl:px-3.5 ${on ? 'bg-[#17152e] text-white dark:bg-[#fafaf9] dark:text-[#171717]' : `${INK2} hover:bg-[#262626]/5 hover:text-[#262626] dark:hover:bg-white/[.07] dark:hover:text-white`}`}
+                            className={`inline-flex min-h-11 shrink-0 grow items-center justify-center whitespace-nowrap rounded-full px-2 text-xs font-bold transition-colors focus-visible:outline-offset-[-3px] sm:px-3 sm:text-sm xl:px-3.5 ${on ? 'bg-[#18181b] text-white dark:bg-[#fafaf9] dark:text-[#171717]' : `${INK2} hover:bg-[#262626]/5 hover:text-[#262626] dark:hover:bg-white/[.07] dark:hover:text-white`}`}
                         >
                             {x.label}
                         </button>
@@ -215,9 +215,9 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
     ];
     const charts = [
         { values: data.activity?.openings, label: 'Current open roles created per day over the last seven days' },
-        { values: data.activity?.candidateMoves, label: 'Current active applications by day of last stage change' },
-        { values: data.interviewWeek.map(day => day.count), label: 'Interviews per day this week', color: '#873dec' },
-        { values: data.activity?.offers, label: 'Current outstanding offers created per day over the last seven days', color: '#d97706' },
+        { values: data.activity?.candidateMoves, label: 'Current active applications by day of last stage change', color: '#f87214' },
+        { values: data.interviewWeek.map(day => day.count), label: 'Interviews per day this week', color: '#8055e8' },
+        { values: data.activity?.offers, label: 'Current outstanding offers created per day over the last seven days', color: '#f5b81e' },
     ];
     const dateInIndia = (ms: number) => new Date(ms + 5.5 * 3_600_000).toISOString().slice(0, 10);
     const today = dateInIndia(asOf);
@@ -245,9 +245,9 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
 
 
             {waitingOnMe.length > 0 && (
-                <section aria-label="Hiring request waiting for you" aria-live="polite" className="relative flex flex-wrap items-center gap-3 overflow-hidden rounded-3xl border border-white/95 bg-gradient-to-r from-indigo-100 to-violet-100 py-3 pl-4 pr-3.5 backdrop-blur-[24px] dark:border-white/[.13] dark:from-indigo-950 dark:to-violet-950">
-                    <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-white">
-                        <span aria-hidden className="absolute -inset-1 rounded-full border-2 border-indigo-500 motion-safe:animate-pulse" />
+                <section aria-label="Hiring request waiting for you" aria-live="polite" className="relative flex flex-wrap items-center gap-3 overflow-hidden rounded-3xl border border-border bg-surface-elevated py-3 pl-4 pr-3.5 backdrop-blur-[24px]">
+                    <span className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#087f9c] text-white">
+                        <span aria-hidden className="absolute -inset-1 rounded-full border-2 border-primary motion-safe:animate-pulse" />
                         <ClipboardList className="h-[18px] w-[18px]" aria-hidden />
                     </span>
                     <div className="min-w-0 flex-[1_1_320px]">
@@ -270,9 +270,9 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
 
             {tab === 'overview' && <div role="tabpanel" id="hub-panel-overview" aria-labelledby="hub-tab-overview" className="flex flex-col gap-4">
             <div className="halo-top">
-                <section aria-label="Your morning brief" className="halo-brief relative min-w-0 flex-[1.45_1_460px] overflow-hidden rounded-[28px] border border-indigo-100 bg-gradient-to-br from-indigo-100 to-violet-100 px-7 py-[26px] shadow-[0_14px_38px_rgba(45,45,40,.1)] dark:border-[rgba(180,170,150,.25)] dark:from-indigo-950 dark:to-violet-950">
+                <section aria-label="Your morning brief" className="halo-brief relative min-w-0 flex-[1.45_1_460px] overflow-hidden rounded-[28px] border border-border bg-surface px-7 py-[26px] shadow-[0_14px_38px_rgba(45,45,40,.1)]">
                     <div className="flex items-center gap-2.5 font-extrabold">
-                        <span className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-indigo-600 text-white"><Sparkles className="h-[17px] w-[17px]" aria-hidden /></span>
+                        <span className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[#087f9c] text-white"><Sparkles className="h-[17px] w-[17px]" aria-hidden /></span>
                         Your morning brief
                         <span className="grow" />
                     </div>
@@ -284,7 +284,7 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
                     <div className="mt-5 flex flex-wrap gap-2.5">
                         {briefActs.map(a => (
                             <button key={a.label} type="button" onClick={() => onOpen(a.view)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#e8e8e5] bg-white/70 pl-3 pr-4 text-sm font-bold transition-transform hover:-translate-y-0.5 dark:border-[rgba(180,170,150,.25)] dark:bg-white/[.08]">
-                                <span aria-hidden className="h-[22px] w-[22px] shrink-0 rounded-full border-2 border-indigo-500" />
+                                <span aria-hidden className="h-[22px] w-[22px] shrink-0 rounded-full border-2 border-primary" />
                                 {a.label}
                             </button>
                         ))}
@@ -337,7 +337,7 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
                         </div>
                     ) : (
                         <div className="flex grow flex-col items-start justify-center gap-2.5 py-3">
-                            <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full bg-indigo-600 text-white"><Check className="h-6 w-6" aria-hidden /></span>
+                            <span className="flex h-[52px] w-[52px] items-center justify-center rounded-full bg-[#087f9c] text-white"><Check className="h-6 w-6" aria-hidden /></span>
                             <div className="text-[22px] font-extrabold">All caught up</div>
                             <div className={INK2}>{deck.length ? 'You have looked at everything that needs you.' : 'Nothing is overdue right now.'}</div>
                             {deck.length > 0 && <button type="button" onClick={() => setDeckAt(0)} className={BTN}>Go through them again</button>}
@@ -362,7 +362,7 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
                 <section aria-label="Just in" className={`${GLASS} flex min-w-0 flex-[1_1_300px] flex-col gap-1 p-5`}>
                     <div className="mx-1.5 mb-1.5 flex items-baseline gap-2"><h2 className={`${H2} grow`}>Just in</h2><span className={`text-[13px] ${INK3}`}>{plural(t.offersAwaiting.length, 'offer', 'offers')}</span></div>
                     {!t.offersAwaiting.length && !t.scorecardsPending.length && <p className={`mx-1.5 text-sm ${INK3}`}>No offers or scorecards to follow up.</p>}
-                    {t.scorecardsPending.length > 0 && <button type="button" onClick={() => setTab('interviews')} className="rounded-xl p-2 text-left font-bold hover:bg-indigo-500/10">{plural(t.scorecardsPending.length, 'scorecard overdue', 'scorecards overdue')}</button>}
+                    {t.scorecardsPending.length > 0 && <button type="button" onClick={() => setTab('interviews')} className="rounded-xl p-2 text-left font-bold hover:bg-primary/10">{plural(t.scorecardsPending.length, 'scorecard overdue', 'scorecards overdue')}</button>}
                     {t.offersAwaiting.slice(0, 6).map(o => (
                         <button key={o.id} type="button" onClick={() => onOpen('offers')} className="flex items-start gap-3 rounded-2xl p-2 text-left hover:bg-[#262626]/5 dark:hover:bg-white/[.07]">
                             <span className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[13px] text-[13px] font-extrabold ${o.status === 'pending' ? TONE.a : TONE.p}`}>{initials(o.candidateName)}</span>
@@ -373,7 +373,7 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
                 </section>
             </div>
 
-            {people.length > 0 && <section aria-label="People in your talent pool">
+            {people.length > 0 && <section aria-label="Candidates in your talent pool">
                 <div className="mb-4 flex items-center justify-between gap-3"><h2 className={H2}>Recently updated candidates</h2><button type="button" className="text-sm font-semibold text-primary" onClick={() => onOpen('candidates')}>All candidates</button></div>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{people.slice(0, 4).map(candidate => <button type="button" key={candidate.id} aria-pressed={candidate.id === person?.id} onClick={() => openProfile(candidate)} className={`${GLASS} halo-person px-5 py-5 text-left ${candidate.id === person?.id ? 'ring-1 ring-primary ring-offset-[3px] ring-offset-primary/20' : ''}`}>
                     <span className="flex items-center gap-3"><span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-bold ${TONE.b}`}>{initials(candidate.fullName)}</span><span className="min-w-0"><span className="block truncate font-bold">{candidate.fullName}</span><span className={`block truncate text-sm ${INK2}`}>{candidate.currentDesignation || candidate.role || 'Candidate'}</span></span></span>

@@ -56,7 +56,7 @@ const MODES: Array<{ key: string; label: string; tone: Tone; match: (m: string |
     { key: 'in_person', label: 'In person', tone: 'a', match: m => m === 'in_person' },
 ];
 const modeOf = (m: string | null) => MODES.find(x => x.match(m)) ?? { key: 'other', label: 'Not set', tone: 'v' as Tone };
-const toneOf = (iv: CalendarInterview): Tone => (iv.status === 'no_show' ? 'c' : modeOf(iv.mode).tone);
+const toneOf = (iv: CalendarInterview): Tone => (iv.status === 'no_show' ? 'c' : iv.status === 'done' ? 'g' : iv.status === 'cancelled' ? 'o' : modeOf(iv.mode).tone);
 const time = (iso: string | number) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 const dayLabel = (ms: number, opts: Intl.DateTimeFormatOptions) => new Date(ms).toLocaleDateString('en-IN', { ...opts, timeZone: 'Asia/Kolkata' });
 const monthYear = (ms: number) => `${dayLabel(ms, { month: 'long' })} ${dayLabel(ms, { year: 'numeric' })}`;
@@ -257,14 +257,14 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                             {hours.map((h, i) => <span key={h} aria-hidden className="absolute inset-x-0 border-t border-dashed border-[#262626]/[.07] dark:border-white/[.08]" style={{ top: i * ROW }} />)}
                             {d === today && showNow && <span aria-hidden className={`absolute inset-x-0 top-0 ${PAST}`} style={{ height: nowTop }} />}
                             {d === today && showNow && (
-                                <span aria-hidden className="absolute inset-x-0 z-10 h-0.5 bg-[#f87171]" style={{ top: nowTop }}>
-                                    <span className="absolute -left-1 -top-[3px] h-2 w-2 rounded-full bg-[#f87171]" />
+                                <span aria-hidden className="absolute inset-x-0 z-10 h-0.5 bg-[#b91c1c]" style={{ top: nowTop }}>
+                                    <span className="absolute -left-1 -top-[3px] h-2 w-2 rounded-full bg-[#b91c1c]" />
                                 </span>
                             )}
                             {(placed.get(d) ?? []).map(({ iv, top, lane, lanes }) => card(iv, top, lane, lanes, view === 'day'))}
                         </div>
                     ))}
-                    {showNow && <span aria-hidden className="pointer-events-none absolute left-16 right-0 h-px bg-[#f87171]/40" style={{ top: nowTop }} />}
+                    {showNow && <span aria-hidden className="pointer-events-none absolute left-16 right-0 h-px bg-[#b91c1c]/40" style={{ top: nowTop }} />}
                     {list === null && <span className="absolute inset-0 flex items-center justify-center"><Spinner className="h-5 w-5" /></span>}
                 </div>
                 {view === 'day' && list !== null && (byDay.get(anchor) ?? []).length === 0 && <p className={`m-0 mt-3 text-sm ${INK3}`}>No interviews on this day.</p>}
@@ -335,12 +335,12 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                 <section aria-label="Next interview" className="hub-interview-hero rounded-[26px] p-5 text-white">
                     <p className="flex items-center gap-2 text-sm font-bold"><Clock3 className="size-4" aria-hidden />{next ? `Next up at ${time(next.at)}` : 'Next interview'}</p>
                     <div className="my-4 flex items-center gap-3">
-                        {next && <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white text-xl font-extrabold text-indigo-700">{initials(next.candidateName)}</span>}
-                        <div><h2 className="text-2xl font-extrabold">{next?.candidateName ?? 'No more interviews today'}</h2>{next && <p className="text-sm text-indigo-100">{[next.round, next.positionTitle].filter(Boolean).join(' · ')}</p>}</div>
+                        {next && <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white text-xl font-extrabold text-primary-dark">{initials(next.candidateName)}</span>}
+                        <div><h2 className="text-2xl font-extrabold">{next?.candidateName ?? 'No more interviews today'}</h2>{next && <p className="text-sm text-cyan-100">{[next.round, next.positionTitle].filter(Boolean).join(' · ')}</p>}</div>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                        {nextInterview?.joinPath && <a href={nextInterview.joinPath} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-bold text-indigo-800"><Video className="size-4" aria-hidden />Join the call</a>}
-                        {nextRecord && <button type="button" className="rounded-full bg-white px-4 py-2.5 text-sm font-bold text-indigo-800" onClick={() => onInterview(nextRecord)}>Open interviews & scorecards</button>}
+                        {nextInterview?.joinPath && <a href={nextInterview.joinPath} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-bold text-primary-dark"><Video className="size-4" aria-hidden />Join the call</a>}
+                        {nextRecord && <button type="button" className="rounded-full bg-white px-4 py-2.5 text-sm font-bold text-primary-dark" onClick={() => onInterview(nextRecord)}>Open interviews & scorecards</button>}
                         <button type="button" className="flex items-center gap-2 rounded-full border border-white/40 bg-white/15 px-4 py-2.5 text-sm font-bold" onClick={() => { setAnchor(today); setView('week'); if (next) setPicked(next.id); setCalendarOpen(true); }}><CalendarDays className="size-4" aria-hidden />View calendar</button>
                     </div>
                 </section>
@@ -350,7 +350,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                     <div className="mt-3 flex items-end justify-between gap-1">
                         {week.map(day => {
                             const date = Date.parse(day.date + 'T00:00:00+05:30');
-                            return <button key={day.date} type="button" onClick={() => { openDay(date); setCalendarOpen(true); }} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1 rounded-lg py-1 text-xs font-bold hover:bg-indigo-500/10" aria-label={`${dayLabel(date, { weekday: 'long' })}: ${plural(day.count, 'interview', 'interviews')}`}><span>{day.count}</span><span aria-hidden className={`w-3/5 max-w-8 rounded-md ${date === today ? 'bg-indigo-600' : 'bg-indigo-300'}`} style={{ height: Math.max(3, day.count / peak * 68) }} /><span>{dayLabel(date, { weekday: 'short' })}</span></button>;
+                            return <button key={day.date} type="button" onClick={() => { openDay(date); setCalendarOpen(true); }} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1 rounded-lg py-1 text-xs font-bold hover:bg-primary/10" aria-label={`${dayLabel(date, { weekday: 'long' })}: ${plural(day.count, 'interview', 'interviews')}`}><span>{day.count}</span><span aria-hidden className={`w-3/5 max-w-8 rounded-md ${date === today ? 'bg-[#087f9c]' : 'bg-[#20b7d6]/40'}`} style={{ height: Math.max(3, day.count / peak * 68) }} /><span>{dayLabel(date, { weekday: 'short' })}</span></button>;
                         })}
                     </div>
                 </section>

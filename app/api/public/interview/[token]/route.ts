@@ -41,7 +41,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       await consentFromInvite(getCandidatesAdmin(), token);
       return NextResponse.json({ analysisConsent: true }, { headers: noStore });
     }
-    const answer = await rsvpInterview(getCandidatesAdmin(), token, { answer: body.answer, note: body.note }, { sendEmail: defaultFlowDeps().sendEmail });
+    const mailScope=await getCandidatesAdmin().from("recruitment_interviews").select("organization_id").eq("public_token",token).maybeSingle();
+    if(mailScope.error)throw new CandidateActionError(503,"Could not load the recruitment mail settings.");
+    const answer = await rsvpInterview(getCandidatesAdmin(), token, { answer: body.answer, note: body.note }, { sendEmail: defaultFlowDeps(mailScope.data?.organization_id).sendEmail });
     return NextResponse.json({ rsvp: answer }, { headers: noStore });
   } catch (error) {
     if (error instanceof CandidateActionError) return NextResponse.json({ error: error.message }, { status: error.status });

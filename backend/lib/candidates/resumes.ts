@@ -23,6 +23,7 @@ import {
 } from "./config";
 import { firstSourcing, flagKnownPeople, sourceColumnsMissing } from "./known";
 import { CandidateActionError } from "./records";
+import { loadRecruitmentConfig } from "./requisitions";
 import { fileExtension } from "./resume-pick";
 import { resumeSourceLabel, sourceFromResumeName } from "./resume-source";
 import {
@@ -271,7 +272,7 @@ function parseIds(value: unknown, max: number): string[] {
 
 // Upload ---------------------------------------------------------------------------------------------------------------
 
-const ResumeSourceInput = z.object({ kind: z.enum(SOURCE_KINDS).nullable(), name: z.string().trim().max(120).nullable() });
+const ResumeSourceInput = z.object({ kind: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).nullable(), name: z.string().trim().max(120).nullable() });
 const SourcedRoleInput = z.string().trim().max(200).nullable();
 
 const PrepareInput = z.object({
@@ -316,6 +317,14 @@ export async function prepareResumeUploads(
   const parsed = PrepareInput.safeParse(input);
   if (!parsed.success) {
     throw new CandidateActionError(400, `Send files (1 to ${RESUME_BATCH}: index, name, size, sha256, modifiedAt, folder) and the device.`);
+  }
+  const custom = [parsed.data.source, ...parsed.data.files.map(f => f.source)].filter(source => source?.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind));
+  if (custom.length) {
+    const { sources } = (await loadRecruitmentConfig(client, orgId)).outreach;
+    for (const source of custom) {
+      if (!Object.hasOwn(sources, source!.kind!)) throw new CandidateActionError(400, "Choose a configured source category.");
+      source!.name ||= sources[source!.kind!];
+    }
   }
   const device = cleanDevice(parsed.data.device);
   // Owner 2026-11-11: an upload is always filed under a person ("since your last upload" goes by it). The route takes
@@ -627,7 +636,7 @@ export function parseResumeQuery(params: URLSearchParams): ResumeListQuery {
     to: parseIso(params.get("to")),
     q: (params.get("q") ?? "").trim().slice(0, 120),
     device: cleanDevice(params.get("device")),
-    source: ["naukri", "linkedin", "own", "portal", "vendor", "unknown"].includes(params.get("source") ?? "") ? params.get("source")! : "",
+    source: /^[a-z][a-z0-9_]{0,39}$/.test(params.get("source") ?? "") ? params.get("source")! : "",
     sourcedRole: (params.get("sourcedRole") ?? "").trim().slice(0, 200),
     candidateId: candidateId && UUID.test(candidateId) ? candidateId.toLowerCase() : null,
     link: link === "linked" || link === "unlinked" || link === "rejected" || link === "other" || link === "attention" || link === "duplicate" || link === "reading" ? link : "",
@@ -703,6 +712,15 @@ export async function updateResumeMetadata(client: SupabaseClient, orgId: string
   const parsed = z.object({ source: ResumeSourceInput, sourcedRole: SourcedRoleInput }).safeParse(input);
   if (!parsed.success) throw new CandidateActionError(400, "Check the source and designation (up to 200 characters).");
   const { source, sourcedRole } = parsed.data;
+  if (source.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind)) {
+    const { sources } = (await loadRecruitmentConfig(client, orgId)).outreach;
+    if (!Object.hasOwn(sources, source.kind)) {
+      const previous = await client.from(TABLE).select("source_kind, source_name").eq("organization_id", orgId).eq("id", id).maybeSingle();
+      if (previous.error) fail("check the original resume source", previous.error);
+      if (previous.data?.source_kind !== source.kind) throw new CandidateActionError(400, "Choose a configured source category.");
+      source.name ||= previous.data.source_name;
+    } else source.name ||= sources[source.kind];
+  }
   const { data, error } = await client.from(TABLE).update({
     source_kind: source.kind, source_name: source.kind ? source.name || null : null,
     sourced_role: sourcedRole || null, updated_at: new Date().toISOString(),

@@ -59,7 +59,7 @@ export async function POST(request: Request) {
       employeeDepartment(auth.admin, auth.orgId, auth.user.id),
       readRequisitionJd(input.file),
     ]);
-    const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(), deferDelivery: after });
+    const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(auth.orgId), deferDelivery: after });
     return NextResponse.json({ requisition: await createRequisition(auth.admin, auth.orgId, by, fields, { notify, hierarchy, requesterDepartment, jd }) });
   } catch (error) {
     return errorResponse(error, "Couldn't save the hiring request");

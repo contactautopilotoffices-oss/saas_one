@@ -1,3 +1,4 @@
+import {logMessage} from "./audit";
 /**
  * Bulk and automatic outreach (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000002):
  *   - "Bulk WhatsApp and email sending is needed, with separate templates for each channel": HR ticks candidates in
@@ -226,7 +227,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
   if (error || !person) return skip("This person is no longer in the database.");
   const p = person as { full_name: string | null; email: string | null; phone: string | null; location: string | null; blacklisted_at: string | null };
   if (p.blacklisted_at) return skip("Blacklisted: no message goes to them.");
-  if (!await canContactCandidate(client, orgId, row.candidate_id)) return skip("Candidate contact is blocked. Check consent and contact restrictions.");
+  if (!await canContactCandidate(client, orgId, row.candidate_id)) return skip("Candidate contact is blocked. Check contact restrictions.");
 
   const template = row.channel === "whatsapp" ? c.whatsapp_template : c.email_template;
   if (!template) return skip("No template for this channel.");
@@ -266,7 +267,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
     await finish(client, row.id, result.success
       ? { status: "sent", sent_at: new Date().toISOString(), recipient: `91${phoneKey}`, link_id: linkId, provider_ref: result.providerReference ?? null }
       : { status: "failed", recipient: `91${phoneKey}`, error: (result.error ?? "WhatsApp did not accept the message").slice(0, 500) });
-    if (result.success) { await logSent(client, orgId, c, row, "whatsapp", template); await markContacted(client, orgId, row.candidate_id); }
+    if (result.success) { await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'whatsapp',kind:'campaign',sourceRef:`s-${row.id}`,recipient:`91${phoneKey}`,templateId:template.id,content:fillTemplate(template.body,values).text,senderId:c.created_by,by:c.created_by_name,ok:true}); await logSent(client, orgId, c, row, "whatsapp", template); await markContacted(client, orgId, row.candidate_id); }
     return;
   }
 
@@ -286,6 +287,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
       created_by: c.created_by, received_at: now.toISOString(), attempted_at: now.toISOString(),
     });
     if (mailError) console.error("[candidates] outreach email: not copied to the Email tab", mailError);
+    await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'email',kind:'campaign',sourceRef:`s-${row.id}`,recipient:emailKey,templateId:template.id,subject:subject.text,content:body.text,senderId:c.created_by,by:c.created_by_name,ok:true});
     await logSent(client, orgId, c, row, "email", template);
   } catch (e) {
     const rejected = Boolean((e as { rejected?: boolean })?.rejected) || e instanceof CandidateActionError;

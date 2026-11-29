@@ -27,7 +27,7 @@ export default function HubCandidates({ data, onOpen, onProfile, onMove }: {
                 <header className="flex flex-wrap items-center gap-2">
                     <h2 className={`${H2} mr-auto`}>Top candidates in play</h2>
                     <div role="group" aria-label="Filter by stage" className="flex flex-wrap gap-1">
-                        {[null, ...new Set(entries.map(p => p.column))].map(name => <button type="button" key={name ?? ''} aria-pressed={name === column} onClick={() => setColumn(name)} className="flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold hover:bg-indigo-500/10 aria-pressed:bg-[#17152e] aria-pressed:text-white">
+                        {[null, ...new Set(entries.map(p => p.column))].map(name => <button type="button" key={name ?? ''} aria-pressed={name === column} onClick={() => setColumn(name)} className="flex min-h-9 items-center gap-1.5 rounded-full px-2.5 text-xs font-bold hover:bg-primary/10 aria-pressed:bg-[#18181b] aria-pressed:text-white">
                             {name && <span aria-hidden className="size-2 rounded-full" style={{ background: color(name)[0] }} />}{name ?? 'All'}
                         </button>)}
                     </div>
@@ -47,7 +47,7 @@ export default function HubCandidates({ data, onOpen, onProfile, onMove }: {
             <section aria-label="Candidate spotlight" className={`${GLASS} flex min-w-0 flex-col gap-4 p-5`}>
                 {person ? <>
                     <div className="flex items-center gap-3">
-                        <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-violet-600 font-extrabold text-white ring-2 ring-violet-400 ring-offset-2">{initials(person.record.fullName)}</span>
+                        <span className="flex size-14 shrink-0 items-center justify-center rounded-full bg-[#8055e8] font-extrabold text-white ring-2 ring-purple-300 ring-offset-2">{initials(person.record.fullName)}</span>
                         <div className="min-w-0"><h2 className={H2}>{person.record.fullName}</h2><p className={`text-sm ${INK3}`}>{person.position.title}</p><strong className="text-sm">{person.member.score ? `${person.member.score.overall}/5 interview rating` : 'No submitted rating'}</strong></div>
                     </div>
                     <div className="flex flex-wrap gap-2 text-xs font-bold">
@@ -66,7 +66,7 @@ export default function HubCandidates({ data, onOpen, onProfile, onMove }: {
         </div>
         <section aria-label="Offers out" className={`${GLASS} p-5`}>
             <div className="flex items-center justify-between gap-3"><h2 className={H2}>Offers out</h2><button type="button" className={BTN} onClick={() => onOpen('offers')}>All offers</button></div>
-            {offers.length ? <ul className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{offers.slice(0, 6).map(o => <li key={o.id} className="flex items-center gap-2 rounded-2xl bg-indigo-500/5 p-2.5 text-sm">
+            {offers.length ? <ul className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">{offers.slice(0, 6).map(o => <li key={o.id} className="flex items-center gap-2 rounded-2xl bg-primary/5 p-2.5 text-sm">
                 <span className={`grid size-9 shrink-0 place-items-center rounded-xl font-bold ${TONE.a}`}>{initials(o.candidateName)}</span>
                 <span className="min-w-0 grow"><strong className="block truncate">{o.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{[o.positionTitle, o.status === 'accepted' && o.joiningDate ? `Joins ${formatDate(o.joiningDate)}` : null].filter(Boolean).join(' · ')}</span></span>
                 <span className={`rounded-full px-2 py-1 text-xs font-bold ${o.status === 'pending' ? TONE.a : TONE.b}`}>{OFFER_STATUS_LABELS[o.status]}</span>

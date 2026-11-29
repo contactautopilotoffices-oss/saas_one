@@ -1,5 +1,6 @@
 'use client';
 
+import LastChanged from './LastChanged';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Ban, BookOpen, Briefcase, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Download, ExternalLink, FileText, GraduationCap, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, School, Search, Star, Unlink } from 'lucide-react';
 import { DEFENCE_OPTIONS, EDUCATION_TYPES, NO_QUALIFICATION } from '@/backend/lib/candidates/filters';
@@ -12,7 +13,6 @@ import { api, qs } from './api';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
 import { MessageLog, RemoveDataButton } from './PrivacyControls';
-import { CandidateConsentPanel } from './RecruitmentPrivacyView';
 import AssessmentSender from './AssessmentSender';
 import { formatDate, formatInr, formatMonths, formatNotice, STATUS_DOT } from './format';
 import { InterviewsList } from './InterviewScheduler';
@@ -401,7 +401,6 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </section>
                 )}
 
-                {tab === 'overview' && open && <CandidateConsentPanel orgId={orgId} candidateId={r.candidateId} name={r.fullName} />}
                 {tab === 'overview' && (
                     <>
                         {score && <CandidateScore score={score} />}
@@ -435,6 +434,17 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 </div>
                             )}
                             <dl className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-3.5 border-t border-border-subtle pt-3.5 @xl:grid-cols-3">
+                                <Row label="Profile status" value={r.incomplete?'Incomplete — add a phone number or email':null} />
+                                <Row label="Alternate phone" value={r.alternatePhone} />
+                                <Row label="State" value={r.state} />
+                                <Row label="Willing to relocate" value={r.willingToRelocate==null?null:r.willingToRelocate?'Yes':'No'} />
+                                <Row label="Date of birth" value={r.dateOfBirth} />
+                                <Row label="Last working day" value={r.lastWorkingDay} />
+                                <Row label="Certifications" value={r.certifications?.join(', ')} />
+                                <Row label="Current annual CTC" value={r.currentAnnualCtc==null?null:formatInr(r.currentAnnualCtc)} />
+                                <Row label="Expected annual CTC" value={r.expectedAnnualCtc==null?null:formatInr(r.expectedAnnualCtc)} />
+                                <Row label="Last contacted" value={r.lastContactedAt?formatDate(r.lastContactedAt):'Never'} />
+                                <Row label="Legacy notes" value={r.legacyNotes} />
                                 <Row label="Relevant experience" value={r.relevantExpMonths !== null && formatMonths(r.relevantExpMonths)} />
                                 <Row label="Current in-hand" value={r.currentInhand !== null && `${formatInr(r.currentInhand)} / month`} />
                                 <Row label="Expected in-hand" value={r.expectedInhand !== null && `${formatInr(r.expectedInhand)} / month`} />
@@ -443,7 +453,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 <Row label="Source" value={r.candidateSource} />
                                 <Row label="Sourced for" value={r.role} />
                                 <Row label="Came from" value={`${originLabel(r)}${r.sourceRow ? `, row ${r.sourceRow}` : ''}`} />
-                                <Row label="Updated" value={formatDate(r.updatedAt)} />
+                                <Row label="Updated" value={<LastChanged orgId={orgId} table="candidate_applications" id={r.id} version={r.updatedAt}/>} />
                                 {resumeRows.filter(([label]) => !['Education', 'Institute', 'Degree completed', 'Education type', 'Would move to', 'Serving notice'].includes(label)).map(([label, value]) => <Row key={label} label={label} value={value} />)}
                             </dl>
                         </section>

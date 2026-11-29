@@ -618,10 +618,12 @@ export async function syncTracker(client: SupabaseClient, orgId: string, id: str
       const { error } = await client.from(CONNECTIONS).update({ skipped_keys: [...skipped] }).eq("id", conn.id);
       if (error) fail("save the rows to skip", error);
     } else {
-      selected = new Set(preview.rows.filter(r => r.selected).map(r => r.rowNumber));
+      selected = new Set(preview.rows.filter(r => r.selected && r.outcome === "new").map(r => r.rowNumber));
     }
     const changed = plan.changed.filter(r => selected.has(r.row.rowNumber));
     const parsedRows = plan.parsedRows.filter(r => selected.has(r.rowNumber));
+    // Automated intake cannot shortlist, reject or mark a new candidate joined from spreadsheet text.
+    if (options.trigger === "schedule") for (const row of parsedRows) if (row.clean) row.clean.status = "new";
 
     const summary: TrackerSyncSummary = {
       rowsRead: rows.length, rowsChanged: changed.length, rowsUnchanged: byKey.size - plan.changed.length, rowsSkipped: preview.invalidRows + plan.changed.length - changed.length,
@@ -649,7 +651,7 @@ export async function syncTracker(client: SupabaseClient, orgId: string, id: str
       const before = beforeCells(r);
       return r.status && conn.statusMap[norm(r.status)] && (!before || before.__pendingStage === "true" || (before.__status ?? "") !== (r.cells.__status ?? ""));
     });
-    if (moves.length && sheetId) await applyStages(client, orgId, by, sheetId, moves, conn.statusMap, summary, pending, started);
+    if (options.trigger === "manual" && moves.length && sheetId) await applyStages(client, orgId, by, sheetId, moves, conn.statusMap, summary, pending, started);
 
     // Remember imported cells even when a stage move waits, so retrying does not overwrite later app edits.
     const toSave = changed.map((r) => ({ id: snapshots.get(r.key!)?.id ?? randomUUID(), connection_id: conn.id, row_key: r.key!, cells: { ...r.cells, ...(pending.has(r.key!) ? { __pendingStage: "true" } : {}) }, updated_at: new Date().toISOString() }));

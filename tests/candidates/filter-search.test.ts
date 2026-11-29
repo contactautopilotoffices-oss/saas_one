@@ -37,7 +37,7 @@ describe("filter panel against the real schema", () => {
   let db: PGlite;
   let client: SupabaseClient;
 
-  const add = (orgId: string, fullName: string, fields: Record<string, unknown>) => createRecord(client, orgId, USER, { fullName, ...fields });
+  const add = (orgId: string, fullName: string, fields: Record<string, unknown>) => createRecord(client, orgId, USER, { fullName, email:`${fullName.toLowerCase()}@example.test`, ...fields });
   const names = async (filters: SearchFilters) => (await filterRecords(client, ORG, filters, 1, 50, TODAY)).records.map((r) => r.fullName).sort();
 
   before(async () => {
@@ -354,7 +354,7 @@ describe("filter logic", () => {
 
   it("quotes values so a typed comma or bracket cannot add a filter", () => {
     const calls: string[] = [];
-    const builder = { or(v: string) { calls.push(v); return this; }, ilike() { return this; }, eq() { return this; }, not() { return this; } };
+    const builder = { or(v: string) { calls.push(v); return this; }, contains() { return this; }, ilike() { return this; }, eq() { return this; }, not() { return this; } };
     applyFilters(builder, f({ role: 'a,b).or(x"' }), false, TODAY);
     assert.deepEqual(calls, ['role.ilike."%a,b).or(x\\"%"']);
   });

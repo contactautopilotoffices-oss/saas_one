@@ -1,5 +1,6 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
 import { FileCheck2, FileText, Link2, Send, Sparkles } from 'lucide-react';
 import type { AssignmentView, DocumentView } from '@/backend/lib/candidates/assignments';
@@ -26,8 +27,8 @@ const DOC: Record<DocumentView['status'], { label: string; tone: 'info' | 'succe
     uploaded: { label: 'To check', tone: 'info' }, verified: { label: 'Verified', tone: 'success' }, rejected: { label: 'Changes requested', tone: 'warn' },
 };
 const scoreTone = (n: number) => (n >= 80 ? 'text-success' : n >= 60 ? 'text-text-primary' : n >= 40 ? 'text-warning' : 'text-danger');
-const inDays = (days: number) => {
-    const due = new Date(`${indiaDay(addWorkingDays(new Date(), days))}T18:00:00+05:30`);
+const inDays = (days: number, holidays: readonly string[] = []) => {
+    const due = new Date(`${indiaDay(addWorkingDays(new Date(), days, holidays))}T18:00:00+05:30`);
     return new Date(+due - due.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
 
@@ -186,7 +187,7 @@ export default function AssignmentsTab({ orgId, record, onChanged }: { orgId: st
 function AssignmentComposer({ orgId, record, positions, settings, onClose, onSent }: { orgId: string; record: CandidateRecord; positions: ScreeningView[]; settings: OutreachSettings; onClose: () => void; onSent: () => void }) {
     const { notify } = useUi();
     const [positionId, setPositionId] = useState(positions[0]?.positionId ?? '');
-    const [draft, setDraft] = useState({ title: '', brief: '', guidelines: '', driveLink: '', due: inDays(settings.assignment.defaultDueDays) });
+    const [draft,setDraft,clearDraft]=useDraftState(`${orgId}:assignment:${record.id}`,{ title: '', brief: '', guidelines: '', driveLink: '', due: inDays(settings.assignment.defaultDueDays, settings.holidays) });
     const [busy, setBusy] = useState(false);
     const [attachment, setAttachment] = useState<BriefAttachment | null>(null);
     const [file, setFile] = useState<File | null>(null);
@@ -195,7 +196,7 @@ function AssignmentComposer({ orgId, record, positions, settings, onClose, onSen
         const t = library.find(x => x.id === id);
         setFile(null);
         setAttachment(t?.attachment ?? null);
-        setDraft({ title: t?.title ?? '', brief: t?.brief ?? '', guidelines: t?.guidelines ?? '', driveLink: t?.driveLink ?? '', due: inDays(t?.dueDays || settings.assignment.defaultDueDays) });
+        setDraft({ title: t?.title ?? '', brief: t?.brief ?? '', guidelines: t?.guidelines ?? '', driveLink: t?.driveLink ?? '', due: inDays(t?.dueDays || settings.assignment.defaultDueDays, settings.holidays) });
     };
     const send = async () => {
         setBusy(true);
@@ -209,6 +210,7 @@ function AssignmentComposer({ orgId, record, positions, settings, onClose, onSen
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         notify(res.data.sent ? 'Assignment sent on WhatsApp; the stakeholders are told' : (res.data.note ?? 'Saved, but not sent'), res.data.sent ? 'success' : 'info');
+        clearDraft();
         onSent();
     };
     const set = (k: keyof typeof draft) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setDraft(x => ({ ...x, [k]: e.target.value }));

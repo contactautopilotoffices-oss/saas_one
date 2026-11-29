@@ -13,18 +13,27 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { listPositions, memberScores } from "./positions";
 import { allRows } from "./paged-rows";
+import { screeningReviews } from "./screening-review";
 import { loadRecruitmentConfig } from "./requisitions";
 import { recruitmentReport } from "./recruitment-report";
 import { boardColumns, findStage } from "./stage-list";
 import { loadStages } from "./stages";
 import { CandidateActionError, getRecordRows, toRecord } from "./records";
 import type { CalendarInterview, InterviewStatus, OfferStatus, RecruitmentDashboard, Stage } from "./types";
-import { indiaDayStart, workingDaysBetween, workingHoursBetween } from "./workdays";
+import { indiaDay, indiaDayStart, workingDaysBetween, workingHoursBetween } from "./workdays";
 
 const DAY = 86_400_000;
 
 export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false): Promise<RecruitmentDashboard> {
   const [{ stages }, positions, config] = await Promise.all([loadStages(client, orgId), listPositions(client, orgId, "open", true), loadRecruitmentConfig(client, orgId)]);
+  const approved=await allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b));
+  const approvedAt=new Map(approved.map(r=>[r.position_id,r.decided_at]));
+  const month=indiaDay(now).slice(0,7);
+  const [total,added]=await Promise.all([
+   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null),
+   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString())
+  ]);
+  if(total.error || added.error)throw total.error??added.error;
   const columns = boardColumns(stages, () => true);
   const columnOf = new Map(columns.flatMap((c, i) => c.stages.map((s) => [s.key, i] as const)));
   const byId = new Map(positions.map(p => [p.id, p]));
@@ -38,7 +47,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   const weekStart = start.getTime() - ((ist.getUTCDay() + 6) % 7) * DAY;
 
   type MemberRow = { id: string; candidate_id: string; position_id: string; application_id: string | null; stage: Stage; stage_changed_at: string; added_at: string; remark: string | null };
-  const [ivs, cards, memberRows, offers] = await Promise.all([
+  const [ivs, cards, memberRows, offers, reviews] = await Promise.all([
     client.from("recruitment_interviews").select("id, candidate_id, position_id, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at"),
     client.from("recruitment_scorecards").select("interview_id, panel_name").eq("organization_id", orgId).is("submitted_at", null).limit(500),
     (async () => {
@@ -49,6 +58,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
       return rows;
     })(),
     client.from("recruitment_offers").select("id, candidate_id, position_id, status, level_entered_at, released_at, created_at, joining_date").eq("organization_id", orgId).in("status", includeSpotlight ? ["pending", "released", "accepted"] : ["pending", "released"]).order("created_at", { ascending: false }),
+    screeningReviews(client, orgId),
   ]);
   const cardRows = (cards.error ? [] : cards.data ?? []) as { interview_id: string; panel_name: string | null }[];
   const cardInterviews = cardRows.length
@@ -64,8 +74,8 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   const offerRows = offersInPlay.filter(o => o.status !== "accepted");
   const early = memberRows.filter((m) => {
     const s = findStage(stages, m.stage);
-    return s?.kind === "progress" && (columnOf.get(m.stage) ?? 99) < 2
-      && workingHoursBetween(new Date(m.stage_changed_at), now) >= config.outreach.deadlines.screening * 24;
+    return !reviews.has(m.id) && s?.kind === "progress" && (columnOf.get(m.stage) ?? 99) < 2
+      && workingHoursBetween(new Date(m.stage_changed_at), now, config.outreach.holidays) >= config.outreach.deadlines.screening * 24;
   });
 
   const ids = [...new Set([...ivRows.map((r) => r.candidate_id), ...cardInterviews.map((r) => r.candidate_id), ...early.map((m) => m.candidate_id), ...offersInPlay.map((o) => o.candidate_id)])];
@@ -75,7 +85,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     for (const p of (data ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
   }
   const name = (id: string) => names.get(id) ?? "Candidate";
-  const days = (v: string | null) => v ? Math.floor(workingHoursBetween(new Date(v), now) / 24) : 0;
+  const days = (v: string | null) => v ? Math.floor(workingHoursBetween(new Date(v), now, config.outreach.holidays) / 24) : 0;
   const summarizeOffer = (o: typeof offerRows[number]) => ({
     id: o.id, candidateName: name(o.candidate_id), positionTitle: o.position_id ? titleOf.get(o.position_id) ?? null : null,
     status: o.status, days: days(o.status === "pending" ? o.level_entered_at : o.released_at),
@@ -120,9 +130,9 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
       } }];
     }).sort((a, b) => (b.member.score?.overall ?? -1) - (a.member.score?.overall ?? -1));
   }
-  const roles = positions.map((p) => {
+  const roles = positions.filter(p=>approvedAt.has(p.id)).map((p) => {
     const n = inPipeline(p.id);
-    const daysOpen = workingDaysBetween(new Date(p.createdAt), now);
+    const daysOpen = workingDaysBetween(new Date(approvedAt.get(p.id)!), now, config.outreach.holidays);
     const ageing = daysOpen > p.targetDays;
     const nextAction = !p.recruiterId ? "Assign a recruiter" : n === 0 ? "Source candidates (search the database first)" : offerRows.some((o) => o.position_id === p.id) ? "Follow up the offer" : "Move the pipeline on";
     const mine = memberRows.filter((m) => m.position_id === p.id);
@@ -147,6 +157,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   });
 
   return {
+    database:{total:total.count??0,addedThisMonth:added.count??0},
     activeCandidates: new Set(active.map(m => m.candidate_id)).size,
     interviewWeek,
     activity: includeSpotlight ? {

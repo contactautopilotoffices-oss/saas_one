@@ -80,6 +80,12 @@ export async function resumeMailFolders(db: SupabaseClient, orgId: string, id: u
   const c = await connection(db, orgId, id);
   return { folders: await mail.listFolders({ grant: grant(c, db) }, c.address) };
 }
+export async function configureInbox(db:SupabaseClient,orgId:string,id:unknown,mail:Mail=ZohoMailService){
+ const c=await connection(db,orgId,id);if(c.folder_id&&c.since_date)return{ok:true};
+ const {folders}=await resumeMailFolders(db,orgId,id,mail);const inbox=folders.find(f=>f.folderName.toLowerCase()==='inbox');
+ if(!inbox)throw new CandidateActionError(409,'Zoho did not return Inbox. Reconnect or choose a folder in mailbox settings.');
+ return saveResumeMailSettings(db,orgId,id,{folderId:inbox.folderId,sinceDate:'1970-01-01',sourcedRole:c.sourced_role||'',syncEvery:'manual',active:true},mail);
+}
 
 export async function locked<T>(db: SupabaseClient, orgId: string, id: unknown, run: (c: Connection) => Promise<T>): Promise<T> {
   const c = await connection(db, orgId, id);

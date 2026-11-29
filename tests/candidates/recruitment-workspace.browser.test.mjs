@@ -12,7 +12,7 @@ import tailwind from '@tailwindcss/postcss';
 test('recruitment navigation, layouts, theme and responsive error states', { timeout: 180000 }, async () => {
  const root = process.cwd();
  const bundle = await build({
-  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import {ThemeProvider} from './frontend/context/ThemeContext'; createRoot(document.getElementById('root')).render(<ThemeProvider><Workspace orgId="test-org"/></ThemeProvider>);`, loader:'tsx', resolveDir:root },
+  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import {ThemeProvider} from './frontend/context/ThemeContext'; import LegacyRequests from './app/(dashboard)/[orgId]/hiring-requests/page'; createRoot(document.getElementById('root')).render(<ThemeProvider>{location.pathname.endsWith("/hiring-requests")?<LegacyRequests/>:<Workspace orgId="test-org"/>}</ThemeProvider>);`, loader:'tsx', resolveDir:root },
   bundle:true, write:false, format:'iife', platform:'browser', tsconfig:resolve('tsconfig.json'), define:{'process.env.NODE_ENV':'"development"','process.env':'{}'},
   plugins:[{name:'test-host', setup(b){
    b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar)$/}, args=>({path:args.path,namespace:'host'}));
@@ -84,7 +84,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/offers?')) body=url.includes('handovers=')?{handovers:[]}:{offers:[offer,{...offer,id:'offer-2',candidateName:'Priya Shah',canDecide:false}]};
     else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
     else if(url.includes('/sheets?')) body={sheets:[]};
-    else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true},departments:['Operations']};
+    else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body || {error:'Could not load this section. Try again.'})});
    });
    await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment`);
@@ -95,7 +95,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('tab',{name:'Overview',exact:true}).waitFor();
    await page.evaluate(()=>document.fonts.ready);
    assert.ok(await page.evaluate(()=>document.fonts.check('16px Manrope')));
-   assert.equal(await page.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--primary').trim()), '#5145e4');
+   assert.equal(await page.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--primary').trim()), '#087f9c');
    assert.equal(await page.locator('.recruitment-header h1').evaluate(el=>getComputedStyle(el).fontWeight), '800');
    assert.equal(await page.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--success').trim()), '#15803d');
    assert.equal(await page.locator('#recruitment-nav-home').getAttribute('aria-current'),'page');
@@ -140,6 +140,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('dialog').waitFor({state:'hidden'});
    await page.getByRole('tab',{name:'Overview',exact:true}).click();
    await page.getByRole('region',{name:'Your morning brief',exact:true}).waitFor();
+   assert.equal(await page.getByRole('region',{name:'Your morning brief',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`home fits ${width}px`);
    if (screenshots) await page.screenshot({path:`${screenshots}/home-${width}.png`,fullPage:true});
    await page.locator('#recruitment-nav-positions').click();
@@ -158,12 +159,27 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:/Roles in this view/}).click();
    await page.getByRole('button',{name:'Senior Facility Manager',exact:true}).waitFor();
    if (screenshots) await page.screenshot({path:`${screenshots}/positions-${width}.png`,fullPage:true});
+   await page.getByRole('button',{name:'Hiring request',exact:true}).click();
+   await page.getByRole('button',{name:'Raise a request',exact:true}).waitFor();
+   assert.equal(new URL(page.url()).pathname,'/test-org/recruitment');
+   assert.equal(new URL(page.url()).searchParams.get('view'),'requisitions');
+   assert.equal(await page.getByRole('link',{name:'Back to dashboard',exact:true}).count(),0);
+   await page.getByRole('button',{name:'Raise a request',exact:true}).click();
+   await page.getByRole('dialog',{name:'Raise a hiring request',exact:true}).waitFor();
+   await page.getByRole('dialog',{name:'Raise a hiring request',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
    for(const id of ['search','requisitions','pipeline','offers','candidates','resumes','email','outreach','sheets','dashboard','settings']) {
     await page.locator(`#recruitment-nav-${id}`).click();
     await page.locator(`[data-recruitment-screen="${id}"]`).waitFor();
+    assert.deepEqual(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>({color:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage})),{color:'rgb(244, 244, 245)',image:'none'},`${id} uses a neutral light grey canvas`);
     assert.equal(await page.locator(`#recruitment-nav-${id}`).getAttribute('aria-current'),'page');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${id} fits ${width}px`);
     const screen=page.locator(`[data-recruitment-screen="${id}"]`);
+    if(id==='search') {
+     const ai = screen.getByRole('button',{name:'Rank with AI',exact:true});
+     const gradient = await ai.evaluate(el=>getComputedStyle(el).backgroundImage);
+     if (screenshots) await page.screenshot({path:`${screenshots}/search-${width}.png`,fullPage:true});
+     assert.match(gradient,/^linear-gradient\(/,`AI uses the reel blue/purple/magenta gradient: ${gradient}`);
+    }
     if(id==='offers') {
      await screen.getByRole('navigation',{name:'Offer list'}).getByRole('button',{name:/Priya Shah/}).click();
      assert.equal(await screen.getByRole('button',{name:'Approve',exact:true}).count(),0);
@@ -173,7 +189,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await page.locator('#recruitment-nav-home').click(); await page.locator('#recruitment-nav-offers').click();
      assert.equal(await screen.getByRole('textbox',{name:'What to revise'}).inputValue(),'Confirm the joining date');
     }
-    if(id==='candidates') { await screen.getByRole('button',{name:'Cards',exact:true}).click(); await screen.getByRole('button',{name:'Asha Rao',exact:true}).waitFor(); }
+    if(id==='candidates') {
+     await page.getByRole('heading',{name:'Candidates',exact:true}).waitFor();
+     assert.equal(await page.locator('#recruitment-nav-candidates').innerText(),'Candidates');
+     assert.equal(await page.locator('#recruitment-nav-privacy').count(),0);
+     assert.equal(await screen.getByRole('button',{name:'Review pending profiles'}).count(),0);
+     await screen.getByRole('button',{name:'Cards',exact:true}).click();
+     await screen.getByRole('button',{name:'Asha Rao',exact:true}).waitFor();
+    }
     if(id==='resumes') { assert.equal(await page.getByRole('button',{name:'Upload resumes',exact:true}).count(),1); await screen.getByRole('button',{name:'Import & sources',exact:true}).click(); await screen.getByRole('heading',{name:'Add resumes',exact:true}).waitFor(); await screen.getByRole('button',{name:'Resume library',exact:true}).click(); }
     if(id==='outreach') { await screen.getByRole('button',{name:'Choose candidates',exact:true}).click(); assert.equal(await page.locator('#recruitment-nav-search').getAttribute('aria-current'),'page'); await page.locator('#recruitment-nav-outreach').click(); }
     if(id==='sheets') { assert.equal(await screen.getByRole('button',{name:'Clear all data',exact:true}).count(),0); await screen.getByRole('button',{name:'Import a sheet',exact:true}).click(); await screen.getByRole('heading',{name:'Bring your sourcing data together'}).waitFor(); }
@@ -222,9 +245,11 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    }
    await page.getByRole('button',{name:'Switch to dark theme'}).click();
    assert.ok(await page.locator('html').evaluate(el=>el.classList.contains('dark')));
+   assert.equal(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 23, 23)');
    await page.getByRole('button',{name:'Switch to light theme'}).click();
    assert.equal(await page.getByRole('link',{name:'Autopilot',exact:true}).getAttribute('href'),'/test-org/hr-tickets');
    assert.deepEqual(errors,[]);
+   if(width===1440){await page.goto(`http://127.0.0.1:${server.address().port}/test-org/hiring-requests`);await page.waitForURL('**/test-org/recruitment?view=requisitions');}
    await page.close();
   }
  } finally {await browser?.close(); await new Promise(done=>server.close(done));}

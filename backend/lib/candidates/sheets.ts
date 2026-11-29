@@ -4,17 +4,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { EMBEDDING_MODEL, meaningIndexOn } from "./config";
 import type { SheetRowDb } from "./import";
 import { FIXED_PREFIX, isFixedNote } from "./normalize";
-import { CandidateActionError, rpcFail } from "./records";
+import { CandidateActionError } from "./records";
 import type { CandidateSheet, PurgeResponse, SheetIssueRow, SheetsResponse } from "./types";
 
 function fail(context: string, error: unknown): never {
   console.error(`[candidates] ${context}`, error);
   throw new CandidateActionError(500, `Couldn't ${context}. Please try again.`);
-}
-
-function toPurge(data: unknown): PurgeResponse {
-  const d = (data ?? {}) as Partial<Record<keyof PurgeResponse, unknown>>;
-  return { sheets: Number(d.sheets) || 0, records: Number(d.records) || 0, people: Number(d.people) || 0 };
 }
 
 function toSheet(row: SheetRowDb, stats: Map<string | null, { live: number; pending: number }>): CandidateSheet {
@@ -136,22 +131,16 @@ export async function restoreSheet(client: SupabaseClient, orgId: string, id: st
   return getSheetSummary(client, orgId, id);
 }
 
-/**
- * Delete a sheet for good (live or already deleted): its records, uploaded rows and AI fix logs, and every person who
- * has no record left anywhere. People who also appear in another sheet or were added by hand stay. One transaction.
- */
-export async function purgeSheet(client: SupabaseClient, orgId: string, id: string): Promise<PurgeResponse> {
-  await getSheet(client, orgId, id);
-  const { data, error } = await client.rpc("candidate_purge_sheet", { p_organization_id: orgId, p_sheet_id: id });
-  if (error) rpcFail("delete the sheet permanently", error);
-  return toPurge(data);
+/** Old clients cannot erase recruitment sheets or their history. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Preserve the refusal response for old callers.
+export async function purgeSheet(_client: SupabaseClient, _orgId: string, _id: string): Promise<PurgeResponse> {
+  throw new CandidateActionError(409, "Recruitment sheets are retained. Archive the sheet instead.");
 }
 
-/** Delete ALL Candidate Search data of the organisation (sheets, records, people, uploaded rows, AI fix logs). */
-export async function clearAllCandidateData(client: SupabaseClient, orgId: string): Promise<PurgeResponse> {
-  const { data, error } = await client.rpc("candidate_purge_org", { p_organization_id: orgId });
-  if (error) rpcFail("clear the candidate data", error);
-  return toPurge(data);
+/** Bulk permanent deletion is disabled; candidate privacy removal remains separate. */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Preserve the refusal response for old callers.
+export async function clearAllCandidateData(_client: SupabaseClient, _orgId: string): Promise<PurgeResponse> {
+  throw new CandidateActionError(409, "Recruitment records are retained. Bulk permanent deletion is disabled.");
 }
 
 /** Rows with problems from the sheet's latest upload: "needs review" issues apart from automatic fixes. */

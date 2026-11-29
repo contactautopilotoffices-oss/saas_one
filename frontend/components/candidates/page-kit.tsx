@@ -46,7 +46,7 @@ export type PillTone = 'green' | 'amber' | 'blue' | 'red' | 'grey' | 'teal';
 const PILL: Record<PillTone, [string, string]> = {
     green: ['bg-green-50 text-green-800 ring-green-200 dark:bg-green-500/15 dark:text-green-300 dark:ring-green-500/30', 'bg-green-500'],
     amber: ['bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30', 'bg-amber-500'],
-    blue: ['bg-stone-50 text-stone-800 ring-stone-200 dark:bg-stone-500/15 dark:text-stone-300 dark:ring-stone-500/30', 'bg-stone-500'],
+    blue: ['bg-blue-50 text-blue-800 ring-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:ring-blue-500/30', 'bg-blue-500'],
     red: ['bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-500/30', 'bg-red-500'],
     grey: ['bg-surface-elevated text-text-secondary ring-border', 'bg-text-tertiary'],
     teal: ['bg-primary/10 text-primary-dark ring-primary/25 dark:text-primary-light', 'bg-primary'],

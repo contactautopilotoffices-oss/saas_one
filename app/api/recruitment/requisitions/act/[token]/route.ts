@@ -50,7 +50,7 @@ ${choice("approve", "Approve", level === "hod" ? "It goes on to the HR Head." : 
 ${choice("send_back", "Send back for change", "The manager changes the request and submits it again. Say what needs to change.")}
 ${choice("hold", "Put on hold", "It waits until an approver resumes it. Give the reason.")}
 ${choice("reject", "Reject", "Final. Give the reason.")}
-${level === "hr_head" ? `<div class="plan"><input type="checkbox" name="in_plan" value="1" id="in_plan" ${inPlan ? "checked" : ""}><label for="in_plan"><b>This role is in the approved headcount plan</b><br><small class="muted">Check the plan status before approving. Out-of-plan requests go to the Director.</small></label></div>` : ""}
+${level === "hr_head" && summary.headcountAutomatic ? `<p class="muted">Plan status is checked automatically against the configured headcount plan when you approve.</p>` : level === "hr_head" ? `<div class="plan"><input type="checkbox" name="in_plan" value="1" id="in_plan" ${inPlan ? "checked" : ""}><label for="in_plan"><b>This role is in the approved headcount plan</b><br><small class="muted">Check the plan status before approving. Out-of-plan requests go to the Director.</small></label></div>` : ""}
 </fieldset><label class="muted" for="reason">Reason or note</label>
 <textarea id="reason" name="reason" maxlength="2000" placeholder="Required for Reject, Send back and Hold">${esc(reason)}</textarea>
 <button class="rf-primary" type="submit">Record my decision</button>
@@ -108,7 +108,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const { data: user } = await admin.from("users").select("full_name").eq("id", t.user_id).maybeSingle();
     const by = { id: t.user_id, name: ((user as { full_name?: string | null } | null)?.full_name ?? "").trim() || null };
-    const requisition = await decideRequisition(admin, t.organization_id, by, t.entity_id, { decision, reason: reason || undefined, ...(level === "hr_head" ? { inPlan } : {}) }, { notify: requisitionNotifier(admin, t.organization_id, defaultNotifyDeps()), via: "link" });
+    const requisition = await decideRequisition(admin, t.organization_id, by, t.entity_id, { decision, reason: reason || undefined, ...(level === "hr_head" ? { inPlan } : {}) }, { notify: requisitionNotifier(admin, t.organization_id, defaultNotifyDeps(t.organization_id)), via: "link" });
     // The other links for this request were revoked by the notifier before it issued the next level's link (revoking
     // here, after the decision, would also kill the Director's fresh link).
     await recordTokenResult(t.id, "ok", ip);

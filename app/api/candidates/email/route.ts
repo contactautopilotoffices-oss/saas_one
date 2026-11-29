@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { emailConnections, emailToRequisition, listEmails, readEmail, resolveEmailSend, saveEmailDraft, sendEmail, syncEmails } from '@/backend/lib/candidates/email';
 import { connectRecruitmentMailbox } from '@/backend/lib/candidates/resume-mail-oauth';
+import {configureInbox} from '@/backend/lib/candidates/resume-mail';
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess } from '../_lib/auth';
 
 export const runtime = 'nodejs';
@@ -30,7 +31,7 @@ export async function POST(request: Request) {
     let result: unknown;
     switch (body.action) {
       case 'connect-send': result = await connectRecruitmentMailbox(admin, orgId, user.id, request.url, true, body.reconnect === true); break;
-      case 'sync': result = await syncEmails(admin, orgId, body.connectionId); break;
+      case 'sync': await configureInbox(admin,orgId,body.connectionId); result = await syncEmails(admin, orgId, body.connectionId); break;
       case 'draft': result = await saveEmailDraft(admin, orgId, user.id, body); break;
       case 'send': result = await sendEmail(admin, orgId, user.id, body.id, body.reviewedAt); break;
       case 'resolve': result = await resolveEmailSend(admin, orgId, user.id, body.id, body.resolution); break;

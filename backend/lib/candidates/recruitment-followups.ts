@@ -2,6 +2,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { FlowDeps } from "./hiring";
 import { allRows } from "./paged-rows";
+import { screeningReviews } from "./screening-review";
+import { overdueInterviewRounds, type PlannedInterview } from "./interview-plan";
+import { loadStages } from "./stages";
+import { eligibleCandidateIds } from "./candidate-consent";
 import { headOfDepartment, loadRecruitmentConfig } from "./requisitions";
 import { escapeReviewText as esc } from "./review-page";
 import { hasJobPosting, postingDeadlineReached } from "./sourcing";
@@ -18,7 +22,7 @@ export const startsDecisionFollowup = (stage: string) => SHORTLISTED.includes(st
 
 interface PositionRow {
   id: string; organization_id: string; title: string; department: string | null;
-  recruiter_id: string | null; created_at: string; target_days: number;
+  recruiter_id: string | null; created_at: string; target_days: number; interview_rounds: string[];
 }
 interface CandidateRow {
   id: string; position_id: string; stage: string; stage_changed_at: string; full_name: string;
@@ -78,7 +82,7 @@ export async function organisationsWithRecruitmentFollowups(client: SupabaseClie
 }
 
 async function deliver(
-  client: SupabaseClient, orgId: string, deps: Pick<FlowDeps, "appUrl" | "sendEmail">,
+  client: SupabaseClient, orgId: string, deps: Pick<FlowDeps, "appUrl" | "sendEmail" | "notifyInApp">,
   notice: Notice, recipientId: string, email: string, now: Date,
 ): Promise<boolean> {
   const key = { organization_id: orgId, notice_key: notice.key, recipient_id: recipientId };
@@ -101,6 +105,7 @@ async function deliver(
   const html = `<p>${esc(notice.subject)}</p><ul>${notice.lines.map(line => `<li>${esc(line)}</li>`).join("")}</ul><p><a href="${esc(href)}">${notice.memberId ? "View candidate summary" : "Open Recruitment"}</a></p>`;
   try {
     await deps.sendEmail(email, notice.subject, html);
+    await deps.notifyInApp?.([recipientId],{organizationId:orgId,title:notice.subject,message:notice.lines.join(" · ")});
   } catch (failure) {
     const release = await client.from(NOTICES).delete()
       .eq("organization_id", orgId).eq("notice_key", notice.key).eq("recipient_id", recipientId)
@@ -116,18 +121,20 @@ async function deliver(
 }
 
 export async function runRecruitmentFollowups(
-  client: SupabaseClient, orgId: string, deps: Pick<FlowDeps, "appUrl" | "sendEmail">,
+  client: SupabaseClient, orgId: string, deps: Pick<FlowDeps, "appUrl" | "sendEmail" | "notifyInApp">,
   now = new Date(), only?: { positionId: string; memberId: string }, deadline = Infinity,
 ): Promise<number> {
   if (indiaWeekday(now) === 0) return 0;
   const positions = await allRows<PositionRow>((from, to) => {
-    let q = client.from("candidate_positions").select("id, organization_id, title, department, recruiter_id, created_at, target_days")
+    let q = client.from("candidate_positions").select("id, organization_id, title, department, recruiter_id, created_at, target_days, interview_rounds")
       .eq("organization_id", orgId).eq("status", "open").is("deleted_at", null);
     if (only) q = q.eq("id", only.positionId);
     return q.order("id").range(from, to);
   });
   if (!positions.length) return 0;
   const config = await loadRecruitmentConfig(client, orgId);
+  const { stages: configuredStages } = await loadStages(client, orgId);
+  if (config.outreach.holidays.includes(indiaDay(now))) return 0;
   const limits = config.outreach.deadlines;
   const heads = [config.hrHead.userId, config.hrHead.backupUserId];
   const directors = [config.director.userId, config.director.backupUserId];
@@ -143,7 +150,7 @@ export async function runRecruitmentFollowups(
   for (const position of positions) {
     if (Date.now() >= deadline) return 0;
     const { id, title, recruiter_id: recruiter } = position;
-    const age = workingDaysBetween(new Date(position.created_at), now);
+    const age = workingDaysBetween(new Date(position.created_at), now, config.outreach.holidays);
     if (!only && age > position.target_days) ageing.push(`${title} · ${age} working days open (target ${position.target_days})`);
     if (!only && age >= limits.vacancyEscalation) notices.push({
       key: `ageing-director/${id}`, recipients: directors, subject: `Vacancy open for ${limits.vacancyEscalation} working days: ${title}`,
@@ -151,7 +158,7 @@ export async function runRecruitmentFollowups(
     });
 
     const stages = [...new Set([...NEW, config.outreach.screening.stageKey, ...SHORTLISTED, ...SELECTION])];
-    const [members, request, interviews, profiles] = await Promise.all([
+    const [members, request, interviews, profiles, reviews] = await Promise.all([
       allRows<CandidateRow>((from, to) => {
         let q = client.from("recruitment_followup_candidates").select("*").eq("organization_id", orgId)
           .eq("position_id", id).in("stage", stages);
@@ -162,13 +169,14 @@ export async function runRecruitmentFollowups(
       digestDue && recruiter ? allRows<{ round: string | null; at: string }>((from, to) => client.from("recruitment_interviews")
         .select("round, at").eq("organization_id", orgId).eq("position_id", id).eq("status", "scheduled")
         .gte("at", new Date(todayStart).toISOString()).lt("at", new Date(todayStart + DAY).toISOString()).order("at").order("id").range(from, to)) : [],
-      !only && recruiter && workingHoursBetween(new Date(position.created_at), now) >= limits.firstProfiles * 24
+      !only && recruiter && workingHoursBetween(new Date(position.created_at), now, config.outreach.holidays) >= limits.firstProfiles * 24
         ? client.from("recruitment_followup_candidates").select("id").eq("organization_id", orgId).eq("position_id", id).limit(5)
         : null,
+      screeningReviews(client, orgId, id),
     ]);
     if (request.error) throw request.error;
     const approvedAt = request.data?.decided_at as string | null | undefined;
-    if (!only && approvedAt && postingDeadlineReached(approvedAt, now, limits.jdPosting)
+    if (!only && approvedAt && postingDeadlineReached(approvedAt, now, limits.jdPosting, config.outreach.holidays)
       && await hasJobPosting(client, orgId, id, approvedAt) === false) {
       const task = `${title} · JD posting overdue`;
       addTask(recruiter, task);
@@ -185,6 +193,26 @@ export async function runRecruitmentFollowups(
     }
     const manager = (request.data?.raised_by as string | null | undefined) ?? null;
     const hod = headOfDepartment(config, position.department);
+    if (!only && position.interview_rounds?.length) {
+      const [roundMembers, roundInterviews, offered] = await Promise.all([
+        allRows<{ id: string; candidate_id: string; stage: string; stage_changed_at: string }>((from, to) => client.from("candidate_position_members")
+          .select("id, candidate_id, stage, stage_changed_at").eq("organization_id", orgId).eq("position_id", id).is("deleted_at", null).order("id").range(from, to)),
+        allRows<PlannedInterview & { candidate_id: string }>((from, to) => client.from("recruitment_interviews").select("id, candidate_id, round, status, at, status_at")
+          .eq("organization_id", orgId).eq("position_id", id).order("id").range(from, to)),
+        allRows<{ candidate_id: string }>((from, to) => client.from("recruitment_offers").select("id, candidate_id")
+          .eq("organization_id", orgId).eq("position_id", id).order("id").range(from, to)),
+      ]);
+      const eligible = await eligibleCandidateIds(client, orgId, roundMembers.map(m => m.candidate_id));
+      for (const member of roundMembers) {
+        if (!eligible.has(member.candidate_id) || offered.some(o => o.candidate_id === member.candidate_id)) continue;
+        if (configuredStages.find(s => s.key === member.stage)?.kind !== "progress" || NEW.includes(member.stage) || member.stage === config.outreach.screening.stageKey) continue;
+        for (const due of overdueInterviewRounds(position.interview_rounds, roundInterviews.filter(i => i.candidate_id === member.candidate_id), member.stage_changed_at, now, limits.shortlist, config.outreach.holidays)) {
+          notices.push({ key: `round-scheduling/${member.id}/${due.round}/${due.since}`, recipients: recruiter ? [recruiter] : heads,
+            subject: `Interview round scheduling overdue: ${title} · ${due.round}`, lines: [`Schedule ${due.round} within ${limits.shortlist} working days of the previous round completing (or the candidate entering interviews).`], view: "pipeline", positionId: id });
+          addTask(recruiter, `${title} · schedule ${due.round}`);
+        }
+      }
+    }
     for (const interview of interviews) {
       const at = new Date(interview.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
       addTask(recruiter, `${title} · ${interview.round ?? "Interview"} today at ${at}`);
@@ -193,8 +221,8 @@ export async function runRecruitmentFollowups(
       const label = `${member.full_name} · ${title}`;
       if (member.has_offer) continue;
       if (!startsDecisionFollowup(member.stage) && (NEW.includes(member.stage) || member.stage === config.outreach.screening.stageKey)) {
-        if (only || member.screening_answered) continue;
-        const days = Math.floor(workingHoursBetween(new Date(member.received_at), now) / 24);
+        if (only || reviews.has(member.id)) continue;
+        const days = Math.floor(workingHoursBetween(new Date(member.received_at), now, config.outreach.holidays) / 24);
         if (days < limits.screening) continue;
         const step = Math.min(days - limits.screening, 2);
         addTask(recruiter, `Screen ${label} · waiting ${days} working days`);
@@ -209,7 +237,7 @@ export async function runRecruitmentFollowups(
         if (!shortlisted && !final) continue;
         const changedAt = Date.parse(member.stage_changed_at);
         const since = new Date(shortlisted ? changedAt : Math.max(changedAt, Date.parse(member.completed_at!)));
-        const age = Math.floor(workingHoursBetween(since, now) / 24);
+        const age = Math.floor(workingHoursBetween(since, now, config.outreach.holidays) / 24);
         const escalation = shortlisted ? limits.shortlist : limits.selection + 1;
         const step = age >= escalation ? 3 : age >= (shortlisted ? escalation - 1 : limits.selection) ? 2 : age >= 1 ? 1 : 0;
         const subject = shortlisted ? `Shortlist review: ${label}` : `Final selection decision: ${label}`;

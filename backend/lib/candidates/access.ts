@@ -36,8 +36,9 @@ export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRol
 
 export function canActAtApprovalLevel(roles: CandidateRoleFacts | null, level: string): boolean {
   if (!roles?.orgRoles.length) return false;
-  if (level === "hr_head") return resolveCandidateAccess(roles, "configure") || roles.orgRoles.some(role => role.toLowerCase() === "tech");
-  if (level === "director") return roles.orgRoles.some(role => ["director", "org_super_admin", "tech"].includes(role.toLowerCase()));
+  if (roles.orgRoles.every(role => ["tech", "org_admin", "org_super_admin", "system_admin"].includes(role.toLowerCase()))) return false;
+  if (level === "hr_head") return resolveCandidateAccess(roles, "configure");
+  if (level === "director") return roles.orgRoles.some(role => role.toLowerCase() === "director");
   return level === "hod" || level === "hiring_manager";
 }
 

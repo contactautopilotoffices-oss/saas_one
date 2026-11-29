@@ -1,4 +1,6 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { isIP } from "node:net";
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { candidateRoleFacts, getCandidatesAdmin, resolveCandidateAccess, type CandidatePermission, type CandidateRoleFacts } from "@/backend/lib/candidates/access";
@@ -62,10 +64,12 @@ export async function requirePositionResource(
  * Who is acting, for the candidate's history (owner 2026-11-15): the signed-in person's name from the users table,
  * else the part of their email before the @. Never fails the request.
  */
-export async function actorFor(admin: SupabaseClient, user: User): Promise<{ id: string; name: string | null }> {
+export async function actorFor(admin: SupabaseClient, user: User): Promise<{ id: string; name: string | null; ip: string | null }> {
   const { data } = await admin.from("users").select("full_name").eq("id", user.id).maybeSingle();
   const name = (data?.full_name as string | null | undefined)?.trim() || user.email?.split("@")[0] || null;
-  return { id: user.id, name };
+  const h=await headers();
+  const ip=h.get("x-forwarded-for")?.split(",")[0].trim()??"";
+  return { id: user.id, name, ip:isIP(ip)?ip:null };
 }
 
 /** A 429 response if this user went over `limit` for `bucket`, else null. */

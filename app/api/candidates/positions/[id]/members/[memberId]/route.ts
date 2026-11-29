@@ -37,7 +37,7 @@ export async function PATCH(request: Request, { params }: Params) {
     if (startsDecisionFollowup(member.stage)) {
       after(async () => {
         try {
-          await runRecruitmentFollowups(auth.admin, auth.orgId, defaultFlowDeps(), new Date(), { positionId: id, memberId });
+          await runRecruitmentFollowups(auth.admin, auth.orgId, defaultFlowDeps(auth.orgId), new Date(), { positionId: id, memberId });
         } catch (error) {
           console.error("[candidates] immediate decision follow-up failed", error);
         }

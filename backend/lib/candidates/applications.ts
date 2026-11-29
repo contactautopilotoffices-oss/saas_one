@@ -28,7 +28,6 @@ import { CandidateActionError, createRecord, updateRecord } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
 import { ownQuestions, questionsFor } from "./screening-questions";
 import { canUseCandidate, candidateConsent, recordPublicConsent } from "./candidate-consent";
-import { getRetentionPolicy } from "./retention";
 
 const LINKS = "recruitment_application_links";
 const APPLICATIONS = "recruitment_applications";
@@ -215,11 +214,10 @@ export const screeningForm = (s: OutreachSettings, own: ApplicationField[] | nul
 export async function publicForm(client: SupabaseClient, token: string, downloadBrief = false): Promise<PublicForm | null> {
   const link = await linkByToken(client, token);
   if (!link) return null;
-  const [config, position, person, policy] = await Promise.all([
+  const [config, position, person] = await Promise.all([
     loadRecruitmentConfig(client, link.organization_id),
     link.position_id ? client.from("candidate_positions").select("title, location, deleted_at").eq("organization_id", link.organization_id).eq("id", link.position_id).maybeSingle() : Promise.resolve({ data: null }),
     link.candidate_id ? client.from("candidates").select("full_name").eq("organization_id", link.organization_id).eq("id", link.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
-    getRetentionPolicy(client, link.organization_id),
   ]);
   const p = position.data as { title?: string; location?: string | null; deleted_at?: string | null } | null;
   if (p?.deleted_at) return null;
@@ -233,11 +231,8 @@ export async function publicForm(client: SupabaseClient, token: string, download
     if ((s as { status?: string } | null)?.status === "answered") return null;
   }
   const form = screening ? screeningForm(config.outreach, await ownQuestions(client, link.organization_id, link.position_id)) : config.outreach.applicationForm ?? DEFAULT_OUTREACH.applicationForm;
-  const reviewDays = [...new Set(Object.values(policy))].sort((a, b) => a - b);
-  const period = reviewDays.length ? `We review inactive records after ${reviewDays.length === 1 ? reviewDays[0] : `${reviewDays[0]} to ${reviewDays.at(-1)}`} days for statuses covered by our retention schedule.`
-    : "The recruitment team reviews inactive records under its retention process.";
   return {
-    form: { ...form, intro: `${form.intro}\n\nWe collect contact details, work history and answers to assess your application. ${period} To ask us to remove your data, contact the recruitment team using the contact from your job posting or invitation.` },
+    form: { ...form, intro: `${form.intro}\n\nWe collect contact details, work history and answers to assess your application. To ask us to remove your data, contact the recruitment team using the contact from your job posting or invitation.` },
     companyName: config.outreach.companyName,
     role: p?.title ?? null,
     location: p?.location ?? null,

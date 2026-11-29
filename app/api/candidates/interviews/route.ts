@@ -5,6 +5,8 @@ import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/candidates/interview-analysis";
 import { defaultInterviewDeps, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
 import { interviewsBetween } from "@/backend/lib/candidates/recruitment-dashboard";
+import { suggestInterviewSlots } from "@/backend/lib/candidates/interview-availability";
+import { getRecord } from "@/backend/lib/candidates/records";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../_lib/auth";
 
@@ -21,7 +23,21 @@ export async function GET(request: Request) {
   const auth = await requireCandidateAccess(params.get("orgId"));
   if (auth.error) return auth.error;
   try {
-    if (params.get("people") === "1") return NextResponse.json({ people: await defaultInterviewDeps(url.origin).people() });
+    if (params.get("slots") === "1") {
+      const panel = (params.get("panel") || "").split(",").filter(Boolean).map(id => id.toLowerCase());
+      const from = new Date(params.get("from") || Date.now());
+      const positionId = params.get("positionId") || "";
+      const applicationId = params.get("applicationId") || "";
+      if (panel.length > 10 || panel.some(id => !UUID.test(id)) || !UUID.test(positionId) || !UUID.test(applicationId) || !Number.isFinite(+from)) {
+        return NextResponse.json({ error: "Choose the position, candidate, panel and a valid starting time." }, { status: 400 });
+      }
+      await requirePositionOwner(auth, positionId);
+      const people = panel.length ? await defaultInterviewDeps(url.origin, auth.orgId).people() : [];
+      if (panel.some(id => !people.some(p => p.id === id))) return NextResponse.json({ error: "Choose panel members from the interviewer list." }, { status: 400 });
+      const record = await getRecord(auth.admin, auth.orgId, applicationId);
+      return NextResponse.json({ slots: await suggestInterviewSlots(auth.admin, auth.orgId, panel, record.candidateId, from) });
+    }
+    if (params.get("people") === "1") return NextResponse.json({ people: await defaultInterviewDeps(url.origin, auth.orgId).people() });
     const from = params.get("from");
     const to = params.get("to");
     if (from || to) {
@@ -31,7 +47,7 @@ export async function GET(request: Request) {
     }
     const candidateId = params.get("candidateId") ?? "";
     if (!UUID.test(candidateId)) return NextResponse.json({ error: "candidateId is required" }, { status: 400 });
-    const interviews = await listInterviews(auth.admin, auth.orgId, candidateId.toLowerCase(), defaultInterviewDeps(url.origin).appUrl);
+    const interviews = await listInterviews(auth.admin, auth.orgId, candidateId.toLowerCase(), defaultInterviewDeps(url.origin, auth.orgId).appUrl);
     if (!meetingLinkKnownMissing()) {
       const missing = interviews.filter((i) => i.meetingId && i.meeting?.status === "ready" && !i.analysis).map((i) => i.meetingId!);
       const allowed = missing.length ? await auth.admin.from('interview_analysis_consents').select('meeting_id')
@@ -67,7 +83,7 @@ export async function POST(request: Request) {
     await requirePositionOwner(auth, body.positionId);
     const fields = { ...body };
     delete fields.orgId;
-    const result = await scheduleInterview(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), fields, defaultInterviewDeps(new URL(request.url).origin));
+    const result = await scheduleInterview(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), fields, defaultInterviewDeps(new URL(request.url).origin, auth.orgId));
     return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't schedule the interview");

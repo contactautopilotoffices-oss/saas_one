@@ -12,7 +12,6 @@ export async function GET(request: Request) {
     configure: resolveCandidateAccess(roles, "configure"),
     reports: resolveCandidateAccess(roles, "reports"),
     audit: resolveCandidateAccess(roles, "audit"),
-    privacy: resolveCandidateAccess(roles, "privacy_review"),
     requests: auth.access.canRaise || (auth.access.headOf?.length ?? 0) > 0 || auth.access.approverLevels.length > 0,
   }, { headers: { "Cache-Control": "private, no-store" } });
 }

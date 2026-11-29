@@ -48,6 +48,7 @@ export interface Position {
   jdFileName: string | null;
   /** Only on a single position (get), not on the list. */
   jdText?: string | null;
+  interviewRounds?: string[];
   filters: Partial<SearchFilters>;
   prefer: Preferences;
   status: "open" | "closed";
@@ -242,7 +243,15 @@ export const TOP_N_MIN = 1;
 export const TOP_N_MAX = 30;
 export const TOP_N_DEFAULT = 10;
 
-export interface CandidateRecord {
+export interface CandidateProfileFields {
+  alternatePhone?: string | null; state?: string | null; willingToRelocate?: boolean | null;
+  certifications?: string[]; dateOfBirth?: string | null; lastWorkingDay?: string | null;
+  currentAnnualCtc?: number | null; expectedAnnualCtc?: number | null; legacyNotes?: string | null;
+}
+
+export interface CandidateRecord extends CandidateProfileFields {
+  updatedByName?: string;
+  incomplete?: boolean; lastContactedAt?: string | null;
   trackerValues?: Record<string, string> | null;
   /** The record (candidate_applications) id. */
   id: string;
@@ -350,7 +359,7 @@ export interface PastCompany {
 }
 
 /** Body of POST /api/candidates and PATCH /api/candidates/[id]. On PATCH every field is optional. */
-export interface CandidateInput {
+export interface CandidateInput extends CandidateProfileFields {
   fullName: string;
   email?: string | null;
   phone?: string | null;
@@ -964,7 +973,7 @@ export interface OutreachPreview {
 // Where an upload came from, and "already in the database" (owner 2026-11-16; migration 20261116000004) ------------------
 
 export const SOURCE_KINDS = ["own", "naukri", "portal", "vendor"] as const;
-export type SourceKind = (typeof SOURCE_KINDS)[number];
+export type SourceKind = string;
 export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
   own: "Our own search",
   naukri: "Naukri",
@@ -1177,6 +1186,7 @@ export interface RequisitionHierarchy {
 }
 
 export interface Requisition {
+  fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
@@ -1222,6 +1232,9 @@ export interface Requisition {
   updatedAt: string;
   /** Days since it was submitted (until decided). */
   ageDays: number;
+  approvalSlaDays?: number;
+  approvalOverdue?: boolean;
+  headcountCheck?: { inPlan: boolean; openings: number; used: number; requested: number } | null;
   /** Stage 1: the last requisition for the same role title, when there was one. */
   previous?: { id: string; requisitionNo: string | null; status: RequisitionStatus; createdAt: string } | null;
   /** The tracker's "candidates in pipeline": people in the position opened from it (null before it is approved). */
@@ -1247,6 +1260,10 @@ export interface RequisitionApproval {
 
 /** What the signed-in person may do with requisitions. */
 export interface RequisitionAccess {
+  headcountPlanEnabled?: boolean;
+  canOpenPosition?: boolean;
+  holidays?: string[];
+  hodDecisionHours?: number;
   /** HR roles and admins: see every request. */
   seesAll: boolean;
   /** The levels this person approves at (primary or backup; "hod" when they head a department). */
@@ -1457,6 +1474,9 @@ export interface Offer {
   joinedAt: string | null;
   droppedReason: string | null;
   lastContactAt: string | null;
+  lastResponseAt?: string | null;
+  unansweredSince?: string | null;
+  approvalStartedAt?: string | null;
   selectedNote: string | null;
   createdByName: string | null;
   createdAt: string;
@@ -1471,12 +1491,14 @@ export interface Offer {
 
 /** Owner 2026-11-24: an accepted offer handed to onboarding (HRMS). */
 export interface OfferHandover {
+  onboardingCase?: { id: string; status: string } | null;
   id: string; offerId: string; candidateName: string; positionTitle: string | null; joiningDate: string | null; status: "pending" | "taken";
   takenByName: string | null; takenAt: string | null; createdAt: string; snapshot: Record<string, unknown>;
 }
 
 /** The dashboard (spec: Today, Roles, Funnel). */
 export interface RecruitmentDashboard {
+  database?:{total:number;addedThisMonth:number};
   activeCandidates: number;
   interviewWeek: { date: string; count: number }[];
   activity?: { openings: number[]; candidateMoves: number[]; offers: number[] };

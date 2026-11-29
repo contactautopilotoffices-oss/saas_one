@@ -1,3 +1,4 @@
+import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { saveInterviewConsent } from './interview-consent';
 /**
  * Interviews (owner 2026-11-19; HRMS meeting: "FMS meeting integration … generate meeting links directly within the
@@ -24,6 +25,8 @@ import { saveInterviewConsent } from './interview-consent';
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { requireScreeningReview } from "./screening-review";
+import { requireInterviewSlot } from "./interview-availability";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { z } from "zod";
 
@@ -49,7 +52,7 @@ export interface InterviewDeps {
   /** The Task Manager people the interviewers are picked from (the Meeting Assistant's list). */
   people: () => Promise<{ id: string; name: string; department?: string | null }[]>;
   sendWhatsApp: (o: { phone: string; campaignName: string; templateParams: string[]; userName?: string }) => Promise<{ success: boolean; error?: string; providerReference?: string }>;
-  sendEmail: (to: string, subject: string, html: string) => Promise<void>;
+  sendEmail: (to: string, subject: string, html: string,attachments?:{filename:string;content:Buffer;contentType?:string}[]) => Promise<void>;
   /** Where the app is ("https://…"), for the link in the messages. */
   appUrl: string;
   now?: () => Date;
@@ -62,7 +65,7 @@ export interface InterviewDeps {
   alertStakeholders?: (orgId: string, positionId: string, alert: { title: string; message: string; exceptUserIds: string[] }) => Promise<void>;
 }
 
-export function defaultInterviewDeps(appUrl: string): InterviewDeps {
+export function defaultInterviewDeps(appUrl: string, mailOrgId?: string): InterviewDeps {
   return {
     async createMeeting(userId, input) {
       const { MeetingService, MeetingError } = await import("@/task-manager/meetings/MeetingService");
@@ -81,9 +84,10 @@ export function defaultInterviewDeps(appUrl: string): InterviewDeps {
       const { AiSensyService } = await import("@/backend/services/AiSensyService");
       return AiSensyService.sendTemplate(o);
     },
-    async sendEmail(to, subject, html) {
+    async sendEmail(to, subject, html,attachments) {
+      if(mailOrgId)return defaultFlowDeps(mailOrgId).sendEmail(to,subject,html,attachments?.map(a=>({...a,contentType:a.contentType??"application/octet-stream"})));
       const { EmailService } = await import("@/backend/services/EmailService");
-      await EmailService.sendEmail({ to, subject, html });
+      await EmailService.sendEmail({ to, subject, html,attachments });
     },
     appUrl: (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || appUrl).replace(/\/$/, ""),
     scorecardLink: defaultFlowDeps().scorecardLink,
@@ -155,16 +159,22 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const venue = input.venue || null;
 
   const record = await getRecord(client, orgId, input.applicationId);
-  if (!canUseCandidate(await candidateConsent(client, orgId, record.candidateId))) throw new CandidateActionError(409, "Check the candidate's consent before scheduling an interview.");
+  if (!canUseCandidate(await candidateConsent(client, orgId, record.candidateId))) throw new CandidateActionError(409, "This candidate is unavailable for scheduling an interview.");
   const positionId = await assertInPosition(client, orgId, record.candidateId, input.positionId);
-  const { data: pos, error: posErr } = await client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
+  const { data: member, error: memberError } = await client.from("candidate_position_members").select("id")
+    .eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();
+  if (memberError || !member) throw new CandidateActionError(409, "Couldn't confirm the candidate's position. Refresh and try again.");
+  await requireScreeningReview(client, orgId, positionId, record.candidateId, member.id);
+  const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
+  if (pos.interview_rounds?.length && !pos.interview_rounds.some((r: string) => r.toLowerCase() === input.round.toLowerCase())) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
   const role = (pos as { title: string }).title;
 
   // The interviewers: only people on the Task Manager's list (the meeting's own check is the same).
   const everyone = input.interviewerIds.length ? await deps.people() : [];
   const interviewers = [...new Set(input.interviewerIds.map((id) => id.toLowerCase()))].map((id) => everyone.find((p) => p.id.toLowerCase() === id)).filter((p): p is NonNullable<typeof p> => !!p);
+  await requireInterviewSlot(client, orgId, interviewers.map(p => p.id), record.candidateId, when);
 
   let meeting: { id: string; joinPath: string | null } | null = null;
   if (online) {
@@ -233,13 +243,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     if (blacklisted) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "This person is blacklisted. No message goes to them." });
     else if (!record.email) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "No email address on record." });
     else {
-      const html = emailHtml(`Hello ${firstName(record.fullName)}, your ${input.round} interview for the ${role} role at ${settings.companyName}`,
-        [["When", label], ["How", online ? "Video call" : "In person"], ...(venue && !online ? [["Where", venue] as [string, string]] : []),
-          ...(guidelines.length ? [["Please", guidelines.join(" · ")] as [string, string]] : []),
-          ...(settings.companyProfileUrl ? [["About us", settings.companyProfileUrl] as [string, string]] : []),
-          ...(pageUrl ? [["The job, and confirm you will attend", pageUrl] as [string, string]] : [])],
-        joinUrl, online ? "Open the link a few minutes early. You will be let in when the interview starts. This call will be recorded." : "If this time does not suit you, please tell the recruiter who called you.");
-      deliveries.push(tryEmail(deps, record.email, `Interview for ${role} at ${settings.companyName} · ${label}`, html, { to: "candidate", name: record.fullName }));
+      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,{role,round:input.round,interview_time:label,interview_page:where},[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
     }
   }
   // Owner 2026-11-24: the hiring manager, the department head and the Director hear of it (not the people on the panel,
@@ -260,7 +264,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
           ...(venue && !online ? [["Where", venue] as [string, string]] : []), ...(about ? [["Candidate", about] as [string, string]] : []), ...(names ? [["Interviewers", names] as [string, string]] : []),
           ...(input.note ? [["Note", input.note] as [string, string]] : []), ["Scheduled by", by.name ?? "HR"]],
         joinUrl, online ? "You go straight in with your login; the candidate waits until someone in the call lets them in. The call is recorded and the notes appear on the candidate's profile." : "HR records the interview from the Recruitment module; the notes appear on the candidate's profile.", cardLinks.get(p.id) ?? null);
-      deliveries.push(tryEmail(deps, email, `Interview: ${record.fullName} · ${input.round} · ${label}`, html, { to: "interviewer", name: p.name }));
+      deliveries.push(tryEmail(deps, email, `Interview: ${record.fullName} · ${input.round} · ${label}`, html, { to: "interviewer", name: p.name },[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]));
     }
   }
 
@@ -275,9 +279,9 @@ async function memberId(client: SupabaseClient, orgId: string, positionId: strin
   return (data as { id: string }).id;
 }
 
-async function tryEmail(deps: InterviewDeps, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string }): Promise<InterviewSend> {
+async function tryEmail(deps: InterviewDeps, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string },attachments?:{filename:string;content:Buffer;contentType?:string}[]): Promise<InterviewSend> {
   try {
-    await deps.sendEmail(to, subject, html);
+    await deps.sendEmail(to, subject, html,attachments);
     return { ...who, channel: "email", ok: true, note: null };
   } catch (error) {
     console.error("[candidates] interview email failed", error);

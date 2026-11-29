@@ -298,7 +298,7 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
                                 {bullets.map((bullet, i) => <li key={i} className="break-words"><strong>{bullet.label}:</strong> {bullet.value}</li>)}
                             </ul> : <>
                                 <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
-                                {!feedback && <button type="button" disabled={!!busy} onClick={() => void format(note.id)} className="mt-1 text-xs font-semibold text-primary underline-offset-2 hover:underline">{busy === note.id ? 'Formatting…' : 'Format with AI'}</button>}
+                                {!feedback && <button type="button" disabled={!!busy} onClick={() => void format(note.id)} className="mt-1 text-xs font-semibold text-accent underline-offset-2 hover:underline">{busy === note.id ? 'Formatting…' : 'Format with AI'}</button>}
                             </>}
                         </div>;
                     })}

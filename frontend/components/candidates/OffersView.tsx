@@ -1,5 +1,8 @@
 'use client';
+import {ProviderActions} from './ProviderConnections';
 
+import { useDraftState } from './useDraftState';
+import LastChanged from './LastChanged';
 import React, { useEffect, useState } from 'react';
 import { BadgeIndianRupee, Check, ClipboardCheck, Link2, Phone, Send, X } from 'lucide-react';
 import type { OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
@@ -11,7 +14,7 @@ import { EmptyBlock, K_BTN, K_BTN_DANGER, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN
 
 /*
  * Selection and the offer, to joining (owner 2026-11-21; spec Stages 7-9, screen 11 "Offer screen"). On a candidate:
- * the combined scorecard per position and "Select and make an offer" (the CTC against the request's band). In the
+ * the combined scorecard per position and the manager selection requirement. In the
  * Recruitment tab "Offers": every offer, where it stands, and the next step for whoever may take it: the HR Head and the
  * Director approve; HR edits the letter and releases it (blocked while a blank is unfilled), records the answer, logs
  * the calls until joining, and marks joined or dropped. Nothing is decided by the app.
@@ -24,13 +27,10 @@ const TONE: Record<Offer['status'], PillTone> = { pending: 'amber', approved: 'b
 const OPEN: Offer['status'][] = ['pending', 'approved', 'released', 'accepted'];
 const INPUT = `${K_FIELD} w-full`;
 
-/** On a candidate (the Interviews tab): the combined scorecard per position, the offers, and "Select and make an offer". */
+/** On a candidate: consolidated panel feedback and offers; the hiring manager starts approval from their review. */
 export function CandidateOffers({ orgId, record, interviews }: { orgId: string; record: CandidateRecord; interviews: Interview[] }) {
-    const { notify } = useUi();
     const [offers, setOffers] = useState<Offer[] | null>(null);
     const [nonce, setNonce] = useState(0);
-    const [form, setForm] = useState<{ positionId: string; ctc: string; joining: string; note: string } | null>(null);
-    const [busy, setBusy] = useState(false);
     const [managerOrg, setManagerOrg] = useState<string | null>(null);
     const canManage = managerOrg === orgId;
     useEffect(() => {
@@ -46,46 +46,19 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
     // The combined scorecard: every submitted card, per position.
     const positions = [...new Map(interviews.filter(i => i.positionId).map(i => [i.positionId!, i.positionTitle ?? 'Position'])).entries()];
     const cardsFor = (positionId: string) => interviews.filter(i => i.positionId === positionId).flatMap(i => (i.scorecards ?? []).filter(c => c.submittedAt).map(c => ({ ...c, round: i.round })));
-    const make = async () => {
-        if (!form) return;
-        const ctc = Math.round(Number(form.ctc) * 100_000);
-        if (!(ctc > 0)) { notify('Give the offer CTC in lakhs per year, e.g. 4.5.', 'error'); return; }
-        setBusy(true);
-        const res = await api<{ offer: Offer }>('/api/candidates/offers', { json: { orgId, applicationId: record.id, positionId: form.positionId, proposedCtc: ctc, joiningDate: form.joining || null, note: form.note.trim() || undefined } });
-        setBusy(false);
-        if (!res.ok) { notify(res.error, 'error'); return; }
-        notify(`Offer sent for approval to ${res.data.offer.currentApproverName ?? (res.data.offer.currentLevel ? LEVEL[res.data.offer.currentLevel] : 'the HR Head')}${res.data.offer.needsDirector ? '; the Director approves too' : ''}. Add the salary breakup from the offer.`, 'success');
-        setForm(null);
-        setNonce(n => n + 1);
-    };
-
     if (!positions.length && !offers?.length) return null;
     return (
         <section className={`${K_CARD} px-4 py-3`} aria-label="Selection and offer">
             <p className="flex items-center gap-x-1.5 text-sm font-semibold text-text-primary"><BadgeIndianRupee className="h-4 w-4" aria-hidden />Selection and offer</p>
             {positions.map(([positionId, title]) => {
                 const cards = cardsFor(positionId);
-                const rounds = interviews.filter(i => i.positionId === positionId && i.status !== 'cancelled' && i.status !== 'no_show');
-                const eligible = rounds.length > 0 && rounds.every(i => i.status === 'done');
                 const avg = cards.length ? Math.round((cards.reduce((n, c) => n + (c.overall ?? 0), 0) / cards.length) * 10) / 10 : null;
                 const live = offers?.some(o => o.positionId === positionId && ['pending', 'approved', 'released', 'accepted', 'rejected'].includes(o.status));
                 return (
                     <div key={positionId} className={`${K_WELL} mt-2 px-3 py-2.5`}>
                         <p className="text-sm font-semibold text-text-primary">{title}</p>
                         <p className="text-xs text-text-secondary">{cards.length ? `Combined scorecard: ${avg}/5 over ${cards.length} card${cards.length === 1 ? '' : 's'} · ${cards.map(c => `${c.round ?? 'Round'}: ${c.recommendation ? RECOMMENDATION_LABELS[c.recommendation] : '—'}`).join(' · ')}` : 'No scorecard submitted yet.'}</p>
-                        {!live && !eligible && <p className="mt-2 text-sm text-text-secondary">Complete the interviews before making an offer. Panel feedback is optional.</p>}
-                        {canManage && !live && eligible && (form?.positionId === positionId ? (
-                            <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                                <label className="text-xs text-text-secondary">Offer CTC (lakhs per year)<input type="number" min={0} step={0.1} value={form.ctc} onChange={e => setForm({ ...form, ctc: e.target.value })} className={`${INPUT} mt-1`} autoFocus /></label>
-                                <label className="text-xs text-text-secondary">Joining date<input type="date" value={form.joining} onChange={e => setForm({ ...form, joining: e.target.value })} className={`${INPUT} mt-1`} /></label>
-                                <label className="text-xs text-text-secondary sm:col-span-3">Why this candidate (optional)<input value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} maxLength={500} className={`${INPUT} mt-1`} /></label>
-                                <div className="flex gap-2 sm:col-span-3">
-                                    <button type="button" onClick={() => setForm(null)} disabled={busy} className={K_BTN}>Cancel</button>
-                                    <button type="button" onClick={() => void make()} disabled={busy || !form.ctc} className={K_BTN_PRIMARY}>{busy && <Spinner />}Send for approval</button>
-                                </div>
-                                <p className="text-xs text-text-tertiary sm:col-span-3">The annexure goes to the configured approvers for this position. The candidate sees nothing until HR releases the letter of intent.</p>
-                            </div>
-                        ) : <button type="button" onClick={() => setForm({ positionId, ctc: '', joining: '', note: '' })} className={`${K_BTN} mt-2`}><Check className="h-4 w-4" />Select and make an offer</button>)}
+                        {!live && <p className="mt-2 text-sm text-text-secondary">Complete all required interviews and panel feedback. The hiring manager then selects the candidate with a proposed annual CTC under Hiring requests → Record review; offer approval starts automatically.</p>}
                     </div>
                 );
             })}
@@ -97,6 +70,7 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
 
 /** The Recruitment tab "Offers": every offer, newest first, with the next step for whoever may take it. */
 export default function OffersView({ orgId }: { orgId: string }) {
+    const [today, setToday] = useState('');
     const [offers, setOffers] = useState<Offer[] | null>(null);
     const [error, setError] = useState('');
     const [nonce, setNonce] = useState(0);
@@ -111,6 +85,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
             setManagerOrg(res.ok && res.data.canManageOffers ? orgId : null);
             if (!res.ok) { setError(res.error); setOffers([]); return; }
             setError('');
+            setToday(new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10));
             setOffers(res.data.offers);
         });
         return () => ctrl.abort();
@@ -133,8 +108,12 @@ export default function OffersView({ orgId }: { orgId: string }) {
     const activeId = shown.some(o => o.id === selectedId) ? selectedId : shown[0]?.id;
     const mine = (offers ?? []).filter(o => o.canDecide).length;
     const open = (offers ?? []).filter(o => OPEN.includes(o.status)).length;
-    const ready = (handovers ?? []).filter(h => h.status === 'pending').length;
-    const missingHandovers = handovers === null ? [] : (offers ?? []).filter(o => o.status === 'accepted' && !handovers.some(h => h.offerId === o.id));
+    const ready = (handovers ?? []).filter(h => h.status === 'pending' && (h.onboardingCase === undefined || h.onboardingCase?.status === 'open')).length;
+    const missingHandovers = handovers === null ? [] : (offers ?? []).filter(o => {
+        if (o.status !== 'accepted' && o.status !== 'joined') return false;
+        const handover = handovers.find(h => h.offerId === o.id);
+        return !handover || handover.onboardingCase === null && !!o.joiningDate && o.joiningDate <= today;
+    });
     const retry = async (offerId: string) => {
         setHandoverBusy(offerId);
         const res = await api<{ ok: true }>('/api/candidates/offers', { method: 'PATCH', json: { orgId, action: 'retry_handover', offerId } });
@@ -155,7 +134,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
             {error && <p role="alert" className={`${K_CARD} px-4 py-3 text-sm text-error`}>{error}</p>}
             {canManage && handoverError && <p role="alert" className={`${K_CARD} px-4 py-3 text-sm text-error`}>Could not load onboarding handovers: {handoverError}</p>}
             {canManage && missingHandovers.map(o => <div key={o.id} role="alert" className={`${K_CARD} flex flex-wrap items-center gap-3 px-4 py-3 text-sm`}>
-                <span>{o.candidateName} accepted the LOI. Their onboarding handover still needs to be created.</span>
+                <span>{o.candidateName}&rsquo;s onboarding preparation needs a retry.</span>
                 <button type="button" disabled={handoverBusy === o.id} onClick={() => void retry(o.id)} className={K_BTN}>{handoverBusy === o.id && <Spinner />}Retry handover</button>
             </div>)}
             <div className="recruitment-queue" aria-label="Offer priorities">
@@ -168,7 +147,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
                 : (
                     <div className={`${K_CARD} overflow-hidden`}>
                         {shown.length === 0
-                            ? <EmptyBlock icon={BadgeIndianRupee} title={offers.length ? 'Nothing in progress' : 'No offers yet'}>{offers.length ? 'Switch to All to see the closed ones.' : 'Make an offer from a candidate’s Interviews tab.'}</EmptyBlock>
+                            ? <EmptyBlock icon={BadgeIndianRupee} title={offers.length ? 'Nothing in progress' : 'No offers yet'}>{offers.length ? 'Switch to All to see the closed ones.' : 'Final selection under Hiring requests starts offer approval.'}</EmptyBlock>
                             : <div className="grid items-start lg:grid-cols-[300px_minmax(0,1fr)]">
                                 <nav aria-label="Offer list" className="max-h-[640px] overflow-y-auto border-b border-border px-3 py-3 lg:border-b-0 lg:border-r">{shown.map(o => <button type="button" key={o.id} aria-pressed={activeId === o.id} onClick={() => setSelectedId(o.id)} className={`mb-2 w-full rounded-xl px-4 py-4 text-left ${activeId === o.id ? 'bg-surface-elevated ring-1 ring-primary/30' : 'hover:bg-muted'}`}><span className="block font-semibold">{o.candidateName}</span><span className="mb-2 block text-sm text-text-secondary">{o.positionTitle}</span><StatusPill tone={TONE[o.status]}>{OFFER_STATUS_LABELS[o.status]}</StatusPill></button>)}</nav>
                                 <div className="min-w-0">{shown.map(o => <div key={o.id} hidden={activeId !== o.id}><OfferCard orgId={orgId} offer={o} canManage={canManage} onChanged={() => setNonce(n => n + 1)} /></div>)}</div>
@@ -182,12 +161,13 @@ export default function OffersView({ orgId }: { orgId: string }) {
 function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: { orgId: string; offer: Offer; canManage: boolean; onChanged: () => void; compact?: boolean }) {
     const { notify } = useUi();
     const [busy, setBusy] = useState(false);
-    const [step, setStep] = useState<null | 'reject' | 'revise' | 'letter' | 'declined' | 'accepted' | 'dropped' | 'contact'>(null);
+    const [step, setStep] = useState<null | 'reject' | 'revise' | 'letter' | 'declined' | 'accepted' | 'dropped' | 'contact' | 'joining_date'>(null);
+    const [contactOutcome, setContactOutcome] = useState('reached');
     const [breakupOpen, setBreakupOpen] = useState(false);
     const rows = Object.entries(o.breakup ?? {});
-    const [text, setText] = useState('');
-    const [date, setDate] = useState(o.joiningDate ?? '');
-    const [letter, setLetter] = useState(o.letter ?? '');
+    const [text,setText,clearText]=useDraftState(`${orgId}:offer:${o.id}:text`,'');
+    const [date,setDate,clearDate]=useDraftState(`${orgId}:offer:${o.id}:date`,o.joiningDate??'');
+    const [letter,setLetter,clearLetter]=useDraftState(`${orgId}:offer:${o.id}:letter`,o.letter??'');
     const [letterPdf, setLetterPdf] = useState<File | null>(null);
     const letterPath = `/api/candidates/offers/${encodeURIComponent(o.id)}${qs({ orgId })}`;
     const uploadLetter = async () => {
@@ -201,6 +181,7 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
         if (!res.ok) { notify(res.error, 'error'); return; }
         setLetterPdf(null);
         notify('Offer letter PDF attached', 'success');
+        clearText();clearDate();clearLetter();
         onChanged();
     };
     const act = async (json: Record<string, unknown>, done: string) => {
@@ -210,6 +191,7 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
         if (!res.ok) { notify(res.error, 'error'); return; }
         notify(done, 'success');
         setStep(null); setText('');
+        clearText();clearDate();clearLetter();
         onChanged();
     };
     const box = (label: string, required: boolean, submit: () => void, cta: string, danger = false, withDate = false) => (
@@ -221,6 +203,8 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
     );
     return (
         <div className={compact ? `${K_WELL} mt-2 px-4 py-3` : 'px-4 py-4 transition-colors hover:bg-surface-elevated/50 sm:px-5'}>
+            <LastChanged orgId={orgId} table="recruitment_offers" id={o.id} version={o.status}/>
+            {['approved','released','accepted'].includes(o.status)&&<ProviderActions orgId={orgId} id={o.id} kind="offer"/>}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {!compact && <span className="text-[15px] font-semibold text-text-primary">{o.candidateName}</span>}
                 <span className="text-sm text-text-secondary">{o.positionTitle ?? 'Position'}{o.requisitionNo ? ` · ${o.requisitionNo}` : ''}</span>
@@ -294,12 +278,15 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
 
             {canManage && o.status === 'accepted' && !step && (
                 <div className="mt-2 flex flex-wrap gap-2">
+                    <JoiningMessage orgId={orgId} offerId={o.id}/>
                     <button type="button" onClick={() => setStep('contact')} className={K_BTN}><Phone className="h-4 w-4" />Log a call</button>
+                    <button type="button" onClick={() => { setDate(o.joiningDate ?? ''); setStep('joining_date'); }} className={K_BTN}>Change joining date</button>
                     <button type="button" onClick={() => void act({ action: 'joining', outcome: 'joined' }, 'Joined')} disabled={busy} className={K_BTN_PRIMARY}>{busy && <Spinner />}Joined</button>
                     <button type="button" onClick={() => setStep('dropped')} className={K_BTN_GHOST_DANGER}>Did not join</button>
                 </div>
             )}
-            {step === 'contact' && box('What was said', false, () => void act({ action: 'contact', note: text || undefined }, 'Call logged'), 'Log the call')}
+            {step === 'contact' && <><label className="mt-2 block text-sm">Contact outcome<select value={contactOutcome} onChange={e => setContactOutcome(e.target.value)} className={INPUT}><option value="reached">Candidate responded</option><option value="no_response">No response</option></select></label>{box('Contact notes', false, () => void act({ action: 'contact', note: text || undefined, outcome: contactOutcome }, 'Contact logged'), 'Log the call')}</>}
+            {step === 'joining_date' && box('Reason for changing the joining date', true, () => void act({ action: 'joining_date', joiningDate: date, reason: text }, 'Joining date changed; handover and reminders updated'), 'Save joining date', false, true)}
             {step === 'dropped' && box('Why are they not joining?', true, () => void act({ action: 'joining', outcome: 'dropped', reason: text }, 'Dropped: the position is open again; the HR Head and Director are told'), 'Record', true)}
 
             {breakupOpen && <BreakupEditor orgId={orgId} offer={o} onClose={() => setBreakupOpen(false)} onSaved={() => { setBreakupOpen(false); onChanged(); }} />}
@@ -389,7 +376,7 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
     };
     return (
         <section className={`${K_CARD} space-y-2 px-4 py-4 sm:px-5`} aria-label="Handovers to onboarding">
-            <p className="flex items-center gap-1.5 text-[15px] font-semibold text-text-primary"><ClipboardCheck className="h-4 w-4 text-primary" aria-hidden />Ready for onboarding ({pending.length})</p>
+            <p className="flex items-center gap-1.5 text-[15px] font-semibold text-text-primary"><ClipboardCheck className="h-4 w-4 text-primary" aria-hidden />Preboarding and onboarding ({pending.length})</p>
             {handovers.map(h => {
                 const snap = h.snapshot as { candidate?: { email?: string | null; phone?: string | null }; department?: string | null; documents?: { item: string; status: string }[] };
                 const docs = snap.documents ?? [];
@@ -398,12 +385,23 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
                         <span className="font-semibold text-text-primary">{h.candidateName}</span>
                         <span className="text-text-secondary">{[h.positionTitle, snap.department].filter(Boolean).join(' · ')}</span>
                         <span className="text-text-secondary">joining {h.joiningDate ? formatDate(h.joiningDate) : '—'}</span>
+                        {h.onboardingCase ? <span className="text-xs font-medium">Onboarding case {h.onboardingCase.id.slice(0, 8)} · {h.onboardingCase.status}</span> : h.onboardingCase === null && <span className="text-xs text-text-secondary">Onboarding case opens on the joining date</span>}
                         <span className="text-xs text-text-tertiary">{[snap.candidate?.email, snap.candidate?.phone].filter(Boolean).join(' · ')} · documents {docs.filter(d => d.status === 'verified').length}/{docs.length} verified</span>
-                        {h.status === 'pending' ? <button type="button" onClick={() => void take(h.id)} disabled={busy === h.id} className={`${K_BTN} ml-auto`}>{busy === h.id && <Spinner />}Taken by onboarding</button>
+                        {h.status === 'pending' ? <button type="button" onClick={() => void take(h.id)} disabled={busy === h.id || h.onboardingCase === null || !!h.onboardingCase && h.onboardingCase.status !== 'open'} className={`${K_BTN} ml-auto`}>{busy === h.id && <Spinner />}Taken by onboarding</button>
                             : <span className="text-xs text-text-secondary">Taken by {h.takenByName ?? 'onboarding'}{h.takenAt ? ` · ${formatDate(h.takenAt)}` : ''}</span>}
                     </div>
                 );
             })}
         </section>
     );
+}
+
+function JoiningMessage({orgId,offerId}:{orgId:string;offerId:string}){
+ const {notify}=useUi();const [open,setOpen]=useState(false),[kind,setKind]=useState('prejoining'),[venue,setVenue]=useState(''),[contact,setContact]=useState(''),[preview,setPreview]=useState(''),[busy,setBusy]=useState(false);
+ const send=async(review:boolean)=>{setBusy(true);const r=await api<{preview?:string;sent?:boolean}>(`/api/candidates/offers/${offerId}`,{method:'PATCH',json:{orgId,action:'joining_message',kind,venue,contact,preview:review}});setBusy(false);if(!r.ok){notify(r.error,'error');return;}if(review)setPreview(r.data.preview??'');else{setOpen(false);setPreview('');notify('Joining message sent','success');}};
+ return <><button className={K_BTN} onClick={()=>setOpen(true)}>Send joining message</button><Dialog open={open} onClose={()=>!busy&&setOpen(false)} title="Joining message" labelId={`joining-message-${offerId}`} footer={<button className={K_BTN_PRIMARY} disabled={busy} onClick={()=>void send(!preview)}>{preview?'Send this message':'Review message'}</button>}>
+ <label className={K_LABEL}>Message type<select className={INPUT} value={kind} onChange={e=>{setKind(e.target.value);setPreview('');}}><option value="prejoining">Pre-joining WhatsApp</option><option value="joining_instructions">Joining instructions email</option></select></label>
+ <label className={K_LABEL}>Joining venue<input className={INPUT} value={venue} onChange={e=>{setVenue(e.target.value);setPreview('');}}/></label>
+ <label className={K_LABEL}>Recruiter contact<input className={INPUT} value={contact} onChange={e=>{setContact(e.target.value);setPreview('');}}/></label>{preview&&<p className="whitespace-pre-wrap">{preview}</p>}
+ </Dialog></>;
 }

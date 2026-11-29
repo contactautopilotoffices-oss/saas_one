@@ -1,3 +1,5 @@
+import { SOURCE_KIND_LABELS } from "./types";
+import { POSTING_CHANNELS } from "./sourcing-types";
 /**
  * Outreach settings (owner 2026-11-24, from the 23 Nov HR meeting): the job application form's questions, the message
  * templates for bulk WhatsApp and email, and the automatic outreach when a hiring request is approved. All three are
@@ -86,6 +88,9 @@ export const DEFAULT_APPLICATION_FORM: ApplicationFormConfig = {
 // The message templates ----------------------------------------------------------------------------------------------
 
 export const PLACEHOLDERS = {
+  recruiter_contact:"Recruiter email or phone",
+  joining_date:"Joining date",
+  joining_venue:"Joining location",
   first_name: "The candidate's first name",
   full_name: "The candidate's full name",
   role: "The role (the position's title)",
@@ -153,17 +158,17 @@ export const FLOW_TEMPLATES: OutreachTemplate[] = [
     id: "wa_interview_invite",
     name: "Interview invite",
     channel: "whatsapp",
-    campaign: "hr_candidate_interview_invite_v1",
-    params: ["first_name", "round", "role", "company", "interview_time", "interview_page"],
-    body: "Hello {{first_name}},\n\nYour {{round}} interview for the {{role}} role at {{company}} is on {{interview_time}}.\n\nThe job description, our company profile, the interview guidelines and how to join are here: {{interview_page}}\n\nPlease confirm on the same page that you will attend.",
+    campaign: "hr_candidate_interview_invite_v3",
+    params: ["first_name", "role", "company", "interview_time", "interview_page"],
+    body: "Hello {{first_name}},\n\nYour interview for the {{role}} role at {{company}} is on {{interview_time}}.\n\nThe job description, our company profile, the interview guidelines and how to join are here: {{interview_page}}\n\nPlease confirm on the same page that you will attend.",
   },
   {
     id: "wa_interview_reminder",
     name: "Interview reminder",
     channel: "whatsapp",
-    campaign: "hr_candidate_interview_reminder_v1",
-    params: ["first_name", "round", "interview_time", "guidelines", "interview_page"],
-    body: "Hello {{first_name}},\n\nA reminder of your {{round}} interview on {{interview_time}}.\n\n{{guidelines}}\n\nPlease confirm you will attend: {{interview_page}}",
+    campaign: "hr_candidate_interview_reminder_v2",
+    params: ["first_name", "interview_time", "guidelines", "interview_page"],
+    body: "Hello {{first_name}},\n\nThis is a reminder of your interview on {{interview_time}}.\n\n{{guidelines}}\n\nPlease review the interview details and confirm your attendance here: {{interview_page}}",
   },
   {
     id: "email_rejection",
@@ -218,7 +223,16 @@ export function stageNotification(stage: StageDef, whatsappSupported: boolean, r
   return whatsapp || emailTemplateId ? { whatsapp, emailTemplateId } : null;
 }
 
-export const DEFAULT_TEMPLATES: OutreachTemplate[] = [...BASE_TEMPLATES, ...FLOW_TEMPLATES, ...OFFER_TEMPLATES, SELECTION_EMAIL];
+export const EVENT_TEMPLATES:OutreachTemplate[]=[
+ {id:'wa_prejoining',name:'Pre-joining contact (manual)',channel:'whatsapp',campaign:'hr_candidate_prejoining_v1',params:['first_name','role','joining_date','recruiter_name','recruiter_contact'],body:'Hello {{first_name}}, checking in before you join as {{role}} on {{joining_date}}. Please contact {{recruiter_name}} at {{recruiter_contact}} if you need help.'},
+ {id:'email_joining_instructions',name:'Joining instructions (manual)',channel:'email',subject:'Joining instructions for {{role}}',body:'Hello {{first_name}}, please join on {{joining_date}} at {{joining_venue}}. Your contact is {{recruiter_name}}: {{recruiter_contact}}.'},
+ {id:'email_screening',name:'Screening questions',channel:'email',subject:'Screening questions for {{role}}',body:'Hello {{first_name}}, please complete the screening questions for {{role}}: {{screening_link}}'},
+ ...(['interview_invite','interview_reminder','interview_rescheduled','interview_cancelled','offer_reminder'] as const).flatMap(event=>{
+ const body=event==='offer_reminder'?'Hello {{first_name}}, please respond to your offer for {{role}} at {{company}}: {{loi_link}}':event==='interview_cancelled'?'Hello {{first_name}}, your {{round}} interview for {{role}} has been cancelled. Our recruiter will contact you.':'Hello {{first_name}}, '+(event==='interview_rescheduled'?'your interview has been rescheduled. ':'')+'Your {{round}} interview for {{role}} is on {{interview_time}}. Details: {{interview_page}}';
+ return [{id:`email_${event}`,name:event.replaceAll('_',' '),channel:'email' as const,subject:event==='offer_reminder'?'Your offer for {{role}}':'Interview update: {{role}}',body},
+ ...(['interview_rescheduled','interview_cancelled','offer_reminder'].includes(event)?[{id:`wa_${event}`,name:event.replaceAll('_',' '),channel:'whatsapp' as const,campaign:`hr_candidate_${event}_v1`,params:(event==='offer_reminder'?['first_name','role','company','loi_link']:event==='interview_cancelled'?['first_name','role']:['first_name','role','interview_time','interview_page']) as Placeholder[],body:event==='interview_rescheduled'?'Hello {{first_name}},\n\nYour interview for the {{role}} role has been rescheduled to {{interview_time}}.\n\nPlease check the updated details and confirm your attendance here: {{interview_page}}':event==='interview_cancelled'?'Hello {{first_name}},\n\nYour interview for the {{role}} role has been cancelled.\n\nOur recruiter will contact you.':event==='offer_reminder'?'Hello {{first_name}},\n\nThis is a reminder to review your offer for the {{role}} role at {{company}}.\n\nPlease review your letter of intent and salary details, and submit your acceptance or decline using the link below:\n{{loi_link}}\n\nPlease contact our recruitment team if you need any clarification.\n\nRegards,\n{{company}} Recruitment Team':body}]:[])];
+ })];
+export const DEFAULT_TEMPLATES: OutreachTemplate[] = [...BASE_TEMPLATES, ...FLOW_TEMPLATES, ...OFFER_TEMPLATES, SELECTION_EMAIL,...EVENT_TEMPLATES];
 
 // Assignments, documents and offers (owner 2026-11-24) ---------------------------------------------------------------------
 
@@ -256,8 +270,8 @@ export interface OfferConfig {
   benefits: string[];
 }
 export const DEFAULT_OFFER: OfferConfig = {
-  hiringManagerApproves: true,
-  directorAlways: true,
+  hiringManagerApproves: false,
+  directorAlways: false,
   loiTemplateId: "wa_loi",
   earnings: ["Basic", "HRA", "Special allowance", "Conveyance", "Other allowances"],
   deductions: ["Employee PF", "Professional tax", "TDS (estimated)"],
@@ -346,10 +360,28 @@ export interface AutoOutreachConfig {
 export const DEFAULT_AUTO: AutoOutreachConfig = { enabled: false, whatsappTemplateId: "wa_job_opening", emailTemplateId: "email_job_opening", matchLocation: true, maxPerRequest: 50, skipContactedDays: 30 };
 
 export const DEFAULT_RECRUITMENT_DEADLINES = {
-  screening: 2, shortlist: 3, feedback: 2, selection: 2, offerApproval: 2, offerRelease: 1, jdPosting: 2, firstProfiles: 5, vacancyEscalation: 45,
+  requisitionApproval: 3, screening: 2, shortlist: 3, feedback: 2, selection: 2, offerApproval: 2, offerRelease: 1, jdPosting: 2, firstProfiles: 5, vacancyEscalation: 45,
 };
 
+export const DEFAULT_REQUISITION_TIMING = {
+  firstReminderHours: 24, secondReminderHours: 48, escalationHours: 72, hodDecisionHours: 48,
+  firstHoldDays: 15, secondHoldDays: 20, holdEscalationDays: 25, unassignedHours: 48, offerReminderHours: 24, releaseEscalationDays:2, contactEscalationDays:10, contactReminderDays:7, candidateOfferReminderHours:24, offerResponseEscalationDays:4, scorecardFirstReminderHours:24, scorecardEscalationHours:72, screeningFirstReminderHours:24, screeningSecondReminderHours:48, interviewReminderHours:24, interviewFinalReminderHours:2, interviewMarkHours:1, interviewMarkEscalationHours:24,
+};
+export const DEFAULT_SOURCES: Record<string, string> = { ...SOURCE_KIND_LABELS };
+
+export interface HeadcountPlan {
+  enabled: boolean;
+  activatedAt: string | null;
+  entries: { role: string; department: string; location: string; openings: number }[];
+}
+export const DEFAULT_HEADCOUNT_PLAN: HeadcountPlan = { enabled: false, activatedAt: null, entries: [] };
+
 export interface OutreachSettings {
+  headcountPlan: HeadcountPlan;
+  sources: Record<string, string>;
+  postingChannels: Record<string, string>;
+  holidays: string[];
+  requisitionTiming: typeof DEFAULT_REQUISITION_TIMING;
   companyName: string;
   /** Owner 2026-11-24: the company profile link HR sets ({{company_profile}}; shown on the interview page). "" = none yet. */
   companyProfileUrl: string;
@@ -370,6 +402,7 @@ export const DEFAULT_OUTREACH: OutreachSettings = {
   screening: DEFAULT_SCREENING, interview: DEFAULT_INTERVIEW, rejectionEmailTemplateId: "email_rejection",
   assignment: DEFAULT_ASSIGNMENT, documents: DEFAULT_DOCUMENTS, offer: DEFAULT_OFFER,
   deadlines: DEFAULT_RECRUITMENT_DEADLINES,
+  headcountPlan: DEFAULT_HEADCOUNT_PLAN, sources: DEFAULT_SOURCES, postingChannels: POSTING_CHANNELS, holidays: [], requisitionTiming: DEFAULT_REQUISITION_TIMING,
 };
 
 // Validation -----------------------------------------------------------------------------------------------------------
@@ -455,14 +488,44 @@ const OfferInput = z.object({
 });
 const deadline = z.number().int().min(1).max(365);
 const DeadlinesInput = z.object({
+  requisitionApproval: deadline.default(3),
   screening: deadline, shortlist: deadline.min(2), feedback: deadline, selection: deadline,
   offerApproval: deadline, offerRelease: deadline, jdPosting: deadline.default(DEFAULT_RECRUITMENT_DEADLINES.jdPosting), firstProfiles: deadline, vacancyEscalation: deadline,
 });
+const approvalHours = z.number().int().min(1).max(8760);
+const RequisitionTimingInput = z.object({
+  releaseEscalationDays:deadline.default(2),contactEscalationDays:deadline.default(10),contactReminderDays:deadline.default(7),candidateOfferReminderHours:approvalHours.default(24),offerResponseEscalationDays:deadline.default(4),scorecardFirstReminderHours:approvalHours.default(24),scorecardEscalationHours:approvalHours.default(72),screeningFirstReminderHours:approvalHours.default(24),screeningSecondReminderHours:approvalHours.default(48),interviewReminderHours:approvalHours.default(24),interviewFinalReminderHours:approvalHours.default(2),interviewMarkHours:approvalHours.default(1),interviewMarkEscalationHours:approvalHours.default(24),
+  firstReminderHours: approvalHours, secondReminderHours: approvalHours, escalationHours: approvalHours,
+  hodDecisionHours: approvalHours, firstHoldDays: deadline, secondHoldDays: deadline, holdEscalationDays: deadline,
+  unassignedHours: approvalHours, offerReminderHours: approvalHours,
+}).refine(t => t.firstReminderHours < t.secondReminderHours && t.secondReminderHours < t.escalationHours,
+  "Approval reminders must be in order and before escalation.")
+  .refine(t => t.firstHoldDays < t.secondHoldDays && t.secondHoldDays < t.holdEscalationDays,
+    "Hold reminders must be in order and before escalation.")
+ .refine(t=>t.screeningFirstReminderHours<t.screeningSecondReminderHours && t.interviewFinalReminderHours<t.interviewReminderHours && t.interviewMarkHours<t.interviewMarkEscalationHours && t.scorecardFirstReminderHours<t.scorecardEscalationHours,'Reminder timings must be in order and before escalation.');
+const HeadcountPlanInput = z.object({
+  enabled: z.boolean(), activatedAt: z.iso.datetime().nullable().default(null),
+  entries: z.array(z.object({ role: z.string().trim().min(1).max(120), department: z.string().trim().min(1).max(80),
+    location: z.string().trim().min(1).max(80), openings: z.number().int().min(0).max(100_000) })).max(200),
+}).refine(p => !p.enabled || p.entries.length > 0, "Add the approved hiring openings before enabling the headcount plan.")
+  .refine(p => new Set(p.entries.map(e => JSON.stringify([e.role, e.department, e.location].map(v => v.toLowerCase())))).size === p.entries.length,
+    "Keep one headcount-plan row per role, department and location.");
 export const OutreachSettingsInput = z.object({
+  headcountPlan: HeadcountPlanInput.default(DEFAULT_HEADCOUNT_PLAN),
+  sources: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().trim().min(1).max(120))
+    .refine(s => Object.keys(s).length > 0 && Object.keys(s).length <= 50, "Keep 1 to 50 source categories.")
+    .refine(s => new Set(Object.values(s).map(v => v.toLowerCase())).size === Object.keys(s).length, "Source category names must be unique.")
+    .default(DEFAULT_SOURCES),
+  postingChannels: z.record(z.string().regex(/^[a-z][a-z0-9_]{0,39}$/), z.string().trim().min(1).max(120))
+    .refine(s => Object.keys(s).length > 0 && Object.keys(s).length <= 50, "Keep 1 to 50 source categories.")
+    .refine(s => new Set(Object.values(s).map(v => v.toLowerCase())).size === Object.keys(s).length, "Source category names must be unique.")
+    .default(POSTING_CHANNELS),
+  holidays: z.array(z.iso.date()).max(1000).transform(dates => [...new Set(dates)].sort()).default([]),
+  requisitionTiming: RequisitionTimingInput.default(DEFAULT_REQUISITION_TIMING),
   companyName: z.string().trim().min(1).max(120),
   companyProfileUrl: z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\/\S+$/i.test(v), "The company profile link must start with https://."),
   applicationForm: FormInput,
-  templates: z.array(TemplateInput).max(30),
+  templates: z.array(TemplateInput).max(50),
   auto: AutoInput,
   screening: ScreeningInput,
   interview: InterviewInput,
@@ -556,10 +619,13 @@ export function toOutreachSettings(raw: unknown): OutreachSettings {
   const r = raw as Partial<OutreachSettings>;
   const saved = Array.isArray(r.templates) ? (r.templates as OutreachTemplate[]) : null;
   // Restore the screening template removed by the internal-only version; sending remains opt-in.
-  const added = [...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
+  const added = [...EVENT_TEMPLATES,...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
   const templates = saved ? [...saved, ...added.filter((t) => !saved.some((x) => x.id === t.id))] : DEFAULT_TEMPLATES;
   try {
     return validateOutreachSettings({
+      headcountPlan: r.headcountPlan ?? DEFAULT_HEADCOUNT_PLAN,
+      sources: r.sources ?? DEFAULT_SOURCES, postingChannels: r.postingChannels ?? POSTING_CHANNELS, holidays: r.holidays ?? [],
+      requisitionTiming: { ...DEFAULT_REQUISITION_TIMING, ...(r.requisitionTiming ?? {}) },
       companyName: r.companyName ?? DEFAULT_OUTREACH.companyName,
       companyProfileUrl: r.companyProfileUrl ?? "",
       applicationForm: r.applicationForm ?? DEFAULT_APPLICATION_FORM,

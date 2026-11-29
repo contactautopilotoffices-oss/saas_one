@@ -1,0 +1,65 @@
+{
+  "environment": "Local PGlite PostgreSQL engine; business search function with real migrations and synthetic records. Excludes network, hosted database contention, and browser rendering.",
+  "measurements": [
+    {
+      "records": 3000,
+      "query": "default",
+      "milliseconds": [
+        79,
+        56,
+        79
+      ],
+      "matched": 3000
+    },
+    {
+      "records": 3000,
+      "query": "combined",
+      "milliseconds": [
+        72,
+        36,
+        35
+      ],
+      "matched": 518
+    },
+    {
+      "records": 3000,
+      "query": "keyword",
+      "milliseconds": [
+        74,
+        102,
+        91
+      ],
+      "matched": 3000
+    },
+    {
+      "records": 50000,
+      "query": "default",
+      "milliseconds": [
+        2690,
+        2456,
+        2183
+      ],
+      "matched": 50000
+    },
+    {
+      "records": 50000,
+      "query": "combined",
+      "milliseconds": [
+        1891,
+        1866,
+        1144
+      ],
+      "matched": 8869
+    },
+    {
+      "records": 50000,
+      "query": "keyword",
+      "milliseconds": [
+        2031,
+        2099,
+        2196
+      ],
+      "matched": 50000
+    }
+  ]
+}

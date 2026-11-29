@@ -14,7 +14,7 @@ export default function ResumeMail(props: { orgId: string; onImported: () => voi
     {open && <MailPanel {...props} />}
   </details>;
 }
-function MailPanel({ orgId, onImported }: { orgId: string; onImported: () => void }) {
+export function MailPanel({ orgId, onImported }: { orgId: string; onImported: () => void }) {
   const [connections, setConnections] = useState<ResumeMailConnection[]>([]);
   const [id, setId] = useState('');
   const [nonce, setNonce] = useState(0);
@@ -38,7 +38,7 @@ function MailPanel({ orgId, onImported }: { orgId: string; onImported: () => voi
   const items = loadedItems?.key === itemsKey ? loadedItems.items : [];
   const total = loadedItems?.key === itemsKey ? loadedItems.total : 0;
   const applySettings = useCallback((c?: ResumeMailConnection) => {
-    setFolderId(c?.folder_id ?? ''); setSinceDate(c?.since_date?.slice(0, 10) ?? new Date().toISOString().slice(0, 10));
+    setFolderId(c?.folder_id ?? ''); setSinceDate(c?.since_date?.slice(0, 10) ?? '1970-01-01');
     setRole(c?.sourced_role ?? ''); setFrequency(c?.sync_every ?? 'manual'); setConfirmAuto(false);
   }, []);
 
