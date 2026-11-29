@@ -9,9 +9,8 @@ import { BTN_GHOST, BTN_PRIMARY, CARD, FIELD, LABEL, Spinner, WELL } from './ui'
 
 /*
  * "Hiring request approvals" in the Tech dashboard's HR Configs tab (owner 2026-11-20: "move this Hiring request
- * approvals section to the tech login in HR configs tab"; the Tech team and admins change it). The HR Head (and
- * backup) is picked from the HR team, the Director (and backup) from the org super admins. Who
- * approves hiring requests: the HR Head, then the Director when the role is out of plan or above the CTC level; each
+ * approvals section to the tech login in HR configs tab"; the Tech team and admins change it). The HR Head approves
+ * first, then the Director when the role is out of plan or above the CTC level; each
  * with a backup for leave, and for the rule that nobody approves a request they raised. Plus the target days to fill
  * a role opened from an approved request. Stored in organization_settings.recruitment_config (/api/recruitment/settings).
  */
@@ -20,8 +19,8 @@ interface Person { id: string; name: string; department: string | null; role: st
 interface Pools { hr: Person[]; directors: Person[] }
 type Slot = 'hrHead' | 'director';
 const SLOTS: { id: Slot; label: string; hint: string; pool: keyof Pools; from: string }[] = [
-    { id: 'hrHead', label: 'HR Head', hint: 'Reviews every request first and ticks whether the role is in the approved plan.', pool: 'hr', from: 'the HR team' },
-    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level; told about in-plan approvals.', pool: 'directors', from: 'the org super admins' },
+    { id: 'hrHead', label: 'HR Head', hint: 'Reviews every request first and ticks whether the role is in the approved plan.', pool: 'hr', from: 'HR or Tech' },
+    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level; told about in-plan approvals.', pool: 'directors', from: 'Directors, org super admins, or Tech' },
 ];
 const EMPTY: RecruitmentConfig = { hrHead: { userId: null, backupUserId: null }, director: { userId: null, backupUserId: null }, directorCtcLevel: null, targetDays: 21, raisers: { roles: [], userIds: [] }, departmentHeads: [], rejectionReasons: [], offerLetter: "", hierarchy: [], outreach: DEFAULT_OUTREACH };
 
@@ -144,7 +143,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
                     <p className="mt-1 text-xs text-text-tertiary">{badLpa ? <span className="font-medium text-red-800">Enter lakhs per year, e.g. 12 or 12.5.</span> : 'Example: 12 means a role budgeted above ₹12 LPA also goes to the Director, even in plan.'}</p>
                 </div>
                 <div>
-                    <label htmlFor="appr-days" className={LABEL}>Target days to fill an approved role</label>
+                    <label htmlFor="appr-days" className={LABEL}>Target working days to fill an approved role</label>
                     {canConfigure
                         ? <input id="appr-days" type="number" min={1} max={365} value={targetDays} onChange={e => setTargetDays(e.target.value)} disabled={busy} className={`${FIELD} mt-1 w-full`} />
                         : <p id="appr-days" className="mt-1 text-sm font-semibold text-text-primary">{saved.targetDays} days</p>}

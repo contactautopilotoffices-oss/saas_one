@@ -13,13 +13,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { resetHistoryCheck } from "../../backend/lib/candidates/actions";
 import {
   createOffer, decideOffer, editLetter, fileInterview, istToInstant, letterGaps, listOffers, recordJoining, recordResponse, releaseOffer,
-  rescheduleInterview, runInterviewJobs, runOfferJobs, setInterviewStatus, shareScorecard, submitScorecard, type FlowDeps,
+  rescheduleInterview, runInterviewJobs, runOfferJobs, scorecardContext, setInterviewStatus, shareScorecard, submitScorecard, type FlowDeps,
 } from "../../backend/lib/candidates/hiring";
 import { addMembers, createPosition, getPosition, listMembers } from "../../backend/lib/candidates/positions";
 import { interviewsBetween, recruitmentDashboard } from "../../backend/lib/candidates/recruitment-dashboard";
 import { createRecord } from "../../backend/lib/candidates/records";
 import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings";
 import { saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
+import { addWorkingDays, DAY, indiaWeekday } from "../../backend/lib/candidates/workdays";
 
 import { freshDb } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -97,6 +98,7 @@ describe("the hiring flow after booking", () => {
     const [row] = await q<{ at_local: string; reminded_24_at: string | null }>("select at_local, reminded_24_at from public.recruitment_interviews where id = $1", [interviewId]);
     assert.deepEqual(row, { at_local: "2026-11-23T15:00", reminded_24_at: null });
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 0 });
+    await assert.rejects(setInterviewStatus(client, ORG, ME, interviewId, { status: "cancelled" }, deps), /already closed/);
   });
 
   it("takes each scorecard once, needs a comment to reject, and shows the others only after submitting", async () => {
@@ -131,6 +133,32 @@ describe("the hiring flow after booking", () => {
     assert.equal((await runInterviewJobs(client, ORG, { ...deps, now: () => new Date(istToInstant("2026-11-23T15:00").getTime() + 30 * 3_600_000) })).chasers, 0);
   });
 
+  it("shows only the assigned candidate's job description and resume to the unused scorecard link", async () => {
+    const [card] = await q<{ id: string }>("select id from public.recruitment_scorecards where interview_id = $1 and panel_user_id = $2", [interviewId, PANEL]);
+    const fresh = await fileInterview(client, ORG, ME, {
+      id: "22222222-2222-4222-8222-222222222223", candidateId: farah.candidateId, applicationId: farah.id, positionId,
+      round: "Technical", atLocal: "2026-11-25T11:00", mode: "in_person", venue: null, interviewers: [{ id: PANEL, name: "Priya Shah" }], joinPath: null,
+    });
+    const token = { entityId: fresh.get(PANEL)!, organizationId: ORG, userId: PANEL };
+    await q("update public.candidate_positions set jd_text = 'Review monthly accounts' where id = $1", [positionId]);
+    await q(`insert into public.candidate_resume_files (organization_id, candidate_id, sha256, file_name, file_type, file_size, storage_path, status, resume_text)
+      values ($1, $2, repeat('a', 64), 'Farah.pdf', 'application/pdf', 10, 'farah.pdf', 'ready', 'Reconciled monthly accounts'),
+      ($1, null, repeat('b', 64), 'Unrelated.pdf', 'application/pdf', 10, 'unrelated.pdf', 'ready', 'Private unrelated resume')`, [ORG, farah.candidateId]);
+    const context = await scorecardContext(client, token);
+    assert.equal(context?.candidate, "Farah Naik");
+    assert.equal(context?.jd, "Review monthly accounts");
+    assert.deepEqual([context?.resume.name, context?.resume.text], ["Farah.pdf", "Reconciled monthly accounts"]);
+    assert.ok(context?.resume.id);
+    assert.equal(await scorecardContext(client, { ...token, userId: PANEL2 }), null);
+    assert.equal(await scorecardContext(client, { ...token, organizationId: PANEL2 }), null);
+    assert.equal(await scorecardContext(client, { ...token, entityId: card.id }), null);
+    await q("update public.candidates set removed_at = now() where id = $1", [farah.candidateId]);
+    assert.equal(await scorecardContext(client, token), null);
+    await q("update public.candidates set removed_at = null where id = $1", [farah.candidateId]);
+    await q("update public.recruitment_interviews set status = 'cancelled' where id = $1", ["22222222-2222-4222-8222-222222222223"]);
+    assert.equal(await scorecardContext(client, token), null);
+  });
+
   it("routes an offer above the band to the HR Head then the Director; never the proposer; the letter's blanks block release", async () => {
     await assert.rejects(createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 0 }, deps), /CTC/);
     const offer = await createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 450_000, joiningDate: "2026-12-15", note: "Best of three." }, deps);
@@ -148,6 +176,13 @@ describe("the hiring flow after booking", () => {
     assert.equal(approved.status, "approved");
     assert.match(approved.letter ?? "", /Dear Farah Naik,[\s\S]*Accounts Executive[\s\S]*Vadodara[\s\S]*₹4.5 LPA[\s\S]*2026-12-15/);
     assert.deepEqual(approved.letterGaps, ["{{recruiter_name}}"], "the app does not know the recruiter's name here");
+    const [decision] = await q<{ created_at: string }>("select created_at from public.recruitment_offer_events where offer_id = $1 and action = 'approved' order by created_at desc limit 1", [offer.id]);
+    const approvedAt = new Date(decision.created_at);
+    const releaseDue = addWorkingDays(approvedAt, indiaWeekday(approvedAt) === 0 ? 2 : 1);
+    assert.equal(await runOfferJobs(client, ORG, deps, new Date(+approvedAt + DAY / 2)), 0);
+    assert.equal(await runOfferJobs(client, ORG, deps, releaseDue), 1);
+    assert.ok(sent.some(s => s.to === "roohi@example.com" && /Approved LOI waiting/.test(s.subject)));
+    assert.equal(await runOfferJobs(client, ORG, deps, releaseDue), 0);
     await assert.rejects(releaseOffer(client, ORG, ME, offer.id, deps), /Fill the blanks/);
     const fixed = await editLetter(client, ORG, ME, offer.id, { letter: (approved.letter ?? "").replace("{{recruiter_name}}", "Roohi") });
     assert.deepEqual(letterGaps(fixed.letter), []);
@@ -160,7 +195,7 @@ describe("the hiring flow after booking", () => {
   it("chases an unanswered offer, records the answer, and closes the position when the person joins", async () => {
     const [offer] = await listOffers(client, ORG, { userId: RECRUITER }, { candidateId: farah.candidateId });
     sent.length = 0;
-    await runOfferJobs(client, ORG, { ...deps, now: () => new Date(Date.now() + 25 * 3_600_000) });
+    await runOfferJobs(client, ORG, deps, addWorkingDays(new Date(offer.releasedAt!), 2));
     assert.ok(sent.some((s) => s.to === "farah@example.com" && /Reminder: your offer/.test(s.subject)));
     await assert.rejects(recordResponse(client, ORG, ME, offer.id, { response: "declined" }), /reason/);
     const accepted = await recordResponse(client, ORG, ME, offer.id, { response: "accepted" });

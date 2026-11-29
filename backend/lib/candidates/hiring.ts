@@ -35,6 +35,9 @@ import { activeRoles, headOfDepartment, HR_ROLES, loadRecruitmentConfig } from "
 import { findStage } from "./stage-list";
 import { loadStages } from "./stages";
 import { moveMember } from "./positions";
+import { workingHoursBetween } from "./workdays";
+import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
+import { canActAtApprovalLevel, candidateRoleFacts } from "./access";
 import {
   INTERVIEW_STATUS_LABELS, RECOMMENDATIONS, SCORECARD_SKILLS,
   type InterviewStatus, type Offer, type OfferHandover, type OfferStatus, type RecruitmentConfig, type Scorecard,
@@ -52,6 +55,7 @@ const DAY = 86_400_000;
 export const missingFlow = (error: { code?: string; message?: string } | null | undefined) =>
   Boolean(error) && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error?.code ?? "") || /recruitment_(interviews|scorecards|offers|offer_events)|does not exist|schema cache/i.test(error?.message ?? ""));
 function fail(what: string, error: { code?: string; message?: string }): never {
+  if (/handover/.test(what) && missingFlow(error)) throw new CandidateActionError(503, "Onboarding handover needs a database update first: apply 20261124000004_recruitment_assignment_loi_audit.sql.");
   if (/hod_approver_id|approval_revision/.test(error.message ?? "")) throw new CandidateActionError(503, "Apply the recruitment selection gates migration before using offers.");
   if (missingFlow(error)) throw new CandidateActionError(503, HIRING_FLOW_MIGRATION_MESSAGE);
   console.error(`[candidates] hiring: ${what}`, error);
@@ -240,7 +244,7 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
     // reschedules and cancellations go to the panel only.
     candidate: {
       name: (person as { full_name?: string } | null)?.full_name ?? "the candidate",
-      email: (person as { blacklisted_at?: string | null } | null)?.blacklisted_at ? null : ((person as { email?: string | null } | null)?.email ?? null),
+      email: await canContactCandidate(client, orgId, row.candidate_id) ? ((person as { email?: string | null } | null)?.email ?? null) : null,
     },
     role: (pos as { title?: string } | null)?.title ?? null,
     panel: row.interviewer_ids.map((id) => people.get(id)).filter(Boolean) as { name: string | null; email: string | null }[],
@@ -256,11 +260,14 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
   if (!parsed.success) throw new CandidateActionError(400, "Pick done, no-show or cancelled.");
   const row = await loadInterview(client, orgId, id);
   const { status } = parsed.data;
+  if (row.status === status) return { status, told: 0 };
+  if (row.status !== "scheduled") throw new CandidateActionError(409, "This interview is already closed. Refresh to see its status.");
   const reason = parsed.data.reason || null;
-  if (status === "no_show" && !reason) { /* a no-show needs no reason; kept optional */ }
   const now = (deps.now?.() ?? new Date()).toISOString();
-  const { error } = await client.from(INTERVIEWS).update({ status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now }).eq("organization_id", orgId).eq("id", row.id);
+  const { data, error } = await client.from(INTERVIEWS).update({ status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now })
+    .eq("organization_id", orgId).eq("id", row.id).eq("status", "scheduled").select("id").maybeSingle();
   if (error) fail("save the interview", error);
+  if (!data) throw new CandidateActionError(409, "The interview was already updated. Refresh to see its status.");
   await recordAction(client, orgId, by, {
     candidateId: row.candidate_id, applicationId: row.application_id, positionId: row.position_id, action: "remark",
     toValue: `Interview ${row.round ?? ""}: ${INTERVIEW_STATUS_LABELS[status]}`.replace(/\s+:/, ":"), remark: reason, meta: { kind: "interview_status", interviewId: row.id, status },
@@ -340,6 +347,33 @@ export async function getScorecard(client: SupabaseClient, id: string): Promise<
   return { ...toScorecard(data as Record<string, unknown>), organizationId: d.organization_id, panelUserId: d.panel_user_id };
 }
 
+/** Context for the recipient of a valid, unused scorecard link. */
+export async function scorecardContext(client: SupabaseClient, token: { entityId: string; organizationId: string; userId: string }) {
+  const { entityId, organizationId: orgId, userId } = token;
+  const card = await getScorecard(client, entityId);
+  if (card.organizationId !== orgId || card.panelUserId !== userId || card.submittedAt) return null;
+  const interview = await loadInterview(client, orgId, card.interviewId);
+  if (!interview.interviewer_ids.includes(userId) || interview.status === "cancelled" || interview.status === "no_show") return null;
+  if (!canUseCandidate(await candidateConsent(client, orgId, interview.candidate_id))) return null;
+  const { data: candidate, error } = await client.from("candidates").select("full_name")
+    .eq("organization_id", orgId).eq("id", interview.candidate_id).is("removed_at", null).maybeSingle();
+  if (error) fail("load the scorecard candidate", error);
+  if (!candidate) return null;
+  const [position, resume] = await Promise.all([
+    interview.position_id ? client.from("candidate_positions").select("title, summary, jd_text").eq("organization_id", orgId)
+      .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : Promise.resolve({ data: null }),
+    client.from("candidate_resume_files").select("id, file_name, resume_text").eq("organization_id", orgId)
+      .eq("candidate_id", interview.candidate_id).eq("status", "ready").order("created_at", { ascending: false })
+      .order("id", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  return {
+    candidateId: interview.candidate_id, candidate: candidate.full_name as string, role: (position.data?.title ?? null) as string | null,
+    round: interview.round, when: istText(new Date(interview.at)), panelName: card.panelName,
+    jd: [position.data?.summary, position.data?.jd_text].filter(Boolean).join("\n\n").slice(0, 20_000),
+    resume: { id: (resume.data?.id ?? null) as string | null, name: (resume.data?.file_name ?? null) as string | null, text: String(resume.data?.resume_text ?? "").trim().slice(0, 30_000) },
+  };
+}
+
 export async function shareScorecard(client: SupabaseClient, orgId: string, id: unknown, action: unknown, deps: FlowDeps) {
   if (typeof id !== "string" || !UUID.test(id) || (action !== "copy" && action !== "email")) throw new CandidateActionError(400, "Choose a scorecard and how to share it.");
   const card = await getScorecard(client, id);
@@ -417,7 +451,7 @@ export async function runInterviewJobs(client: SupabaseClient, orgId: string, de
       const ctx = await interviewContext(client, orgId, row);
       await send(deps, [ctx.booker?.email], `Mark the interview: ${ctx.candidate.name} · ${row.round ?? ""}`, mail(`Did the interview with ${ctx.candidate.name} happen?`, [["Round", row.round ?? "—"], ["Was at", istText(new Date(at))], ["Role", ctx.role ?? "—"]], { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment" }, "Open the candidate's Interviews tab and mark it done, no-show or cancelled."));
       await stamp("nudged_at"); nudges += 1;
-    } else if (until < -DAY && !row.escalated_at) {
+    } else if (workingHoursBetween(new Date(at), now) >= 24 && !row.escalated_at) {
       const ctx = await interviewContext(client, orgId, row);
       const heads = await emailsOf(client, hrHeads(config));
       await send(deps, [...heads.values()].map((p) => p.email), `Not marked for a day: interview with ${ctx.candidate.name}`, mail(`The ${row.round ?? ""} interview with ${ctx.candidate.name} is still not marked done, no-show or cancelled.`, [["Was at", istText(new Date(at))], ["Booked by", ctx.booker?.name ?? "—"], ["Role", ctx.role ?? "—"]], null, null));
@@ -434,13 +468,14 @@ export async function runInterviewJobs(client: SupabaseClient, orgId: string, de
     for (const card of pending) {
       const row = byId.get(card.interview_id);
       if (!row) continue;
-      const since = now.getTime() - new Date(row.at).getTime();
-      const step = since >= 72 * HOUR && !card.escalated_at ? "escalated_at" : since >= 48 * HOUR && !card.chased_48_at ? "chased_48_at" : since >= 24 * HOUR && !card.chased_24_at ? "chased_24_at" : null;
-      if (!step) continue;
+      const since = workingHoursBetween(new Date(row.at), now);
+      const deadline = config.outreach.deadlines.feedback * 24;
+      const step = since >= deadline + 24 ? "escalated_at" : since >= deadline ? "chased_48_at" : since >= 24 ? "chased_24_at" : null;
+      if (!step || card[step]) continue;
       const ctx = await interviewContext(client, orgId, row);
       if (step === "escalated_at") {
         const heads = await emailsOf(client, hrHeads(config));
-        await send(deps, [...heads.values()].map((p) => p.email), `Scorecard missing for 3 days: ${card.panel_name ?? "an interviewer"} · ${ctx.candidate.name}`, mail(`${card.panel_name ?? "An interviewer"} has not filled the scorecard for ${ctx.candidate.name} (${row.round ?? "interview"}, ${istText(new Date(row.at))}).`, [], null, null));
+        await send(deps, [...heads.values()].map((p) => p.email), `Scorecard overdue: ${card.panel_name ?? "an interviewer"} · ${ctx.candidate.name}`, mail(`${card.panel_name ?? "An interviewer"} has not filled the scorecard for ${ctx.candidate.name} (${row.round ?? "interview"}, ${istText(new Date(row.at))}).`, [], null, null));
       } else if (card.panel_user_id) {
         const person = (await emailsOf(client, [card.panel_user_id])).get(card.panel_user_id);
         const link = await deps.scorecardLink(orgId, { id: card.id, userId: card.panel_user_id, interviewId: row.id, expiresAt: new Date(now.getTime() + 7 * DAY) }, { scorecardId: card.id, interviewId: row.id, candidate: ctx.candidate.name, role: ctx.role, round: row.round, when: istText(new Date(row.at)), panelName: card.panel_name, designation: null });
@@ -495,7 +530,7 @@ async function whatsappReminders(client: SupabaseClient, orgId: string, deps: Fl
     const { data: person } = await client.from("candidates").select("full_name, phone, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id).maybeSingle();
     const p = person as { full_name?: string | null; phone?: string | null; blacklisted_at?: string | null } | null;
     const phone = parsePhone(p?.phone ?? "").key;
-    if (!p || p.blacklisted_at || !phone) continue;
+    if (!p || p.blacklisted_at || !phone || !await canContactCandidate(client, orgId, row.candidate_id)) continue;
     const { data: stamped } = await client.from(INTERVIEWS).update({ wa_reminded_at: now.toISOString() }).eq("id", row.id).is("wa_reminded_at", null).select("id");
     if (!(stamped ?? []).length) continue;
     const { data: pos } = row.position_id ? await client.from("candidate_positions").select("title, location").eq("id", row.position_id).maybeSingle() : { data: null };
@@ -628,14 +663,17 @@ async function toOffers(client: SupabaseClient, orgId: string, rows: Record<stri
   });
 }
 
-export async function listOffers(client: SupabaseClient, orgId: string, viewer: { userId: string }, filter: { candidateId?: string } = {}): Promise<Offer[]> {
+export async function listOffers(client: SupabaseClient, orgId: string, viewer: { userId: string }, filter: { candidateId?: string; assignedOnly?: boolean } = {}): Promise<Offer[]> {
+  const config = await loadRecruitmentConfig(client, orgId);
+  if (filter.assignedOnly && !directors(config).includes(viewer.userId)) return [];
   const { data, error } = await withExtras((columns) => {
     let q = client.from(OFFERS).select(columns).eq("organization_id", orgId).order("created_at", { ascending: false }).limit(300);
     if (filter.candidateId) q = q.eq("candidate_id", filter.candidateId);
+    if (filter.assignedOnly) q = q.eq("status", "pending").eq("current_level", "director");
     return q;
   });
   if (error) fail("load the offers", error);
-  return toOffers(client, orgId, (data ?? []) as unknown as Record<string, unknown>[], { userId: viewer.userId, config: await loadRecruitmentConfig(client, orgId) });
+  return toOffers(client, orgId, (data ?? []) as unknown as Record<string, unknown>[], { userId: viewer.userId, config });
 }
 
 async function loadOffer(client: SupabaseClient, orgId: string, id: unknown): Promise<Record<string, unknown>> {
@@ -648,6 +686,7 @@ async function loadOffer(client: SupabaseClient, orgId: string, id: unknown): Pr
 async function event(client: SupabaseClient, orgId: string, offerId: string, by: Actor | null, action: string, level: string | null, reason: string | null) {
   const { error } = await client.from(EVENTS).insert({ organization_id: orgId, offer_id: offerId, action, level, reason, by_user: by?.id ?? null, by_name: by?.name ?? null });
   if (error) fail("record the step", error);
+  await audit(client, orgId, by, { action: "offer_event", entityType: "offer", entityId: offerId, after: { action, level }, detail: reason });
 }
 async function one(client: SupabaseClient, orgId: string, id: string, userId: string): Promise<Offer> {
   const row = await loadOffer(client, orgId, id);
@@ -742,16 +781,21 @@ function nextApprover(level: OfferLevel, row: Record<string, unknown>, config: R
 async function tellApprover(client: SupabaseClient, orgId: string, deps: FlowDeps, offer: Offer, approverId: string, level: OfferLevel, reminder = false) {
   const who = (await emailsOf(client, [approverId])).get(approverId);
   const config = await loadRecruitmentConfig(client, orgId);
-  const summary: OfferLinkSummary = { approvalRevision: offer.approvalRevision, candidateName: offer.candidateName, role: offer.positionTitle, ctc: offer.proposedCtc, bandMin: offer.bandMin, bandMax: offer.bandMax, joiningDate: offer.joiningDate, proposedBy: offer.createdByName, note: offer.selectedNote, breakup: offer.breakup, groups: breakupGroups(offer.breakup, config.outreach.offer) };
+  const compensation = level === "hr_head" || level === "director";
+  const summary: OfferLinkSummary = { approvalRevision: offer.approvalRevision, candidateName: offer.candidateName, role: offer.positionTitle, ctc: compensation ? offer.proposedCtc : 0,
+    bandMin: compensation ? offer.bandMin : null, bandMax: compensation ? offer.bandMax : null, joiningDate: offer.joiningDate, proposedBy: offer.createdByName,
+    note: compensation ? offer.selectedNote : null, breakup: compensation ? offer.breakup : {}, groups: breakupGroups(compensation ? offer.breakup : {}, config.outreach.offer) };
+  const payRows: [string, string][] = compensation ? [["Offer CTC", lpa(offer.proposedCtc)], ["Budget band", `${lpa(offer.bandMin)} to ${lpa(offer.bandMax)}`],
+    ...(offer.variancePct ? [["Above the band by", `${offer.variancePct}%`] as [string, string]] : [])] : [];
   let link: string | null = null;
   try { link = (await deps.offerDecisionLink?.(orgId, offer.id, approverId, level, summary)) ?? null; } catch (error) { console.error("[candidates] offer decision link failed", error); }
   const html = mail(
     `Hello ${firstName(who?.name)}, an offer needs your approval as ${OFFER_LEVEL_LABELS[level]}. The candidate sees nothing until every approval is in.`,
-    [["Candidate", offer.candidateName], ["Role", offer.positionTitle ?? "—"], ["Offer CTC", lpa(offer.proposedCtc)], ["Budget band", `${lpa(offer.bandMin)} to ${lpa(offer.bandMax)}`],
-      ...(offer.variancePct ? [["Above the band by", `${offer.variancePct}%`] as [string, string]] : []), ["Joining", offer.joiningDate ?? "—"], ["Proposed by", offer.createdByName ?? "—"]],
+    [["Candidate", offer.candidateName], ["Role", offer.positionTitle ?? "—"], ...payRows, ["Joining", offer.joiningDate ?? "—"], ["Proposed by", offer.createdByName ?? "—"]],
     link ? { href: link, label: "Approve or send back" } : { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment → Offers" },
-    link ? "The button works once and needs no login." : null);
-  await send(deps, [who?.email], `${reminder ? "Reminder: " : ""}Offer to approve: ${offer.candidateName} · ${offer.positionTitle ?? ""}`, html.replace(/<\/table>/, `</table>${breakupHtml(offer.breakup, config.outreach.offer)}`));
+    link ? "Sign in with your assigned work account to use this link." : null);
+  await send(deps, [who?.email], `${reminder ? "Reminder: " : ""}Offer to approve: ${offer.candidateName} · ${offer.positionTitle ?? ""}`,
+    compensation ? html.replace(/<\/table>/, `</table>${breakupHtml(offer.breakup, config.outreach.offer)}`) : html);
 }
 
 const DecideInput = z.object({ approvalRevision: z.number().int().positive().optional(), expectedLevel: z.enum(["hiring_manager", "hod", "hr_head", "director"]).optional(), decision: z.enum(["approve", "reject", "revise"]), reason: z.string().trim().max(2000).optional() });
@@ -773,6 +817,9 @@ export async function decideOffer(client: SupabaseClient, orgId: string, by: Act
   }
   const allowed = (level === "hiring_manager" || level === "hod") ? [row.current_approver_id as string] : level === "hr_head" ? hrHeads(config) : directors(config);
   if (!allowed.includes(by.id)) throw new CandidateActionError(403, level === "hiring_manager" ? "Only the hiring manager who raised the request can decide on this offer now." : `Only the ${OFFER_LEVEL_LABELS[level]} (or their backup) can decide on this offer now.`);
+  if (!canActAtApprovalLevel(await candidateRoleFacts(by.id, orgId, client), level)) {
+    throw new CandidateActionError(403, "Your active recruitment role cannot approve at this step.");
+  }
   if (decision !== "approve" && !reason) throw new CandidateActionError(400, decision === "reject" ? "Give the reason for rejecting." : "Say what to revise.");
   const now = (deps.now?.() ?? new Date()).toISOString();
   const update = async (values: Record<string, unknown>) => {
@@ -905,6 +952,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   if (gaps.length) throw new CandidateActionError(400, `Fill the blanks in the letter first: ${gaps.join(", ")}.`);
   const { data: person } = await client.from("candidates").select("full_name, email, phone, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id as string).maybeSingle();
   if ((person as { blacklisted_at?: string | null } | null)?.blacklisted_at) throw new CandidateActionError(409, "This person is blacklisted. No message goes to them, so the letter cannot be released.");
+  if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check consent before releasing the letter.");
   const email = (person as { email?: string | null } | null)?.email;
   if (!email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
   const offer = (await toOffers(client, orgId, [row]))[0];
@@ -1008,7 +1056,10 @@ async function applyResponse(client: SupabaseClient, orgId: string, by: Actor, r
   if (!(result.data ?? []).length) throw new CandidateActionError(409, "This offer was already answered.");
   await event(client, orgId, row.id as string, by, response, null, parsed.data.reason || null);
   await recordAction(client, orgId, by, { candidateId: row.candidate_id as string, applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null, action: "remark", toValue: `${response === "accepted" ? `Offer accepted · joining ${joining}` : "Offer declined"}${via === "candidate" ? " (on the letter-of-intent page)" : ""}`, remark: parsed.data.reason || null, meta: { kind: "offer_response", offerId: row.id, response, via } });
-  if (response === "accepted") await handOver(client, orgId, { ...row, joining_date: joining }, deps);
+  if (response === "accepted") {
+    try { await handOver(client, orgId, { ...row, ...values, responded_via: via }, deps); }
+    catch (error) { console.error("[candidates] accepted offer awaits handover retry", error); }
+  }
   else if (via === "candidate" && deps) {
     const people = await emailsOf(client, [row.created_by as string]);
     await send(deps, [...people.values()].map((p) => p.email), `Offer declined: ${(await toOffers(client, orgId, [row]))[0].candidateName}`, mail("The candidate declined the letter of intent on its page.", [["Reason", parsed.data.reason ?? "—"]], null, null));
@@ -1031,8 +1082,7 @@ async function offerByToken(client: SupabaseClient, token: string): Promise<Reco
   if (error) { if (!extrasMissing(error)) console.error("[candidates] offer page: read failed", error); return null; }
   const row = data as Record<string, unknown> | null;
   if (!row) return null;
-  const person = await client.from("candidates").select("removed_at").eq("organization_id", row.organization_id as string).eq("id", row.candidate_id as string).maybeSingle();
-  return person.error || !person.data || person.data.removed_at ? null : row;
+  return canUseCandidate(await candidateConsent(client, row.organization_id as string, row.candidate_id as string)) ? row : null;
 }
 
 const PUBLIC_OFFER_STATUSES = ["released", "accepted", "declined", "joined"];
@@ -1075,31 +1125,45 @@ export async function respondOnPage(client: SupabaseClient, token: string, body:
 
 // Handover to onboarding (owner 2026-11-24) -----------------------------------------------------------------------------
 
-/** An accepted offer is handed to onboarding (HRMS): everything collected, in one place; the HR team is told. Never throws. */
+/** Saves the handover once; acceptance remains valid if saving fails and HR or the hourly job retries. */
 async function handOver(client: SupabaseClient, orgId: string, row: Record<string, unknown>, deps?: FlowDeps): Promise<void> {
+  const existing = await client.from("recruitment_handovers").select("id").eq("organization_id", orgId).eq("offer_id", row.id as string).maybeSingle();
+  if (existing.error) fail("check the onboarding handover", existing.error);
+  if (existing.data) return;
+  const candidateId = row.candidate_id as string;
+  const documents = client.from("recruitment_documents").select("id, item, status, file_name").eq("organization_id", orgId).eq("candidate_id", candidateId);
+  const [personResult, appResult, positionResult, documentsResult] = await Promise.all([
+    client.from("candidates").select("full_name, email, phone").eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).maybeSingle(),
+    row.application_id ? client.from("candidate_records").select("location, current_organization, current_designation").eq("organization_id", orgId).eq("id", row.application_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    row.position_id ? client.from("candidate_positions").select("title, department, location").eq("organization_id", orgId).eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    row.position_id ? documents.or(`position_id.is.null,position_id.eq.${row.position_id}`) : documents.is("position_id", null),
+  ]);
+  const readError = personResult.error ?? appResult.error ?? positionResult.error ?? documentsResult.error;
+  if (readError) fail("load the onboarding handover", readError);
+  const { data: person } = personResult;
+  const { data: app } = appResult;
+  const { data: pos } = positionResult;
+  const { data: docs } = documentsResult;
+  if (!person) throw new CandidateActionError(409, "The candidate was removed. Their handover cannot be created.");
+  const p = (person ?? {}) as { full_name?: string; email?: string | null; phone?: string | null };
+  const a = (app ?? {}) as { location?: string | null; current_organization?: string | null; current_designation?: string | null };
+  const q = (pos ?? {}) as { title?: string; department?: string | null; location?: string | null };
+  const snapshot = {
+    candidate: { name: p.full_name ?? null, email: p.email ?? null, phone: p.phone ?? null, currentLocation: a.location ?? null, currentOrganization: a.current_organization ?? null, currentDesignation: a.current_designation ?? null },
+    role: q.title ?? null, department: q.department ?? null, location: q.location ?? null,
+    ctc: Number(row.proposed_ctc), breakup: (row.breakup as Record<string, number>) ?? {}, joiningDate: iso(row.joining_date)?.slice(0, 10) ?? null,
+    letter: (row.letter as string | null) ?? null, documents: ((docs ?? []) as { id: string; item: string; status: string; file_name: string | null }[]).map((d) => ({ id: d.id, item: d.item, status: d.status, fileName: d.file_name })),
+    letterFileName: (row.letter_file_name as string | null) ?? null, approvalRevision: row.approval_revision,
+    acceptedAt: iso(row.response_at), acceptedVia: row.responded_via ?? null,
+    applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null,
+  };
+  const { error } = await client.from("recruitment_handovers").insert({
+    organization_id: orgId, offer_id: row.id as string, candidate_id: candidateId, position_id: (row.position_id as string | null) ?? null, joining_date: snapshot.joiningDate, snapshot,
+  });
+  if (error?.code === "23505") return;
+  if (error) fail("save the onboarding handover", error);
+  if (!deps) return;
   try {
-    const candidateId = row.candidate_id as string;
-    const [{ data: person }, { data: app }, { data: pos }, { data: docs }] = await Promise.all([
-      client.from("candidates").select("full_name, email, phone").eq("id", candidateId).maybeSingle(),
-      row.application_id ? client.from("candidate_applications").select("location, current_organization, current_designation").eq("id", row.application_id as string).maybeSingle() : Promise.resolve({ data: null }),
-      row.position_id ? client.from("candidate_positions").select("title, department, location").eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null }),
-      client.from("recruitment_documents").select("id, item, status, file_name").eq("organization_id", orgId).eq("candidate_id", candidateId),
-    ]);
-    const p = (person ?? {}) as { full_name?: string; email?: string | null; phone?: string | null };
-    const a = (app ?? {}) as { location?: string | null; current_organization?: string | null; current_designation?: string | null };
-    const q = (pos ?? {}) as { title?: string; department?: string | null; location?: string | null };
-    const snapshot = {
-      candidate: { name: p.full_name ?? null, email: p.email ?? null, phone: p.phone ?? null, currentLocation: a.location ?? null, currentOrganization: a.current_organization ?? null, currentDesignation: a.current_designation ?? null },
-      role: q.title ?? null, department: q.department ?? null, location: q.location ?? null,
-      ctc: Number(row.proposed_ctc), breakup: (row.breakup as Record<string, number>) ?? {}, joiningDate: iso(row.joining_date)?.slice(0, 10) ?? null,
-      letter: (row.letter as string | null) ?? null, documents: ((docs ?? []) as { id: string; item: string; status: string; file_name: string | null }[]).map((d) => ({ id: d.id, item: d.item, status: d.status, fileName: d.file_name })),
-      applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null,
-    };
-    const { error } = await client.from("recruitment_handovers").upsert({
-      organization_id: orgId, offer_id: row.id as string, candidate_id: candidateId, position_id: (row.position_id as string | null) ?? null, joining_date: snapshot.joiningDate, snapshot,
-    }, { onConflict: "offer_id" });
-    if (error) { console.error("[candidates] handover not saved", error.message); return; }
-    if (!deps) return;
     const config = await loadRecruitmentConfig(client, orgId);
     const { roles } = await activeRoles(client, orgId).catch(() => ({ roles: [] as { userId: string; role: string }[] }));
     const ids = [...new Set([...hrHeads(config), ...roles.filter((x) => HR_ROLES.includes(x.role.toLowerCase())).map((x) => x.userId)])];
@@ -1112,14 +1176,19 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
     } catch (e) {
       console.error("[candidates] handover in-app alert failed", e);
     }
-  } catch (error) {
-    console.error("[candidates] handover failed", error);
-  }
+  } catch (error) { console.error("[candidates] handover notification failed", error); }
+}
+
+/** Retries a missing handover without asking the candidate to accept again or changing an existing snapshot. */
+export async function retryHandover(client: SupabaseClient, orgId: string, offerId: string, deps?: FlowDeps): Promise<void> {
+  const row = await loadOffer(client, orgId, offerId);
+  if (row.status !== "accepted") throw new CandidateActionError(409, "Only an accepted offer can be handed to onboarding.");
+  await handOver(client, orgId, row, deps);
 }
 
 export async function listHandovers(client: SupabaseClient, orgId: string): Promise<OfferHandover[]> {
   const { data, error } = await client.from("recruitment_handovers").select("id, offer_id, candidate_id, joining_date, status, taken_by_name, taken_at, created_at, snapshot").eq("organization_id", orgId).order("created_at", { ascending: false }).limit(200);
-  if (error) return [];
+  if (error) fail("load the onboarding handovers", error);
   return ((data ?? []) as Record<string, unknown>[]).map((r) => {
     const snap = (r.snapshot ?? {}) as { candidate?: { name?: string }; role?: string | null };
     return {
@@ -1136,6 +1205,7 @@ export async function markHandoverTaken(client: SupabaseClient, orgId: string, b
   const { data, error } = await client.from("recruitment_handovers").update({ status: "taken", taken_by_name: by.name, taken_at: new Date().toISOString() }).eq("organization_id", orgId).eq("id", id).eq("status", "pending").select("id");
   if (error) fail("record the handover", error);
   if (!(data ?? []).length) throw new CandidateActionError(409, "It was already taken.");
+  await audit(client, orgId, by, { action: "handover_taken", entityType: "handover", entityId: id });
 }
 
 // The salary breakup (annexure) -----------------------------------------------------------------------------------------
@@ -1251,33 +1321,51 @@ export async function recordJoining(client: SupabaseClient, orgId: string, by: A
 /** The offer chasers (A14-A18): approval reminder at 24 h and escalation at 48 h; the candidate chased at 24/48/72 h after
  *  release and the recruiter and HR Head on day 4; weekly contact while joining; HR told 7 days before joining. */
 export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: FlowDeps, now = deps.now?.() ?? new Date()): Promise<number> {
-  const { data, error } = await withExtras((columns) => client.from(OFFERS).select(columns).eq("organization_id", orgId).in("status", ["pending", "released", "accepted"]));
+  const { data, error } = await withExtras((columns) => client.from(OFFERS).select(columns).eq("organization_id", orgId).in("status", ["pending", "approved", "released", "accepted"]));
   if (error) return 0;
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
   if (!rows.length) return 0;
   const config = await loadRecruitmentConfig(client, orgId);
   const offers = await toOffers(client, orgId, rows);
+  const { offerApproval, offerRelease } = config.outreach.deadlines;
   let sent = 0;
   for (const [i, row] of rows.entries()) {
     const offer = offers[i];
     const notices = (row.notices as Record<string, string>) ?? {};
     const mark = async (key: string) => { notices[key] = now.toISOString(); await client.from(OFFERS).update({ notices }).eq("id", row.id as string); sent += 1; };
-    const ageH = (v: unknown) => (now.getTime() - new Date(String(v)).getTime()) / HOUR;
+    const ageH = (v: unknown) => workingHoursBetween(new Date(iso(v) ?? now), now);
     if (row.status === "pending" && row.level_entered_at) {
       const key = `${row.current_level}`;
-      if (ageH(row.level_entered_at) >= 48 && !notices[`esc_${key}`]) {
+      if (ageH(row.level_entered_at) >= offerApproval * 24) {
+        if (notices[`esc_${key}`]) continue;
         const people = await emailsOf(client, directors(config));
-        await send(deps, [...people.values()].map((p) => p.email), `Offer waiting 2 days for approval: ${offer.candidateName}`, mail(`The offer for ${offer.candidateName} (${lpa(offer.proposedCtc)}) has waited 48 hours for ${offer.currentApproverName ?? "the approver"}.`, [], null, null));
+        await send(deps, [...people.values()].map((p) => p.email), `Offer waiting ${offerApproval} days for approval: ${offer.candidateName}`, mail(`The offer for ${offer.candidateName} (${lpa(offer.proposedCtc)}) has waited ${offerApproval} working day(s) for ${offer.currentApproverName ?? "the approver"}.`, [], null, null));
         await mark(`esc_${key}`);
       } else if (ageH(row.level_entered_at) >= 24 && !notices[`rem_${key}`] && row.current_approver_id) {
         await tellApprover(client, orgId, deps, offer, row.current_approver_id as string, row.current_level as OfferLevel, true);
         await mark(`rem_${key}`);
       }
+    } else if (row.status === "approved" && !releaseInProgress(row)) {
+      const { data: approved, error: historyError } = await client.from(EVENTS).select("created_at")
+        .eq("organization_id", orgId).eq("offer_id", offer.id).eq("action", "approved")
+        .order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (historyError) throw historyError;
+      const key = `release_${row.approval_revision}`;
+      if (ageH(approved?.created_at ?? row.updated_at) >= offerRelease * 24 && !notices[key]) {
+        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).eq("organization_id", orgId).maybeSingle() : { data: null };
+        const people = await emailsOf(client, [pos?.recruiter_id ?? row.created_by as string | null]);
+        const delivered = await send(deps, [...people.values()].map(p => p.email), `Approved LOI waiting for release: ${offer.candidateName}`, mail(
+          `An approved LOI has been waiting for release for ${offerRelease} working day(s).`,
+          [["Candidate", offer.candidateName], ["Role", offer.positionTitle ?? "—"]],
+          { href: `${deps.appUrl}/${orgId}/recruitment?view=offers`, label: "Open offers" }, null,
+        ));
+        if (delivered) await mark(key);
+      }
     } else if (row.status === "released" && row.released_at) {
       const h = ageH(row.released_at);
       const { data: person } = await client.from("candidates").select("email, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id as string).maybeSingle();
       // Blacklisted: no chaser to the candidate (the HR escalation on day 4 still goes).
-      const candidateEmail = (person as { blacklisted_at?: string | null } | null)?.blacklisted_at ? null : (person as { email?: string | null } | null)?.email;
+      const candidateEmail = await canContactCandidate(client, orgId, row.candidate_id as string) ? (person as { email?: string | null } | null)?.email : null;
       for (const step of [72, 48, 24]) {
         if (h >= step && !notices[`chase_${step}`]) {
           await send(deps, [candidateEmail],`Reminder: your offer for ${offer.positionTitle ?? "the role"} at Autopilot Offices`, mail(`Hello ${firstName(offer.candidateName)}, we are waiting to hear from you about the offer we sent on ${String(row.released_at).slice(0, 10)}.`, [], null, row.public_token ? `Please accept or decline on your letter's page: ${offerPageUrl(row.public_token as string, deps.appUrl || APP_URL)}` : "Please reply to the offer email to accept, or to tell us if you have questions."));
@@ -1293,10 +1381,12 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
         await mark("day4");
       }
     } else if (row.status === "accepted") {
+      try { await handOver(client, orgId, row, deps); }
+      catch (error) { console.error("[candidates] onboarding handover retry failed", error); }
       const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
       const recruiterId = (pos as { recruiter_id?: string | null } | null)?.recruiter_id ?? (row.created_by as string | null);
       const weekKey = `week_${Math.floor(now.getTime() / (7 * DAY))}`;
-      if (row.last_contact_at && ageH(row.last_contact_at) >= 7 * 24 && !notices[weekKey]) {
+      if (row.last_contact_at && +now - +new Date(iso(row.last_contact_at) ?? now) >= 7 * DAY && !notices[weekKey]) {
         const people = await emailsOf(client, [recruiterId]);
         await send(deps, [...people.values()].map((p) => p.email), `Call ${offer.candidateName} this week (joining ${offer.joiningDate ?? "soon"})`, mail(`It has been a week since anyone spoke to ${offer.candidateName}, who joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate ?? "—"}.`, [], null, "Log the call on the offer (Recruitment → Offers) so the reminder stops."));
         await mark(weekKey);

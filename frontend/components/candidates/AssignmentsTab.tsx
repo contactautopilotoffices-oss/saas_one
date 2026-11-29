@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { FileCheck2, FileText, Link2, Send, Sparkles } from 'lucide-react';
 import type { AssignmentView, DocumentView } from '@/backend/lib/candidates/assignments';
+import { addWorkingDays, indiaDay } from '@/backend/lib/candidates/workdays';
 import { BriefAttachmentField, uploadBrief } from './BriefAttachmentField';
 import type { BriefAttachment, OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import type { ScreeningView } from '@/backend/lib/candidates/screening';
@@ -25,7 +26,10 @@ const DOC: Record<DocumentView['status'], { label: string; tone: 'info' | 'succe
     uploaded: { label: 'To check', tone: 'info' }, verified: { label: 'Verified', tone: 'success' }, rejected: { label: 'Changes requested', tone: 'warn' },
 };
 const scoreTone = (n: number) => (n >= 80 ? 'text-success' : n >= 60 ? 'text-text-primary' : n >= 40 ? 'text-warning' : 'text-danger');
-const inDays = (d: number) => { const t = new Date(Date.now() + d * 86_400_000); t.setHours(18, 0, 0, 0); return new Date(t.getTime() - t.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
+const inDays = (days: number) => {
+    const due = new Date(`${indiaDay(addWorkingDays(new Date(), days))}T18:00:00+05:30`);
+    return new Date(+due - due.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
 
 export default function AssignmentsTab({ orgId, record, onChanged }: { orgId: string; record: CandidateRecord; onChanged?: () => void }) {
     const { notify } = useUi();

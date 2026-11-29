@@ -27,7 +27,7 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, "configure");
   if (auth.error) return auth.error;
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;

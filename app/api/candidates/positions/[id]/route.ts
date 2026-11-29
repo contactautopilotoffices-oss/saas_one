@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { linkPositionJd } from "@/backend/lib/candidates/jd-library";
 import { deletePosition, getPosition, memberScores, updatePosition } from "@/backend/lib/candidates/positions";
 import { notifyRecruiterAssigned } from "@/backend/lib/candidates/requisition-notify";
 
 import { loadApproverPools } from "../../../recruitment/_lib/people";
 
-import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -52,6 +53,10 @@ export async function PATCH(request: Request, { params }: Params) {
   const jdLibrary = fields.jdLibrary;
   delete fields.jdLibrary;
   try {
+    await requirePositionOwner(auth, id);
+    if (Object.hasOwn(fields, "recruiterId") && !resolveCandidateAccess(auth.roles, "configure")) {
+      return NextResponse.json({ error: "Only the HR Head can assign a recruiter." }, { status: 403 });
+    }
     let assigned: string | null = null;
     if (typeof fields.recruiterId === "string") {
       const [before, { hr }] = await Promise.all([getPosition(auth.admin, auth.orgId, id), loadApproverPools(auth.admin, auth.orgId)]);
@@ -85,6 +90,7 @@ export async function DELETE(request: Request, { params }: Params) {
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
+    await requirePositionOwner(auth, id);
     return NextResponse.json(await deletePosition(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), id));
   } catch (error) {
     return errorResponse(error, "Couldn't delete the position");

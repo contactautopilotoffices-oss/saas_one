@@ -1,16 +1,12 @@
 /**
  * Owner 2026-11-24 (product safety; migration 20261124000004):
  *   Saved searches : a recruiter's named sets of search filters, private to them.
- *   Removal        : "remove this person's data" on a request. Their name and contact details are wiped from the person
- *                    and every record of theirs, every open link of theirs is switched off, and they are marked so
- *                    nothing is ever sent to them again (blacklisted with the reason, removed_at). The history keeps
- *                    that it happened, without the details; the audit log keeps who did it. Resume files stay until
- *                    HR deletes the records permanently (Records → delete permanently), so a mistake can be undone.
+ *   Removal closes links first, removes private files, then clears linked recruitment records.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { recordAction, type Actor } from "./actions";
-import { audit } from "./audit";
+import type { Actor } from "./actions";
+import { CALL_BUCKET, RESUME_BUCKET } from "./config";
 import { parseFilters } from "./filter-search";
 import type { SearchFilters } from "./filters";
 import { CandidateActionError } from "./records";
@@ -51,35 +47,34 @@ export async function deleteSavedSearch(client: SupabaseClient, orgId: string, u
   if (error) throw new CandidateActionError(500, "The search could not be removed.");
 }
 
-const REMOVED_NAME = "Removed on request";
-
-/** Wipes a person's details on their request (see the header). Returns how many records were cleaned. */
+/** Close public access before calling Storage. Keep the manifest available until deletion succeeds. */
 export async function removePersonData(client: SupabaseClient, orgId: string, by: Actor, candidateId: unknown, reasonInput: unknown): Promise<{ records: number }> {
   if (typeof candidateId !== "string" || !UUID.test(candidateId)) throw new CandidateActionError(404, "Candidate not found.");
-  const reason = typeof reasonInput === "string" ? reasonInput.trim().slice(0, 500) : "";
-  if (!reason) throw new CandidateActionError(400, "Say how the request came in (for example: email from the person on 24 Nov).");
-  const { data: person, error } = await client.from("candidates").select("id, removed_at").eq("organization_id", orgId).eq("id", candidateId).maybeSingle();
-  if (error) {
-    if (missing(error)) throw new CandidateActionError(503, PRIVACY_MIGRATION_MESSAGE);
-    throw new CandidateActionError(500, "Couldn't find the person.");
+  if (typeof reasonInput !== "string" || !reasonInput.trim()) throw new CandidateActionError(400, "Say how the removal request came in.");
+  const args = { p_org: orgId, p_candidate: candidateId, p_actor: by.id, p_actor_name: by.name };
+  const start = await client.rpc("recruitment_remove_candidate", args);
+  if (start.error?.code === "PGRST202" || start.error?.code === "42883") {
+    throw new CandidateActionError(503, "Apply the recruitment candidate removal migration before removing data.");
   }
-  if (!person) throw new CandidateActionError(404, "Candidate not found.");
-  if ((person as { removed_at: string | null }).removed_at) throw new CandidateActionError(409, "This person's data was already removed.");
-  const now = new Date().toISOString();
-
-  // The person: the name and every detail that identifies or reaches them; never contacted again.
-  const { error: personError } = await client.from("candidates").update({
-    full_name: REMOVED_NAME, email: null, email_key: null, phone: null, phone_key: null, current_organization: null, current_designation: null, location: null,
-    removed_at: now, blacklisted_at: now, blacklisted_by: by.id ?? null, blacklist_reason: "asked_not_to_contact", blacklist_remark: `Data removed on request: ${reason}`.slice(0, 500), updated_at: now,
-  }).eq("organization_id", orgId).eq("id", candidateId);
-  if (personError) throw new CandidateActionError(500, "The person could not be marked removed. Nothing was removed; try again.");
-  // Every record of theirs: the search text (built from the profile) and the remark go too.
-  const { data: apps } = await client.from("candidate_applications").update({ search_text: "", embedding: null, embedding_model: null, remark: null, updated_at: now })
-    .eq("organization_id", orgId).eq("candidate_id", candidateId).select("id");
-  await client.from("recruitment_application_links").update({ disabled_at: now }).eq("organization_id", orgId).eq("candidate_id", candidateId).is("disabled_at", null);
-  await client.from("recruitment_assignments").update({ status: "cancelled" }).eq("organization_id", orgId).eq("candidate_id", candidateId).eq("status", "sent");
-
-  await recordAction(client, orgId, by, { candidateId, applicationId: null, positionId: null, action: "remark", toValue: "Personal data removed on the person's request", meta: { kind: "data_removed" } });
-  await audit(client, orgId, by, { action: "removal", entityType: "candidate", entityId: candidateId, detail: reason, after: { records: (apps ?? []).length } });
-  return { records: (apps ?? []).length };
+  if (start.error) throw new CandidateActionError(500, "Couldn't start candidate removal. Please retry.");
+  if (!start.data) throw new CandidateActionError(404, "Candidate not found.");
+  if (start.data.complete) return { records: 0 };
+  const files = start.data.files as { bucket: string; path: string }[];
+  for (const { bucket, path } of files) {
+    const prefixes = bucket === RESUME_BUCKET ? [orgId, `applications/${orgId}`, `assignments/${orgId}`, `documents/${orgId}`] : [orgId];
+    if (![RESUME_BUCKET, CALL_BUCKET].includes(bucket) || !prefixes.includes(path.slice(0, path.lastIndexOf("/"))) || !/^[a-z0-9][a-z0-9_.-]*$/i.test(path.split("/").at(-1) ?? "")) {
+      throw new CandidateActionError(409, "A file has an unexpected location. Ask Tech to check it before retrying.");
+    }
+  }
+  for (const bucket of [RESUME_BUCKET, CALL_BUCKET]) {
+    const paths = files.filter(f => f.bucket === bucket).map(f => f.path);
+    for (let index = 0; index < paths.length; index += 100) {
+      const { error } = await client.storage.from(bucket).remove(paths.slice(index, index + 100));
+      if (error) throw new CandidateActionError(502, "Candidate links are closed. Some files could not be removed. Retry to finish.");
+    }
+  }
+  const finish = await client.rpc("recruitment_remove_candidate", { ...args, p_deleted_files: files });
+  if (finish.error?.code === "P4210") throw new CandidateActionError(409, finish.error.message);
+  if (finish.error || !finish.data?.complete) throw new CandidateActionError(500, "Candidate links are closed. Retry to finish removing their records.");
+  return { records: finish.data.records ?? 0 };
 }

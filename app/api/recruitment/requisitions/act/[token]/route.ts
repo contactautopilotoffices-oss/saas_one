@@ -8,6 +8,7 @@ import { decideRequisition } from "@/backend/lib/candidates/requisitions";
 import { APPROVAL_LEVEL_LABELS, experienceText, type RequisitionLevel as ApprovalLevel } from "@/backend/lib/candidates/types";
 import { actionPage } from "@/backend/lib/emailActions/page";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult } from "@/backend/lib/emailActions/tokens";
+import { requireAssignedReviewer } from "../../../_lib/reviewer";
 
 /**
  * The approver's one-time link (owner 2026-11-17; Stage 2: "Managers and Directors approve from a phone, without a
@@ -61,13 +62,15 @@ ${level === "hr_head" ? `<div class="plan"><input type="checkbox" name="in_plan"
 type Peek = { entityType: string; action: string; payload: Record<string, unknown> };
 const summaryOf = (peek: Peek) => ({ summary: peek.payload.summary as LinkSummary | undefined, level: peek.payload.level as ApprovalLevel | undefined });
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   const peek = await peekEmailActionToken(token);
   const { summary, level } = peek && peek.entityType === ENTITY ? summaryOf(peek) : { summary: undefined, level: undefined };
-  if (!summary || !level) {
+  if (!peek || !summary || !level) {
     return html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
+  const denied = await requireAssignedReviewer(request, peek, level);
+  if (denied) return denied;
   return html(decisionPage(summary, level, null, "", ""));
 }
 
@@ -75,9 +78,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { token } = await params;
   const peek = await peekEmailActionToken(token);
   const { summary, level } = peek && peek.entityType === ENTITY ? summaryOf(peek) : { summary: undefined, level: undefined };
-  if (!summary || !level) {
+  if (!peek || !summary || !level) {
     return html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
+  const denied = await requireAssignedReviewer(request, peek, level);
+  if (denied) return denied;
   // Read and check the answer before the link is burned: a missing reason costs a re-render, not the link.
   let decision = "";
   let reason = "";

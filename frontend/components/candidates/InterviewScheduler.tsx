@@ -6,6 +6,7 @@ import { CalendarClock, Check, Copy, Mic, Search, Video, X } from 'lucide-react'
 import { boardColumns, columnIndexOf, findStage, stageGroups, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { INTERVIEW_MODE_LABELS, INTERVIEW_MODES, INTERVIEW_STATUS_LABELS, RECOMMENDATION_LABELS, type CandidateRecord, type Interview, type InterviewMode, type InterviewSend, type Position, type PositionMember } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
+import { updateInterview } from './interview-updates';
 import CallInsightsView from './CallInsightsView';
 import { CandidateOffers } from './OffersView';
 import { REMARK_MAX } from './Remarks';
@@ -302,7 +303,7 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
     }, [orgId, record.candidateId, nonce, reload, reportError]);
     const list = state?.id === record.candidateId ? state.list : null;
     const processing = list?.some(i =>
-        (i.meeting && ['live', 'uploaded', 'transcribing', 'identifying', 'extracting'].includes(i.meeting.status)) ||
+        (i.meeting && ((i.status ?? 'scheduled') === 'scheduled' && i.meeting.status === 'live' || ['uploaded', 'transcribing', 'identifying', 'extracting'].includes(i.meeting.status))) ||
         (i.analysis && ['uploaded', 'transcribing', 'analysing'].includes(i.analysis.status)),
     ) ?? false;
     useEffect(() => {
@@ -334,13 +335,15 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                 const summary = i.meeting?.summary;
                 const analysis = i.analysis ?? null;
                 const analysisWorking = analysis && ['uploaded', 'transcribing', 'analysing'].includes(analysis.status);
+                const scheduled = (i.status ?? 'scheduled') === 'scheduled';
+                const meetingStatus = i.meeting?.status;
                 const statusLabel = analysis?.status === 'done' && analysis.result
                     ? 'Analysis ready'
                     : analysisWorking
                         ? 'Analysing interview'
                         : analysis?.status === 'failed'
                             ? 'Analysis failed'
-                            : i.meeting ? (STATUS_WORDS[i.meeting.status] ?? i.meeting.status) : null;
+                            : meetingStatus && (scheduled || !['scheduled', 'live', 'recording'].includes(meetingStatus)) ? (STATUS_WORDS[meetingStatus] ?? meetingStatus) : null;
                 const statusTone = analysis?.status === 'done' && analysis.result
                     ? 'text-green-800'
                     : analysis?.status === 'failed' || i.meeting?.status === 'failed'
@@ -360,13 +363,13 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                         {i.meetingId && i.meeting && !['scheduled', 'live', 'recording', 'deleted', 'discarded'].includes(i.meeting.status) && (
                             <button type="button" className={`${BTN_SECONDARY} mt-2`} onClick={() => setOpened({ kind: 'notes', meetingId: i.meetingId! })}>Full notes and transcript</button>
                         )}
-                        {i.mode === 'online' && i.meetingId && ahead && (!i.meeting || i.meeting.status === 'scheduled' || i.meeting.status === 'live') && (
+                        {scheduled && i.mode === 'online' && i.meetingId && ahead && (!i.meeting || i.meeting.status === 'scheduled' || i.meeting.status === 'live') && (
                             <div className="mt-2.5 space-y-2">
                                 <button type="button" onClick={() => setOpened({ kind: 'call', meetingId: i.meetingId! })} className={BTN_PRIMARY}><Video className="h-4 w-4" />{i.meeting?.status === 'live' ? 'Join the call now' : 'Join call'}</button>
                                 {i.joinUrl && <CopyLink url={i.joinUrl} />}
                             </div>
                         )}
-                        {i.mode === 'in_person' && (!i.meeting || ['recording', 'failed', 'deleted', 'discarded'].includes(i.meeting.status)) && (
+                        {i.status !== 'cancelled' && i.status !== 'no_show' && i.mode === 'in_person' && (!i.meeting || ['recording', 'failed', 'deleted', 'discarded'].includes(i.meeting.status)) && (
                             <div className="mt-2.5">
                                 <label className="mb-2 flex items-center gap-2 text-sm text-text-secondary"><input type="checkbox" checked={analysisConsentFor === i.id} onChange={e => setAnalysisConsentFor(e.target.checked ? i.id : null)} />The candidate agreed to AI analysis of this recorded interview.</label>
                                 <button type="button" onClick={() => void record_(i)} disabled={!!starting} className={BTN_PRIMARY}>
@@ -419,7 +422,10 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                                 )}
                             </div>
                         )}
-                        <InterviewFollowUp orgId={orgId} interview={i} onChanged={() => setReload(n => n + 1)} />
+                        <InterviewFollowUp orgId={orgId} interview={i} onChanged={change => {
+                            setState(current => current && { ...current, list: current.list.map(iv => iv.id === i.id ? { ...iv, ...change } : iv) });
+                            setReload(n => n + 1);
+                        }} />
                     </li>
                 );
             })}
@@ -433,7 +439,7 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
  * candidate and the panel are told), and the panel's scorecards (HR sees them all; each interviewer fills theirs from
  * the link in their invite).
  */
-function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; interview: Interview; onChanged: () => void }) {
+function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; interview: Interview; onChanged: (change: Partial<Pick<Interview, 'status' | 'statusReason'>>) => void }) {
     const { notify } = useUi();
     const [busy, setBusy] = useState(false);
     const [moving, setMoving] = useState(false);
@@ -461,12 +467,12 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
     };
     const patch = async (json: Record<string, unknown>, done: string) => {
         setBusy(true);
-        const res = await api<{ told?: number }>('/api/candidates/interviews/follow-up', { method: 'PATCH', json: { orgId, id: i.followUpId, ...json } });
+        const res = await updateInterview(orgId, i.followUpId!, json);
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         notify(`${done}${res.data.told ? ` · ${res.data.told} told by email` : ''}`, 'success');
         setMoving(false); setReason('');
-        onChanged();
+        onChanged(res.data.status ? { status: res.data.status, statusReason: typeof json.reason === 'string' ? json.reason : null } : {});
     };
     const cards = i.scorecards ?? [];
     const submitted = cards.filter(c => c.submittedAt);
@@ -482,7 +488,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                         <button type="button" onClick={() => void patch({ status: 'done' }, 'Marked done')} disabled={busy} className={`${BTN_GHOST} h-8`}><Check className="h-4 w-4" />Done</button>
                         <button type="button" onClick={() => void patch({ status: 'no_show' }, 'Marked no-show')} disabled={busy} className={`${BTN_GHOST} h-8`}>No-show</button>
                         <button type="button" onClick={() => setMoving(m => !m)} disabled={busy} className={`${BTN_GHOST} h-8`}><CalendarClock className="h-4 w-4" />Reschedule</button>
-                        <button type="button" onClick={() => void patch({ status: 'cancelled', reason: reason || undefined }, 'Cancelled')} disabled={busy} className={`${BTN_GHOST} h-8 text-error`}><X className="h-4 w-4" />Cancel</button>
+                        <button type="button" onClick={() => { if (window.confirm('Cancel this interview and notify the candidate and panel?')) void patch({ status: 'cancelled', reason: reason || undefined }, 'Cancelled'); }} disabled={busy} className={`${BTN_GHOST} h-8 text-error`}><X className="h-4 w-4" />Cancel interview</button>
                     </span>
                 )}
             </div>

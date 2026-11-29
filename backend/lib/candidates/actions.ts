@@ -371,6 +371,7 @@ export async function clearBlacklist(client: SupabaseClient, orgId: string, by: 
   const before = await loadBlacklist(client, orgId, candidateId);
   if (before === undefined) throw new CandidateActionError(409, "This needs a database update first (migration 20261115000002).");
   if (before === null) return;
+  if (before.reason === "asked_not_to_contact") throw new CandidateActionError(409, "The candidate’s do-not-contact instruction is permanent.");
   const now = new Date().toISOString();
   const { error } = await client
     .from("candidates")

@@ -82,9 +82,10 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
         const why = need === 'reject' ? withReason(reason, remark) : remark.trim() || null;
         if ((target.needsRemark || need === 'back') && !why) return;
         setBusy(true);
-        const res = await api<{ notification?: StageNotification | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, ...(why ? { remark: why } : {}) } });
+        const res = await api<{ notification?: StageNotification | null; screening?: { status: string; note: string | null } | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, expectedStage: member.stage, ...(why ? { remark: why } : {}) } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
+        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
         notify(`${record.fullName} → ${target.name}`, 'success');
         onHistory();
         ctx.onMoved();

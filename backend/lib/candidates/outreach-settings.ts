@@ -142,6 +142,14 @@ const BASE_TEMPLATES: OutreachTemplate[] = [
 /** Owner 2026-11-24: the screening, interview and rejection templates (added to saved settings that predate them). */
 export const FLOW_TEMPLATES: OutreachTemplate[] = [
   {
+    id: "wa_screening",
+    name: "Screening questions",
+    channel: "whatsapp",
+    campaign: "hr_candidate_screening_v1",
+    params: ["first_name", "recruiter_name", "company", "role", "location", "screening_link"],
+    body: "Hello {{first_name}},\n\nThis is {{recruiter_name}} from the {{company}} HR team. We have considered your profile for the {{role}} role in {{location}}.\n\nIf you are interested, please answer a few quick questions here: {{screening_link}}\n\nWe will also call you shortly.",
+  },
+  {
     id: "wa_interview_invite",
     name: "Interview invite",
     channel: "whatsapp",
@@ -337,6 +345,10 @@ export interface AutoOutreachConfig {
 }
 export const DEFAULT_AUTO: AutoOutreachConfig = { enabled: false, whatsappTemplateId: "wa_job_opening", emailTemplateId: "email_job_opening", matchLocation: true, maxPerRequest: 50, skipContactedDays: 30 };
 
+export const DEFAULT_RECRUITMENT_DEADLINES = {
+  screening: 2, shortlist: 3, feedback: 2, selection: 2, offerApproval: 2, offerRelease: 1, jdPosting: 2, firstProfiles: 5, vacancyEscalation: 45,
+};
+
 export interface OutreachSettings {
   companyName: string;
   /** Owner 2026-11-24: the company profile link HR sets ({{company_profile}}; shown on the interview page). "" = none yet. */
@@ -351,11 +363,13 @@ export interface OutreachSettings {
   assignment: AssignmentConfig;
   documents: DocumentsConfig;
   offer: OfferConfig;
+  deadlines: typeof DEFAULT_RECRUITMENT_DEADLINES;
 }
 export const DEFAULT_OUTREACH: OutreachSettings = {
   companyName: "Autopilot Offices", companyProfileUrl: "", applicationForm: DEFAULT_APPLICATION_FORM, templates: DEFAULT_TEMPLATES, auto: DEFAULT_AUTO,
   screening: DEFAULT_SCREENING, interview: DEFAULT_INTERVIEW, rejectionEmailTemplateId: "email_rejection",
   assignment: DEFAULT_ASSIGNMENT, documents: DEFAULT_DOCUMENTS, offer: DEFAULT_OFFER,
+  deadlines: DEFAULT_RECRUITMENT_DEADLINES,
 };
 
 // Validation -----------------------------------------------------------------------------------------------------------
@@ -439,6 +453,11 @@ const OfferInput = z.object({
   deductions: names(15),
   benefits: names(15),
 });
+const deadline = z.number().int().min(1).max(365);
+const DeadlinesInput = z.object({
+  screening: deadline, shortlist: deadline.min(2), feedback: deadline, selection: deadline,
+  offerApproval: deadline, offerRelease: deadline, jdPosting: deadline.default(DEFAULT_RECRUITMENT_DEADLINES.jdPosting), firstProfiles: deadline, vacancyEscalation: deadline,
+});
 export const OutreachSettingsInput = z.object({
   companyName: z.string().trim().min(1).max(120),
   companyProfileUrl: z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\/\S+$/i.test(v), "The company profile link must start with https://."),
@@ -451,6 +470,7 @@ export const OutreachSettingsInput = z.object({
   assignment: AssignmentInput,
   documents: DocumentsInput,
   offer: OfferInput,
+  deadlines: DeadlinesInput.default(DEFAULT_RECRUITMENT_DEADLINES),
 });
 
 /** The placeholders a text uses ("{{role}}" -> "role"). */
@@ -499,7 +519,7 @@ export function validateOutreachSettings(body: unknown): OutreachSettings {
   if (s.auto.enabled && !s.auto.whatsappTemplateId && !s.auto.emailTemplateId) throw new SettingsError("Automatic outreach is on: pick a WhatsApp or an email template for it.");
 
   // Screening: its own questions (no name / email / mobile / file: the person is already known).
-  s.screening.enabled = false;
+  if (s.screening.enabled && !has(s.screening.whatsappTemplateId, "whatsapp")) throw new SettingsError("Screening points to a WhatsApp template that is not in the list.");
   const sIds = s.screening.fields.map((f) => f.id);
   const sDupe = sIds.find((id, i) => sIds.indexOf(id) !== i);
   if (sDupe) throw new SettingsError(`Two screening questions use the id "${sDupe}".`);
@@ -535,22 +555,23 @@ export function toOutreachSettings(raw: unknown): OutreachSettings {
   if (!raw || typeof raw !== "object") return DEFAULT_OUTREACH;
   const r = raw as Partial<OutreachSettings>;
   const saved = Array.isArray(r.templates) ? (r.templates as OutreachTemplate[]) : null;
-  // Templates that arrived after HR saved: added once (a template HR deleted later stays deleted).
-  const added = [...(r.screening === undefined ? FLOW_TEMPLATES : []), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
+  // Restore the screening template removed by the internal-only version; sending remains opt-in.
+  const added = [...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
   const templates = saved ? [...saved, ...added.filter((t) => !saved.some((x) => x.id === t.id))] : DEFAULT_TEMPLATES;
   try {
     return validateOutreachSettings({
       companyName: r.companyName ?? DEFAULT_OUTREACH.companyName,
       companyProfileUrl: r.companyProfileUrl ?? "",
       applicationForm: r.applicationForm ?? DEFAULT_APPLICATION_FORM,
-      templates: templates.filter(t => t.id !== "wa_screening" && !t.params?.includes("screening_link") && !t.body.includes("{{screening_link}}")),
+      templates,
       auto: { ...DEFAULT_AUTO, ...(r.auto ?? {}) },
-      screening: { ...DEFAULT_SCREENING, ...(r.screening ?? {}), enabled: false },
+      screening: { ...DEFAULT_SCREENING, ...(r.screening ?? {}) },
       interview: { ...DEFAULT_INTERVIEW, ...(r.interview ?? {}) },
       rejectionEmailTemplateId: r.rejectionEmailTemplateId ?? DEFAULT_OUTREACH.rejectionEmailTemplateId,
       assignment: { ...DEFAULT_ASSIGNMENT, ...(r.assignment ?? {}) },
       documents: { ...DEFAULT_DOCUMENTS, ...(r.documents ?? {}) },
       offer: { ...DEFAULT_OFFER, ...(r.offer ?? {}) },
+      deadlines: { ...DEFAULT_RECRUITMENT_DEADLINES, ...(r.deadlines ?? {}) },
     });
   } catch {
     return DEFAULT_OUTREACH;

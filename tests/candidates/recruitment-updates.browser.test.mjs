@@ -7,7 +7,7 @@ import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 
-test('recruitment messaging, candidate profiles, document changes and offers', { timeout: 90_000 }, async () => {
+test('recruitment messaging, candidate profiles, document changes and offers', { timeout: 180_000 }, async () => {
     const root = process.cwd();
     const bundle = await build({
         stdin: { contents: `
@@ -16,10 +16,13 @@ import {createRoot} from 'react-dom/client';
 import BulkOutreachDialog from './frontend/components/candidates/BulkOutreachDialog';
 import PipelineView from './frontend/components/candidates/PipelineView';
 import OutreachView from './frontend/components/candidates/OutreachView';
+import ScreeningPanel from './frontend/components/candidates/ScreeningPanel';
+import {DEFAULT_OUTREACH, APPLICATION_TARGETS, PLACEHOLDERS} from './backend/lib/candidates/outreach-settings';
 import ResumesView from './frontend/components/candidates/ResumesView';
 import OffersView from './frontend/components/candidates/OffersView';
 import ApplyPage from './app/apply/[token]/page';
 const candidateParams = Promise.resolve({token:'candidate-docs'});
+window.screeningMetadata = {settings:DEFAULT_OUTREACH, targets:APPLICATION_TARGETS, placeholders:PLACEHOLDERS};
 function Harness(){
  const [panel, setPanel] = useState('');
  const common = {orgId:'org'};
@@ -28,6 +31,7 @@ function Harness(){
  if(location.pathname === '/offers') return <OffersView {...common}/>;
  if(location.pathname === '/documents') return <ApplyPage params={candidateParams}/>;
  if(location.pathname === '/applications') return <OutreachView {...common}/>;
+ if(location.pathname === '/screening') return <ScreeningPanel {...common} record={{id:'record-1',candidateId:'person-1',fullName:'Asha Rao'}}/>;
  return <>
    <button onClick={()=>setPanel('search')}>Search outreach</button>
    {panel === 'search' && <BulkOutreachDialog {...common} applicationIds={['record-1']} open onClose={()=>setPanel('')}/>}
@@ -66,6 +70,11 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         let savedFeedback;
         let offerStatus = 'rejected';
         let letterFileName = null;
+        let screeningMetadata;
+        let screeningSent = false;
+        let handoverRows = [];
+        let handoverUnavailable = false;
+        let canManageOffers = true;
         const candidate = {
             id: 'record-1', candidateId: 'person-1', fullName: 'Asha Rao', email: 'asha@example.com', phone: '9876543210',
             currentDesignation: 'Engineer', currentOrganization: 'Example', location: 'Mumbai', role: 'Engineer', status: 'in_process',
@@ -95,7 +104,15 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             const path = pathname.replace('/api/candidates', '');
             let json = {};
             if (path === '/interviews') json = { interviews: [interview] };
-            if (path === '/offers') json = searchParams.has('handovers') ? { handovers:[] } : { offers:[{ ...offer, status:offerStatus, letterFileName }] };
+            if (path === '/offers') {
+                if (searchParams.has('handovers') && handoverUnavailable) return route.fulfill({status:503,json:{error:'Handover service unavailable'}});
+                json = searchParams.has('handovers') ? { handovers:handoverRows } : { canManageOffers, offers:[{ ...offer, status:offerStatus, letterFileName }] };
+                if (method === 'PATCH') {
+                    if (body.action === 'retry_handover') handoverRows = [{id:'handover-1',offerId:'offer-1',candidateName:candidate.fullName,positionTitle:position.title,joiningDate:offer.joiningDate,status:'pending',snapshot:{documents:[]}}];
+                    else handoverRows = handoverRows.map(h => ({...h,status:'taken',takenByName:'HR Operations',takenAt:'2035-11-23T11:00:00Z'}));
+                    json = {ok:true};
+                }
+            }
             if (path === '/offers/offer-1' && method === 'PATCH') {
                 offerStatus = 'pending';
                 json = { offer:{ ...offer, status:offerStatus, proposedCtc:body.proposedCtc, currentApproverName:'Recruitment Approver' } };
@@ -119,6 +136,14 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
                 } };
             }
             if (path === '/outreach/settings') json = { settings: { offer:{ earnings:['Basic'], deductions:[], benefits:[] }, rejectionEmailTemplateId:'email_rejection', templates: [{ id:'wa_job_opening', channel:'whatsapp' }, { id:'email_job_opening', channel:'email' }] } };
+            if (path === '/outreach/settings' && screeningMetadata) {
+                if (method === 'PATCH') screeningMetadata.settings = body.settings;
+                json = screeningMetadata;
+            }
+            if (path === '/screening') {
+                if (method === 'POST') { screeningSent = true; json = {result:{status:'sent',note:null}}; }
+                else json = {questions:[{id:'experience',label:'Describe your experience'}],views:[{positionId:position.id,positionTitle:position.title,jd:'Maintain office equipment.',screening:screeningSent ? {id:'screening-1',status:'sent'} : null}]};
+            }
             if (path === '/outreach/campaigns') json = method === 'POST'
                 ? { done: true, campaign: { status:'done', counts:{ sent:1, failed:0, skipped:0, queued:0, sending:0, unknown:0 } } }
                 : { campaigns: [], mailboxes: [{ id:'box', address:'hr@example.com' }] };
@@ -238,6 +263,27 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await drawer.getByRole('button', { name: 'Copy phone number' }).waitFor();
         await drawer.getByRole('button', { name: 'Open candidate profile' }).click();
         await drawer.getByRole('tab', { name: 'Overview', exact:true }).waitFor();
+        screeningMetadata = await page.evaluate(() => window.screeningMetadata);
+        for (const width of [1150, 390]) {
+            await page.setViewportSize({width,height:850});
+            screeningMetadata.settings.screening.enabled = false;
+            await page.goto(`${base}/applications`);
+            await page.getByRole('button', {name:'Screening & interviews',exact:true}).click();
+            const enable = page.getByRole('checkbox', {name:'Send the screening questions on the move'});
+            assert.equal(await enable.isChecked(), false);
+            await enable.check();
+            await page.getByRole('button', {name:'Save',exact:true}).click();
+            await page.getByText('All changes saved', {exact:true}).waitFor();
+            assert.equal(screeningMetadata.settings.screening.enabled, true);
+            screeningSent = false;
+            await page.goto(`${base}/screening`);
+            await page.getByText('Describe your experience', {exact:true}).waitFor();
+            await page.getByRole('button', {name:'Show the job description'}).click();
+            await page.getByText('Maintain office equipment.', {exact:true}).waitFor();
+            await page.getByRole('button', {name:'Send the questions on WhatsApp'}).click();
+            await page.getByText('Waiting for answers', {exact:true}).waitFor();
+        }
+        await page.setViewportSize({width:1150,height:850});
         await page.goto(`${base}/documents`);
         await page.getByText('Please send a clearer photo.', { exact: true }).waitFor();
         assert.equal(await page.locator('#f-doc_2').count(), 0);
@@ -266,6 +312,24 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await page.getByRole('button', { name:'Attach PDF', exact:true }).click();
         await page.getByRole('link', { name:'Offer letter.pdf', exact:true }).waitFor();
         assert.ok(requests.some(request => request.pathname.endsWith('/offers/offer-1') && request.method === 'POST' && request.body.includes('Offer letter.pdf')));
+        offerStatus = 'accepted';
+        await page.reload();
+        await page.getByText(/Their onboarding handover still needs to be created/).waitFor();
+        await page.getByRole('button', {name:'Retry handover',exact:true}).click();
+        await page.getByRole('button', {name:'Taken by onboarding',exact:true}).click();
+        await page.getByText(/Taken by HR Operations/).waitFor();
+        await page.reload();
+        await page.getByText(/Taken by HR Operations/).waitFor();
+        assert.equal(await page.getByRole('button', {name:'Retry handover',exact:true}).count(), 0);
+        handoverUnavailable = true;
+        await page.reload();
+        await page.getByRole('alert').filter({hasText:'Could not load onboarding handovers'}).waitFor();
+        canManageOffers = false;
+        offerStatus = 'approved';
+        await page.reload();
+        await page.getByRole('navigation', {name:'Offer list'}).getByText(candidate.fullName).waitFor();
+        assert.equal(await page.getByRole('button', {name:'Release the offer'}).count(), 0);
+        assert.equal(await page.getByRole('button', {name:/Ready for onboarding/}).count(), 0);
         assert.deepEqual(errors, []);
     } finally {
         await browser?.close();

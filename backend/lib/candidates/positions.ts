@@ -18,10 +18,13 @@ import { MAX_JD_LENGTH } from "./config";
 import { parseFilters } from "./filter-search";
 import { jdLinksFor } from "./jd-library";
 import type { SearchFilters } from "./filters";
+import { allRows } from "./paged-rows";
+import { audit } from "./audit";
 import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
 import { loadStages } from "./stages";
+import { workingDaysBetween } from "./workdays";
 import {
   EMPLOYMENT_TYPES, POSITION_PRIORITIES,
   type CandidateRecord, type EmploymentType, type MemberScore, type Position, type PositionMember, type PositionPriority, type Stage,
@@ -54,8 +57,6 @@ function fail(what: string, error: { code?: string; message?: string }): never {
 
 const emptyCounts = (): Record<Stage, number> => ({});
 
-const daysBetween = (from: string, to: string | null) => Math.max(0, Math.floor((new Date(to ?? Date.now()).getTime() - new Date(from).getTime()) / 86_400_000));
-
 function toPosition(row: Record<string, unknown>, counts: Record<Stage, number>, withText = false, names: Map<string, string | null> = new Map()): Position {
   return {
     recruiterId: (row.recruiter_id as string | null) ?? null,
@@ -82,7 +83,7 @@ function toPosition(row: Record<string, unknown>, counts: Record<Stage, number>,
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
     closedAt: (row.closed_at as string | null) ?? null,
-    daysOpen: daysBetween(row.created_at as string, (row.closed_at as string | null) ?? null),
+    daysOpen: workingDaysBetween(new Date(row.created_at as string), new Date((row.closed_at as string | null) ?? Date.now())),
     counts,
   };
 }
@@ -91,9 +92,11 @@ function toPosition(row: Record<string, unknown>, counts: Record<Stage, number>,
 async function countsFor(client: SupabaseClient, orgId: string, positionIds: string[]): Promise<Map<string, Record<Stage, number>>> {
   const out = new Map<string, Record<Stage, number>>(positionIds.map((id) => [id, emptyCounts()]));
   if (!positionIds.length) return out;
-  const { data, error } = await client.from("candidate_position_members").select("position_id, stage").eq("organization_id", orgId).in("position_id", positionIds).is("deleted_at", null);
-  if (error) fail("count the pipeline", error);
-  for (const row of (data ?? []) as { position_id: string; stage: Stage }[]) {
+  const rows = await allRows<{ position_id: string; stage: Stage }>((from, to) =>
+    client.from("candidate_position_members").select("position_id, stage").eq("organization_id", orgId)
+      .in("position_id", positionIds).is("deleted_at", null).order("id").range(from, to)
+  ).catch(error => fail("count the pipeline", error));
+  for (const row of rows) {
     const counts = out.get(row.position_id);
     if (counts) counts[row.stage] = (counts[row.stage] ?? 0) + 1;
   }
@@ -118,26 +121,35 @@ async function interviewsDoneFor(client: SupabaseClient, orgId: string, position
 }
 
 /** Open positions first, newest first; `status` narrows. */
-export async function listPositions(client: SupabaseClient, orgId: string, status: "open" | "closed" | "all" = "open"): Promise<Position[]> {
-  const run = (columns: string) => {
+export async function listPositions(client: SupabaseClient, orgId: string, status: "open" | "closed" | "all" = "open", complete = false, ownerId?: string, includeActivity = true): Promise<Position[]> {
+  const query = (columns: string) => {
     let q = client.from("candidate_positions").select(columns).eq("organization_id", orgId).is("deleted_at", null);
     if (status !== "all") q = q.eq("status", status);
-    return q.order("status", { ascending: true }).order("created_at", { ascending: false }).limit(200);
+    if (ownerId) q = q.or(`recruiter_id.eq.${ownerId},and(recruiter_id.is.null,created_by.eq.${ownerId})`);
+    return q.order("status", { ascending: true }).order("created_at", { ascending: false }).order("id");
   };
-  let { data, error } = await run(POSITION_COLUMNS + DETAIL_COLUMNS);
-  if (error && detailsMissing(error)) ({ data, error } = await run(POSITION_COLUMNS));
-  if (error) fail("load the positions", error);
-  const rows = (data ?? []) as unknown as Record<string, unknown>[];
-  const ids = rows.map((r) => r.id as string);
-  const [counts, names, jds, done] = await Promise.all([
-    countsFor(client, orgId, ids), namesOf(client, rows.map((r) => r.recruiter_id as string).filter(Boolean)), jdLinksFor(client, orgId, ids),
-    interviewsDoneFor(client, orgId, ids),
-  ]);
-  // Owner 2026-11-17: the library JD each came from (none before migration 20261117000002).
-  return rows.map((row) => ({
-    ...toPosition(row, counts.get(row.id as string) ?? emptyCounts(), false, names), jd: jds.get(row.id as string) ?? null,
-    ...(done ? { interviewsDone: done.get(row.id as string) ?? 0 } : {}),
-  }));
+  const read = async (columns: string) => {
+    if (complete) return allRows<Record<string, unknown>>((from, to) => query(columns).range(from, to));
+    const { data, error } = await query(columns).limit(200);
+    if (error) throw error;
+    return (data ?? []) as unknown as Record<string, unknown>[];
+  };
+  const rows = await read(POSITION_COLUMNS + DETAIL_COLUMNS).catch(error =>
+    detailsMissing(error) ? read(POSITION_COLUMNS).catch(e => fail("load the positions", e)) : fail("load the positions", error));
+  const positions: Position[] = [];
+  for (let i = 0; i < rows.length; i += 100) {
+    const batch = rows.slice(i, i + 100);
+    const ids = batch.map(r => r.id as string);
+    const [counts, names, jds, done] = await Promise.all([
+      includeActivity ? countsFor(client, orgId, ids) : null, namesOf(client, batch.map(r => r.recruiter_id as string).filter(Boolean)),
+      jdLinksFor(client, orgId, ids), includeActivity ? interviewsDoneFor(client, orgId, ids) : null,
+    ]);
+    positions.push(...batch.map(row => ({
+      ...toPosition(row, counts?.get(row.id as string) ?? emptyCounts(), false, names), jd: jds.get(row.id as string) ?? null,
+      ...(done ? { interviewsDone: done.get(row.id as string) ?? 0 } : {}),
+    })));
+  }
+  return positions;
 }
 
 export async function getPosition(client: SupabaseClient, orgId: string, id: string): Promise<Position> {
@@ -311,13 +323,15 @@ export async function listMembers(client: SupabaseClient, orgId: string, positio
   if (error) fail("load the pipeline", error);
   const rows = (data ?? []) as Record<string, unknown>[];
   const ids = rows.map((r) => r.application_id as string | null).filter((id): id is string => !!id);
-  const [recordRows, names, scores] = await Promise.all([
-    getRecordRows(client, orgId, ids),
+  const [records, names, scores] = await Promise.all([
+    getRecordRows(client, orgId, ids).then(async found => {
+      const records = new Map(found.map(row => [row.id, toRecord(row)]));
+      await markResumes(client, orgId, [...records.values()]);
+      return records;
+    }),
     namesOf(client, rows.map((r) => r.stage_changed_by as string).filter(Boolean)),
     memberScores(client, orgId, positionId, [...new Set(rows.map((r) => r.candidate_id as string))]),
   ]);
-  const records = new Map(recordRows.map((row) => [row.id, toRecord(row)]));
-  await markResumes(client, orgId, [...records.values()]);
   return rows.map((row) => ({
     ...toMember(row, row.application_id ? (records.get(row.application_id as string) ?? null) : null, names),
     score: scores.get(row.candidate_id as string) ?? null,
@@ -371,7 +385,7 @@ const idList = z.array(z.string().uuid()).min(1).max(200);
  * Adds the people behind these records to the position, at the list's first stage ("Sourced"). A person already in it
  * is skipped (one row per person per position). Returns how many were added and how many were already there.
  */
-export async function addMembers(client: SupabaseClient, orgId: string, by: Actor, positionId: string, applicationIds: unknown): Promise<{ added: number; skipped: number }> {
+export async function addMembers(client: SupabaseClient, orgId: string, by: Actor, positionId: string, applicationIds: unknown, fromDatabase = false): Promise<{ added: number; skipped: number }> {
   const ids = idList.safeParse(applicationIds);
   if (!ids.success) throw new CandidateActionError(400, "Pick at least one candidate (up to 200 at a time).");
   const position = await getPosition(client, orgId, positionId);
@@ -386,6 +400,7 @@ export async function addMembers(client: SupabaseClient, orgId: string, by: Acto
     const { error } = await client.from("candidate_position_members").insert({
       organization_id: orgId, position_id: positionId, candidate_id: candidateId, application_id: applicationId, stage: start,
       added_by: by.id, stage_changed_by: by.id, added_at: now, stage_changed_at: now, updated_at: now,
+      ...(fromDatabase ? { from_existing_database: true } : {}),
     });
     if (error) {
       if (error.code === "23505") { skipped += 1; continue; }
@@ -435,13 +450,14 @@ async function getMember(client: SupabaseClient, orgId: string, positionId: stri
  * Moves one person to a stage of the list (not a hidden one). A stage marked "remark needed" needs a remark; any
  * remark given is kept as the latest on the row.
  */
-export async function moveMember(client: SupabaseClient, orgId: string, by: Actor, positionId: string, memberId: string, stageInput: unknown, remarkInput: unknown): Promise<PositionMember> {
+export async function moveMember(client: SupabaseClient, orgId: string, by: Actor, positionId: string, memberId: string, stageInput: unknown, remarkInput: unknown, expectedStage?: string): Promise<PositionMember> {
   const { stages } = await loadStages(client, orgId);
   const target: StageDef | undefined = typeof stageInput === "string" ? findStage(stages, stageInput) : undefined;
   if (!target) throw new CandidateActionError(400, "That stage does not exist. Reload the page to see the current stages.");
   const stage = target.key;
   const remark = cleanRemark(remarkInput);
   const before = await getMember(client, orgId, positionId, memberId);
+  if (expectedStage !== undefined && before.stage !== expectedStage) throw new CandidateActionError(409, "The candidate's stage changed. Refresh before reviewing.");
   if (target.hidden && before.stage !== stage) throw new CandidateActionError(400, `"${target.name}" is hidden in Configurations, so nobody can be moved there.`);
   if (target.needsRemark && !remark && before.stage !== stage) throw new CandidateActionError(400, `Say what "${target.name}" means for this candidate: a remark is required.`);
   // Owner 2026-11-21 (spec): a reason to reject, and to move someone back to an earlier round.
@@ -453,14 +469,20 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
     .from("candidate_position_members")
     .update({ stage, ...(changed ? { stage_changed_at: now, stage_changed_by: by.id } : {}), ...(remark ? { remark } : {}), updated_at: now })
     .eq("organization_id", orgId)
+    .eq("position_id", positionId)
     .eq("id", memberId)
+    .eq("stage", before.stage as string)
+    .is("deleted_at", null)
     .select(MEMBER_COLUMNS)
-    .single();
+    .maybeSingle();
   if (error) fail("move the candidate", error);
+  if (!data) throw new CandidateActionError(409, "The candidate's stage changed. Refresh and try again.");
   const candidateId = before.candidate_id as string;
   const applicationId = (before.application_id as string | null) ?? null;
   if (changed) {
-    await recordAction(client, orgId, by, { candidateId, applicationId, positionId, action: "stage_change", fromValue: stageName(stages, before.stage as Stage), toValue: target.name, remark });
+    await recordAction(client, orgId, by, { candidateId, applicationId, positionId, action: "stage_change", fromValue: stageName(stages, before.stage as Stage), toValue: target.name, remark, meta: { stage: target.key, stageKind: target.kind, column: target.column } });
+    await audit(client, orgId, by, { action: "stage_change", entityType: "candidate", entityId: candidateId,
+      before: { stage: before.stage }, after: { stage, positionId }, detail: remark });
   } else if (remark) {
     await recordAction(client, orgId, by, { candidateId, applicationId, positionId, action: "remark", remark });
   }

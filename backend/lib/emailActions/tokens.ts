@@ -120,18 +120,16 @@ export async function revokeTokensForEntity(entityType: string, entityId: string
  * mutate, or Outlook Safe Links and Gmail prefetch would burn the token before
  * a human ever saw it.
  *
- * Returns entity_type and action ONLY. No payload, no ids, no org. A caller
- * learning "this is a feedback link" leaks nothing an attacker holding the raw
- * token does not already have, and everything that matters still happens in the
- * atomic consume on POST.
+ * Server-side callers can use the token's entity and recipient to scope the
+ * page. The action still requires the atomic consume on POST.
  */
 export async function peekEmailActionToken(
     raw: string,
-): Promise<{ entityType: string; action: string; payload: Record<string, unknown> } | null> {
+): Promise<{ entityType: string; entityId: string; organizationId: string; userId: string; action: string; payload: Record<string, unknown> } | null> {
     if (!raw || raw.length < 20) return null;
     const { data, error } = await supabaseAdmin
         .from('email_action_tokens')
-        .select('entity_type, action, payload')
+        .select('entity_type, entity_id, organization_id, user_id, action, payload')
         .eq('token_hash', hash(raw))
         .is('consumed_at', null)
         .gt('expires_at', new Date().toISOString())
@@ -139,6 +137,9 @@ export async function peekEmailActionToken(
     if (error || !data) return null;
     return {
         entityType: String(data.entity_type),
+        entityId: data.entity_id,
+        organizationId: data.organization_id,
+        userId: data.user_id,
         action: String(data.action),
         // Only ever read by the page the token holder is already looking at.
         payload: (data.payload ?? {}) as Record<string, unknown>,

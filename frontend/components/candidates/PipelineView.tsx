@@ -1,10 +1,15 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, rectIntersection, useDraggable, useDroppable, useSensor, useSensors, type CollisionDetection } from '@dnd-kit/core';
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
+import { useReducedMotion } from 'framer-motion';
 import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Plus, Send, UserPlus, X } from 'lucide-react';
 import { boardColumns, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { DEFAULT_OUTREACH, stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import { recordOrigin, type CandidateRecord, type Position, type PositionMember, type Stage, type StageNotification } from '@/backend/lib/candidates/types';
+import ModalPortal from '@/frontend/components/ui/ModalPortal';
+import ZoomSafeDragOverlay from '@/frontend/components/ui/ZoomSafeDragOverlay';
 import { api, qs } from './api';
 import CandidateDetails, { type CandidateTab } from './CandidateDetails';
 import { downloadCsv, recordsToCsv } from './export-csv';
@@ -14,6 +19,7 @@ import type { PipelineContext } from './PipelineContext';
 import PositionForm, { type PositionSeed } from './PositionForm';
 import RecordForm from './RecordForm';
 import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
+import SourcingDialog from './SourcingDialog';
 import { RemarkDialog } from './Remarks';
 import { retryStages, StageChip, StageOptions, stagesFailed, TONE_CHIP, TONE_DOT, useRejectionReasons, useStages } from './stage-ui';
 import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, Dialog, EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
@@ -55,7 +61,7 @@ export function AddToPositionSelect({ orgId, applicationIds, disabled, onAdded, 
     const [busy, setBusy] = useState(false);
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, scope: 'mine' })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             setPositions(res.ok ? res.data.positions : []);
         });
@@ -139,22 +145,39 @@ function CardMenu({ name, canOpen, busy, onOpen, onAssess, onNotify, onRemove }:
  * a divider and the at-a-glance row (rating, referral, resume, who moved them, days in the stage, the "…" menu). The
  * stage itself is the area the card sits in, so the card no longer repeats it.
  */
-function MemberCard({ member, stage, early, busy, onRemove, onOpen, onAssess, onNotify, onDragStart }: {
-    member: PositionMember; stage: StageDef; early: boolean; busy: boolean; onRemove: (member: PositionMember) => void; onOpen: (member: PositionMember) => void; onAssess: (member: PositionMember) => void; onNotify?: () => void; onDragStart: (member: PositionMember) => void;
-}) {
+type MemberCardProps = {
+    member: PositionMember; stage: StageDef; early: boolean; busy: boolean;
+    onRemove?: (member: PositionMember) => void; onOpen?: (member: PositionMember) => void; onAssess?: (member: PositionMember) => void; onNotify?: () => void;
+};
+
+function MemberCard(props: MemberCardProps) {
+    const { member, busy } = props;
+    const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: member.id, disabled: busy, attributes: { role: 'listitem', roleDescription: 'draggable candidate' } });
+    return (
+        <li ref={setNodeRef} {...attributes} aria-label={`Move ${member.record?.fullName ?? 'candidate'}`}
+            onMouseDown={e => { if (!(e.target as Element).closest('button')) listeners?.onMouseDown?.(e); }}
+            onTouchStart={e => { if (!(e.target as Element).closest('button')) listeners?.onTouchStart?.(e); }}
+            onKeyDown={e => { if (e.target === e.currentTarget) listeners?.onKeyDown?.(e); }}
+            className={`rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary ${busy ? '' : 'cursor-grab active:cursor-grabbing'} ${isDragging ? 'opacity-30' : ''}`}>
+            <MemberCardBody {...props} />
+        </li>
+    );
+}
+
+const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy, onRemove, onOpen, onAssess, onNotify }: MemberCardProps) {
     const r = member.record;
     const name = r?.fullName ?? 'Record removed';
     const where = r ? [[r.currentDesignation, r.currentOrganization].filter(Boolean).join(' @ '), r.location].filter(Boolean).join(' · ') : '';
     const days = daysSince(member.stageChangedAt);
     const late = days > WAITING_DAYS && early && stage.kind === 'progress';
     return (
-        <li draggable={!busy} onDragStart={e => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', member.id); onDragStart(member); }}
-            className={`${CARD} cursor-grab px-3 pb-2 pt-3 active:cursor-grabbing ${late ? 'ring-1 ring-inset ring-error/60' : ''}`}>
+        <div className={`${CARD} select-none px-3 pb-2 pt-3 ${late ? 'ring-1 ring-inset ring-error/60' : ''}`}>
             <div className="flex items-start gap-x-2.5">
                 <Avatar name={name} size="sm" />
                 <div className="min-w-0 flex-1">
-                    <button type="button" disabled={!r} onClick={() => r && onOpen(member)} title={name}
+                    {onOpen ? <button type="button" disabled={!r} onClick={() => r && onOpen(member)} title={name}
                         className="block max-w-full truncate rounded text-left font-display text-[15px] font-semibold leading-snug text-text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-primary/40 disabled:no-underline">{name}</button>
+                        : <p className="truncate font-display text-[15px] font-semibold leading-snug">{name}</p>}
                     <p className="text-xs text-text-secondary" title="When they were added to this position">Added {formatDate(member.addedAt)}</p>
                 </div>
             </div>
@@ -170,10 +193,25 @@ function MemberCard({ member, stage, early, busy, onRemove, onOpen, onAssess, on
                     {member.stageChangedByName && <span className="min-w-0 max-w-full truncate text-xs text-text-secondary" title={`Moved here by ${member.stageChangedByName}`}>{member.stageChangedByName}</span>}
                 </div>
                 <span className={`${NUM_SM} shrink-0 text-[13px] ${late ? 'text-red-700' : 'text-text-secondary'}`} title={`In this stage since ${formatDate(member.stageChangedAt)}`}>{days} d</span>
-                <CardMenu name={name} canOpen={!!r} busy={busy} onOpen={() => onOpen(member)} onAssess={() => onAssess(member)} onNotify={onNotify} onRemove={() => onRemove(member)} />
+                {onOpen && onAssess && onRemove && <CardMenu name={name} canOpen={!!r} busy={busy} onOpen={() => onOpen(member)} onAssess={() => onAssess(member)} onNotify={onNotify} onRemove={() => onRemove(member)} />}
             </div>
-        </li>
+        </div>
     );
+});
+
+const pipelineCollision: CollisionDetection = args => {
+    const hits = pointerWithin(args);
+    return hits.length ? hits : rectIntersection(args);
+};
+
+function PipelineDropZone({ stage, side = false, children }: { stage: StageDef; side?: boolean; children: React.ReactNode }) {
+    const { setNodeRef, isOver } = useDroppable({ id: stage.key, disabled: stage.hidden || stage.unlisted, data: { stage } });
+    const Element = side ? 'section' : 'div';
+    return <Element ref={setNodeRef} role={side ? undefined : 'group'} aria-label={stage.name}
+        className={side ? `rounded-xl border border-dashed border-border bg-surface px-3 py-2.5 transition-shadow ${isOver ? 'ring-2 ring-inset ring-primary' : ''}`
+            : `rounded-lg border-[1.5px] border-dashed px-1.5 py-1.5 transition-colors ${isOver ? 'border-primary bg-primary/[.06]' : 'border-transparent'}`}>
+        {children}
+    </Element>;
 }
 
 function Kpi({ label, value, hint, alert = false }: { label: string; value: React.ReactNode; hint: React.ReactNode; alert?: boolean }) {
@@ -195,14 +233,20 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 }) {
     const { notify, reportError } = useUi();
     const [positions, setPositions] = useState<Position[] | null>(null);
-    const [selectedId, setSelectedId] = useState<string>('');
+    const [selectedId, setSelectedId] = useState<string>(selectPosition?.positionId ?? '');
     const [members, setMembers] = useState<{ id: string; list: PositionMember[] } | null>(null);
     const [nonce, setNonce] = useState(0);
+    const [memberAttempt, setMemberAttempt] = useState(0);
+    const [positionError, setPositionError] = useState('');
+    const [memberError, setMemberError] = useState<{ id: string; message: string } | null>(null);
+    const savedMoveVersions = useRef(new Map<string, number>());
     const [busy, setBusy] = useState(false);
     const [pendingMove, setPendingMove] = useState<{ member: PositionMember; stage: StageDef } | null>(null);
+    const [moving, setMoving] = useState<PositionMember | null>(null);
     const [outreach, setOutreach] = useState<{ record: CandidateRecord; positionId: string; positionTitle: string; stage: StageDef; remark: string | null; notification: StageNotification } | null>(null);
     // Owner 2026-11-25: the position's own screening questions, drafted by the AI from its JD.
     const [questionsOpen, setQuestionsOpen] = useState(false);
+    const [sourcingOpen, setSourcingOpen] = useState(false);
     const stageList = useStages(orgId);
     const rejectionReasons = useRejectionReasons(orgId);
     // Owner 2026-11-17: the panel knows which person of the pipeline it shows and the people it walks through (the
@@ -214,8 +258,13 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const [panelKey, setPanelKey] = useState(0);
     const [showTab, setShowTab] = useState<{ tab: CandidateTab; nonce: number } | null>(null);
     const [view, setView] = useState<'board' | 'table'>('board');
-    const [dragging, setDragging] = useState<PositionMember | null>(null);
-    const [over, setOver] = useState<Stage | null>(null);
+    const [dragId, setDragId] = useState<string | null>(null);
+    const reduceMotion = useReducedMotion();
+    const sensors = useSensors(
+        useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+        useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 8 } }),
+        useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    );
     // Rejected areas and the out-of-the-flow boxes are folded until opened; other areas show ZONE_SHOWN until "+N more".
     const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
@@ -226,28 +275,43 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     // Every position, open ones first: a closed one is still readable here.
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: 'all' })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', scope: 'mine', view: 'pipeline' })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
             if (ctrl.signal.aborted) return;
-            if (!res.ok) { if (res.noAccess) reportError(res); else notify(res.error, 'error'); setPositions([]); return; }
+            if (!res.ok) {
+                setPositionError(res.error);
+                if (res.noAccess) { setPositions(null); setMembers(null); }
+                return;
+            }
+            setPositionError('');
             setPositions(res.data.positions);
             setSelectedId(id => (res.data.positions.some(p => p.id === id) ? id : res.data.positions[0]?.id ?? ''));
         });
         return () => ctrl.abort();
-    }, [orgId, dataVersion, nonce, reportError, notify]);
-
-    useEffect(() => {
-        if (!selectedId) return;
-        const ctrl = new AbortController();
-        void api<{ members: PositionMember[] }>(`/api/candidates/positions/${encodeURIComponent(selectedId)}/members${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
-            if (ctrl.signal.aborted) return;
-            if (!res.ok) { if (res.noAccess) reportError(res); else notify(res.error, 'error'); setMembers({ id: selectedId, list: [] }); return; }
-            setMembers({ id: selectedId, list: res.data.members });
-        });
-        return () => ctrl.abort();
-    }, [orgId, selectedId, dataVersion, nonce, reportError, notify]);
+    }, [orgId, dataVersion, nonce]);
 
     const position = positions?.find(p => p.id === selectedId) ?? null;
-    const list = members?.id === selectedId ? members.list : null;
+    const positionId = position?.id ?? (positions === null ? selectedId || undefined : undefined);
+    useEffect(() => {
+        if (!positionId) return;
+        const ctrl = new AbortController();
+        const version = savedMoveVersions.current.get(positionId);
+        void api<{ members: PositionMember[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/members${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
+            if (ctrl.signal.aborted || version !== savedMoveVersions.current.get(positionId)) return;
+            if (!res.ok) {
+                setMemberError({ id: positionId, message: res.noAccess ? 'You no longer have access to this pipeline.' : res.error });
+                if (res.noAccess) setMembers(current => current?.id === positionId ? null : current);
+                return;
+            }
+            setMemberError(null);
+            setMembers({ id: positionId, list: res.data.members });
+        });
+        return () => ctrl.abort();
+    }, [orgId, positionId, dataVersion, nonce, memberAttempt]);
+
+    const list = useMemo(() => {
+        if (!members || members.id !== positionId) return null;
+        return moving && moving.positionId === positionId ? [moving, ...members.list.filter(m => m.id !== moving.id)] : members.list;
+    }, [members, moving, positionId]);
     const refresh = () => { setNonce(n => n + 1); onDataChanged(); };
 
     const canNotify = (member: PositionMember, stage: StageDef) =>
@@ -270,18 +334,31 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 
     const move = async (member: PositionMember, stageKey: Stage, remark: string | null = null) => {
         const stage = findStage(stageList?.stages ?? [], stageKey);
-        if (!stage || stageKey === member.stage || !position) return;
+        if (!stage || stage.hidden || stageKey === member.stage || !position || busy) return;
         // Owner 2026-11-21 (spec): a reason to reject or to move back a round, as for a stage that needs a remark.
         if ((stage.needsRemark || reasonNeeded(stageList?.stages ?? [], member.stage, stageKey)) && !remark) { setPendingMove({ member, stage }); return; }
         setBusy(true);
-        const res = await api<{ member: PositionMember; screening?: { status: string; note: string | null } | null; notification?: StageNotification | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage: stageKey, ...(remark ? { remark } : {}) } });
+        setMoving({ ...member, stage: stageKey, stageChangedAt: new Date().toISOString(), remark: remark ?? member.remark });
+        const res = await api<{ member: PositionMember; screening?: { status: string; note: string | null } | null; notification?: StageNotification | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', timeoutMs: 20_000, json: { orgId, stage: stageKey, expectedStage: member.stage, ...(remark ? { remark } : {}) } });
         setBusy(false);
-        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
+        setMoving(null);
+        if (!res.ok) {
+            notify(res.error, 'error');
+            if (res.status === 0 || res.status === 409 || res.status >= 500 || res.noAccess) {
+                setPendingMove(null);
+                setMemberAttempt(n => n + 1);
+            }
+            return;
+        }
         setPendingMove(null);
-        notify(`${member.record?.fullName ?? 'Candidate'} → ${stage.name}`, 'success');
-        refresh();
-        if (res.data.notification && member.record && !member.record.blacklisted) {
-            setOutreach({ record: member.record, positionId: position.id, positionTitle: position.title, stage, remark, notification: res.data.notification });
+        savedMoveVersions.current.set(position.id, (savedMoveVersions.current.get(position.id) ?? 0) + 1);
+        const saved = res.data.member;
+        const record = saved.record ? { ...saved.record, hasResume: saved.record.hasResume ?? member.record?.hasResume } : null;
+        setMembers(current => current?.id === position.id ? { id: current.id, list: [{ ...saved, record, score: member.score }, ...current.list.filter(m => m.id !== member.id)] } : current);
+        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
+        else notify(`${record?.fullName ?? 'Candidate'} → ${stage.name}`, 'success');
+        if (res.data.notification && record && !record.blacklisted) {
+            setOutreach({ record, positionId: position.id, positionTitle: position.title, stage, remark, notification: res.data.notification });
         }
     };
     const remove = async (member: PositionMember) => {
@@ -301,10 +378,19 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         notify(`${formatCount(records.length)} exported (logged)`, 'success');
     };
 
-    const inStage = (stage: Stage) => (list ?? []).filter(m => m.stage === stage);
+    const byStage = useMemo(() => {
+        const groups = new Map<Stage, PositionMember[]>();
+        for (const member of list ?? []) {
+            const group = groups.get(member.stage);
+            if (group) group.push(member);
+            else groups.set(member.stage, [member]);
+        }
+        return groups;
+    }, [list]);
+    const inStage = (stage: Stage) => byStage.get(stage) ?? [];
     // The board's stages: HR's list, plus any stage people are in that is no longer on it (shown until they move).
     const listed = stageList?.stages ?? [];
-    const allStages: StageDef[] = [...listed, ...[...new Set((list ?? []).map(m => m.stage))].filter(k => !findStage(listed, k)).map(unlistedStage)];
+    const allStages: StageDef[] = [...listed, ...[...byStage.keys()].filter(k => !findStage(listed, k)).map(unlistedStage)];
     const hasPeople = (s: StageDef) => inStage(s.key).length > 0;
     const columns = boardColumns(allStages, hasPeople);
     const side = sideStages(allStages, hasPeople);
@@ -326,15 +412,10 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const fromDatabase = (list ?? []).filter(m => m.record && recordOrigin(m.record) === 'sheet').length;
     const addedThisWeek = (list ?? []).filter(m => daysSince(m.addedAt) <= 7).length;
 
-    // Drag and drop between columns and boxes: the browser's own events, no library.
-    const dragProps = (stage: Stage) => ({
-        onDragOver: (e: React.DragEvent) => { if (dragging) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (over !== stage) setOver(stage); } },
-        onDragLeave: () => { if (over === stage) setOver(null); },
-        onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(null); const m = dragging; setDragging(null); if (m) void move(m, stage); },
-    });
+    const dragging = dragId ? list?.find(m => m.id === dragId) : null;
     const openMember = (m: PositionMember, ids: string[], scopeLabel: string) => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids, scopeLabel, open: true }); };
     const cardProps = {
-        busy, onRemove: (m: PositionMember) => void remove(m), onOpen: (m: PositionMember) => openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name), onDragStart: setDragging,
+        busy, onRemove: (m: PositionMember) => void remove(m), onOpen: (m: PositionMember) => openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name),
         // Opens the person's panel on Assignment & documents, where an assessment is sent.
         onAssess: (m: PositionMember) => { openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name); setShowTab(t => ({ tab: 'work', nonce: (t?.nonce ?? 0) + 1 })); },
     };
@@ -382,7 +463,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
             {/* Position row */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <label htmlFor="pipe-position" className="text-sm text-text-secondary">Position</label>
-                <select id="pipe-position" value={selectedId} onChange={e => setSelectedId(e.target.value)} disabled={!positions?.length} className={`${INPUT} h-11 w-auto min-w-[320px] font-display text-[15px] font-semibold`}>
+                <select id="pipe-position" value={selectedId} onChange={e => { setDragId(null); setSelectedId(e.target.value); }} disabled={busy || !positions?.length} className={`${INPUT} h-11 w-auto min-w-[320px] font-display text-[15px] font-semibold`}>
                     {!positions?.length && <option value="">No positions yet</option>}
                     {positions?.map(p => <option key={p.id} value={p.id}>{p.title}{p.location ? ` · ${p.location}` : ''} · {p.status === 'open' ? `open ${p.daysOpen} d` : 'closed'}</option>)}
                 </select>
@@ -405,12 +486,22 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                     </div>
                     {position && <button type="button" onClick={() => setQuestionsOpen(true)} className={BTN_SECONDARY}><ListChecks className="h-4 w-4" />Screening questions</button>}
                     {questionsOpen && position && <ScreeningQuestionsDialog orgId={orgId} positionId={position.id} positionTitle={position.title} onClose={() => setQuestionsOpen(false)} />}
+                    {position && <button type="button" onClick={() => setSourcingOpen(true)} className={BTN_SECONDARY}><FileText className="h-4 w-4" />Sourcing and job postings</button>}
+                    {sourcingOpen && position && <SourcingDialog key={position.id} orgId={orgId} position={position} onClose={() => setSourcingOpen(false)} onAdded={refresh} />}
                     <button type="button" onClick={exportMembers} disabled={!list?.length} className={BTN_SECONDARY}><Download className="h-4 w-4" />Export (logged)</button>
                     {onSearch && position && <button type="button" onClick={() => onSearch(position)} className={BTN_PRIMARY}><Plus className="h-4 w-4" />Add candidates</button>}
                 </span>
             </div>
 
-            {positions !== null && positions.length > 0 && !stageList && stagesFailed(orgId) ? (
+            {positionError && <div className={`${CARD} px-5 py-4`}>
+                <p role="alert" className="text-sm text-error">{positionError}</p>
+                <button type="button" onClick={() => { setPositionError(''); setNonce(n => n + 1); }} className={`${BTN_GHOST} mt-1`}>Retry positions</button>
+            </div>}
+            {memberError && memberError.id === positionId && <div className={`${CARD} px-5 py-4`}>
+                <p role="alert" className="text-sm text-error">{memberError.message}</p>
+                <button type="button" onClick={() => { setMemberError(null); setMemberAttempt(n => n + 1); }} className={`${BTN_GHOST} mt-1`}>Retry pipeline</button>
+            </div>}
+            {positions === null && positionError ? null : positions !== null && positions.length > 0 && !stageList && stagesFailed(orgId) ? (
                 <div className={`${CARD} px-5 py-4`}>
                     <p role="alert" className="text-sm text-error">Couldn&rsquo;t load the pipeline&rsquo;s stages.</p>
                     <button type="button" onClick={() => retryStages(orgId)} className={`${BTN_GHOST} mt-1`}>Try again</button>
@@ -427,17 +518,25 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                     </section>
                     {waiting > 0 && <details className={`${CARD} px-5 py-4`}><summary className="cursor-pointer text-sm font-semibold">{waiting} {waiting === 1 ? 'candidate needs' : 'candidates need'} a follow-up</summary><div className="mt-3 grid gap-2 sm:grid-cols-2">{early.filter(m => daysSince(m.stageChangedAt) > WAITING_DAYS).map(m => <button type="button" key={m.id} onClick={() => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids: early.map(x => x.id), scopeLabel: 'Needs follow-up', open: true }); }} className="rounded-xl bg-surface-elevated px-4 py-3 text-left"><span className="block font-semibold">{m.record?.fullName ?? 'Candidate'}</span><span className="text-sm text-text-secondary">{stageOf(m).name} · {daysSince(m.stageChangedAt)} days in stage</span></button>)}</div></details>}
                     {/* The numbers a recruiter acts on today */}
-                    <section className={`${CARD} flex flex-wrap`} aria-label="This position at a glance">
+                    {list && <section className={`${CARD} flex flex-wrap`} aria-label="This position at a glance">
                         <Kpi label="In pipeline" value={formatCount(list?.length ?? 0)} hint={addedThisWeek ? `+${formatCount(addedThisWeek)} this week` : 'nobody added this week'} />
                         <Kpi label={columns.slice(0, 2).map(c => c.name).join(' & ') || 'Early stages'} value={formatCount(early.length)} hint={waiting ? `${formatCount(waiting)} waiting over ${WAITING_DAYS} days` : 'none waiting long'} alert={waiting > 0} />
                         {columns.length > 4 && <Kpi label="In interview rounds" value={formatCount(rounds.length)} hint={rejectedCount ? `${formatCount(rejectedCount)} rejected so far` : 'nobody rejected'} />}
                         {columns.length > 2 && <Kpi label={columns.slice(-2).map(c => c.name).join(' & ')} value={formatCount(lastTwo.length)} hint={lastColumn ? `${formatCount(inLast)} ${lastColumn.name.toLowerCase()}` : ''} />}
-                        <Kpi label="Days open" value={position.daysOpen} hint={`target ${position.targetDays}`} alert={position.status === 'open' && position.daysOpen > position.targetDays} />
+                        <Kpi label="Working days open" value={position.daysOpen} hint={`target ${position.targetDays}`} alert={position.status === 'open' && position.daysOpen > position.targetDays} />
                         <Kpi label="From the database" value={<>{formatCount(fromDatabase)} <span className="font-body text-sm font-medium text-text-secondary">of {formatCount(list?.length ?? 0)}</span></>} hint="found without new sourcing" />
-                    </section>
+                    </section>}
 
-                    {view === 'board' ? (
-                        <>
+                    {!list ? memberError?.id === positionId ? null : <p role="status" className="flex items-center gap-2 text-sm text-text-secondary"><Spinner />Loading candidates…</p> : view === 'board' ? (
+                        <DndContext id="recruitment-pipeline" sensors={sensors} collisionDetection={pipelineCollision}
+                            onDragStart={({ active }) => setDragId(String(active.id))}
+                            onDragCancel={() => setDragId(null)}
+                            onDragEnd={({ active, over }) => {
+                                setDragId(null);
+                                const member = list?.find(m => m.id === active.id);
+                                const stage = over?.data.current?.stage as StageDef | undefined;
+                                if (member && stage) void move(member, stage.key);
+                            }}>
                             {/* Owner 2026-11-19: one column per round, scrolling sideways; each status is an area to drop on */}
                             <div className="-mx-1 overflow-x-auto px-1 pb-2" aria-label="Pipeline board (scrolls sideways)">
                                 <div className="flex min-w-min items-start gap-x-3">
@@ -462,8 +561,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                     const open = !folds || !!expanded[st.key];
                                                     const shown = folds || expanded[`more:${st.key}`] ? items : items.slice(0, ZONE_SHOWN);
                                                     return (
-                                                        <div key={st.key} {...dragProps(st.key)} aria-label={st.name}
-                                                            className={`rounded-lg border-[1.5px] border-dashed px-1.5 py-1.5 transition-colors ${over === st.key ? 'border-primary bg-primary/[.06]' : 'border-transparent'}`}>
+                                                        <PipelineDropZone key={st.key} stage={st}>
                                                             {folds ? (
                                                                 <button type="button" onClick={() => items.length && setExpanded(e => ({ ...e, [st.key]: !e[st.key] }))} disabled={!items.length} aria-expanded={open}
                                                                     className="flex w-full items-center gap-x-2 rounded-md px-1 py-0.5 text-left disabled:cursor-default">
@@ -477,7 +575,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                                     <span className={`${NUM_SM} ml-auto text-xs text-text-secondary`}>{items.length}</span>
                                                                 </div>
                                                             )}
-                                                            {list === null ? <p className="px-1 pt-1 text-xs text-text-tertiary">Loading</p> : open && (
+                                                            {open && (
                                                                 <ul className="mt-2 space-y-2.5">
                                                                     {shown.map(card)}
                                                                     {!items.length && <li className="px-1 pb-1 text-xs text-text-tertiary">Drop a card here</li>}
@@ -490,7 +588,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                                     )}
                                                                 </ul>
                                                             )}
-                                                        </div>
+                                                        </PipelineDropZone>
                                                     );
                                                 })}
                                             </section>
@@ -507,7 +605,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                             const items = inStage(st.key);
                                             const isOpen = !!expanded[st.key];
                                             return (
-                                                <section key={st.key} aria-label={st.name} {...dragProps(st.key)} className={`rounded-xl border border-dashed border-border bg-surface px-3 py-2.5 transition-shadow ${over === st.key ? 'ring-2 ring-inset ring-primary' : ''}`}>
+                                                <PipelineDropZone key={st.key} stage={st} side>
                                                     <button type="button" onClick={() => items.length && setExpanded(e => ({ ...e, [st.key]: !e[st.key] }))} aria-expanded={isOpen} className="flex w-full items-center gap-x-2 text-left">
                                                         <span className={`h-2 w-2 shrink-0 rounded-full ${TONE_DOT[st.tone]}`} aria-hidden />
                                                         <span className="min-w-0 truncate font-semibold text-text-primary">{st.name}</span>
@@ -516,13 +614,20 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                         <span className={`${NUM_SM} ml-auto text-sm text-text-secondary`}>{items.length}</span>
                                                     </button>
                                                     {isOpen && items.length > 0 && <ul className="mt-2.5 space-y-2">{items.map(card)}</ul>}
-                                                </section>
+                                                </PipelineDropZone>
                                             );
                                         })}
                                     </div>
                                 </section>
                             )}
-                        </>
+                            <ModalPortal>
+                                <ZoomSafeDragOverlay dropAnimation={reduceMotion ? null : { duration: 220, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }} zIndex={60}>
+                                    {dragging && <div className="pointer-events-none rounded-xl shadow-xl ring-1 ring-primary/30" aria-hidden="true">
+                                        <MemberCardBody member={dragging} stage={stageOf(dragging)} early={isEarly(dragging)} busy={false} />
+                                    </div>}
+                                </ZoomSafeDragOverlay>
+                            </ModalPortal>
+                        </DndContext>
                     ) : (
                         <section className={`${CARD} overflow-x-auto`} aria-label="Pipeline table">
                             <table className="w-full min-w-[840px] text-sm">

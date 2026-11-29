@@ -7,7 +7,7 @@ import { audit } from "@/backend/lib/candidates/audit";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { CandidateActionError, getRecord } from "@/backend/lib/candidates/records";
 
-import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, requirePositionResource, UUID } from "../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -57,6 +57,7 @@ export async function POST(request: Request) {
         if (typeof body.applicationId !== "string" || !UUID.test(body.applicationId) || typeof body.positionId !== "string" || !UUID.test(body.positionId)) {
           return NextResponse.json({ error: "Pick the candidate and the position." }, { status: 400 });
         }
+        await requirePositionOwner(auth, body.positionId);
         const record = await getRecord(admin, orgId, body.applicationId);
         const result = await sendAssignment(admin, orgId, by, {
           applicationId: record.id, candidateId: record.candidateId, positionId: body.positionId,
@@ -66,6 +67,7 @@ export async function POST(request: Request) {
       }
       case "cancel":
         if (!id) break;
+        await requirePositionResource(auth, "recruitment_assignments", id);
         await cancelAssignment(admin, orgId, by, id);
         return NextResponse.json({ ok: true });
       case "link":
@@ -77,6 +79,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ url: await assignmentFileUrl(admin, orgId, id) });
       case "rescore": {
         if (!id) break;
+        await requirePositionResource(auth, "recruitment_assignments", id);
         const { data } = await admin.from("recruitment_assignments").update({ ai_status: "pending", ai_error: null }).eq("organization_id", orgId).eq("id", id).eq("status", "submitted").neq("ai_status", "scored").select("id");
         if (!(data ?? []).length) return NextResponse.json({ error: "Only a submitted assignment without a score can be scored again." }, { status: 409 });
         after(async () => {
@@ -89,10 +92,12 @@ export async function POST(request: Request) {
         if (typeof body.applicationId !== "string" || !UUID.test(body.applicationId)) return NextResponse.json({ error: "Pick the candidate." }, { status: 400 });
         const record = await getRecord(admin, orgId, body.applicationId);
         const positionId = typeof body.positionId === "string" && UUID.test(body.positionId) ? body.positionId : null;
+        await requirePositionOwner(auth, positionId);
         return NextResponse.json(await requestDocuments(admin, orgId, by, { candidateId: record.candidateId, applicationId: record.id, positionId }));
       }
       case "review_document": {
         if (!id) break;
+        await requirePositionResource(auth, "recruitment_documents", id);
         const review = await reviewDocument(admin, orgId, by, id, body.status, body.note, body.uploadedAt);
         if (body.status === "rejected") {
           try {

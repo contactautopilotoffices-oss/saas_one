@@ -27,6 +27,7 @@ interface ApiInit {
     /** Sent as multipart/form-data (the browser sets the boundary header). */
     form?: FormData;
     signal?: AbortSignal;
+    timeoutMs?: number;
 }
 
 /** Builds `?a=1&b=2`, dropping empty / null / undefined / false values. */
@@ -42,21 +43,26 @@ export function qs(params: Record<string, string | number | boolean | null | und
 
 export async function api<T>(path: string, init: ApiInit = {}): Promise<ApiResult<T>> {
     const method = init.method ?? (init.json !== undefined || init.form ? 'POST' : 'GET');
+    const timeout = init.timeoutMs ? AbortSignal.timeout(init.timeoutMs) : undefined;
+    const signal = init.signal && timeout ? AbortSignal.any([init.signal, timeout]) : init.signal ?? timeout;
     let res: Response;
+    let body: unknown;
     try {
         res = await fetch(path, {
             method,
             cache: 'no-store',
-            signal: init.signal,
+            signal,
             headers: init.json !== undefined ? { 'Content-Type': 'application/json' } : undefined,
             body: init.form ?? (init.json !== undefined ? JSON.stringify(init.json) : undefined),
         });
+        body = await res.json().catch(() => null);
+        signal?.throwIfAborted();
     } catch (e) {
         const aborted = e instanceof DOMException && e.name === 'AbortError';
-        return { ok: false, status: 0, error: aborted ? 'Cancelled' : NETWORK_MESSAGE, body: null, noAccess: false, aborted };
+        const error = aborted ? 'Cancelled' : timeout?.aborted ? 'The server took too long to respond. Try again.' : NETWORK_MESSAGE;
+        return { ok: false, status: 0, error, body: null, noAccess: false, aborted };
     }
 
-    const body: unknown = await res.json().catch(() => null);
     return resultFrom<T>(res.status, body);
 }
 

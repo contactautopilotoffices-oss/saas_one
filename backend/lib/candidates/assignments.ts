@@ -11,6 +11,7 @@
  * Blacklisted or removed people get nothing. The WhatsApp sender is injected, so no test sends a message.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { canContactCandidate } from "./candidate-consent";
 
 import { recordAction, type Actor } from "./actions";
 import { currentDocumentRows, documentsLink, istDue, kindLink } from "./applications";
@@ -43,7 +44,8 @@ async function person(client: SupabaseClient, orgId: string, candidateId: string
   if (!c) throw new CandidateActionError(404, "Candidate not found.");
   const row = c as { full_name?: string | null; phone?: string | null; blacklisted_at?: string | null; removed_at?: string | null };
   const pos = p as { title?: string; location?: string | null } | null;
-  return { candidateId, fullName: (row.full_name ?? "").trim(), phoneKey: parsePhone(row.phone ?? "").key, blocked: Boolean(row.blacklisted_at || row.removed_at), role: pos?.title ?? null, location: pos?.location ?? null };
+  return { candidateId, fullName: (row.full_name ?? "").trim(), phoneKey: parsePhone(row.phone ?? "").key,
+    blocked: Boolean(row.blacklisted_at || row.removed_at) || !await canContactCandidate(client, orgId, candidateId), role: pos?.title ?? null, location: pos?.location ?? null };
 }
 
 async function whatsapp(settings: OutreachSettings, templateId: string, p: Person, values: Record<string, string | null>, send: Sender): Promise<{ ok: boolean; note: string | null }> {
@@ -92,7 +94,7 @@ export async function sendAssignment(client: SupabaseClient, orgId: string, by: 
   const { data: member } = await client.from("candidate_position_members").select("id").eq("organization_id", orgId).eq("position_id", input.positionId).eq("candidate_id", input.candidateId).is("deleted_at", null).maybeSingle();
   if (!member) throw new CandidateActionError(400, "This person is not in that position.");
   const p = await person(client, orgId, input.candidateId, input.positionId);
-  if (p.blocked) throw new CandidateActionError(409, "This person is blacklisted or their data was removed. Nothing goes to them.");
+  if (p.blocked) throw new CandidateActionError(409, "Candidate contact is blocked. Check consent and contact restrictions.");
   const { data: open } = await client.from(ASSIGNMENTS).select("id").eq("organization_id", orgId).eq("candidate_id", input.candidateId).eq("position_id", input.positionId).eq("status", "sent").limit(1);
   if ((open ?? []).length) throw new CandidateActionError(409, "An assignment is already waiting for this person in this position. Cancel it first to send another.");
 
@@ -197,7 +199,7 @@ export interface DocumentView { id: string; item: string; fileName: string | nul
 /** Asks the candidate for their documents (one link; they can come back to add the rest). */
 export async function requestDocuments(client: SupabaseClient, orgId: string, by: Actor, a: { candidateId: string; applicationId: string | null; positionId: string | null }, deps: Deps = {}): Promise<{ sent: boolean; note: string | null; url: string }> {
   const p = await person(client, orgId, a.candidateId, a.positionId);
-  if (p.blocked) throw new CandidateActionError(409, "This person is blacklisted or their data was removed. Nothing goes to them.");
+  if (p.blocked) throw new CandidateActionError(409, "Candidate contact is blocked. Check consent and contact restrictions.");
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   if (!settings.documents.items.length) throw new CandidateActionError(400, "List the documents to ask for first (Recruitment → Outreach → Documents).");
   let link;

@@ -29,10 +29,11 @@ import {
  *   Automatic        : what happens when a hiring request is approved.
  */
 
-type Section = 'sends' | 'applications' | 'form' | 'screening' | 'offer' | 'templates' | 'auto';
+type Section = 'sends' | 'applications' | 'form' | 'screening' | 'offer' | 'deadlines' | 'templates' | 'auto';
 const SECTIONS: { id: Section; label: string }[] = [
     { id: 'sends', label: 'Sends' }, { id: 'applications', label: 'Applications' }, { id: 'form', label: 'Application form' },
     { id: 'screening', label: 'Screening & interviews' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
+    { id: 'deadlines', label: 'Deadlines' },
 ];
 const TYPE_LABELS: Record<ApplicationField['type'], string> = { text: 'Short answer', textarea: 'Paragraph', number: 'Number', email: 'Email', phone: 'Mobile number', select: 'Choice', date: 'Date', file: 'File (resume)' };
 const STATUS_TONE: Record<CampaignSummary['status'], PillTone> = { queued: 'amber', sending: 'blue', done: 'green', cancelled: 'grey' };
@@ -56,7 +57,7 @@ export default function OutreachView({ orgId, onSearch }: { orgId: string; onSea
             {section === 'sends' && <div className="recruitment-hero"><h2 className="text-xl font-semibold">Reach the right people</h2><p className="mt-2 text-sm text-text-secondary">Build a shortlist, choose a message, and review every recipient before sending.</p>{onSearch && <button type="button" className={`${K_BTN_PRIMARY} mt-4`} onClick={onSearch}>Choose candidates</button>}</div>}
             {section === 'sends' && <SendsPanel orgId={orgId} />}
             {section === 'applications' && <ApplicationsPanel orgId={orgId} />}
-            {(section === 'form' || section === 'screening' || section === 'offer' || section === 'templates' || section === 'auto') && <SettingsPanel key={orgId} orgId={orgId} section={section} />}
+            {section !== 'sends' && section !== 'applications' && <SettingsPanel key={orgId} orgId={orgId} section={section} />}
             </div></div>
         </div>
     );
@@ -288,7 +289,19 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
 
 // Settings: form, templates, automatic ----------------------------------------------------------------------------------
 
-function SettingsPanel({ orgId, section }: { orgId: string; section: 'form' | 'screening' | 'offer' | 'templates' | 'auto' }) {
+const DEADLINE_LABELS: Record<keyof OutreachSettings['deadlines'], string> = {
+    screening: 'First screening reminder',
+    shortlist: 'Escalate if the interview has not been booked',
+    feedback: 'Collect panel feedback',
+    selection: 'Make the final selection decision',
+    offerApproval: 'Escalate a pending LOI approval',
+    offerRelease: 'Remind HR to release an approved LOI',
+    jdPosting: 'Post the JD after requisition approval',
+    firstProfiles: 'Add the first five candidate profiles',
+    vacancyEscalation: 'Escalate an open vacancy to the Director',
+};
+
+function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Section, 'sends' | 'applications'> }) {
     const { notify } = useUi();
     const [meta, setMeta] = useState<Omit<SettingsResponse, 'settings'> | null>(null);
     const [saved, setSaved] = useState<OutreachSettings | null>(null);
@@ -309,8 +322,9 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: 'form' | 's
         return () => ctrl.abort();
     }, [orgId, notify]);
     const dirty = useMemo(() => !!saved && !!draft && (draft.assignment.library.some(t => files[t.id]) || JSON.stringify(saved) !== JSON.stringify(draft)), [saved, draft, files]);
+    const badDeadline = !!draft && Object.entries(draft.deadlines).some(([id, days]) => !Number.isInteger(days) || days < (id === 'shortlist' ? 2 : 1) || days > 365);
     const save = async () => {
-        if (!draft) return;
+        if (!draft || badDeadline) return;
         setBusy(true);
         const library = [];
         for (const template of draft.assignment.library) {
@@ -337,10 +351,29 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: 'form' | 's
             {section === 'offer' && <OfferSettingsEditor value={draft} onChange={setDraft} files={files} setFile={setFile} />}
             {section === 'templates' && <TemplatesEditor value={draft.templates} placeholders={meta.placeholders} onChange={templates => setDraft(d => d && { ...d, templates })} />}
             {section === 'auto' && <AutoEditor value={draft} onChange={setDraft} />}
+            {section === 'deadlines' && (
+                <section className={`${K_CARD} space-y-4 px-4 py-3`} aria-labelledby="recruitment-deadlines-title">
+                    <div>
+                        <h2 id="recruitment-deadlines-title" className={H}>Recruitment deadlines in working days</h2>
+                        <p className="mt-1 text-sm text-text-secondary">Monday to Saturday, India time.</p>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        {(Object.keys(DEADLINE_LABELS) as (keyof OutreachSettings['deadlines'])[]).map(id => (
+                            <label key={id} className="block">
+                                <span className={K_LABEL}>{DEADLINE_LABELS[id]}</span>
+                                <input type="number" min={id === 'shortlist' ? 2 : 1} max={365} value={draft.deadlines[id] || ''}
+                                    onChange={e => { const days = Number(e.target.value); setDraft(d => d && { ...d, deadlines: { ...d.deadlines, [id]: days } }); }}
+                                    className={`${INPUT} mt-1`} />
+                            </label>
+                        ))}
+                    </div>
+                    {badDeadline && <p role="status" className="text-sm text-error">Enter 1 to 365 working days. Interview escalation starts at 2 working days.</p>}
+                </section>
+            )}
             <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-end gap-2 rounded-xl border border-border bg-surface/95 px-4 py-2.5 shadow-[0_8px_24px_-8px_rgba(16,24,40,0.18)] backdrop-blur">
                 <span className="mr-auto">{dirty ? <StatusPill tone="amber">Unsaved changes</StatusPill> : <span className="text-sm text-text-tertiary">All changes saved</span>}</span>
                 <button type="button" onClick={() => { setFiles({}); setDraft(saved); }} disabled={!dirty || busy} className={K_BTN}><RotateCcw className="h-4 w-4" />Discard</button>
-                <button type="button" onClick={() => void save()} disabled={!dirty || busy} className={K_BTN_PRIMARY}>{busy && <Spinner />}Save</button>
+                <button type="button" onClick={() => void save()} disabled={!dirty || busy || badDeadline} className={K_BTN_PRIMARY}>{busy && <Spinner />}Save</button>
             </div>
         </fieldset>
     );
@@ -425,17 +458,41 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
     const iv = value.interview;
     const setS = (patch: Partial<OutreachSettings['screening']>) => onChange({ ...value, screening: { ...s, ...patch } });
     const setI = (patch: Partial<OutreachSettings['interview']>) => onChange({ ...value, interview: { ...iv, ...patch } });
+    const [stages, setStages] = useState<{ key: string; name: string }[]>([]);
+    useEffect(() => {
+        const ctrl = new AbortController();
+        void api<{ stages: { key: string; name: string; hidden?: boolean }[] }>(`/api/candidates/stages${qs({ orgId })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted && res.ok) setStages(res.data.stages.filter(x => !x.hidden)); });
+        return () => ctrl.abort();
+    }, [orgId]);
     const wa = value.templates.filter(t => t.channel === 'whatsapp');
     const em = value.templates.filter(t => t.channel === 'email');
     const lines = (v: string) => v.split('\n').map(x => x.trim()).filter(Boolean);
+    const stageOptions = (current: string) => [...stages, ...(current && !stages.some(x => x.key === current) ? [{ key: current, name: current }] : [])];
     return (
         <div className="space-y-4">
             <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Screening">
                 <div>
                     <h2 className={H}>Screening questions</h2>
-                    <p className="mt-0.5 text-sm text-text-secondary">Internal questions for HR to ask during screening calls. These are not sent to candidates.</p>
+                    <p className="mt-0.5 text-sm text-text-secondary">When someone moves to the screening stage, they get a WhatsApp from the person who moved them, with their own link to these questions. Their answers fill their record and show on their Calls tab, beside the job description, for the screening call. No answer: a reminder at 24 h and 48 h, then &quot;No response&quot;.</p>
                 </div>
-                <label className="block"><span className={K_LABEL}>Most questions per position (standard ones included)</span><input type="number" min={5} max={40} value={s.maxQuestions} onChange={e => setS({ maxQuestions: Math.max(5, Math.min(40, Number(e.target.value) || 25)) })} className={`${INPUT} mt-1`} /></label>
+                <label className="inline-flex items-center gap-2 text-sm font-semibold text-text-primary"><input type="checkbox" checked={s.enabled} onChange={e => setS({ enabled: e.target.checked })} className={CHECK} />Send the screening questions on the move</label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block"><span className={K_LABEL}>The stage that sends them</span>
+                        <select value={s.stageKey} onChange={e => setS({ stageKey: e.target.value })} className={`${INPUT} mt-1`}>{stageOptions(s.stageKey).map(x => <option key={x.key} value={x.key}>{x.name}</option>)}</select>
+                    </label>
+                    <label className="block"><span className={K_LABEL}>WhatsApp template</span>
+                        <select value={s.whatsappTemplateId} onChange={e => setS({ whatsappTemplateId: e.target.value })} className={`${INPUT} mt-1`}>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+                    </label>
+                    <label className="block"><span className={K_LABEL}>Most questions per position (standard ones included)</span><input type="number" min={5} max={40} value={s.maxQuestions} onChange={e => setS({ maxQuestions: Math.max(5, Math.min(40, Number(e.target.value) || 25)) })} className={`${INPUT} mt-1`} /></label>
+                    <label className="block"><span className={K_LABEL}>No answer after (hours, excluding Sundays)</span><input type="number" min={24} max={336} value={s.noResponseAfterHours} onChange={e => setS({ noResponseAfterHours: Math.max(24, Math.min(336, Number(e.target.value) || 72)) })} className={`${INPUT} mt-1`} /></label>
+                    <label className="block"><span className={K_LABEL}>Then move them to</span>
+                        <select value={s.noResponseStageKey} onChange={e => setS({ noResponseStageKey: e.target.value })} className={`${INPUT} mt-1`}>
+                            <option value="">Leave them where they are</option>
+                            {stageOptions(s.noResponseStageKey).filter(x => x.key !== s.stageKey).map(x => <option key={x.key} value={x.key}>{x.name}</option>)}
+                        </select>
+                    </label>
+                    <label className="block sm:col-span-2"><span className={K_LABEL}>Introduction on the questions page</span><input value={s.intro} onChange={e => setS({ intro: e.target.value })} maxLength={1000} className={`${INPUT} mt-1`} /></label>
+                </div>
                 <FieldsEditor fields={s.fields} targets={targets} onChange={fields => setS({ fields })} screening />
             </section>
             <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Interviews">
@@ -492,7 +549,7 @@ function OfferSettingsEditor({ value, onChange, files, setFile }: {
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block"><span className={K_LABEL}>WhatsApp template</span>
                         <select value={a.whatsappTemplateId} onChange={e => setA({ whatsappTemplateId: e.target.value })} className={`${INPUT} mt-1`}>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-                    <label className="block"><span className={K_LABEL}>Days to submit (default)</span><input type="number" min={1} max={30} value={a.defaultDueDays} onChange={e => setA({ defaultDueDays: Math.max(1, Math.min(30, Number(e.target.value) || 3)) })} className={`${INPUT} mt-1`} /></label>
+                    <label className="block"><span className={K_LABEL}>Working days to submit (default)</span><input type="number" min={1} max={30} value={a.defaultDueDays} onChange={e => setA({ defaultDueDays: Math.max(1, Math.min(30, Number(e.target.value) || 3)) })} className={`${INPUT} mt-1`} /></label>
                 </div>
                 <ol className="space-y-3">
                     {a.library.map((t, i) => (

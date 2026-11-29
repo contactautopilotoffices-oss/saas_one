@@ -75,6 +75,7 @@ describe("positions and pipelines", () => {
     await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "hired", "x"), /stage does not exist/);
     await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "screening", null), /stage does not exist/);
     const moved = await moveMember(client, ORG, ME, position.id, ashaMember.id, "screening_pending", null);
+    await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "on_hold", "Stale board", "sourced"), /stage changed/);
     assert.equal(moved.stage, "screening_pending");
     const parked = await moveMember(client, ORG, ME, position.id, ashaMember.id, "on_hold", "Prefers the Noida role.");
     assert.deepEqual([parked.stage, parked.remark], ["on_hold", "Prefers the Noida role."]);
@@ -82,6 +83,9 @@ describe("positions and pipelines", () => {
     const counted = await getPosition(client, ORG, position.id);
     assert.equal(counted.counts.on_hold, 1);
     assert.equal(counted.counts.sourced, 1);
+    const [pipelinePicker] = await listPositions(client, ORG, "open", false, undefined, false);
+    assert.equal(pipelinePicker.id, position.id);
+    assert.equal(pipelinePicker.counts.sourced, undefined);
 
     const history = await listActions(client, ORG, asha.candidateId);
     assert.deepEqual(history.map((a) => [a.action, a.toValue, a.remark]).slice(0, 3), [

@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 
 import { FILTER_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { filterRecords, parseFilters } from "@/backend/lib/candidates/filter-search";
+import { audit } from "@/backend/lib/candidates/audit";
 
-import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess } from "../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -16,7 +17,11 @@ export async function POST(request: Request) {
   const limited = rateLimited("filter", auth.user.id, FILTER_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json(await filterRecords(auth.admin, auth.orgId, parseFilters(body.filters), Number(body.page) || 1, Number(body.pageSize) || 20));
+    const result = await filterRecords(auth.admin, auth.orgId, parseFilters(body.filters), Number(body.page) || 1, Number(body.pageSize) || 20);
+    if (result.page === 1 && result.total > 0 && result.pageSize > 1) {
+      await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "search", entityType: "candidate_search", after: { count: result.total } });
+    }
+    return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't load candidates");
   }

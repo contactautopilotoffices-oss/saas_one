@@ -4,13 +4,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, RefreshCw, Users, Video } from 'lucide-react';
 import { INTERVIEW_STATUS_LABELS, type CalendarInterview, type RecruitmentDashboard } from '@/backend/lib/candidates/types';
 import { api, qs } from '@/frontend/components/candidates/api';
+import { onInterviewUpdate, updateInterview } from '@/frontend/components/candidates/interview-updates';
 import { Spinner } from '@/frontend/components/candidates/ui';
 import type { RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
 import { BTN, GLASS, H2, INK2, INK3, plural, ROW_HOVER, TONE, TRACK, type Tone } from './hub-ui';
 
 /*
  * The Hub's Interviews tab (owner 2026-11-25): the interviews on a calendar in India time, as one day, one week
- * (Monday to Sunday) or one month, coloured by how they happen (online, in person, hybrid), with the chosen interview's
+ * (Monday to Sunday) or one month, coloured by how they happen, with the chosen interview's
  * details beside it and the scorecards still to come in. Every interview is a real one from the records (cancelled ones
  * are left out). The calendar shows when each starts; the app does not keep an end time, so each takes one hour's row.
  */
@@ -53,7 +54,6 @@ function step(view: CalView, anchor: number, dir: 1 | -1): number {
 const MODES: Array<{ key: string; label: string; tone: Tone; match: (m: string | null) => boolean }> = [
     { key: 'online', label: 'Online', tone: 'b', match: m => m === 'online' || m === 'video' || m === 'phone' },
     { key: 'in_person', label: 'In person', tone: 'a', match: m => m === 'in_person' },
-    { key: 'hybrid', label: 'Hybrid', tone: 'p', match: m => m === 'hybrid' },
 ];
 const modeOf = (m: string | null) => MODES.find(x => x.match(m)) ?? { key: 'other', label: 'Not set', tone: 'v' as Tone };
 const toneOf = (iv: CalendarInterview): Tone => (iv.status === 'no_show' ? 'c' : modeOf(iv.mode).tone);
@@ -63,7 +63,7 @@ const monthYear = (ms: number) => `${dayLabel(ms, { month: 'long' })} ${dayLabel
 const hourLabel = (h: number) => (h === 0 ? '12 am' : h === 12 ? '12 pm' : h > 12 ? `${h - 12} pm` : `${h} am`);
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?';
 const roundLine = (iv: CalendarInterview) => [iv.round ?? 'Interview', iv.positionTitle].filter(Boolean).join(' · ');
-const fullLabel = (iv: CalendarInterview) => `${iv.candidateName}, ${dayLabel(new Date(iv.at).getTime(), { weekday: 'short', day: 'numeric', month: 'short' })} ${time(iv.at)}, ${roundLine(iv)}, ${modeOf(iv.mode).label}${iv.status === 'no_show' ? ', no-show' : ''}`;
+const fullLabel = (iv: CalendarInterview) => `${iv.candidateName}, ${dayLabel(new Date(iv.at).getTime(), { weekday: 'short', day: 'numeric', month: 'short' })} ${time(iv.at)}, ${roundLine(iv)}, ${modeOf(iv.mode).label}, ${INTERVIEW_STATUS_LABELS[iv.status]}`;
 
 // Local finishing touches: a visible keyboard focus ring, and no movement for people who ask for less of it.
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#353535]';
@@ -83,6 +83,8 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
     const [error, setError] = useState('');
     const [nonce, setNonce] = useState(0);
     const [picked, setPicked] = useState<string | null>(null);
+    const [updating, setUpdating] = useState(false);
+    const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
     const { from, to } = rangeOf(view, anchor);
     const today = dayStart(now);
     const weekFrom = rangeOf('week', today).from;
@@ -97,7 +99,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
     }, [orgId, weekFrom, nonce]);
     const atToday = rangeOf(view, today).from === from;
     // The interviews for the range on screen; null while that range is still loading.
-    const fetchKey = `${orgId}|${from}|${to}|${nonce}`;
+    const fetchKey = `${orgId}|${from}|${to}`;
     const currentWeek = from === weekFrom && to === weekFrom + 7 * DAY;
     const list = currentWeek ? weekList : loaded?.key === fetchKey ? loaded.items : null;
     const loadError = currentWeek ? weekError : error;
@@ -111,7 +113,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
     useEffect(() => {
         if (!calendarOpen || (from === weekFrom && to === weekFrom + 7 * DAY)) return;
         const ctrl = new AbortController();
-        const key = `${orgId}|${from}|${to}|${nonce}`;
+        const key = `${orgId}|${from}|${to}`;
         void api<{ interviews: CalendarInterview[] }>(`/api/candidates/interviews${qs({ orgId, from: new Date(from).toISOString(), to: new Date(to).toISOString() })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             if (!res.ok) { if (!res.aborted) setError(res.error); return; }
@@ -120,6 +122,15 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
         });
         return () => ctrl.abort();
     }, [orgId, from, to, nonce, calendarOpen, weekFrom]);
+
+    useEffect(() => onInterviewUpdate(orgId, ({ id, status }) => {
+        if (status) {
+            const apply = (items: CalendarInterview[]) => status === 'cancelled' ? items.filter(iv => iv.id !== id) : items.map(iv => iv.id === id ? { ...iv, status } : iv);
+            setWeekList(items => items && apply(items));
+            setLoaded(current => current && { ...current, items: apply(current.items) });
+        }
+        setNonce(n => n + 1);
+    }), [orgId]);
 
     // Interviews by the India-time day they start on, earliest first.
     const byDay = useMemo(() => {
@@ -161,6 +172,15 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
     }, [view, days, byDay, startHour]);
 
     const sel = (list ?? []).find(iv => iv.id === picked) ?? null;
+    const changeStatus = async (status: 'done' | 'cancelled') => {
+        if (!sel || updating || (status === 'cancelled' && !window.confirm('Cancel this interview and notify the candidate and panel?'))) return;
+        setUpdating(true);
+        setNotice(null);
+        const res = await updateInterview(orgId, sel.id, { status });
+        setNotice(res.ok ? { text: status === 'cancelled' ? 'Interview cancelled.' : 'Interview marked done.', error: false } : { text: res.error, error: true });
+        setUpdating(false);
+        if (res.status === 409) setNonce(n => n + 1);
+    };
     const upcoming = (list ?? []).filter(iv => new Date(iv.at).getTime() >= now && iv.status === 'scheduled').slice(0, 6);
     const count = list?.length ?? 0;
     const lastDay = to - DAY;
@@ -192,7 +212,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                 <>
                     <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/75 text-[11px] font-extrabold dark:bg-white/15">{initials(iv.candidateName)}</span>
                     <span className="block min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-extrabold">{iv.candidateName}</span>
+                        <span className="block truncate text-[13px] font-extrabold">{iv.candidateName}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</span>
                         <span className="block truncate opacity-90">{roundLine(iv)}</span>
                         <span className="flex min-w-0 items-center gap-1 opacity-90"><Users className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{iv.panel.length ? iv.panel.join(', ') : 'Panel not set'}</span></span>
                     </span>
@@ -205,7 +225,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                 <>
                     <span className="flex min-w-0 items-center gap-1.5">
                         <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/75 text-[9px] font-extrabold dark:bg-white/15">{initials(iv.candidateName)}</span>
-                        <span className="truncate font-extrabold">{iv.candidateName}</span>
+                        <span className="truncate font-extrabold">{iv.candidateName}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</span>
                     </span>
                     <span className="mt-0.5 block truncate opacity-90">{roundLine(iv)}</span>
                     <span className="mt-auto block truncate font-bold tabular-nums opacity-90">{time(iv.at)}</span>
@@ -338,7 +358,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
             <div className="grid gap-3 lg:grid-cols-3">
                 <section aria-label="Today's line-up" className={`${GLASS} p-5`}><h2 className={H2}>Today&apos;s line-up</h2>
                     {!data.today.interviews.length && <p className={`mt-2 text-sm ${INK3}`}>No interviews today.</p>}
-                    {data.today.interviews.slice(0, 6).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(today); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid size-9 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{initials(iv.candidateName)}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{iv.round} · {iv.positionTitle}</span></span><strong className="shrink-0 text-xs">{time(iv.at)}</strong></button>)}
+                    {data.today.interviews.slice(0, 6).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(today); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid size-9 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{initials(iv.candidateName)}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{iv.round} · {iv.positionTitle}</span></span><strong className="shrink-0 text-xs">{time(iv.at)}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</strong></button>)}
                 </section>
                 <section aria-label="Coming up this week" className={`${GLASS} p-5`}><h2 className={H2}>Coming up this week</h2>
                     {weekList === null ? <p className={`mt-2 text-sm ${INK3}`}>{weekError || 'Loading this week'}</p> : weekList.filter(iv => Date.parse(iv.at) >= today + DAY && iv.status === 'scheduled').slice(0, 5).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(dayStart(Date.parse(iv.at))); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid h-10 w-12 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{dayLabel(Date.parse(iv.at), { day: 'numeric', month: 'short' })}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{time(iv.at)} · {roundLine(iv)}</span></span></button>)}
@@ -396,6 +416,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
 
             <div className="flex flex-wrap items-stretch gap-4">
                 <section aria-label="Interview details" className={`${GLASS} min-w-0 flex-[1.2_1_380px] p-[22px]`}>
+                    {notice && <p role={notice.error ? 'alert' : 'status'} className={`mb-2 text-sm font-semibold ${notice.error ? 'text-error' : 'text-text-primary'}`}>{notice.text}</p>}
                     {sel ? (
                         <>
                             <div className="mb-1 flex flex-wrap items-center gap-2">
@@ -410,6 +431,10 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                             </dl>
                             <div className="mt-4 flex flex-wrap gap-2.5">
                                 {sel.status === 'scheduled' && sel.joinPath && <a href={sel.joinPath} target="_blank" rel="noopener noreferrer" className={BTN}>Join the call</a>}
+                                {sel.status === 'scheduled' && sel.canManage && <>
+                                    <button type="button" disabled={updating} onClick={() => void changeStatus('done')} className={BTN}>Mark done</button>
+                                    <button type="button" disabled={updating} onClick={() => void changeStatus('cancelled')} className={`${BTN} text-error`}>Cancel interview</button>
+                                </>}
                                 {sel.applicationId && <button type="button" onClick={() => onInterview(sel.applicationId!)} className={BTN}>Open interviews & scorecards</button>}
                                 <button type="button" onClick={() => onOpen('pipeline')} className={`${BTN} ${CALM} ${FOCUS}`}>Open the pipeline</button>
                             </div>

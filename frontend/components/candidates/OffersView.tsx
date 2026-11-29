@@ -31,9 +31,15 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
     const [nonce, setNonce] = useState(0);
     const [form, setForm] = useState<{ positionId: string; ctc: string; joining: string; note: string } | null>(null);
     const [busy, setBusy] = useState(false);
+    const [managerOrg, setManagerOrg] = useState<string | null>(null);
+    const canManage = managerOrg === orgId;
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ offers: Offer[] }>(`/api/candidates/offers${qs({ orgId, candidateId: record.candidateId })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted) setOffers(res.ok ? res.data.offers : []); });
+        void api<{ offers: Offer[]; canManageOffers: boolean }>(`/api/candidates/offers${qs({ orgId, candidateId: record.candidateId })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            setOffers(res.ok ? res.data.offers : []);
+            setManagerOrg(res.ok && res.data.canManageOffers ? orgId : null);
+        });
         return () => ctrl.abort();
     }, [orgId, record.candidateId, nonce]);
 
@@ -68,7 +74,7 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
                         <p className="text-sm font-semibold text-text-primary">{title}</p>
                         <p className="text-xs text-text-secondary">{cards.length ? `Combined scorecard: ${avg}/5 over ${cards.length} card${cards.length === 1 ? '' : 's'} · ${cards.map(c => `${c.round ?? 'Round'}: ${c.recommendation ? RECOMMENDATION_LABELS[c.recommendation] : '—'}`).join(' · ')}` : 'No scorecard submitted yet.'}</p>
                         {!live && !eligible && <p className="mt-2 text-sm text-text-secondary">Complete the interviews before making an offer. Panel feedback is optional.</p>}
-                        {!live && eligible && (form?.positionId === positionId ? (
+                        {canManage && !live && eligible && (form?.positionId === positionId ? (
                             <div className="mt-2 grid gap-2 sm:grid-cols-3">
                                 <label className="text-xs text-text-secondary">Offer CTC (lakhs per year)<input type="number" min={0} step={0.1} value={form.ctc} onChange={e => setForm({ ...form, ctc: e.target.value })} className={`${INPUT} mt-1`} autoFocus /></label>
                                 <label className="text-xs text-text-secondary">Joining date<input type="date" value={form.joining} onChange={e => setForm({ ...form, joining: e.target.value })} className={`${INPUT} mt-1`} /></label>
@@ -84,7 +90,7 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
                 );
             })}
             {offers === null ? <Loading>Loading offers</Loading>
-                : offers.map(o => <OfferCard key={o.id} orgId={orgId} offer={o} onChanged={() => setNonce(n => n + 1)} compact />)}
+                : offers.map(o => <OfferCard key={o.id} orgId={orgId} offer={o} canManage={canManage} onChanged={() => setNonce(n => n + 1)} compact />)}
         </section>
     );
 }
@@ -96,27 +102,47 @@ export default function OffersView({ orgId }: { orgId: string }) {
     const [nonce, setNonce] = useState(0);
     const [filter, setFilter] = useState<'open' | 'all' | 'mine'>('open');
     const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [managerOrg, setManagerOrg] = useState<string | null>(null);
+    const canManage = managerOrg === orgId;
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ offers: Offer[] }>(`/api/candidates/offers${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ offers: Offer[]; canManageOffers: boolean }>(`/api/candidates/offers${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
+            setManagerOrg(res.ok && res.data.canManageOffers ? orgId : null);
             if (!res.ok) { setError(res.error); setOffers([]); return; }
             setError('');
             setOffers(res.data.offers);
         });
         return () => ctrl.abort();
     }, [orgId, nonce]);
-    const [handovers, setHandovers] = useState<OfferHandover[]>([]);
+    const { notify } = useUi();
+    const [handoverState, setHandoverState] = useState<{ orgId: string; rows: OfferHandover[] | null; error: string } | null>(null);
+    const handovers = handoverState?.orgId === orgId ? handoverState.rows : null;
+    const handoverError = handoverState?.orgId === orgId ? handoverState.error : '';
+    const [handoverBusy, setHandoverBusy] = useState<string | null>(null);
     useEffect(() => {
+        if (!canManage) return;
         const ctrl = new AbortController();
-        void api<{ handovers: OfferHandover[] }>(`/api/candidates/offers${qs({ orgId, handovers: '1' })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted && res.ok) setHandovers(res.data.handovers); });
+        void api<{ handovers: OfferHandover[] }>(`/api/candidates/offers${qs({ orgId, handovers: '1' })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            setHandoverState({ orgId, rows: res.ok ? res.data.handovers : null, error: res.ok ? '' : res.error });
+        });
         return () => ctrl.abort();
-    }, [orgId, nonce]);
+    }, [orgId, nonce, canManage]);
     const shown = (offers ?? []).filter(o => filter === 'all' || (filter === 'mine' ? o.canDecide : OPEN.includes(o.status)));
     const activeId = shown.some(o => o.id === selectedId) ? selectedId : shown[0]?.id;
     const mine = (offers ?? []).filter(o => o.canDecide).length;
     const open = (offers ?? []).filter(o => OPEN.includes(o.status)).length;
-    const ready = handovers.filter(h => h.status === 'pending').length;
+    const ready = (handovers ?? []).filter(h => h.status === 'pending').length;
+    const missingHandovers = handovers === null ? [] : (offers ?? []).filter(o => o.status === 'accepted' && !handovers.some(h => h.offerId === o.id));
+    const retry = async (offerId: string) => {
+        setHandoverBusy(offerId);
+        const res = await api<{ ok: true }>('/api/candidates/offers', { method: 'PATCH', json: { orgId, action: 'retry_handover', offerId } });
+        setHandoverBusy(null);
+        if (!res.ok) { notify(res.error, 'error'); return; }
+        notify('Handover ready for onboarding', 'success');
+        setNonce(n => n + 1);
+    };
     const sub = offers === null ? 'From selection to joining' : [
         `${open} in progress`, `${offers.length} in all`,
         ...(mine ? [`${mine} waiting for your approval`] : []),
@@ -127,12 +153,17 @@ export default function OffersView({ orgId }: { orgId: string }) {
             <PageHeader title="Offers" sub={sub}
                 actions={<Segmented label="Which offers" value={filter} onChange={setFilter} options={[{ value: 'open', label: 'In progress' }, { value: 'mine', label: 'My approvals' }, { value: 'all', label: 'All' }]} />} />
             {error && <p role="alert" className={`${K_CARD} px-4 py-3 text-sm text-error`}>{error}</p>}
+            {canManage && handoverError && <p role="alert" className={`${K_CARD} px-4 py-3 text-sm text-error`}>Could not load onboarding handovers: {handoverError}</p>}
+            {canManage && missingHandovers.map(o => <div key={o.id} role="alert" className={`${K_CARD} flex flex-wrap items-center gap-3 px-4 py-3 text-sm`}>
+                <span>{o.candidateName} accepted the LOI. Their onboarding handover still needs to be created.</span>
+                <button type="button" disabled={handoverBusy === o.id} onClick={() => void retry(o.id)} className={K_BTN}>{handoverBusy === o.id && <Spinner />}Retry handover</button>
+            </div>)}
             <div className="recruitment-queue" aria-label="Offer priorities">
                 <button type="button" onClick={() => setFilter('mine')} aria-pressed={filter === 'mine'}><strong>{offers ? mine : '—'}</strong><span>Waiting for your approval</span></button>
                 <button type="button" onClick={() => setFilter('open')} aria-pressed={filter === 'open'}><strong>{offers ? open : '—'}</strong><span>In progress</span></button>
-                <button type="button" onClick={() => document.getElementById('offer-handovers')?.scrollIntoView({ block: 'start' })}><strong>{ready}</strong><span>Ready for onboarding</span></button>
+                {canManage && <button type="button" onClick={() => document.getElementById('offer-handovers')?.scrollIntoView({ block: 'start' })}><strong>{ready}</strong><span>Ready for onboarding</span></button>}
             </div>
-            <div id="offer-handovers"><Handovers orgId={orgId} handovers={handovers} onChanged={() => setNonce(n => n + 1)} /></div>
+            {canManage && <div id="offer-handovers"><Handovers orgId={orgId} handovers={handovers ?? []} onChanged={() => setNonce(n => n + 1)} /></div>}
             {offers === null ? <Loading />
                 : (
                     <div className={`${K_CARD} overflow-hidden`}>
@@ -140,7 +171,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
                             ? <EmptyBlock icon={BadgeIndianRupee} title={offers.length ? 'Nothing in progress' : 'No offers yet'}>{offers.length ? 'Switch to All to see the closed ones.' : 'Make an offer from a candidate’s Interviews tab.'}</EmptyBlock>
                             : <div className="grid items-start lg:grid-cols-[300px_minmax(0,1fr)]">
                                 <nav aria-label="Offer list" className="max-h-[640px] overflow-y-auto border-b border-border px-3 py-3 lg:border-b-0 lg:border-r">{shown.map(o => <button type="button" key={o.id} aria-pressed={activeId === o.id} onClick={() => setSelectedId(o.id)} className={`mb-2 w-full rounded-xl px-4 py-4 text-left ${activeId === o.id ? 'bg-surface-elevated ring-1 ring-primary/30' : 'hover:bg-muted'}`}><span className="block font-semibold">{o.candidateName}</span><span className="mb-2 block text-sm text-text-secondary">{o.positionTitle}</span><StatusPill tone={TONE[o.status]}>{OFFER_STATUS_LABELS[o.status]}</StatusPill></button>)}</nav>
-                                <div className="min-w-0">{shown.map(o => <div key={o.id} hidden={activeId !== o.id}><OfferCard orgId={orgId} offer={o} onChanged={() => setNonce(n => n + 1)} /></div>)}</div>
+                                <div className="min-w-0">{shown.map(o => <div key={o.id} hidden={activeId !== o.id}><OfferCard orgId={orgId} offer={o} canManage={canManage} onChanged={() => setNonce(n => n + 1)} /></div>)}</div>
                             </div>}
                     </div>
                 )}
@@ -148,7 +179,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
     );
 }
 
-function OfferCard({ orgId, offer: o, onChanged, compact = false }: { orgId: string; offer: Offer; onChanged: () => void; compact?: boolean }) {
+function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: { orgId: string; offer: Offer; canManage: boolean; onChanged: () => void; compact?: boolean }) {
     const { notify } = useUi();
     const [busy, setBusy] = useState(false);
     const [step, setStep] = useState<null | 'reject' | 'revise' | 'letter' | 'declined' | 'accepted' | 'dropped' | 'contact'>(null);
@@ -205,7 +236,7 @@ function OfferCard({ orgId, offer: o, onChanged, compact = false }: { orgId: str
             {o.status === 'pending' && <p className="text-xs text-text-secondary">Waiting on {o.currentApproverName ?? (o.currentLevel ? LEVEL[o.currentLevel] : 'the approver')}{o.currentLevel === 'hiring_manager' ? ' (hiring manager)' : ''}{o.needsDirector && o.currentLevel !== 'director' ? ', then the Director' : ''}.</p>}
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary">
                 <span>Salary breakup: {rows.length ? rows.map(([k, v]) => `${k} ${inr(v)}`).join(' · ') : 'not given yet'}</span>
-                {(o.status === 'pending' || o.status === 'approved') && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_GHOST}>{rows.length ? 'Edit' : 'Add the breakup'}</button>}
+                {canManage && (o.status === 'pending' || o.status === 'approved') && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_GHOST}>{rows.length ? 'Edit' : 'Add the breakup'}</button>}
             </div>
             {o.publicUrl && o.status === 'released' && (
                 <p className="text-xs text-text-secondary"><button type="button" onClick={() => { void navigator.clipboard.writeText(o.publicUrl ?? '').then(() => notify('The letter page link is copied', 'success'), () => undefined); }} className="inline-flex items-center gap-1 rounded font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"><Link2 className="h-3.5 w-3.5" />Copy the candidate&rsquo;s letter page</button> · they accept or decline there</p>
@@ -225,10 +256,10 @@ function OfferCard({ orgId, offer: o, onChanged, compact = false }: { orgId: str
             {step === 'reject' && box('Reason', true, () => void act({ action: 'decide', approvalRevision: o.approvalRevision, expectedLevel: o.currentLevel, decision: 'reject', reason: text }, 'Rejected'), 'Reject', true)}
             {step === 'revise' && box('What to revise', true, () => void act({ action: 'decide', approvalRevision: o.approvalRevision, expectedLevel: o.currentLevel, decision: 'revise', reason: text }, 'Sent back to revise'), 'Send back')}
 
-            {o.status === 'rejected' && !step && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_PRIMARY}>Revise offer</button>}
+            {canManage && o.status === 'rejected' && !step && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_PRIMARY}>Revise offer</button>}
             {o.letterFileName && <a className="inline-block max-w-full break-all text-sm font-medium text-primary underline-offset-2 hover:underline" href={letterPath}>{o.letterFileName}</a>}
 
-            {o.status === 'approved' && !step && (
+            {canManage && o.status === 'approved' && !step && (
                 <div className="mt-2 space-y-2">
                     <div className={`${K_WELL} flex flex-wrap items-end gap-2 px-3 py-2.5`}>
                         <label className="min-w-0 flex-1 text-sm font-medium text-text-primary">Offer letter PDF
@@ -252,7 +283,7 @@ function OfferCard({ orgId, offer: o, onChanged, compact = false }: { orgId: str
                 </div>
             )}
 
-            {o.status === 'released' && !step && (
+            {canManage && o.status === 'released' && !step && (
                 <div className="mt-2 flex flex-wrap gap-2">
                     <button type="button" onClick={() => setStep('accepted')} className={K_BTN_PRIMARY}><Check className="h-4 w-4" />Accepted</button>
                     <button type="button" onClick={() => setStep('declined')} className={K_BTN_GHOST_DANGER}>Declined</button>
@@ -261,7 +292,7 @@ function OfferCard({ orgId, offer: o, onChanged, compact = false }: { orgId: str
             {step === 'accepted' && box('Note', false, () => void act({ action: 'response', response: 'accepted', reason: text || undefined, joiningDate: date }, 'Accepted: weekly contact reminders start'), 'Record acceptance', false, true)}
             {step === 'declined' && box('Why did they decline?', true, () => void act({ action: 'response', response: 'declined', reason: text }, 'Declined: recorded'), 'Record', true)}
 
-            {o.status === 'accepted' && !step && (
+            {canManage && o.status === 'accepted' && !step && (
                 <div className="mt-2 flex flex-wrap gap-2">
                     <button type="button" onClick={() => setStep('contact')} className={K_BTN}><Phone className="h-4 w-4" />Log a call</button>
                     <button type="button" onClick={() => void act({ action: 'joining', outcome: 'joined' }, 'Joined')} disabled={busy} className={K_BTN_PRIMARY}>{busy && <Spinner />}Joined</button>
@@ -347,7 +378,7 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
     const { notify } = useUi();
     const [busy, setBusy] = useState<string | null>(null);
     const pending = handovers.filter(h => h.status === 'pending');
-    if (!pending.length) return null;
+    if (!handovers.length) return null;
     const take = async (id: string) => {
         setBusy(id);
         const res = await api<{ ok: true }>('/api/candidates/offers', { method: 'PATCH', json: { orgId, handoverId: id } });
@@ -359,7 +390,7 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
     return (
         <section className={`${K_CARD} space-y-2 px-4 py-4 sm:px-5`} aria-label="Handovers to onboarding">
             <p className="flex items-center gap-1.5 text-[15px] font-semibold text-text-primary"><ClipboardCheck className="h-4 w-4 text-primary" aria-hidden />Ready for onboarding ({pending.length})</p>
-            {pending.map(h => {
+            {handovers.map(h => {
                 const snap = h.snapshot as { candidate?: { email?: string | null; phone?: string | null }; department?: string | null; documents?: { item: string; status: string }[] };
                 const docs = snap.documents ?? [];
                 return (
@@ -368,7 +399,8 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
                         <span className="text-text-secondary">{[h.positionTitle, snap.department].filter(Boolean).join(' · ')}</span>
                         <span className="text-text-secondary">joining {h.joiningDate ? formatDate(h.joiningDate) : '—'}</span>
                         <span className="text-xs text-text-tertiary">{[snap.candidate?.email, snap.candidate?.phone].filter(Boolean).join(' · ')} · documents {docs.filter(d => d.status === 'verified').length}/{docs.length} verified</span>
-                        <button type="button" onClick={() => void take(h.id)} disabled={busy === h.id} className={`${K_BTN} ml-auto`}>{busy === h.id && <Spinner />}Taken by onboarding</button>
+                        {h.status === 'pending' ? <button type="button" onClick={() => void take(h.id)} disabled={busy === h.id} className={`${K_BTN} ml-auto`}>{busy === h.id && <Spinner />}Taken by onboarding</button>
+                            : <span className="text-xs text-text-secondary">Taken by {h.takenByName ?? 'onboarding'}{h.takenAt ? ` · ${formatDate(h.takenAt)}` : ''}</span>}
                     </div>
                 );
             })}
