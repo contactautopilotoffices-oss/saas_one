@@ -1,3 +1,4 @@
+import { distinctCandidateIds } from "./distinct";
 /**
  * The filter panel's server side (owner 2026-11-06): filtering, the typing dropdown and reading a job description.
  * Runs on the candidate_records view with no AI and no embedding, so a click answers at once.
@@ -265,7 +266,8 @@ async function withLegacyFilters<T extends {error:{message?:string;code?:string}
   const result=await run(false);
   return result.error?.code==='42703' && /incomplete|willing_to_relocate|\bstate\b/.test(result.error.message??'') ? run(true) : result;
 }
-async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string): Promise<number> {
+async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string, distinct = false): Promise<number> {
+  if(distinct)return (await distinctCandidateIds((a,b)=>withLegacyFilters(legacy=>applyFilters(visible(client,orgId,"id,candidate_id",undefined,view,f.showBlacklisted),f,allowBlank,today,view===FILTER_VIEW,legacy).order("id").range(a,b)))).length;
   const run = () => withLegacyFilters(legacy=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW,legacy));
   let { count, error } = await run();
   if (noteBlacklistMissing(error)) ({ count, error } = await run());
@@ -280,6 +282,7 @@ export async function filterRecords(
   page: number,
   pageSize: number,
   today = new Date().toISOString().slice(0, 10),
+  distinct = false,
 ): Promise<FilterResponse> {
   const size = Math.min(100, Math.max(1, Math.floor(pageSize) || 20));
   // "Show more" walks a page at a time, so this is far past real use; it stops a very deep, slow offset.
@@ -288,10 +291,18 @@ export async function filterRecords(
   const sort = given.sort==='salary' && given.salaryType==='ctc' ? {column:given.salaryBasis==='current'?'current_ctc':'expected_ctc',ascending:true} : SORT_COLUMNS[given.sort];
 
   const run = (f: SearchFilters, columns: string, view: string) =>
-    readRecordColumns(recordColumns=>withLegacyFilters(legacy=>applyFilters(visible(client, orgId, columns.replace(RECORD_COLUMNS,recordColumns), { count: "exact" }, view, f.showBlacklisted), f, f.includeBlank, today, view === FILTER_VIEW,legacy)
-      .order(sort.column, { ascending: sort.ascending, nullsFirst: false })
-      .order("id")
-      .range(from, from + size - 1)));
+    readRecordColumns(recordColumns=>withLegacyFilters(async legacy=>{
+      const query=(fields:string)=>applyFilters(visible(client,orgId,fields,{count:'exact'},view,f.showBlacklisted),f,f.includeBlank,today,view===FILTER_VIEW,legacy)
+        .order(sort.column,{ascending:sort.ascending,nullsFirst:false}).order('id');
+      if(!distinct)return query(columns.replace(RECORD_COLUMNS,recordColumns)).range(from,from+size-1);
+      try{
+        const ids=await distinctCandidateIds((a,b)=>query('id,candidate_id').range(a,b));
+        const selected=ids.slice(from,from+size);
+        if(!selected.length)return {data:[],error:null,count:ids.length};
+        const result=await query(columns.replace(RECORD_COLUMNS,recordColumns)).in('id',selected);
+        return {...result,count:ids.length};
+      }catch(error){return {data:null,error:error as {code:string;message:string},count:null};}
+    }));
 
   let resumeFields = !resumeColumnsKnownMissing(Date.now());
   let f = resumeFields ? given : withoutResumeFields(given);
@@ -310,7 +321,7 @@ export async function filterRecords(
 
   const total = count ?? 0;
   const blankable = hasBlankableFilter(f);
-  const other = blankable ? await countMatching(client, orgId, f, !f.includeBlank, today, resumeFields ? FILTER_VIEW : "candidate_records") : 0;
+  const other = blankable ? await countMatching(client, orgId, f, !f.includeBlank, today, resumeFields ? FILTER_VIEW : "candidate_records",distinct) : 0;
   const records = ((data ?? []) as unknown as RecordRow[]).map(toRecord);
   if (resumeFields && f.keywords.length) await attachSnippets(client, orgId, records, f.keywords);
   if (resumeFields) await attachInferred(client, orgId, records);
@@ -336,11 +347,12 @@ export async function keywordCounts(client: SupabaseClient, orgId: string, terms
   const view = resumeFields ? FILTER_VIEW : "candidate_records";
   return Promise.all(terms.map(async (text) => {
     const f: SearchFilters = { ...EMPTY_FILTERS, keywords: [{ text, required: true }] };
-    const run = () => withLegacyFilters(legacy=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view), resumeFields ? f : withoutResumeFields(f), true, today, resumeFields,legacy));
-    let { count, error } = await run();
-    if (noteBlacklistMissing(error)) ({ count, error } = await run());
-    if (error && resumeFields && isMissingResumeView(error)) resumeColumnsMissingAt = Date.now();
-    return { text, count: error ? null : count ?? 0 };
+    try {
+      return {text,count:await countMatching(client,orgId,resumeFields?f:withoutResumeFields(f),true,today,view,true)};
+    } catch(error) {
+      if(resumeFields && isMissingResumeView(error as {code?:string;message?:string}))resumeColumnsMissingAt=Date.now();
+      return {text,count:null};
+    }
   }));
 }
 

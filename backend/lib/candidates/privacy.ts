@@ -1,3 +1,4 @@
+import { candidateIdentityIds, canonicalCandidateId } from "./identity";
 /**
  * Owner 2026-11-24 (product safety; migration 20261124000004):
  *   Saved searches : a recruiter's named sets of search filters, private to them.
@@ -48,9 +49,13 @@ export async function deleteSavedSearch(client: SupabaseClient, orgId: string, u
 }
 
 /** Close public access before calling Storage. Keep the manifest available until deletion succeeds. */
-export async function removePersonData(client: SupabaseClient, orgId: string, by: Actor, candidateId: unknown, reasonInput: unknown): Promise<{ records: number }> {
+export async function removePersonData(client: SupabaseClient, orgId: string, by: Actor, candidateId: unknown, reasonInput: unknown, includeMerged = true): Promise<{ records: number }> {
   if (typeof candidateId !== "string" || !UUID.test(candidateId)) throw new CandidateActionError(404, "Candidate not found.");
   if (typeof reasonInput !== "string" || !reasonInput.trim()) throw new CandidateActionError(400, "Say how the removal request came in.");
+  if(includeMerged)candidateId=await canonicalCandidateId(client,orgId,candidateId);
+  const mergedIds=includeMerged?await candidateIdentityIds(client,orgId,candidateId as string):[candidateId as string];
+  let mergedRecords=0;
+  for(const mergedId of mergedIds.filter(id=>id!==candidateId)) mergedRecords+=(await removePersonData(client,orgId,by,mergedId,reasonInput,false)).records;
   const args = { p_org: orgId, p_candidate: candidateId, p_actor: by.id, p_actor_name: by.name };
   const start = await client.rpc("recruitment_remove_candidate", args);
   if (start.error?.code === "PGRST202" || start.error?.code === "42883") {
@@ -58,7 +63,7 @@ export async function removePersonData(client: SupabaseClient, orgId: string, by
   }
   if (start.error) throw new CandidateActionError(500, "Couldn't start candidate removal. Please retry.");
   if (!start.data) throw new CandidateActionError(404, "Candidate not found.");
-  if (start.data.complete) return { records: 0 };
+  if (start.data.complete) return { records: mergedRecords };
   const files = start.data.files as { bucket: string; path: string }[];
   for (const { bucket, path } of files) {
     const prefixes = bucket === RESUME_BUCKET ? [orgId, `applications/${orgId}`, `assignments/${orgId}`, `documents/${orgId}`] : [orgId];
@@ -76,5 +81,5 @@ export async function removePersonData(client: SupabaseClient, orgId: string, by
   const finish = await client.rpc("recruitment_remove_candidate", { ...args, p_deleted_files: files });
   if (finish.error?.code === "P4210") throw new CandidateActionError(409, finish.error.message);
   if (finish.error || !finish.data?.complete) throw new CandidateActionError(500, "Candidate links are closed. Retry to finish removing their records.");
-  return { records: finish.data.records ?? 0 };
+  return { records: mergedRecords + (finish.data.records ?? 0) };
 }

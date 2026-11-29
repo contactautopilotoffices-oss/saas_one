@@ -32,16 +32,17 @@ it("separates recruitment operations, approvals, reporting and administration", 
 });
 
 it("keeps existing and new profiles searchable without consent review and preserves contact restrictions", async () => {
-  const db = await freshDb();
+  const db = await freshDb({identity:false});
   try {
     await db.exec("create role service_role");
     const client = pgliteSupabase(db);
     await db.query("insert into organizations (id) values ($1), ($2)", [orgId, userId]);
     await db.query("insert into auth.users (id) values ($1)", [userId]);
-    const added = await createRecord(client, orgId, userId, { fullName: "Legacy Profile", email:"legacy@example.test", candidateSource: "Referral" });
     for (const migration of ["20261128000004_recruitment_followups", "20261128000005_recruitment_sourcing_reports", "20261128000006_recruitment_privacy"]) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, "utf8"));
     }
+    await db.exec(readFileSync('supabase/migrations/20261129000012_candidate_identity.sql','utf8'));
+    const added = await createRecord(client, orgId, userId, { fullName: "Legacy Profile", email:"legacy@example.test", candidateSource: "Referral" });
     const visible = async () => (await filterRecords(client, orgId, parseFilters({}), 1, 20)).records.map(r => r.fullName).sort();
     assert.deepEqual(await visible(), [], "reproduces the previous consent gate");
     const migration = readFileSync('supabase/migrations/20261129000011_remove_candidate_consent_review.sql', 'utf8');

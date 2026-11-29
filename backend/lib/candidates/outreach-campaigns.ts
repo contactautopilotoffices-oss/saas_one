@@ -414,7 +414,7 @@ export async function createAutoCampaign(client: SupabaseClient, orgId: string, 
   const picked: string[] = [];
   const seen = new Set<string>();
   for (let page = 1; picked.length < auto.maxPerRequest && page <= 10; page += 1) {
-    const res = await filterRecords(client, orgId, filters, page, 100);
+    const res = await filterRecords(client, orgId, filters, page, 100,undefined,true);
     for (const r of res.records) {
       if (picked.length >= auto.maxPerRequest) break;
       if (seen.has(r.candidateId) || skip.has(r.candidateId)) continue;

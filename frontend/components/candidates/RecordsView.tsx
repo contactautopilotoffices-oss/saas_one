@@ -15,6 +15,7 @@ import CandidateDetails from './CandidateDetails';
 import { downloadCsv, recordsToCsv } from './export-csv';
 import { formatCount, formatDate, formatDateShort, formatInr, formatMonths, formatNotice } from './format';
 import RecordForm from './RecordForm';
+import IdentityReview from './IdentityReview';
 import { BlacklistedTag, RemarkDialog, statusNeedsRemark } from './Remarks';
 import { EmptyState, initials, LABEL, NUM_SM, Spinner, Toggle, useUi } from './ui';
 
@@ -275,6 +276,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                    <IdentityReview orgId={orgId} onChanged={()=>{reload();onDataChanged();}} />
                     <Segmented label="Candidate layout" value={layout} onChange={setLayout} options={[{value:'table',label:'Table'}, {value:'cards',label:'Cards'}]} />
                     <Toggle checked={deleted} onChange={v => { setDeleted(v); setPage(1); }} label="Show deleted" />
                     <button type="button" onClick={() => openEditor(null)} className={BTN_PRIMARY}>

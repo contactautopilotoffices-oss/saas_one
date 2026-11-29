@@ -43,7 +43,7 @@ export async function GET(request: Request) {
     if (from || to) {
       const span = [new Date(from ?? ""), new Date(to ?? "")];
       if (span.some((d) => Number.isNaN(d.getTime()))) return NextResponse.json({ error: "from and to must be dates" }, { status: 400 });
-      return NextResponse.json({ interviews: await interviewsBetween(auth.admin, auth.orgId, span[0], span[1], { userId: auth.user.id, all: resolveCandidateAccess(auth.roles, "configure") }) });
+      return NextResponse.json({ interviews: await interviewsBetween(auth.admin, auth.orgId, span[0], span[1], { userId: auth.user.id, all: resolveCandidateAccess(auth.roles, "configure"),mine:params.get("scope")==="mine" }) });
     }
     const candidateId = params.get("candidateId") ?? "";
     if (!UUID.test(candidateId)) return NextResponse.json({ error: "candidateId is required" }, { status: 400 });

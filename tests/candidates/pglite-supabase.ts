@@ -261,6 +261,7 @@ export function pgliteSupabase(db: PGlite): SupabaseClient {
         const keys = Object.keys(args);
         const params = keys.map((k) => bind(args[k]));
         const rows = (await db.query<Row>(`select * from public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(", ")})`, params)).rows;
+        if (name === 'candidate_identity_matches') return { data: rows.map(row => row[name]), error: null };
         if (rows.length === 1 && Object.keys(rows[0]).length === 1 && name in rows[0]) return { data: rows[0][name], error: null };
         return { data: rows, error: null };
       } catch (error) {

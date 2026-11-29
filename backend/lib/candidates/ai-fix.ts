@@ -1,3 +1,4 @@
+import {ingestionSalary,ingestionExperience} from './ingestion-fields';
 /**
  * AI fix for flagged sheet rows (owner 2026-11-03). A workflow, not an agent: one structured model call per batch of
  * rows suggests corrected values; HR approves or rejects every change; only approved changes are saved, through the
@@ -181,6 +182,12 @@ export function parseFixReply(text: string, ids: Map<string, FixRow>): Map<strin
       const changes: AiFixChange[] = [];
       for (const rawChange of item.data.changes) {
         const change = checkChange(rawChange, row.record);
+        if(change){
+          const target=change.field==='totalExpMonths'?'totalExp':change.field==='relevantExpMonths'?'relevantExp':change.field;
+          const original=Object.entries(row.raw).filter(([header])=>fieldForHeader(header)===target).map(([,value])=>value);
+          if((change.field==='currentInhand'||change.field==='expectedInhand')&&original.some(value=>ingestionSalary(value,'Salary').issue))continue;
+          if((change.field==='totalExpMonths'||change.field==='relevantExpMonths')&&original.some(value=>ingestionExperience(value,'Experience').issue))continue;
+        }
         if (change && !changes.some((c) => c.field === change.field)) changes.push(change);
         if (changes.length >= MAX_CHANGES_PER_ROW) break;
       }

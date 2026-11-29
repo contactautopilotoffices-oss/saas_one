@@ -23,6 +23,7 @@ export async function GET(request: Request) {
   try {
     return NextResponse.json(
       await listRecords(auth.admin, auth.orgId, {
+        distinctCandidates: true,
         q: params.get("q"),
         status: params.get("status"),
         sheetId,

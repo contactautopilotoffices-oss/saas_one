@@ -105,7 +105,8 @@ export async function searchCandidates(
   const { eligibleCandidateIds } = await import("./candidate-consent");
   const eligible = await eligibleCandidateIds(client, orgId, [...new Set(rows.map(row => row.candidate_id))]);
   const byId = new Map(rows.filter(row => eligible.has(row.candidate_id)).map((row) => [row.id, toRecord(row)]));
-  const records = hits.map((h) => byId.get(h.application_id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+  const seen=new Set<string>();
+  const records = hits.map((h) => byId.get(h.application_id)).filter((r): r is NonNullable<typeof r> => {if(!r || seen.has(r.candidateId))return false;seen.add(r.candidateId);return true;});
   const retrievedAt = Date.now();
 
   // 3. Rank.
@@ -163,7 +164,7 @@ export async function rankFiltered(
 ): Promise<SearchResponse> {
   const started = Date.now();
   const notices: string[] = [];
-  const matched = await filterRecords(client, orgId, filters, 1, RANK_POOL, deps.today);
+  const matched = await filterRecords(client, orgId, filters, 1, RANK_POOL, deps.today,true);
   const retrievedAt = Date.now();
 
   const spec = specFromFilters(filters, prefer);

@@ -86,12 +86,12 @@ describe("reviewed tracker imports", () => {
     await assert.rejects(syncTracker(client, ORG, conn.id, options(p, changed)), /changed/);
     assert.equal((await q("select id from candidates where email = 'fresh@example.com'")).length, 0);
     const extra = file([[...rows[0], "Unexpected column"], [...rows[1], "Keep me"]]);
-    await assert.rejects(previewTrackerImport(client, ORG, conn.id, extra), /Unexpected column/);
+    assert.ok((await previewTrackerImport(client, ORG, conn.id, extra)).headers.includes("Unexpected column"));
     await updateTracker(client, ORG, conn.id, { ...config(conn.name), columnMap: { ...MAP, "Unexpected column": "extra" }, syncEvery: "hourly" });
     const reviewed = await previewTrackerImport(client, ORG, conn.id, extra);
     await syncTracker(client, ORG, conn.id, options(reviewed, extra));
     const nextColumn = file([[...rows[0], "Unexpected column", "Another column"], [...rows[1], "Keep me", "Stop"]]);
-    await assert.rejects(syncTracker(client, ORG, conn.id, { trigger: "schedule", fetchImpl: nextColumn }), /Another column/);
+    await syncTracker(client, ORG, conn.id, { trigger: "schedule", fetchImpl: nextColumn });
     assert.equal((await q("select id from candidates where email = 'fresh@example.com'")).length, 1);
   });
 
@@ -119,7 +119,8 @@ describe("reviewed tracker imports", () => {
     const p = await previewTrackerImport(client, ORG, conn.id, fetchImpl);
     assert.equal(p.invalidRows, 3);
     assert.ok(p.rows.every(r => !r.selected));
-    await assert.rejects(previewTrackerImport(client, ORG, conn.id, file([["Name", "Email", "Email"], ["Person", "x@y.com", "z@y.com"]])), /same name/);
+    assert.equal((await q("select id from candidate_identity_reviews where source='tracker' and status='open'")).length,3,'conflicts and missing contacts are kept for HR review');
+    assert.ok((await previewTrackerImport(client, ORG, conn.id, file([["Name", "Email", "Email"], ["Person", "x@y.com", "z@y.com"]]))).rows[0].issues.some(i=>i.includes("Conflicting")));
   });
 
   it("claims the sync once and prevents settings or disconnect changing during it", async () => {

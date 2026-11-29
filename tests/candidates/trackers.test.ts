@@ -98,7 +98,7 @@ describe("connected trackers", () => {
     assert.equal(preview.guess["Candidate Name"], "fullName");
     assert.equal(preview.guess["Sr. NO"], null);
     assert.equal(preview.guess.Remark, "remark");
-    assert.equal(preview.guess.Status, null, "each field once: Remark took it");
+    assert.equal(preview.guess.Status, "remark", "repeated feedback/status columns are preserved together");
     assert.equal(preview.statusColumnGuess, "Status");
     assert.deepEqual(preview.distinct.Status, ["Backed Out", "Screening Pending"]);
 
@@ -142,7 +142,7 @@ describe("connected trackers", () => {
     assert.equal((await q<{ name: string }>("select name from public.candidate_sheets where id = $1", [saved.sheetId]))[0].name, "Standard Tracker", "the rows are in a sheet named after the connection");
     const [flagged] = await q<{ issues: string[] }>("select issues from public.candidate_sheet_rows where sheet_id = $1 and row_number = 6", [saved.sheetId]);
     assert.ok(flagged.issues.some((i) => /Duplicate in the tracker: the same person and role is also in row 3/.test(i)), "flagged for review in the sheet");
-    assert.equal((await q<{ flagged_count: number }>("select flagged_count from public.candidate_sheets where id = $1", [saved.sheetId]))[0].flagged_count >= 1, true, "the sheet counts it as flagged");
+    assert.equal((await q<{ flagged_count: number }>("select flagged_count from public.candidate_sheets where id = $1", [saved.sheetId]))[0].flagged_count >= 1, false, "resolved duplicate rows are recorded without blocking safe intake");
 
     const again = await syncTracker(client, ORG, tracker.id, { trigger: "schedule", fetchImpl: fetchSheet });
     assert.deepEqual([again.rowsChanged, again.rowsUnchanged, again.recordsAdded], [0, 2, 0], "nothing changed: nothing imported");
@@ -151,12 +151,12 @@ describe("connected trackers", () => {
     const newCandidate = [3, "Referral", "New Person", "new-person@example.test", "9876543210", "Noida", "Technician", "15 Days", "Rejected", "Final Select"];
     sheet = [[...AMIT.slice(0, 7), "90 Days", "Rejected", "Final Select"], CHITRA, NONAME, newCandidate];
     const unattended = await syncTracker(client, ORG, tracker.id, { trigger: "schedule", fetchImpl: fetchSheet });
-    assert.equal(unattended.recordsUpdated, 0);
+    assert.equal(unattended.recordsUpdated, 1,"existing profiles are enriched without an unattended stage decision");
     assert.equal(unattended.recordsAdded, 1);
     assert.equal(unattended.stageMoves, 0);
     assert.notEqual((await member())?.stage, "final_select");
     assert.equal((await q<{ status: string }>("select a.status from candidate_applications a join candidates c on c.id = a.candidate_id where c.email = 'new-person@example.test'"))[0].status, "new");
-    assert.notEqual((await q<{ notice_period_days: number }>("select notice_period_days from candidate_applications where sheet_id = $1 and role = 'BMS Operator'", [saved.sheetId]))[0].notice_period_days, 90);
+    assert.notEqual((await q<{ notice_period_days: number }>("select notice_period_days from candidate_records where sheet_id = $1 and role = 'BMS Operator'", [saved.sheetId]))[0].notice_period_days, 90);
 
     // HR edits the remark in the app; the sheet then changes only the notice period. The app's remark stays.
     await q("update public.candidate_applications set remark = 'Edited in the app' where sheet_id = $1 and role = 'BMS Operator'", [saved.sheetId]);

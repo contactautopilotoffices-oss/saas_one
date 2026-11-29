@@ -11,6 +11,8 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { canActAtApprovalLevel, type CandidateRoleFacts } from "./access";
+import { namesOf } from "./actions";
 import { listPositions, memberScores } from "./positions";
 import { allRows } from "./paged-rows";
 import { screeningReviews } from "./screening-review";
@@ -22,16 +24,33 @@ import { CandidateActionError, getRecordRows, toRecord } from "./records";
 import type { CalendarInterview, InterviewStatus, OfferStatus, RecruitmentDashboard, Stage } from "./types";
 import { indiaDay, indiaDayStart, workingDaysBetween, workingHoursBetween } from "./workdays";
 
+import {emailAlerts} from './email-alerts';
+
 const DAY = 86_400_000;
 
-export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false): Promise<RecruitmentDashboard> {
+/** Active work must refer to a live application; archiving keeps its interview history, not its tasks. */
+async function liveEntries<T extends {candidate_id:string;application_id?:string|null;position_id?:string|null}>(client:SupabaseClient,orgId:string,rows:T[]):Promise<T[]> {
+  const candidates=[...new Set(rows.map(r=>r.candidate_id))], records=new Set<string>(), people=new Set<string>(), positions=new Set<string>();
+  for(let i=0;i<candidates.length;i+=200){
+    const live=await allRows<{id:string;candidate_id:string}>((a,b)=>client.from('candidate_filter_records').select('id,candidate_id').eq('organization_id',orgId).in('candidate_id',candidates.slice(i,i+200)).eq('sheet_live',true).is('deleted_at',null).eq('blacklisted',false).order('id').range(a,b));
+    for(const r of live){records.add(r.id);people.add(r.candidate_id);}
+  }
+  const ids=[...new Set(rows.flatMap(r=>r.position_id?[r.position_id]:[]))];
+  for(let i=0;i<ids.length;i+=200){
+    const result=await client.from('candidate_positions').select('id').eq('organization_id',orgId).in('id',ids.slice(i,i+200)).is('deleted_at',null);
+    if(result.error)throw result.error;for(const r of result.data??[])positions.add(r.id);
+  }
+  return rows.filter(r=>(r.application_id?records.has(r.application_id):people.has(r.candidate_id)) && (!r.position_id||positions.has(r.position_id)));
+}
+
+export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false, viewer?:{userId:string;roles:CandidateRoleFacts}): Promise<RecruitmentDashboard> {
   const [{ stages }, positions, config] = await Promise.all([loadStages(client, orgId), listPositions(client, orgId, "open", true), loadRecruitmentConfig(client, orgId)]);
   const approved=await allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b));
   const approvedAt=new Map(approved.map(r=>[r.position_id,r.decided_at]));
   const month=indiaDay(now).slice(0,7);
   const [total,added]=await Promise.all([
-   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null),
-   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString())
+   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null),
+   client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString())
   ]);
   if(total.error || added.error)throw total.error??added.error;
   const columns = boardColumns(stages, () => true);
@@ -47,9 +66,9 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   const weekStart = start.getTime() - ((ist.getUTCDay() + 6) % 7) * DAY;
 
   type MemberRow = { id: string; candidate_id: string; position_id: string; application_id: string | null; stage: Stage; stage_changed_at: string; added_at: string; remark: string | null };
-  const [ivs, cards, memberRows, offers, reviews] = await Promise.all([
-    client.from("recruitment_interviews").select("id, candidate_id, position_id, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at"),
-    client.from("recruitment_scorecards").select("interview_id, panel_name").eq("organization_id", orgId).is("submitted_at", null).limit(500),
+  const [ivs, cards, rawMembers, offers, reviews] = await Promise.all([
+    client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, interviewer_ids, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at"),
+    (async()=>({data:await allRows<{id:string;interview_id:string;panel_user_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,interview_id,panel_user_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))(),
     (async () => {
       const rows: MemberRow[] = [];
       for (let i = 0; i < positionIds.length; i += 100) rows.push(...await allRows<MemberRow>((from, to) =>
@@ -57,20 +76,25 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
           .eq("organization_id", orgId).in("position_id", positionIds.slice(i, i + 100)).is("deleted_at", null).order("id").range(from, to)));
       return rows;
     })(),
-    client.from("recruitment_offers").select("id, candidate_id, position_id, status, level_entered_at, released_at, created_at, joining_date").eq("organization_id", orgId).in("status", includeSpotlight ? ["pending", "released", "accepted"] : ["pending", "released"]).order("created_at", { ascending: false }),
+    client.from("recruitment_offers").select("id, candidate_id, application_id, position_id, status, current_level, current_approver_id, created_by, approval_submitted_by, level_entered_at, released_at, created_at, joining_date").eq("organization_id", orgId).in("status", includeSpotlight ? ["pending", "released", "accepted"] : ["pending", "released"]).order("created_at", { ascending: false }),
     screeningReviews(client, orgId),
   ]);
-  const cardRows = (cards.error ? [] : cards.data ?? []) as { interview_id: string; panel_name: string | null }[];
-  const cardInterviews = cardRows.length
-    ? ((await client.from("recruitment_interviews").select("id, candidate_id, round, at, status").eq("organization_id", orgId).in("id", [...new Set(cardRows.map((c) => c.interview_id))]).lt("at", now.toISOString())).data ?? []) as { id: string; candidate_id: string; round: string | null; at: string; status: InterviewStatus }[]
-    : [];
-  const weekRows = (ivs.error ? [] : ivs.data ?? []) as { id: string; candidate_id: string; position_id: string | null; round: string | null; at: string; mode: string | null; status: InterviewStatus }[];
+  if(ivs.error || cards.error || offers.error)throw ivs.error??cards.error??offers.error;
+  const memberRows=await liveEntries(client,orgId,rawMembers);
+  const cardRows = (cards.data ?? []) as {id:string; interview_id: string; panel_user_id:string|null; panel_name: string | null }[];
+  const cardInterviews:{id:string;candidate_id:string;application_id:string|null;position_id:string|null;interviewer_ids:string[];round:string|null;at:string;status:InterviewStatus}[]=[];
+  const pendingInterviews=[...new Set(cardRows.map(c=>c.interview_id))];
+  for(let i=0;i<pendingInterviews.length;i+=200){
+    const result=await client.from('recruitment_interviews').select('id,candidate_id,application_id,position_id,interviewer_ids,round,at,status').eq('organization_id',orgId).in('id',pendingInterviews.slice(i,i+200)).or(`at.lt.${now.toISOString()},status.eq.done`);
+    if(result.error)throw result.error;cardInterviews.push(...result.data??[]);
+  }
+  const weekRows = await liveEntries(client,orgId,(ivs.data ?? []) as { id: string; candidate_id: string; application_id:string|null; interviewer_ids:string[]; position_id: string | null; round: string | null; at: string; mode: string | null; status: InterviewStatus }[]);
   const ivRows = weekRows.filter(iv => { const at = Date.parse(iv.at); return at >= start.getTime() && at < end.getTime(); });
   const interviewWeek = Array.from({ length: 7 }, (_, i) => {
     const day = weekStart + i * DAY;
     return { date: new Date(day + 5.5 * 3_600_000).toISOString().slice(0, 10), count: weekRows.filter(iv => Math.floor((Date.parse(iv.at) - day) / DAY) === 0).length };
   });
-  const offersInPlay = (offers.error ? [] : offers.data ?? []) as { id: string; candidate_id: string; position_id: string | null; status: OfferStatus; level_entered_at: string | null; released_at: string | null; created_at: string; joining_date: string | null }[];
+  const offersInPlay = await liveEntries(client,orgId,(offers.data ?? []) as { id: string; candidate_id: string; application_id:string|null; position_id: string | null; current_level:string|null; current_approver_id:string|null; created_by:string|null; approval_submitted_by:string|null; status: OfferStatus; level_entered_at: string | null; released_at: string | null; created_at: string; joining_date: string | null }[]);
   const offerRows = offersInPlay.filter(o => o.status !== "accepted");
   const early = memberRows.filter((m) => {
     const s = findStage(stages, m.stage);
@@ -78,6 +102,14 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
       && workingHoursBetween(new Date(m.stage_changed_at), now, config.outreach.holidays) >= config.outreach.deadlines.screening * 24;
   });
 
+  const reviewerNames=await namesOf(client,[...new Set([...weekRows.flatMap(iv=>iv.interviewer_ids),...cardRows.flatMap(card=>card.panel_user_id?[card.panel_user_id]:[])])]);
+  const panel=new Map<string,string[]>();
+  if(weekRows.length){
+    const result=await client.from('recruitment_scorecards').select('interview_id,panel_user_id,panel_name').eq('organization_id',orgId).in('interview_id',weekRows.map(r=>r.id));
+    if(result.error)throw result.error;
+    for(const card of result.data??[])if(card.panel_name&&weekRows.some(iv=>iv.id===card.interview_id&&iv.interviewer_ids.includes(card.panel_user_id)))panel.set(card.interview_id,[...(panel.get(card.interview_id)??[]),card.panel_name]);
+  }
+  for(const iv of weekRows)if(iv.interviewer_ids.every(id=>reviewerNames.has(id)))panel.set(iv.id,iv.interviewer_ids.map(id=>reviewerNames.get(id)??'Interviewer'));
   const ids = [...new Set([...ivRows.map((r) => r.candidate_id), ...cardInterviews.map((r) => r.candidate_id), ...early.map((m) => m.candidate_id), ...offersInPlay.map((o) => o.candidate_id)])];
   const names = new Map<string, string>();
   for (let i = 0; i < ids.length; i += 200) {
@@ -90,7 +122,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     id: o.id, candidateName: name(o.candidate_id), positionTitle: o.position_id ? titleOf.get(o.position_id) ?? null : null,
     status: o.status, days: days(o.status === "pending" ? o.level_entered_at : o.released_at),
   });
-  const pastInterview = new Map(cardInterviews.filter((r) => r.status !== "cancelled" && r.status !== "no_show").map((r) => [r.id, r]));
+  const pastInterview = new Map((await liveEntries(client,orgId,cardInterviews)).filter((r) => r.status !== "cancelled" && r.status !== "no_show").map((r) => [r.id, r]));
 
   const inPipeline = (positionId: string) => memberRows.filter((m) => m.position_id === positionId && findStage(stages, m.stage)?.kind !== "rejected").length;
   const isRejected = (stage: string) => findStage(stages, stage)?.kind === "rejected";
@@ -156,7 +188,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     return undefined;
   });
 
-  return {
+  const dashboard:RecruitmentDashboard = {
     database:{total:total.count??0,addedThisMonth:added.count??0},
     activeCandidates: new Set(active.map(m => m.candidate_id)).size,
     interviewWeek,
@@ -171,10 +203,10 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     conversion: report?.funnel,
     conversionRoles: report?.positions,
     today: {
-      interviews: ivRows.map((r) => ({ id: r.id, candidateName: name(r.candidate_id), round: r.round, positionTitle: r.position_id ? titleOf.get(r.position_id) ?? null : null, at: r.at, mode: r.mode, status: r.status })),
-      scorecardsPending: cardRows.filter((c) => pastInterview.has(c.interview_id)).map((c) => {
+      interviews: ivRows.map((r) => ({ panel:panel.get(r.id)??[], id: r.id, candidateName: name(r.candidate_id), round: r.round, positionTitle: r.position_id ? titleOf.get(r.position_id) ?? null : null, at: r.at, mode: r.mode, status: r.status })),
+      scorecardsPending: cardRows.filter((c) => pastInterview.has(c.interview_id) && !!c.panel_user_id && pastInterview.get(c.interview_id)!.interviewer_ids.includes(c.panel_user_id)).map((c) => {
         const r = pastInterview.get(c.interview_id)!;
-        return { interviewId: c.interview_id, candidateName: name(r.candidate_id), panelName: c.panel_name, round: r.round, at: r.at };
+        return { id:c.id, canOpen:!!viewer && c.panel_user_id===viewer.userId, interviewId: c.interview_id, candidateName: name(r.candidate_id), panelName: c.panel_user_id?reviewerNames.get(c.panel_user_id)??c.panel_name:c.panel_name, round: r.round, at: r.at };
       }),
       waiting: early.map((m) => ({ candidateName: name(m.candidate_id), positionTitle: titleOf.get(m.position_id) ?? "—", stageName: findStage(stages, m.stage)?.name ?? m.stage, days: days(m.stage_changed_at) })).sort((a, b) => b.days - a.days),
       offersAwaiting: offerRows.map(summarizeOffer),
@@ -183,6 +215,24 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     funnel,
     sources,
   };
+  if(viewer){
+    const ownPositions=new Set(positions.filter(p=>p.recruiterId===viewer.userId).map(p=>p.id));
+    const ownInterviews=new Set(weekRows.filter(r=>r.interviewer_ids.includes(viewer.userId)).map(r=>r.id));
+    const ownCards=new Set(cardRows.filter(c=>c.panel_user_id===viewer.userId).map(c=>c.id));
+    const ownOffers=new Set(offerRows.filter(o=>o.status==='released'?!!o.position_id&&ownPositions.has(o.position_id):
+      o.created_by!==viewer.userId && o.approval_submitted_by!==viewer.userId && canActAtApprovalLevel(viewer.roles,o.current_level??'') &&
+      (o.current_level==='hr_head'?[config.hrHead.userId,config.hrHead.backupUserId]:o.current_level==='director'?[config.director.userId,config.director.backupUserId]:[o.current_approver_id]).includes(viewer.userId)).map(o=>o.id));
+    dashboard.myRoleIds=[...ownPositions];
+    dashboard.myInterviewWeek=dashboard.interviewWeek.map(day=>({...day,count:weekRows.filter(iv=>ownInterviews.has(iv.id)&&indiaDay(new Date(iv.at))===day.date).length}));
+    const ownWaiting=new Set(early.filter(m=>ownPositions.has(m.position_id)).map(m=>m.candidate_id));
+    dashboard.myWork={interviews:dashboard.today.interviews.filter(iv=>ownInterviews.has(iv.id)),scorecardsPending:dashboard.today.scorecardsPending.filter(c=>!!c.id&&ownCards.has(c.id)),
+      waiting:early.filter(m=>ownWaiting.has(m.candidate_id)&&ownPositions.has(m.position_id)).map(m=>({candidateName:name(m.candidate_id),positionTitle:titleOf.get(m.position_id)??'—',stageName:findStage(stages,m.stage)?.name??m.stage,days:days(m.stage_changed_at)})),
+      offersAwaiting:dashboard.today.offersAwaiting.filter(o=>ownOffers.has(o.id))};
+  }
+  const mail=await emailAlerts(client,orgId,now);
+  dashboard.today.emails=mail;
+  if(dashboard.myWork&&viewer)dashboard.myWork.emails=mail.filter(m=>m.ownerId===viewer.userId);
+  return dashboard;
 }
 
 /** The longest span the calendar may ask for at once (a month view), in days. */
@@ -192,12 +242,12 @@ export const CALENDAR_MAX_DAYS = 42;
  * Owner 2026-11-25 (Hub → Interviews): every interview from `from` up to `to` (ISO instants), across all candidates,
  * with the person's name, the position, and the panel from its scorecards. Cancelled ones are left out. Read-only.
  */
-export async function interviewsBetween(client: SupabaseClient, orgId: string, from: Date, to: Date, manager?: { userId: string; all: boolean }): Promise<CalendarInterview[]> {
+export async function interviewsBetween(client: SupabaseClient, orgId: string, from: Date, to: Date, manager?: { userId: string; all: boolean; mine?:boolean }): Promise<CalendarInterview[]> {
   if (!(to > from) || to.getTime() - from.getTime() > CALENDAR_MAX_DAYS * DAY) throw new CandidateActionError(400, `Ask for up to ${CALENDAR_MAX_DAYS} days at a time.`);
-  const { data, error } = await client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, round, at, mode, venue, status, join_path")
+  const { data, error } = await client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, round, at, mode, venue, status, join_path, interviewer_ids")
     .eq("organization_id", orgId).gte("at", from.toISOString()).lt("at", to.toISOString()).neq("status", "cancelled").order("at").limit(1000);
   if (error) throw error;
-  const rows = (data ?? []) as { id: string; candidate_id: string; application_id: string | null; position_id: string | null; round: string | null; at: string; mode: string | null; venue: string | null; status: InterviewStatus; join_path: string | null }[];
+  const rows = await liveEntries(client,orgId,(data ?? []) as { id: string; candidate_id: string; application_id: string | null; position_id: string | null; round: string | null; at: string; mode: string | null; venue: string | null; status: InterviewStatus; interviewer_ids:string[]; join_path: string | null }[]).then(items=>manager?.mine?items.filter(iv=>iv.interviewer_ids.includes(manager.userId)):items);
   if (!rows.length) return [];
   const candidateIds = [...new Set(rows.map((r) => r.candidate_id))];
   const positionIds = [...new Set(rows.map((r) => r.position_id).filter((id): id is string => !!id))];
@@ -206,15 +256,17 @@ export async function interviewsBetween(client: SupabaseClient, orgId: string, f
     const { data: people } = await client.from("candidates").select("id, full_name").in("id", candidateIds.slice(i, i + 200));
     for (const p of (people ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
   }
-  const [positions, cards] = await Promise.all([
+  const [positions, cards, reviewerNames] = await Promise.all([
     positionIds.length ? client.from("candidate_positions").select("id, title, recruiter_id, created_by, deleted_at").eq("organization_id", orgId).in("id", positionIds) : Promise.resolve({ data: [], error: null }),
-    client.from("recruitment_scorecards").select("interview_id, panel_name").eq("organization_id", orgId).in("interview_id", rows.map((r) => r.id)),
+    client.from("recruitment_scorecards").select("interview_id, panel_user_id, panel_name").eq("organization_id", orgId).in("interview_id", rows.map((r) => r.id)),
+    namesOf(client,[...new Set(rows.flatMap(iv=>iv.interviewer_ids))]),
   ]);
   const byPosition = new Map(((positions.data ?? []) as { id: string; title: string; recruiter_id: string | null; created_by: string | null; deleted_at: string | null }[]).map(p => [p.id, p]));
   const panel = new Map<string, string[]>();
-  for (const c of (cards.error ? [] : cards.data ?? []) as { interview_id: string; panel_name: string | null }[]) {
-    if (c.panel_name) panel.set(c.interview_id, [...(panel.get(c.interview_id) ?? []), c.panel_name]);
+  for (const c of (cards.error ? [] : cards.data ?? []) as { interview_id: string; panel_user_id:string|null; panel_name: string | null }[]) {
+    if (c.panel_name && rows.some(iv=>iv.id===c.interview_id&&!!c.panel_user_id&&iv.interviewer_ids.includes(c.panel_user_id))) panel.set(c.interview_id, [...(panel.get(c.interview_id) ?? []), c.panel_name]);
   }
+  for(const iv of rows)if(iv.interviewer_ids.every(id=>reviewerNames.has(id)))panel.set(iv.id,iv.interviewer_ids.map(id=>reviewerNames.get(id)??'Interviewer'));
   return rows.map((r) => {
     const position = r.position_id ? byPosition.get(r.position_id) : undefined;
     return {

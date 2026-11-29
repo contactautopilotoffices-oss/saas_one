@@ -1,5 +1,16 @@
 import { z } from "zod";
 import { jobCaller, type JsonCaller } from "./models";
+import {createHash} from 'node:crypto';
+import type {SupabaseClient} from '@supabase/supabase-js';
+
+export async function cachedCandidateRemark(db:SupabaseClient,orgId:string,text:string) {
+  const fingerprint=createHash('sha256').update('remark:'+text).digest('hex');
+  const prior=await db.from('candidate_ingestion_cleanups').select('changes').eq('organization_id',orgId).eq('fingerprint',fingerprint).maybeSingle();
+  if(prior.data?.changes?.bullets)return parseRemarkBullets(prior.data.changes.bullets);
+  const bullets=await formatCandidateRemark(text);
+  if(bullets.length&&!prior.error){const saved=await db.from('candidate_ingestion_cleanups').upsert({organization_id:orgId,fingerprint,changes:{bullets},model:null},{onConflict:'organization_id,fingerprint'});if(saved.error)console.warn('[candidates] remark formatting cache unavailable');}
+  return bullets;
+}
 
 const Bullet = z.object({
   label: z.string().trim().min(1).max(80),

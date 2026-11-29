@@ -1,5 +1,6 @@
 'use client';
 
+import DashboardScorecards from './DashboardScorecards';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, RefreshCw, Users, Video } from 'lucide-react';
 import { INTERVIEW_STATUS_LABELS, type CalendarInterview, type RecruitmentDashboard } from '@/backend/lib/candidates/types';
@@ -72,7 +73,7 @@ const LINE = 'border-[#262626]/10 dark:border-white/[.14]';
 const PAST = 'bg-[repeating-linear-gradient(135deg,rgba(38,38,38,.04)_0_6px,transparent_6px_12px)] dark:bg-[repeating-linear-gradient(135deg,rgba(255,255,255,.04)_0_6px,transparent_6px_12px)]';
 const VIEWS: Array<{ key: CalView; label: string }> = [{ key: 'day', label: 'Day' }, { key: 'week', label: 'Week' }, { key: 'month', label: 'Month' }];
 
-export default function HubInterviews({ orgId, data, onOpen, onInterview }: { orgId: string; data: RecruitmentDashboard; onOpen: (view: RecruitmentView) => void; onInterview: (id: string) => void }) {
+export default function HubInterviews({ orgId, data, scope='team', onOpen, onInterview }: { scope?:'mine'|'team'; orgId: string; data: RecruitmentDashboard; onOpen: (view: RecruitmentView) => void; onInterview: (id: string) => void }) {
     const [calendarOpen, setCalendarOpen] = useState(false);
     const [weekList, setWeekList] = useState<CalendarInterview[] | null>(null);
     const [weekError, setWeekError] = useState('');
@@ -90,13 +91,13 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
     const weekFrom = rangeOf('week', today).from;
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ interviews: CalendarInterview[] }>(`/api/candidates/interviews${qs({ orgId, from: new Date(weekFrom).toISOString(), to: new Date(weekFrom + 7 * DAY).toISOString() })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ interviews: CalendarInterview[] }>(`/api/candidates/interviews${qs({ orgId, scope, from: new Date(weekFrom).toISOString(), to: new Date(weekFrom + 7 * DAY).toISOString() })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             if (res.ok) { setWeekList(res.data.interviews); setWeekError(''); }
             else setWeekError(res.error);
         });
         return () => ctrl.abort();
-    }, [orgId, weekFrom, nonce]);
+    }, [orgId, weekFrom, nonce, scope]);
     const atToday = rangeOf(view, today).from === from;
     // The interviews for the range on screen; null while that range is still loading.
     const fetchKey = `${orgId}|${from}|${to}`;
@@ -114,14 +115,14 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
         if (!calendarOpen || (from === weekFrom && to === weekFrom + 7 * DAY)) return;
         const ctrl = new AbortController();
         const key = `${orgId}|${from}|${to}`;
-        void api<{ interviews: CalendarInterview[] }>(`/api/candidates/interviews${qs({ orgId, from: new Date(from).toISOString(), to: new Date(to).toISOString() })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ interviews: CalendarInterview[] }>(`/api/candidates/interviews${qs({ orgId, scope, from: new Date(from).toISOString(), to: new Date(to).toISOString() })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             if (!res.ok) { if (!res.aborted) setError(res.error); return; }
             setError('');
             setLoaded({ key, items: res.data.interviews });
         });
         return () => ctrl.abort();
-    }, [orgId, from, to, nonce, calendarOpen, weekFrom]);
+    }, [orgId, from, to, nonce, calendarOpen, weekFrom, scope]);
 
     useEffect(() => onInterviewUpdate(orgId, ({ id, status }) => {
         if (status) {
@@ -346,7 +347,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                 </section>
                 <section aria-label="Interviews this week" className={`${GLASS} p-5`}>
                     <div className="flex items-baseline justify-between"><h2 className={H2}>Interviews this week</h2><strong className="text-2xl">{week.reduce((sum, day) => sum + day.count, 0)}</strong></div>
-                    <p className={`text-xs ${INK3}`}>{data.today.interviews.length} today · {data.today.scorecardsPending.length} scorecards overdue</p>
+                    <p className={`text-xs ${INK3}`}>{data.today.interviews.filter(iv=>iv.status==='scheduled'&&Date.parse(iv.at)>=now).length} remaining today · {data.today.interviews.filter(iv=>iv.status==='done').length} completed · {data.today.scorecardsPending.length} scorecards overdue</p>
                     <div className="mt-3 flex items-end justify-between gap-1">
                         {week.map(day => {
                             const date = Date.parse(day.date + 'T00:00:00+05:30');
@@ -358,7 +359,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
             <div className="grid gap-3 lg:grid-cols-3">
                 <section aria-label="Today's line-up" className={`${GLASS} p-5`}><h2 className={H2}>Today&apos;s line-up</h2>
                     {!data.today.interviews.length && <p className={`mt-2 text-sm ${INK3}`}>No interviews today.</p>}
-                    {data.today.interviews.slice(0, 6).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(today); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid size-9 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{initials(iv.candidateName)}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{iv.round} · {iv.positionTitle}</span></span><strong className="shrink-0 text-xs">{time(iv.at)}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</strong></button>)}
+                    {data.today.interviews.slice(0, 6).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(today); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid size-9 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{initials(iv.candidateName)}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{iv.round} · {iv.positionTitle}{scope==='team'?` · Interviewer: ${iv.panel?.join(', ')||'Not assigned'}`:''}</span></span><strong className="shrink-0 text-xs">{time(iv.at)}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</strong></button>)}
                 </section>
                 <section aria-label="Coming up this week" className={`${GLASS} p-5`}><h2 className={H2}>Coming up this week</h2>
                     {weekList === null ? <p className={`mt-2 text-sm ${INK3}`}>{weekError || 'Loading this week'}</p> : weekList.filter(iv => Date.parse(iv.at) >= today + DAY && iv.status === 'scheduled').slice(0, 5).map(iv => <button type="button" key={iv.id} onClick={() => { openDay(dayStart(Date.parse(iv.at))); openDetails(iv.id); }} className={`mt-1 flex w-full items-center gap-2 rounded-xl p-2 text-left ${ROW_HOVER}`}><span className={`grid h-10 w-12 shrink-0 place-items-center rounded-xl text-xs font-bold ${TONE.b}`}>{dayLabel(Date.parse(iv.at), { day: 'numeric', month: 'short' })}</span><span className="min-w-0 grow"><strong className="block truncate text-sm">{iv.candidateName}</strong><span className={`block truncate text-xs ${INK3}`}>{time(iv.at)} · {roundLine(iv)}</span></span></button>)}
@@ -366,7 +367,7 @@ export default function HubInterviews({ orgId, data, onOpen, onInterview }: { or
                 </section>
                 <section aria-label="Scorecards overdue" className={`${GLASS} p-5`}><h2 className={H2}>Scorecards overdue</h2>
                     {!data.today.scorecardsPending.length && <p className={`mt-2 text-sm ${INK3}`}>Every scorecard is in.</p>}
-                    {data.today.scorecardsPending.slice(0, 6).map((card, i) => <div key={i} className="mt-2 flex items-center gap-2 rounded-xl p-2"><span className={`grid size-8 shrink-0 place-items-center rounded-xl ${TONE.c}`}><Clock3 className="size-4" aria-hidden /></span><span className="min-w-0"><strong className="block truncate text-sm">{card.panelName ?? 'Interviewer'}</strong><span className={`block truncate text-xs ${INK3}`}>For {card.candidateName}</span></span></div>)}
+                    <DashboardScorecards orgId={orgId} cards={data.today.scorecardsPending}/>
                 </section>
             </div>
             <details open={calendarOpen} onToggle={event => setCalendarOpen(event.currentTarget.open)}>

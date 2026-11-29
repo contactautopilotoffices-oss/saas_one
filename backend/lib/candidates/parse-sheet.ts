@@ -3,6 +3,7 @@
  * Columns are matched by name, loosely ("Total Exp(In)", "Total Experience" and "Exp" all mean total experience),
  * so a sheet with extra, missing or reordered columns still imports. Unknown columns are kept in `raw` for audit.
  */
+import {ingestionBirthDate,preserveSourceFields,collectMappedCells,ingestionDetails,ingestionExperience,ingestionSalary,uniqueHeaders} from './ingestion-fields';
 import * as XLSX from "xlsx";
 
 import { MAX_SHEET_ROWS } from "./config";
@@ -13,10 +14,8 @@ import {
   parseDate,
   parseEmail,
   parseExpectedHike,
-  parseExperienceMonths,
   parseNoticeDays,
   parsePhone,
-  parseRupeesMonthly,
   splitOrganization,
   statusFromRemark,
   type Parsed,
@@ -33,8 +32,25 @@ export function headerKey(header: unknown): string {
 
 /** Which field a header means, or null. Order matters: the more specific rules come first. */
 export function fieldForHeader(header: unknown): SheetField | null {
-  const k = headerKey(header);
+  const k = headerKey(String(header??'').replace(/\s+\[\d+\]$/,''));
   if (!k) return null;
+  if(k==='timestamp'||k==='applicationtimestamp')return 'applicationTimestamp';
+  if(k==='emailaddress')return 'formAccountEmail';
+  if(k.includes('whichposition')||k==='positionapplied')return 'role';
+  if(k.includes('ifothers'))return 'otherPosition';
+  if(k.includes('educationqual'))return 'educationQualification';
+  if(k==='yearsofexperience')return 'totalExp';
+  if(k.includes('currentlocation'))return 'location';
+  if(k.includes('comfortableworking')||k.includes('workschedule'))return 'workSchedule';
+  if(k.includes('reason')&&k.includes('jobchange'))return 'jobChangeReason';
+  if(k.includes('current')&&k.includes('takehome'))return 'currentInhand';
+  if(k.includes('expected')&&k.includes('takehome'))return 'expectedInhand';
+  if(k.includes('submit')&&k.includes('resume')||k==='resumelink'||k==='resumelinks')return 'resumeLinks';
+  if(k.includes('linkedin')||k.includes('portfolio'))return 'profileLinks';
+  if(k.includes('preferred')&&k.includes('location'))return 'preferredLocations';
+  if(k.includes('currentcompany'))return 'currentOrganization';
+  if(k.includes('consent')||k.includes('declaration'))return 'declaration';
+  if(/remark|feedback|notes|comments/.test(k))return 'remark';
   if (/^(dob|dateofbirth|birthdate)$/.test(k)) return 'dateOfBirth';
   if (/^(alternatephone|alternatemobile|secondaryphone)$/.test(k)) return 'alternatePhone';
   if (k==='state') return 'state';
@@ -48,8 +64,8 @@ export function fieldForHeader(header: unknown): SheetField | null {
   if (k.startsWith("relevant")) return "relevantExp";
   if (k.startsWith("totalexp") || k === "experience" || k === "exp" || k === "totalexperience") return "totalExp";
   if (k.startsWith("notice")) return "notice";
-  if (k.startsWith("expected") && /inhand|salary|ctc|pay/.test(k)) return "expectedInhand";
-  if (k.startsWith("current") && /inhand|salary|ctc|pay/.test(k)) return "currentInhand";
+  if (k.startsWith("expected") && /inhand|inhad|salary|ctc|pay/.test(k)) return "expectedInhand";
+  if (k.startsWith("current") && /inhand|inhad|salary|ctc|pay/.test(k)) return "currentInhand";
   if (/^(currentdesignation|designation|currentrole|currenttitle|jobtitle)$/.test(k)) return "currentDesignation";
   if (/^(currentorgani[sz]ation|organi[sz]ation|currentcompany|company|currentemployer|employer)$/.test(k)) {
     return "currentOrganization";
@@ -128,7 +144,7 @@ export function cleanRow(cells: Partial<Record<SheetField, unknown>>): { clean: 
   const fullName = cleanText(cells.fullName);
   if (!fullName) return { clean: null, issues: ["No candidate name; row skipped"] };
 
-  const email = parseEmail(cells.email);
+  const email = parseEmail(cells.email??(cells.applicationTimestamp===undefined?cells.formAccountEmail:undefined));
   take(email);
   const phone = parsePhone(cells.phone);
   take(phone);
@@ -138,16 +154,17 @@ export function cleanRow(cells: Partial<Record<SheetField, unknown>>): { clean: 
   const split = splitOrganization(cleanText(cells.currentOrganization), cleanText(cells.currentDesignation));
   if (split.note) issues.push(FIXED_PREFIX + split.note);
 
-  const totalExpMonths = take(parseExperienceMonths(cells.totalExp, "Total experience"));
-  const relevantExpMonths = take(parseExperienceMonths(cells.relevantExp, "Relevant experience"));
+  const totalExpMonths = take(ingestionExperience(cells.totalExp, "Total experience"));
+  const relevantExpMonths = take(ingestionExperience(cells.relevantExp, "Relevant experience"));
   if (totalExpMonths !== null && relevantExpMonths !== null && relevantExpMonths > totalExpMonths) {
     issues.push("Relevant experience is more than total experience");
   }
-  const sourcingDate = take(parseDate(cells.sourcingDate));
+  const applicationDate=typeof cells.applicationTimestamp==='string'?cells.applicationTimestamp.split(/[ T]/)[0]:cells.applicationTimestamp;
+  const sourcingDate = take(parseDate(cells.sourcingDate??applicationDate));
   const noticePeriodDays = take(parseNoticeDays(cells.notice, sourcingDate), "Notice period");
-  const currentInhand = take(parseRupeesMonthly(cells.currentInhand, "Current in-hand"), "Current in-hand");
+  const currentInhand = take(ingestionSalary(cells.currentInhand, "Current in-hand"), "Current in-hand");
   const expectedInhand = take(
-    parseExpectedHike(cells.expectedInhand, currentInhand) ?? parseRupeesMonthly(cells.expectedInhand, "Expected in-hand"),
+    parseExpectedHike(cells.expectedInhand, currentInhand) ?? ingestionSalary(cells.expectedInhand, "Expected in-hand"),
     "Expected in-hand",
   );
 
@@ -157,7 +174,7 @@ export function cleanRow(cells: Partial<Record<SheetField, unknown>>): { clean: 
 
   const extended: CandidateProfileFields = {};
   for (const field of ['alternatePhone','state','legacyNotes'] as const) if (cells[field] !== undefined) extended[field] = cleanText(cells[field]);
-  for (const field of ['dateOfBirth','lastWorkingDay'] as const) if (cells[field] !== undefined) extended[field] = take(parseDate(cells[field]));
+  for (const field of ['dateOfBirth','lastWorkingDay'] as const) if (cells[field] !== undefined) extended[field] = take(field==='dateOfBirth'?ingestionBirthDate(cells[field]):parseDate(cells[field]));
   if (cells.certifications !== undefined) extended.certifications = (cleanText(cells.certifications) ?? '').split(/[,;]/).map(s=>s.trim()).filter(Boolean);
   if (cells.willingToRelocate !== undefined) {
     const value=cleanText(cells.willingToRelocate)?.toLowerCase();
@@ -175,16 +192,17 @@ export function cleanRow(cells: Partial<Record<SheetField, unknown>>): { clean: 
     issues,
     clean: {
       ...extended,
+      customFields:ingestionDetails(cells),
       fullName,
-      email: email.value,
+      email: email.key,
       emailKey: email.key,
-      phone: phone.value,
+      phone: phone.key,
       phoneKey: phone.key,
       currentOrganization: split.organization,
       currentDesignation: split.designation,
       location: cleanText(cells.location),
       totalExpMonths,
-      role: cleanText(cells.role),
+      role: cleanText(cells.otherPosition) && /^others?$/i.test(String(cells.role??'')) ? cleanText(cells.otherPosition) : cleanText(cells.role),
       candidateSource: cleanText(cells.candidateSource),
       sourcingDate,
       relevantExpMonths,
@@ -227,18 +245,8 @@ function findHeader(grid: unknown[][]): number | null {
 
 /** A header row's column names (blanks named by position) and fields; a field repeated in the row is used once. */
 function columnsOf(line: unknown[], warnings: string[], mapping?: SheetMapping): { headers: string[]; fields: (SheetField | null)[] } {
-  const headers = line.map((h, i) => cellText(h) || `Column ${i + 1}`);
-  if (new Set(headers).size !== headers.length) throw new SheetError('Give repeated spreadsheet columns different names before mapping.');
+  const headers = uniqueHeaders(line);
   const fields = headers.map((header,i)=>mapping && Object.hasOwn(mapping,header)?mapping[header]:fieldForHeader(line[i]));
-  const inRow = new Set<SheetField>();
-  fields.forEach((field, i) => {
-    if (!field) return;
-    if (inRow.has(field)) {
-      const warning = `Two columns look like "${headers[i]}"; only the first is used.`;
-      if (!warnings.includes(warning)) warnings.push(warning);
-      fields[i] = null;
-    } else inRow.add(field);
-  });
   return { headers, fields };
 }
 
@@ -286,17 +294,18 @@ export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMa
         throw new SheetError(`The sheet has more than ${MAX_SHEET_ROWS.toLocaleString("en-IN")} rows. Split it into smaller files.`);
       }
       const raw: Record<string, string> = {};
-      const cells: Partial<Record<SheetField, unknown>> = {};
+      const mapped=collectMappedCells(fields,line);
+      const cells=mapped.cells;
       line.forEach((cell, c) => {
         const text = cellText(cell);
         if (text) raw[headers[c] ?? `Column ${c + 1}`] = text;
         const field = fields[c];
-        if (field) cells[field] = cell;
+        void field;
       });
-      const { clean, issues } = cleanRow(cells);
+      const { clean, issues } = cleanRow(cells);issues.push(...mapped.issues);
       if (clean) {
-        const legacy = headers.flatMap((header,index)=>!fields[index] && raw[header] ? [`${header}: ${raw[header]}`] : []);
-        if (legacy.length) clean.legacyNotes=[clean.legacyNotes,...legacy].filter(Boolean).join(' | ');
+        preserveSourceFields(clean,raw);
+
       }
       rows.push({ rowNumber: r + 1, raw, clean, issues });
     }

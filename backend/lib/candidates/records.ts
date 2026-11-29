@@ -4,20 +4,17 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { CandidateActionError } from './errors';
+import {semanticAdditionalFields} from './ingestion-fields';
+import { distinctCandidateIds } from "./distinct";
+import { saveCandidateIdentity } from './identity';
+export { CandidateActionError } from './errors';
 
 import { INFERABLE_FIELDS, type InferableField } from "./infer";
 import { parseEmail, parsePhone } from "./normalize";
 import { buildSearchText } from "./profile";
 import { RECORD_STATUSES, RESUME_SOURCE, type CandidateExtras, type CandidateListResponse, type CandidateRecord, type PastCompany } from "./types";
 
-export class CandidateActionError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 /** A row of the candidate_records view. */
 export interface RecordRow {
@@ -180,6 +177,7 @@ const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(s => {
 }, "Give a real calendar date.").nullable().optional();
 
 const InputSchema = z.object({
+  customFields:z.record(z.string().min(1).max(350),z.union([z.string().max(20000),z.number().finite(),z.boolean(),z.array(z.string().max(2000)).max(100),z.null()])).refine(v=>Object.keys(v).length<=350,"Too many additional fields").optional(),
   fullName: z.string().max(120).transform((value) => value.replace(/\s+/g, " ").trim()),
   email: text(200),
   phone: text(40),
@@ -234,8 +232,9 @@ export function validateInput(body: unknown, partial: boolean): Partial<ValidInp
   return input;
 }
 
-function personColumns(input: Partial<ValidInput>): Record<string, unknown> {
+export function personColumns(input: Partial<ValidInput>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
+  if(input.customFields!==undefined)out.profile_data=input.customFields;
   if (input.fullName !== undefined) out.full_name = input.fullName;
   if (input.alternatePhone !== undefined) out.alternate_phone = parsePhone(input.alternatePhone).value;
   if (input.state !== undefined) out.state = input.state;
@@ -271,7 +270,7 @@ function personColumns(input: Partial<ValidInput>): Record<string, unknown> {
   return out;
 }
 
-function recordColumns(input: Partial<ValidInput>): Record<string, unknown> {
+export function recordColumns(input: Partial<ValidInput>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   if (input.legacyNotes !== undefined) out.legacy_notes = input.legacyNotes;
   if (input.role !== undefined) out.role = input.role;
@@ -309,6 +308,7 @@ export function rpcFail(context: string, error: { code?: string; message?: strin
 // Reads
 // ---------------------------------------------------------------------------
 export interface ListOptions {
+  distinctCandidates?: boolean;
   q?: string | null;
   status?: string | null;
   /** a sheet id, "manual" for records someone typed in, or "resume" for candidates created from an uploaded resume */
@@ -357,10 +357,20 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
   // Owner 2026-11-15: the blacklist lives on the filter view. Hiding (the default) or showing only the blacklisted
   // reads that view; before the migration, or for "all", the table's own view as before.
   const useFilterView = Date.now() - listBlacklistMissingAt >= LIST_RECHECK_MS;
-  const run = (view: string, columns: string, withBlacklist: boolean) => readRecordColumns(recordColumns=>{
-    let q = client.from(view).select(columns.replace(RECORD_COLUMNS,recordColumns), { count: "exact" }).eq("organization_id", orgId);
-    if (withBlacklist && mode !== "all") q = q.eq("blacklisted", mode === "only");
-    return applyFilters(q, options).order("updated_at", { ascending: false }).order("id").range(from, from + pageSize - 1);
+  const run = (view: string, columns: string, withBlacklist: boolean) => readRecordColumns(async recordColumns=>{
+    const query=(fields:string)=>{
+      let q=client.from(view).select(fields,{count:'exact'}).eq('organization_id',orgId);
+      if(withBlacklist && mode!=='all')q=q.eq('blacklisted',mode==='only');
+      return applyFilters(q,options).order('updated_at',{ascending:false}).order('id');
+    };
+    if(!options.distinctCandidates)return query(columns.replace(RECORD_COLUMNS,recordColumns)).range(from,from+pageSize-1);
+    try{
+      const ids=await distinctCandidateIds((a,b)=>query('id,candidate_id').range(a,b));
+      const selected=ids.slice(from,from+pageSize);
+      if(!selected.length)return {data:[],error:null,count:ids.length};
+      const result=await query(columns.replace(RECORD_COLUMNS,recordColumns)).in('id',selected);
+      return {...result,count:ids.length};
+    }catch(error){return {data:null,error:error as {code:string;message:string},count:null};}
   });
   let { data, error, count } = useFilterView
     ? await run("candidate_filter_records", `${RECORD_COLUMNS}, blacklisted`, true)
@@ -407,7 +417,10 @@ export async function getRecordRows(client: SupabaseClient, orgId: string, ids: 
 export async function getRecord(client: SupabaseClient, orgId: string, id: string): Promise<CandidateRecord> {
   const [row] = await getRecordRows(client, orgId, [id]);
   if (!row) throw new CandidateActionError(404, "That candidate record no longer exists.");
-  return toRecord(row);
+  const record=toRecord(row);
+  const extra=await client.from('candidates').select('profile_data').eq('organization_id',orgId).eq('id',record.candidateId).maybeSingle();
+  if(!extra.error)record.customFields=extra.data?.profile_data??{};
+  return record;
 }
 
 // ---------------------------------------------------------------------------
@@ -443,6 +456,11 @@ async function refreshSearchTextChunk(client: SupabaseClient, orgId: string, can
     resumeProfileMissingAt = Date.now();
     people = await selectPeople(PERSON_SEARCH_COLUMNS);
   }
+  if(!people.error){
+    const extra=await client.from('candidates').select('id,profile_data').eq('organization_id',orgId).in('id',candidateIds);
+    if(!extra.error){const byId=new Map((extra.data??[]).map(p=>[p.id,p.profile_data]));for(const p of people.data??[])p.profile_data=byId.get(p.id);}
+    else if(!['42703','PGRST204'].includes(extra.error.code))fail('read additional search details',extra.error);
+  }
   const apps = await client
     .from("candidate_applications")
     .select("id, candidate_id, role, candidate_source, relevant_exp_months, notice_period_days, remark, search_text")
@@ -463,7 +481,7 @@ async function refreshSearchTextChunk(client: SupabaseClient, orgId: string, can
       relevantExpMonths: app.relevant_exp_months,
       noticePeriodDays: app.notice_period_days,
       candidateSource: app.candidate_source,
-      remark: app.remark,
+      remark: [app.remark,semanticAdditionalFields(person.profile_data as Record<string,unknown>|undefined)].filter(Boolean).join(' '),
       resumeSummary: (person.resume_summary as string | null | undefined) ?? null,
       skills: (person.skills as string[] | null | undefined) ?? null,
     });
@@ -482,31 +500,6 @@ async function refreshSearchTextChunk(client: SupabaseClient, orgId: string, can
 // ---------------------------------------------------------------------------
 // Writes
 // ---------------------------------------------------------------------------
-/** Live candidate in this organisation with the same valid email, else the same valid phone. */
-export async function findCandidateByContact(
-  client: SupabaseClient,
-  orgId: string,
-  emailKey: string | null,
-  phoneKey: string | null,
-): Promise<string | null> {
-  for (const [column, value] of [
-    ["phone_key", phoneKey],
-    ["email_key", emailKey],
-  ] as const) {
-    if (!value) continue;
-    const { data, error } = await client
-      .from("candidates")
-      .select("id")
-      .eq("organization_id", orgId)
-      .eq(column, value)
-      .order("created_at")
-      .limit(1);
-    if (error) fail("check for duplicates", error);
-    if (data?.[0]) return data[0].id as string;
-  }
-  return null;
-}
-
 /**
  * Add a record by hand. If a candidate with the same email or phone exists, the record is added to that person
  * (and the person's details are updated with what was typed); otherwise a new candidate is created.
@@ -517,43 +510,13 @@ export async function createRecord(
   /** Null when the system adds the record (a candidate created from a resume, phase 4). */
   userId: string | null,
   body: unknown,
+  source: { kind: string; reference?: string; contacts?: { emails?: string[]; phones?: string[] } } = { kind: 'manual' },
 ): Promise<{ record: CandidateRecord; matchedExisting: boolean }> {
   const input = validateInput(body, false);
   const person = personColumns(input);
-  const existingId = await findCandidateByContact(
-    client,
-    orgId,
-    (person.email_key as string | null) ?? null,
-    (person.phone_key as string | null) ?? null,
-  );
-
-  let candidateId = existingId;
-  if (!candidateId && input.dateOfBirth) {
-    const found=await client.from('candidates').select('id,full_name').eq('organization_id',orgId).eq('date_of_birth',input.dateOfBirth);
-    if (found.error) fail('check name and birth date',found.error);
-    const sameName=(found.data??[]).filter(p=>p.full_name.trim().toLowerCase()===input.fullName!.trim().toLowerCase());
-    if (sameName.length>1) throw new CandidateActionError(409,'More than one person has this name and birth date; review the candidates before adding.');
-    candidateId=sameName[0]?.id ?? null;
-  }
-  const matchedExisting=Boolean(candidateId);
-  if (candidateId) {
-    // Only overwrite with values that were actually typed.
-    const update = Object.fromEntries(Object.entries(person).filter(([, value]) => value !== null && value !== undefined && !(Array.isArray(value) && !value.length)));
-    const { error } = await client
-      .from("candidates")
-      .update({ ...update, updated_by: userId, updated_at: new Date().toISOString() })
-      .eq("id", candidateId)
-      .eq("organization_id", orgId);
-    if (error) fail("save the candidate", error);
-  } else {
-    const { data, error } = await client
-      .from("candidates")
-      .insert({ ...person, organization_id: orgId, created_by: userId })
-      .select("id")
-      .single();
-    if (error || !data) fail("save the candidate", error);
-    candidateId = data.id as string;
-  }
+  const { candidateId, matchedExisting } = await saveCandidateIdentity(client, orgId, {
+    ...person, _input: input, ...(source.kind==='resume'?{_fileId:source.reference}:{}), _emails: source.contacts?.emails ?? [], _phones: source.contacts?.phones ?? [],
+  }, { actor: userId, source: source.kind, reference: source.reference });
 
   const { data: app, error: appError } = await client
     .from("candidate_applications")
@@ -580,14 +543,11 @@ export async function updateRecord(
 
   const person = personColumns(input);
   if (Object.keys(person).length) {
-    const { error } = await client
-      .from("candidates")
-      .update({ ...person, updated_by: userId, updated_at: now })
-      .eq("id", current.candidateId)
-      .eq("organization_id", orgId);
-    if (error) fail("save the changes", error);
+    await saveCandidateIdentity(client, orgId, person, { actor: userId, source: 'edit', reference: current.candidateId, candidateId: current.candidateId, edit: true });
   }
   const record = recordColumns(input);
+  const facts=Object.fromEntries(Object.entries(record).filter(([key])=>['current_inhand','expected_inhand','notice_period_days','relevant_exp_months'].includes(key)));
+  if(Object.keys(facts).length){const enriched=await client.rpc('candidate_enrich',{p_org:orgId,p_candidate:current.candidateId,p_values:facts,p_source:'edit',p_ref:id,p_actor:userId,p_edit:true});if(enriched.error)fail('save profile details',enriched.error);}
   const { error } = await client
     .from("candidate_applications")
     .update({ ...record, updated_by: userId, updated_at: now })

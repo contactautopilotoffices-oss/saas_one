@@ -41,6 +41,7 @@ type StorageResult<T> = Promise<{ data: T | null; error: { message: string } | n
 
 /** The slice of storage.from(RESUME_BUCKET) this module uses; the tests pass a fake. */
 export interface ResumeStorage {
+  upload?(path: string, bytes: Uint8Array, options: { contentType: string; upsert: boolean }): StorageResult<unknown>;
   createSignedUploadUrl(path: string, options?: { upsert: boolean }): StorageResult<{ signedUrl: string; token: string; path: string }>;
   createSignedUrl(path: string, expiresIn: number, options?: { download?: string | boolean }): StorageResult<{ signedUrl: string }>;
   createSignedUrls(paths: string[], expiresIn: number): StorageResult<{ path: string | null; signedUrl: string | null; error: string | null }[]>;

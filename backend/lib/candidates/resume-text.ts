@@ -1,3 +1,5 @@
+import { loadPeopleByContact } from "./import";
+import { queueIdentityReview } from "./identity";
 /**
  * Resume text and matching (owner 2026-11-10, phase 2). No AI here.
  *
@@ -414,6 +416,8 @@ export async function linkUnmatched(client: SupabaseClient, orgId: string): Prom
           .eq("organization_id", orgId)
           .eq("status", "ready")
           .eq("text_status", "ready")
+          .eq("mail_review_required",false)
+          .is("source_candidate_id",null)
           .is("candidate_id", null)
           .or("match_reason.is.null,match_reason.neq.detached")
           .order("id")
@@ -429,16 +433,18 @@ export async function linkUnmatched(client: SupabaseClient, orgId: string): Prom
 
       const emails = unique(rows.flatMap((r) => r.emails ?? []));
       const phones = unique(rows.flatMap((r) => r.phones ?? []));
-      const byEmail = await candidatesByKey(client, orgId, "email_key", emails);
-      const byPhone = await candidatesByKey(client, orgId, "phone_key", phones);
+      const people = await loadPeopleByContact(client, orgId, emails, phones);
       const at = new Date().toISOString();
       const flagged: { row: UnlinkedRow; candidateId: string; reason: ResumeMatchReason }[] = [];
       for (const row of rows) {
-        const byMail = (row.emails ?? []).map((e) => byEmail.get(e)).find((id): id is string => Boolean(id)) ?? null;
-        const byTel = (row.phones ?? []).map((p) => byPhone.get(p)).find((id): id is string => Boolean(id)) ?? null;
-        const candidateId = byMail ?? byTel;
-        if (!candidateId) continue;
-        const reason: ResumeMatchReason = byMail && byTel && byMail === byTel ? "both" : byMail ? "email" : "phone";
+        const matched=people.filter(p=>(row.emails??[]).includes(p.email_key??'') || (row.phones??[]).includes(p.phone_key??'') || p.contact_keys?.some(k=>(k.kind==='email'?row.emails:row.phones)?.includes(k.value)));
+        if(matched.length>1) {
+          await queueIdentityReview(client,orgId,'resume',row.id,{_fileId:row.id,_emails:row.emails??[],_phones:row.phones??[]},matched.map(p=>p.id),'Resume contacts match different profiles');
+          continue;
+        }
+        const candidateId=matched[0]?.id;
+        if(!candidateId)continue;
+        const reason: ResumeMatchReason = (row.emails??[]).includes(matched[0].email_key??'') ? 'email' : 'phone';
         const { error: linkErr } = await client
           .from(TABLE)
           .update({ candidate_id: candidateId, match_reason: reason, matched_at: at, updated_at: at })
@@ -516,20 +522,6 @@ async function flagSecondCvs(
   } catch (error) {
     console.error("[candidates] second-CV check failed", message(error));
   }
-}
-
-/** key -> the oldest candidate of the organisation with that key (people are de-duplicated on these keys anyway). */
-async function candidatesByKey(client: SupabaseClient, orgId: string, column: "email_key" | "phone_key", keys: string[]): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  for (const chunk of chunks(keys, 200)) {
-    const { data, error } = await client.from("candidates").select(`id, ${column}, created_at`).eq("organization_id", orgId).in(column, chunk).order("created_at");
-    if (error) throw error;
-    for (const row of (data ?? []) as unknown as Record<string, string>[]) {
-      const key = row[column];
-      if (key && !map.has(key)) map.set(key, row.id);
-    }
-  }
-  return map;
 }
 
 /** HR attaches a file to a candidate (reason "manual") or detaches it (reason "detached": never matched again by itself). */

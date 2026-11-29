@@ -87,7 +87,8 @@ export async function POST(request: Request) {
       : null;
     let mapping:unknown={};
     try { mapping=JSON.parse(String(form.get('mapping')??'{}')); } catch { return NextResponse.json({error:'Invalid column mapping.'},{status:400}); }
-    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
+    let corrections:unknown={};try{corrections=JSON.parse(String(form.get('corrections')??'{}'));}catch{return NextResponse.json({error:'Invalid row corrections.'},{status:400});}
+    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,corrections,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
     if(review.preview) return NextResponse.json({preview:review.preview});
     const parsed=review.parsed;
     const actor = await actorFor(auth.admin, auth.user);

@@ -2,7 +2,7 @@
 
 import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
-import { Info, X } from 'lucide-react';
+import { Info, Paperclip, X } from 'lucide-react';
 import { EDUCATION_TYPES, NO_QUALIFICATION } from '@/backend/lib/candidates/filters';
 import {
     originLabel, RECORD_STATUSES, STATUS_LABELS,
@@ -37,7 +37,7 @@ const str = (v: string | number | null | undefined) => (v === null || v === unde
 /** "none" is how a resume says "no such degree"; in the form that is an empty box. */
 const degree = (v: string | null | undefined) => (v && v.toLowerCase() !== NO_QUALIFICATION ? v : '');
 
-function toForm(r: CandidateRecord | null): FormState {
+function toForm(r: (Omit<Partial<CandidateRecord>,'extras'> & {extras?:Partial<CandidateExtras>}) | null): FormState {
     const total = monthsToParts(r?.totalExpMonths);
     const relevant = monthsToParts(r?.relevantExpMonths);
     const x = r?.extras;
@@ -211,6 +211,11 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 interface FormProps {
+    onReview?:(input:CandidateInput)=>Promise<string|null>;
+    initialInput?: Partial<CandidateInput>;
+    draftKey?: string;
+    title?: string;
+    create?: (input:CandidateInput)=>ReturnType<typeof api<{record:CandidateRecord}>>;
     orgId: string;
     /** null = add a new candidate. */
     record: CandidateRecord | null;
@@ -252,15 +257,21 @@ export default function RecordForm(props: FormProps) {
     return <RecordFormBody {...props} record={loaded} />;
 }
 
-function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
+function RecordFormBody({ orgId, record, open, onClose, onSaved, initialInput, draftKey, title, create, onReview }: FormProps) {
     const { notify, reportError } = useUi();
     // A new candidate may be given the resume fields too; an existing record only when it carries them.
     const withResumeFields = record === null || record.extras !== undefined;
-    const [form,setForm,clearDraft]=useDraftState<FormState>(`${orgId}:candidate:${record?.id??'new'}`,()=>toForm(record));
+    const seed=record??(initialInput?{...initialInput,extras:{...initialInput}}:null);
+    const [form,setForm,clearDraft]=useDraftState<FormState>(`${orgId}:candidate:${draftKey??record?.id??'new'}`,()=>toForm(seed));
     const [initial] = useState<CandidateInput>(() => validate(toForm(record), withResumeFields).input);
     const [errors, setErrors] = useState<Errors>({});
     const [saving, setSaving] = useState(false);
     const [serverError, setServerError] = useState('');
+    const [resume,setResume]=useState<File|null>(null);
+    const [additional,setAdditional]=useState<NonNullable<CandidateInput['customFields']>>(()=>initialInput?.customFields??record?.customFields??{});
+    const [newField,setNewField]=useState(''),[newValue,setNewValue]=useState('');
+    const [savedCandidate,setSavedCandidate]=useState<CandidateRecord|null>(null);
+    const close=()=>{if(saving)return;if(savedCandidate){clearDraft();onSaved(savedCandidate,true);}else onClose();};
 
     const set = <K extends keyof FormState>(k: K) => (v: FormState[K]) => setForm(f => ({ ...f, [k]: v }));
     const bind = (k: Exclude<keyof FormState, 'status' | 'educationType' | 'skills' | 'preferredLocations'>) => ({
@@ -270,10 +281,12 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
     const submit = async (e?: React.FormEvent) => {
         e?.preventDefault();
         const { input, errors: errs } = validate(form, withResumeFields);
+        input.customFields={...additional,...(newField.trim()&&newValue.trim()?{[newField.trim()]:newValue.trim()}:{})};
         setErrors(errs);
         setServerError('');
         if (Object.keys(errs).length) return;
 
+        if(onReview){setSaving(true);const error=await onReview(withoutEmpty(input));setSaving(false);if(error){setServerError(error);return;}clearDraft();onClose();return;}
         if (record) {
             const patch = changedFields(initial, input);
             if (Object.keys(patch).length === 0) { onClose(); return; }
@@ -286,12 +299,18 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
             onSaved(res.data.record, false);
         } else {
             setSaving(true);
-            const res = await api<{ record: CandidateRecord }>('/api/candidates', { method: 'POST', json: { orgId, ...withoutEmpty(input) } });
-            setSaving(false);
-            if (!res.ok) { setServerError(res.error); if (res.noAccess) reportError(res); return; }
-            clearDraft();
-            notify('Candidate added', 'success');
-            onSaved(res.data.record, true);
+            let candidate=savedCandidate;
+            if(!candidate){
+              const res=create?await create(withoutEmpty(input)):await api<{record:CandidateRecord}>('/api/candidates',{method:'POST',json:{orgId,...withoutEmpty(input)}});
+              if(!res.ok){setSaving(false);setServerError(res.error);if(res.noAccess)reportError(res);return;}
+              candidate=res.data.record;setSavedCandidate(candidate);
+            }
+            if(resume){
+              const attachment=new FormData();attachment.set('orgId',orgId);attachment.set('resume',resume);
+              const uploaded=await api(`/api/candidates/${encodeURIComponent(candidate.id)}/resume`,{method:'POST',form:attachment});
+              if(!uploaded.ok){setSaving(false);setServerError(`Candidate saved. ${uploaded.error}`);return;}
+            }
+            setSaving(false);clearDraft();notify(resume?'Candidate saved with resume':'Candidate saved','success');onSaved(candidate,true);
         }
     };
 
@@ -299,14 +318,14 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
     return (
         <Drawer
             open={open}
-            onClose={() => { if (!saving) onClose(); }}
+            onClose={close}
             labelId="candidate-form-title"
-            title={record ? `Edit ${record.fullName}` : 'Add candidate'}
+            title={title??(record ? `Edit ${record.fullName}` : 'Add candidate')}
             footer={
                 <>
-                    <button type="button" onClick={onClose} disabled={saving} className={`${BTN_SECONDARY} flex-1 sm:flex-none`}>Cancel</button>
+                    <button type="button" onClick={close} disabled={saving} className={`${BTN_SECONDARY} flex-1 sm:flex-none`}>Cancel</button>
                     <button type="submit" form={formId} disabled={saving} className={`${BTN_PRIMARY} flex-1 sm:flex-none`}>
-                        {saving && <Spinner />}{record ? 'Save changes' : 'Add candidate'}
+                        {saving && <Spinner />}{onReview?'Use reviewed details':record ? 'Save changes' : savedCandidate ? 'Finish attachment' : 'Add candidate'}
                     </button>
                 </>
             }
@@ -321,6 +340,16 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
                     </p>
                 )}
 
+                {!record && !create && !onReview && <Section title="Resume (optional)">
+                    <label htmlFor="cf-resume" className={`${LABEL} flex items-center gap-2`}><Paperclip className="h-4 w-4"/>Attach resume</label>
+                    <input id="cf-resume" type="file" accept=".pdf,.doc,.docx" disabled={saving} onChange={e=>{
+                      const file=e.target.files?.[0]??null;
+                      if(file && (!file.size || file.size>15*1024*1024 || !/\.(pdf|docx?)$/i.test(file.name))){setResume(null);setServerError('Choose a PDF or Word resume, up to 15 MB.');e.target.value='';return;}
+                      setResume(file);setServerError('');
+                    }} className="block w-full text-sm"/>
+                    <p className="text-xs text-text-secondary">PDF or Word, up to 15 MB. The resume is saved to this candidate and parsed in the background.</p>
+                </Section>}
+                <fieldset disabled={saving || !!savedCandidate} className="space-y-8">
                 <Section title="Person">
                     <div className={`${WELL} flex gap-2.5 px-3 py-2.5 text-xs leading-relaxed text-text-secondary`}>
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden />
@@ -359,6 +388,12 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
                     <Field label="Legacy notes" htmlFor="cf-legacy"><textarea id="cf-legacy" {...bind('legacyNotes')} maxLength={20000} className={INPUT}/></Field>
                 </Section>
 
+                <Section title="Additional information">
+                  {!!Object.keys(additional).length&&<details><summary className="cursor-pointer text-sm">Saved fields ({Object.keys(additional).length})</summary><dl className="mt-2 max-h-64 space-y-2 overflow-y-auto">{Object.entries(additional).map(([key,value])=><div key={key}><dt className="text-xs text-text-secondary">{key}</dt><dd className="break-words text-sm">{Array.isArray(value)?value.join(', '):String(value??'')}</dd></div>)}</dl></details>}
+                  <label className={LABEL}>Field name<input aria-label="Additional field name" className={INPUT} value={newField} maxLength={300} onChange={e=>setNewField(e.target.value)}/></label>
+                  <label className={LABEL}>Value<input aria-label="Additional field value" className={INPUT} value={newValue} maxLength={20000} onChange={e=>setNewValue(e.target.value)}/></label>
+                  <button type="button" className={BTN_SECONDARY} disabled={!newField.trim()||!newValue.trim()} onClick={()=>{setAdditional(f=>({...f,[newField.trim()]:newValue.trim()}));setNewField('');setNewValue('');}}>Add information</button>
+                </Section>
                 <Section title="This application">
                     <div className="grid gap-x-4 gap-y-4 sm:grid-cols-2">
                         <Field label="Role sourced for" htmlFor="cf-role">
@@ -432,6 +467,7 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
                         </Field>
                     </Section>
                 )}
+                </fieldset>
             </form>
         </Drawer>
     );

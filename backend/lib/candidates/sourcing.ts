@@ -100,7 +100,7 @@ export async function updatePositionSourcing(client: SupabaseClient, orgId: stri
       keywords: saved.keywords.length ? saved.keywords : [{ text: (position.designation || position.title).slice(0, 60), required: true }],
       locations: saved.locations.length ? saved.locations : position.location ? [position.location.slice(0, 60)] : [],
     });
-    const matches = await filterRecords(client, orgId, filters, 1, 20);
+    const matches = await filterRecords(client, orgId, filters, 1, 20,undefined,true);
     const { error } = await client.from("candidate_positions").update({
       database_searched_at: now.toISOString(), database_searched_by: by.id, database_match_count: matches.total,
     }).eq("organization_id", orgId).eq("id", positionId).eq("status", "open").is("deleted_at", null).is("sourcing_completed_at", null);
