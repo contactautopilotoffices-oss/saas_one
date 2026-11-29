@@ -354,7 +354,7 @@ describe("filter logic", () => {
 
   it("quotes values so a typed comma or bracket cannot add a filter", () => {
     const calls: string[] = [];
-    const builder = { or(v: string) { calls.push(v); return this; }, ilike() { return this; }, eq() { return this; }, not() { return this; } };
+    const builder = { or(v: string) { calls.push(v); return this; }, contains() { return this; }, ilike() { return this; }, eq() { return this; }, not() { return this; } };
     applyFilters(builder, f({ role: 'a,b).or(x"' }), false, TODAY);
     assert.deepEqual(calls, ['role.ilike."%a,b).or(x\\"%"']);
   });

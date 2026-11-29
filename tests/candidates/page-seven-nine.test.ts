@@ -30,11 +30,11 @@ it('previews mapped files without publishing, approves once, preserves legacy de
     assert.equal((await db.query('select id from candidate_sheets')).rows.length,0);
     await assert.rejects(reviewSheet(client,{...args,bytes:new TextEncoder().encode('Person,Birthday\nTampered,1990-01-01'),reviewId:preview.reviewId}),{status:409});
     const approved=await reviewSheet(client,{...args,reviewId:preview.reviewId});
-    await importSheet(client,{orgId:org,userId:user,userEmail:null,fileName:args.fileName,parsed:approved.parsed,mode:'new',expectedPlanHash:approved.planHash});
+    await importSheet(client,{orgId:org,userId:user,userEmail:null,fileName:args.fileName,parsed:approved.parsed,mode:'new',existing:null,expectedPlanHash:approved.planHash});
     await assert.rejects(reviewSheet(client,{...args,reviewId:preview.reviewId}),{status:409});
     const people=(await db.query<{id:string;expected_ctc:string}>('select id,expected_ctc from candidates where full_name=\'Asha\'')).rows;
     assert.equal(people.length,1);assert.equal(people[0].id,first.record.candidateId);assert.equal(Number(people[0].expected_ctc),1200000);
-    assert.match(String((await db.query('select legacy_notes from candidate_applications where sheet_id is not null limit 1')).rows[0].legacy_notes),/Mystery: Certificate checked/);
+    assert.match(String((await db.query<{legacy_notes:string}>('select legacy_notes from candidate_applications where sheet_id is not null limit 1')).rows[0].legacy_notes),/Mystery: Certificate checked/);
     const defaults=await filterRecords(client,org,parseFilters({}),1,50);
     assert.ok(defaults.records.every(r=>r.fullName==='Asha'));
     assert.ok((await filterRecords(client,org,parseFilters({includeIncomplete:true}),1,50)).records.some(r=>r.fullName==='No contact' && r.incomplete));

@@ -85,7 +85,7 @@ test("candidate removal closes links, retries failed storage, and erases only th
     assert.deepEqual(deleted, [`${ORG}/resume.pdf`]);
     assert.deepEqual((await db.query("select full_name, email from public.candidates where id = $1", [record.candidateId])).rows, [{ full_name: "Removed on request", email: null }]);
     assert.deepEqual((await db.query("select alternate_phone,state,date_of_birth,current_ctc,certifications from candidates where id=$1",[record.candidateId])).rows,[{alternate_phone:null,state:null,date_of_birth:null,current_ctc:null,certifications:[]}]);
-    assert.ok((await db.query("select legacy_notes from candidate_applications where candidate_id=$1",[record.candidateId])).rows.every(row=>row.legacy_notes===null));
+    assert.ok((await db.query<{legacy_notes:string|null}>("select legacy_notes from candidate_applications where candidate_id=$1",[record.candidateId])).rows.every(row=>row.legacy_notes===null));
     assert.equal((await db.query("select id from public.recruitment_applications where candidate_id = $1", [record.candidateId])).rows.length, 0);
     assert.equal((await db.query("select id from public.recruitment_handovers where offer_id = $1", [offer.id])).rows.length, 0);
     assert.equal((await db.query("select id from public.candidate_resume_files where candidate_id = $1", [other.candidateId])).rows.length, 1);

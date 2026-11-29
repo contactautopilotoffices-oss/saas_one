@@ -110,7 +110,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
                 if (searchParams.has('handovers') && handoverUnavailable) return route.fulfill({status:503,json:{error:'Handover service unavailable'}});
                 json = searchParams.has('handovers') ? { handovers:handoverRows } : { canManageOffers, offers:[{ ...offer, status:offerStatus, letterFileName }] };
                 if (method === 'PATCH') {
-                    if (body.action === 'retry_handover') handoverRows = [{id:'handover-1',offerId:'offer-1',candidateName:candidate.fullName,positionTitle:position.title,joiningDate:offer.joiningDate,status:'pending',snapshot:{documents:[]}}];
+                    if (body.action === 'retry_handover') handoverRows = [{id:'handover-1',offerId:'offer-1',candidateName:candidate.fullName,positionTitle:position.title,joiningDate:offer.joiningDate,status:'pending',onboardingCase:{id:'case-1',status:'open'},snapshot:{documents:[]}}];
                     else handoverRows = handoverRows.map(h => ({...h,status:'taken',takenByName:'HR Operations',takenAt:'2035-11-23T11:00:00Z'}));
                     json = {ok:true};
                 }
@@ -270,6 +270,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             await page.setViewportSize({width,height:850});
             screeningMetadata.settings.screening.enabled = false;
             screeningMetadata.settings.headcountPlan = {enabled:false,activatedAt:null,entries:[]};
+            await page.evaluate(()=>sessionStorage.removeItem("recruitment-draft:org:outreach-settings"));
             await page.goto(`${base}/applications`);
             await page.getByRole('button', {name:'Headcount plan',exact:true}).click();
             const plan = page.getByRole('region', {name:'Headcount plan',exact:true});
@@ -348,9 +349,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await page.getByRole('button', { name:'Attach PDF', exact:true }).click();
         await page.getByRole('link', { name:'Offer letter.pdf', exact:true }).waitFor();
         assert.ok(requests.some(request => request.pathname.endsWith('/offers/offer-1') && request.method === 'POST' && request.body.includes('Offer letter.pdf')));
+        offer.joiningDate = new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
         offerStatus = 'accepted';
         await page.reload();
-        await page.getByText(/Their onboarding handover still needs to be created/).waitFor();
+        await page.getByText(/onboarding preparation needs a retry/).waitFor();
         await page.getByRole('button', {name:'Retry handover',exact:true}).click();
         await page.getByRole('button', {name:'Taken by onboarding',exact:true}).click();
         await page.getByText(/Taken by HR Operations/).waitFor();

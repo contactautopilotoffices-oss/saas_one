@@ -78,6 +78,12 @@ export const RECORD_COLUMNS =
   "current_designation, location, total_exp_months, role, candidate_source, sourcing_date, relevant_exp_months, " +
   "notice_period_days, current_inhand, expected_inhand, remark, status, indexed, created_at, updated_at, deleted_at, sheet_live, " +
   "alternate_phone, state, willing_to_relocate, certifications, date_of_birth, last_working_day, current_ctc, expected_ctc, legacy_notes, last_contacted_at, incomplete, updated_by_name";
+const LEGACY_RECORD_COLUMNS=RECORD_COLUMNS.split(", alternate_phone")[0];
+/** Older views lack the additional profile fields; keep their existing read contract. */
+export async function readRecordColumns<T extends {error:{message?:string;code?:string}|null}>(run:(columns:string)=>PromiseLike<T>):Promise<T>{
+  const result=await run(RECORD_COLUMNS);
+  return result.error?.code==='42703' && /alternate_phone|willing_to_relocate|certifications|date_of_birth|last_working_day|current_ctc|expected_ctc|legacy_notes|last_contacted_at|incomplete|updated_by_name|\bstate\b/.test(result.error.message??'') ? run(LEGACY_RECORD_COLUMNS) : result;
+}
 
 /**
  * The fields resumes will fill (migration 20261107000001) and has_resume (20261110000001). Selected only by the filter
@@ -351,11 +357,11 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
   // Owner 2026-11-15: the blacklist lives on the filter view. Hiding (the default) or showing only the blacklisted
   // reads that view; before the migration, or for "all", the table's own view as before.
   const useFilterView = Date.now() - listBlacklistMissingAt >= LIST_RECHECK_MS;
-  const run = (view: string, columns: string, withBlacklist: boolean) => {
-    let q = client.from(view).select(columns, { count: "exact" }).eq("organization_id", orgId);
+  const run = (view: string, columns: string, withBlacklist: boolean) => readRecordColumns(recordColumns=>{
+    let q = client.from(view).select(columns.replace(RECORD_COLUMNS,recordColumns), { count: "exact" }).eq("organization_id", orgId);
     if (withBlacklist && mode !== "all") q = q.eq("blacklisted", mode === "only");
     return applyFilters(q, options).order("updated_at", { ascending: false }).order("id").range(from, from + pageSize - 1);
-  };
+  });
   let { data, error, count } = useFilterView
     ? await run("candidate_filter_records", `${RECORD_COLUMNS}, blacklisted`, true)
     : await run("candidate_records", RECORD_COLUMNS, false);
@@ -393,7 +399,7 @@ export async function markResumes(client: SupabaseClient, orgId: string, records
 
 export async function getRecordRows(client: SupabaseClient, orgId: string, ids: string[]): Promise<RecordRow[]> {
   if (!ids.length) return [];
-  const { data, error } = await client.from("candidate_records").select(RECORD_COLUMNS).eq("organization_id", orgId).in("id", ids);
+  const { data, error } = await readRecordColumns(columns=>client.from("candidate_records").select(columns).eq("organization_id", orgId).in("id", ids));
   if (error) fail("load candidates", error);
   return (data ?? []) as unknown as RecordRow[];
 }

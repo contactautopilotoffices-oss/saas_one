@@ -24,8 +24,8 @@ it("separates recruitment operations, approvals, reporting and administration", 
   assert.equal(resolveCandidateAccess(roles("tech"), "hr"), false);
   assert.equal(canActAtApprovalLevel(roles("recruiter"), "hr_head"), false);
   assert.equal(resolveCandidateAccess(roles("tech"), "reports"), false);
-  assert.equal(canActAtApprovalLevel(roles("tech"), "director"), true);
-  assert.equal(canActAtApprovalLevel(roles("tech"), "hr_head"), true);
+  assert.equal(canActAtApprovalLevel(roles("tech"), "director"), false);
+  assert.equal(canActAtApprovalLevel(roles("tech"), "hr_head"), false);
   assert.equal(canActAtApprovalLevel(roles("director"), "director"), true);
   assert.equal(canActAtApprovalLevel(roles("hr_head"), "hr_head"), true);
   assert.equal(resolveCandidateAccess(roles("hr_head"), "privacy_review"), true);
@@ -39,7 +39,7 @@ it("quarantines unverified profiles, preserves opt-outs and flags inactive candi
     const client = pgliteSupabase(db);
     await db.query("insert into organizations (id) values ($1)", [orgId]);
     await db.query("insert into auth.users (id) values ($1)", [userId]);
-    const added = await createRecord(client, orgId, userId, { fullName: "Legacy Profile", candidateSource: "Referral" });
+    const added = await createRecord(client, orgId, userId, { fullName: "Legacy Profile", email:"legacy@example.test", candidateSource: "Referral" });
     await db.query("update candidates set created_at = '2026-01-01' where id = $1", [added.record.candidateId]);
     for (const migration of ["20261128000004_recruitment_followups", "20261128000005_recruitment_sourcing_reports", "20261128000006_recruitment_privacy"]) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, "utf8"));

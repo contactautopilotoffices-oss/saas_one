@@ -85,7 +85,7 @@ export function defaultInterviewDeps(appUrl: string, mailOrgId?: string): Interv
       return AiSensyService.sendTemplate(o);
     },
     async sendEmail(to, subject, html,attachments) {
-      if(mailOrgId)return defaultFlowDeps(mailOrgId).sendEmail(to,subject,html,attachments);
+      if(mailOrgId)return defaultFlowDeps(mailOrgId).sendEmail(to,subject,html,attachments?.map(a=>({...a,contentType:a.contentType??"application/octet-stream"})));
       const { EmailService } = await import("@/backend/services/EmailService");
       await EmailService.sendEmail({ to, subject, html,attachments });
     },

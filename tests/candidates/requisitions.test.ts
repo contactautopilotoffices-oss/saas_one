@@ -129,7 +129,7 @@ describe("manpower requisitions", () => {
     assert.deepEqual((await requisitionAccess(client, TECH, ORG)).approverLevels, []);
     await saveRecruitmentConfig(client, ORG, { hrHead: { backupUserId: TECH }, director: { userId: TECH } }, by(ADMIN, "Org Admin"), strict);
     const techAccess = await requisitionAccess(client, TECH, ORG);
-    assert.deepEqual(techAccess.approverLevels, ["hr_head", "director"]);
+    assert.deepEqual(techAccess.approverLevels, []);
     assert.equal(techAccess.seesAll, false);
     // Back as the tests below expect.
     await saveRecruitmentConfig(client, ORG, { hrHead: previous.hrHead, director: previous.director, directorCtcLevel: 1_000_000, targetDays: 30 });

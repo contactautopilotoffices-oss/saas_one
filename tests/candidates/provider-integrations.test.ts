@@ -26,7 +26,7 @@ it('binds one-use OAuth to its user and org, encrypts refresh tokens, and refuse
  const [person]=(await db.query<{id:string}>("insert into candidates(organization_id,full_name) values($1,'Candidate') returning id",[org])).rows;
  const [position]=(await db.query<{id:string}>("insert into candidate_positions(organization_id,title) values($1,'Engineer') returning id",[org])).rows;
  const id='44444444-4444-4444-8444-444444444444';await db.query("insert into recruitment_interviews(id,organization_id,candidate_id,position_id,at,at_local) values($1,$2,$3,$4,now(),'2026-12-01T10:00')",[id,org,person.id,position.id]);
- let writes=0;const fetchMock=mock.method(globalThis,'fetch',async(input)=>{if(String(input).includes('oauth2'))return Response.json({access_token:'access'});writes++;throw Error('Connection lost after possible acceptance');});
+ let writes=0;const fetchMock=mock.method(globalThis,'fetch',async(input:Parameters<typeof fetch>[0])=>{if(String(input).includes('oauth2'))return Response.json({access_token:'access'});writes++;throw Error('Connection lost after possible acceptance');});
  try{await assert.rejects(syncCalendar(client,org,'google_calendar',id),/Connection lost/);await assert.rejects(syncCalendar(client,org,'google_calendar',id),/unconfirmed/);assert.equal(writes,1);}finally{fetchMock.mock.restore();}
  const payload=calendarPayload('google_calendar',{id,round:'HR',at:'2026-12-01T10:00:00+05:30',venue:null},'Engineer');assert.deepEqual(payload.start,{dateTime:'2026-12-01T04:30:00.000Z'});
  process.env.RECRUITMENT_ZOHO_CLIENT_ID='zoho-client';process.env.RECRUITMENT_ZOHO_CLIENT_SECRET='zoho-secret';
@@ -35,7 +35,7 @@ it('binds one-use OAuth to its user and org, encrypts refresh tokens, and refuse
  await db.query("insert into recruitment_requisitions(organization_id,position_id,role_title,status) values($1,$2,'Engineer','approved')",[org,position.id]);
  await db.query("update recruitment_interviews set status='done' where id=$1",[id]);
  const [offer]=(await db.query<{id:string}>("insert into recruitment_offers(organization_id,position_id,candidate_id,status,proposed_ctc,letter_file_name,letter_pdf_base64) values($1,$2,$3,'approved',600000,'offer.pdf',$4) returning id",[org,position.id,person.id,Buffer.from('%PDF-1.7 original').toString('base64')])).rows;
- let drafts=0;const signMock=mock.method(globalThis,'fetch',async(input,init)=>{
+ let drafts=0;const signMock=mock.method(globalThis,'fetch',async(input:Parameters<typeof fetch>[0],init?:RequestInit)=>{
   const url=String(input);if(url.includes('/token'))return Response.json({access_token:'sign-access'});
   if(url.endsWith('/pdf'))return new Response('%PDF-1.7 signed',{headers:{'content-type':'application/pdf'}});
   assert.ok(url.startsWith('https://sign.zoho.in/api/v1/requests'));
@@ -53,7 +53,7 @@ it('sends workflow attachments from the selected organization mailbox and blocks
  await db.query('insert into organizations(id) values($1),($2)',[org,other]);
  const [box]=(await db.query<{id:string}>("insert into candidate_resume_mail_connections(organization_id,address,addresses,dc,active,can_send,refresh_token_enc) values($1,'hr@example.test',array['hr@example.test'],'in',true,true,$2) returning id",[org,encryptToken('company-refresh')])).rows;
  const client=pgliteSupabase(db);await assert.rejects(setCompanyMailbox(client,other,box.id),/no longer here/);await setCompanyMailbox(client,org,box.id);
- let sends=0;const transport=mock.method(ZohoMailService,'sendMessageWithGrant',async(_grant,input)=>{sends++;assert.equal(input.from,'hr@example.test');assert.equal(input.html,true);assert.equal(input.attachments?.[0].filename,'invite.ics');return{messageId:'sent',threadId:null};});try{
+ let sends=0;const transport=mock.method(ZohoMailService,'sendMessageWithGrant',async(_grant:Parameters<typeof ZohoMailService.sendMessageWithGrant>[0],input:Parameters<typeof ZohoMailService.sendMessageWithGrant>[1])=>{sends++;assert.equal(input.from,'hr@example.test');assert.equal(input.html,true);assert.equal(input.attachments?.[0].filename,'invite.ics');return{messageId:'sent',threadId:null};});try{
  await companyEmail(client,org,'candidate@example.test','Interview','<p>Invite</p>',[{filename:'invite.ics',content:Buffer.from('calendar')}]);assert.equal(sends,1);
  await db.query('update candidate_resume_mail_connections set active=false where id=$1',[box.id]);await assert.rejects(companyEmail(client,org,'candidate@example.test','Interview','Invite'),/Reconnect and resume/);assert.equal(sends,1);
  }finally{transport.mock.restore();}

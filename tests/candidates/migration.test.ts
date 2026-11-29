@@ -58,7 +58,7 @@ describe("candidate_search migration", () => {
   let manual: string;
 
   before(async () => {
-    db = await freshDb();
+    db = await freshDb({resumeFields:false});
     await q("insert into public.organizations (id) values ($1), ($2)", [ORG, OTHER_ORG]);
 
     s1 = await sheet("June");

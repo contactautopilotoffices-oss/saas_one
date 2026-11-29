@@ -16,7 +16,7 @@ import {
 } from "./filters";
 import { specChips, type Preferences, type SearchSpec } from "./query-spec";
 import { loadBlacklist, markBlacklisted } from "./actions";
-import { attachInferred, CandidateActionError, getRecord, markResumes, RECORD_COLUMNS, RESUME_COLUMNS, toRecord, type RecordRow } from "./records";
+import { attachInferred, CandidateActionError, getRecord, markResumes, readRecordColumns, RECORD_COLUMNS, RESUME_COLUMNS, toRecord, type RecordRow } from "./records";
 import { resumeSnippet } from "./snippet";
 import { RECORD_STATUSES, type CandidateRecord } from "./types";
 
@@ -113,13 +113,14 @@ interface Filterable<T> {
  * is often incomplete; HR chooses to see those through "more have blank details"). Call with `withoutResumeFields(f)`
  * before migration 20261107000001.
  */
-export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters, allowBlank: boolean, today: string, resumeText = false): T {
+export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters, allowBlank: boolean, today: string, resumeText = false, legacy = false): T {
   let q = query;
   const either = (column: string, terms: string[], blankOk = allowBlank) => {
     q = q.or((blankOk ? [`${column}.is.null`, ...terms] : terms).join(","));
   };
 
-  if (!f.includeIncomplete) q = q.eq("incomplete", "false");
+  // shortcut: legacy views expose contact fields, not validity keys; upgrade the profile migration for strict completeness.
+  if (!f.includeIncomplete) q = legacy ? q.or("email.not.is.null,phone.not.is.null") : q.eq("incomplete", "false");
   if (f.roles?.length) q = q.or(f.roles.map(value => ilike("role", value)).join(","));
   if (f.designations?.length) q = q.or(f.designations.map(value => ilike("current_designation", value)).join(","));
   if (f.sources?.length) q = q.or(f.sources.map(value => ilike("candidate_source", value)).join(","));
@@ -147,7 +148,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   // Location: where they are, or (ticked) where they would move to. "Change preferred location" names other places.
   const moveTo = f.preferredLocations.length ? f.preferredLocations : f.locations;
   const moving = f.relocate ? moveTo.map((l) => ilike("preferred_text", l)) : [];
-  if (f.locations.length) either("location", [...f.locations.flatMap(l => [ilike("location", l), ilike("state", l)]), ...moving, ...(f.relocate ? ["willing_to_relocate.is.true"] : [])]);
+  if (f.locations.length) either("location", [...f.locations.flatMap(l => [ilike("location", l), ...(!legacy ? [ilike("state", l)] : [])]), ...moving, ...(f.relocate && !legacy ? ["willing_to_relocate.is.true"] : [])]);
   else if (moving.length) q = q.or(moving.join(","));
 
   if (f.expMin !== null || f.expMax !== null) {
@@ -260,8 +261,12 @@ export function resetResumeColumnsCheck(): void {
   resumeColumnsMissingAt = 0;
 }
 
+async function withLegacyFilters<T extends {error:{message?:string;code?:string}|null}>(run:(legacy:boolean)=>PromiseLike<T>):Promise<T>{
+  const result=await run(false);
+  return result.error?.code==='42703' && /incomplete|willing_to_relocate|\bstate\b/.test(result.error.message??'') ? run(true) : result;
+}
 async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string): Promise<number> {
-  const run = () => applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW);
+  const run = () => withLegacyFilters(legacy=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW,legacy));
   let { count, error } = await run();
   if (noteBlacklistMissing(error)) ({ count, error } = await run());
   if (error) failed(error);
@@ -283,10 +288,10 @@ export async function filterRecords(
   const sort = given.sort==='salary' && given.salaryType==='ctc' ? {column:given.salaryBasis==='current'?'current_ctc':'expected_ctc',ascending:true} : SORT_COLUMNS[given.sort];
 
   const run = (f: SearchFilters, columns: string, view: string) =>
-    applyFilters(visible(client, orgId, columns, { count: "exact" }, view, f.showBlacklisted), f, f.includeBlank, today, view === FILTER_VIEW)
+    readRecordColumns(recordColumns=>withLegacyFilters(legacy=>applyFilters(visible(client, orgId, columns.replace(RECORD_COLUMNS,recordColumns), { count: "exact" }, view, f.showBlacklisted), f, f.includeBlank, today, view === FILTER_VIEW,legacy)
       .order(sort.column, { ascending: sort.ascending, nullsFirst: false })
       .order("id")
-      .range(from, from + size - 1);
+      .range(from, from + size - 1)));
 
   let resumeFields = !resumeColumnsKnownMissing(Date.now());
   let f = resumeFields ? given : withoutResumeFields(given);
@@ -331,7 +336,7 @@ export async function keywordCounts(client: SupabaseClient, orgId: string, terms
   const view = resumeFields ? FILTER_VIEW : "candidate_records";
   return Promise.all(terms.map(async (text) => {
     const f: SearchFilters = { ...EMPTY_FILTERS, keywords: [{ text, required: true }] };
-    const run = () => applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view), resumeFields ? f : withoutResumeFields(f), true, today, resumeFields);
+    const run = () => withLegacyFilters(legacy=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view), resumeFields ? f : withoutResumeFields(f), true, today, resumeFields,legacy));
     let { count, error } = await run();
     if (noteBlacklistMissing(error)) ({ count, error } = await run());
     if (error && resumeFields && isMissingResumeView(error)) resumeColumnsMissingAt = Date.now();
@@ -409,7 +414,7 @@ export function keywordHits(record: CandidateRecord, resumeText: string | null, 
  */
 export async function getFullRecord(client: SupabaseClient, orgId: string, id: string): Promise<CandidateRecord> {
   if (!resumeColumnsKnownMissing(Date.now())) {
-    const { data, error } = await client.from(FILTER_VIEW).select(`${RECORD_COLUMNS}, ${RESUME_COLUMNS}`).eq("organization_id", orgId).eq("id", id).maybeSingle();
+    const { data, error } = await readRecordColumns(columns=>client.from(FILTER_VIEW).select(`${columns}, ${RESUME_COLUMNS}`).eq("organization_id", orgId).eq("id", id).maybeSingle());
     if (!error && data) {
       const full = toRecord(data as unknown as RecordRow);
       await attachInferred(client, orgId, [full]);
