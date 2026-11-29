@@ -1,7 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
+import { defaultNotifyDeps, requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
 import { createRequisition, listRequisitions } from "@/backend/lib/candidates/requisitions";
 import type { RequisitionListResponse } from "@/backend/lib/candidates/types";
 
@@ -59,7 +59,8 @@ export async function POST(request: Request) {
       employeeDepartment(auth.admin, auth.orgId, auth.user.id),
       readRequisitionJd(input.file),
     ]);
-    return NextResponse.json({ requisition: await createRequisition(auth.admin, auth.orgId, by, fields, { notify: requisitionNotifier(auth.admin, auth.orgId), hierarchy, requesterDepartment, jd }) });
+    const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(), deferDelivery: after });
+    return NextResponse.json({ requisition: await createRequisition(auth.admin, auth.orgId, by, fields, { notify, hierarchy, requesterDepartment, jd }) });
   } catch (error) {
     return errorResponse(error, "Couldn't save the hiring request");
   }

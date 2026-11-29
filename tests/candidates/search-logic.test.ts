@@ -47,14 +47,14 @@ const down: JsonCaller = async () => {
 };
 
 describe("access", () => {
-  it("allows HR roles, org super admin, tech and master admins only", () => {
-    for (const role of ["hr", "hr_head", "hr_manager", "hr_ops", "org_super_admin", "tech", "HR"]) {
+  it("limits candidate search to active recruitment and HR roles", () => {
+    for (const role of ["hr", "hr_head", "hr_manager", "hr_ops", "recruiter", "HR"]) {
       assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: [role] }), true, role);
     }
-    for (const role of ["staff", "org_admin", "procurement", "tenant", "mst"]) {
+    for (const role of ["staff", "org_admin", "org_super_admin", "director", "tech", "procurement", "tenant", "mst"]) {
       assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: [role] }), false, role);
     }
-    assert.equal(resolveCandidateAccess({ isMasterAdmin: true, orgRoles: [] }), true);
+    assert.equal(resolveCandidateAccess({ isMasterAdmin: true, orgRoles: [] }), false);
     assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: [] }), false);
   });
 });

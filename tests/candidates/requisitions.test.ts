@@ -23,6 +23,7 @@ import {
 
 import { DEFAULT_REJECTION_REASONS } from "../../backend/lib/candidates/stage-list";
 import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings";
+import { workingHoursBetween } from "../../backend/lib/candidates/workdays";
 
 import { freshDb, REQUISITIONS_MIGRATION } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -33,6 +34,12 @@ const HR_HEAD = "00000000-0000-0000-0000-000000000012";
 const DIRECTOR = "00000000-0000-0000-0000-000000000013";
 const HR_BACKUP = "00000000-0000-0000-0000-000000000014";
 const by = (id: string, name: string) => ({ id, name });
+const afterWorkingHours = (start: number, hours: number) => {
+  const from = new Date(start);
+  let at = new Date(start + hours * 3_600_000);
+  while (workingHoursBetween(from, at) < hours) at = new Date(+at + 3_600_000);
+  return at;
+};
 const FORM = { roleTitle: "Senior Technical Executive", department: "Facilities", location: "Bengaluru", positions: 2, budgetMinCtc: 400_000, budgetMaxCtc: 600_000, requiredSkills: ["MEP", "BMS"], minExperienceYears: 5, qualification: "B.E. Electrical", targetJoiningDate: "2026-12-15", justification: "Two sites opening in January.", reportingManager: "Priya", requestedInPlan: true, internalMobility: false };
 
 describe("manpower requisitions", () => {
@@ -53,7 +60,7 @@ describe("manpower requisitions", () => {
   before(async () => {
     db = await freshDb();
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
-    for (const [id, name, email, phone, role] of [[MANAGER, "Ravi Kumar", "ravi@example.com", "9876543210", "manager"], [HR_HEAD, "Anita Verma", "anita@example.com", "9876543211", "hr_head"], [DIRECTOR, "Sunil Mehta", "sunil@example.com", null, "director"], [HR_BACKUP, "Deepa Rao", "deepa@example.com", null, "hr"]] as const) {
+    for (const [id, name, email, phone, role] of [[MANAGER, "Ravi Kumar", "ravi@example.com", "9876543210", "manager"], [HR_HEAD, "Anita Verma", "anita@example.com", "9876543211", "hr_head"], [DIRECTOR, "Sunil Mehta", "sunil@example.com", null, "director"], [HR_BACKUP, "Deepa Rao", "deepa@example.com", null, "hr_manager"]] as const) {
       await db.query("insert into auth.users (id) values ($1)", [id]);
       await db.query("insert into public.users (id, full_name, email, phone) values ($1, $2, $3, $4)", [id, name, email, phone]);
       await db.query("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, $3)", [id, ORG, role]);
@@ -104,23 +111,28 @@ describe("manpower requisitions", () => {
     assert.equal(await mayConfigureApprovals(client, HR_HEAD, ORG), false, "HR sees them, read-only");
     assert.equal(await mayConfigureApprovals(client, MANAGER, ORG), false);
 
-    // The dropdowns: the HR team (by department or HR role) for the HR Head, the org super admins for the Director.
+    // Tech users may be selected for either approval step.
     const pools = approverPools(
       [{ id: HR_BACKUP, name: "Deepa Rao", department: "Human Resources" }, { id: MANAGER, name: "Ravi Kumar", department: "Operations" }, { id: "x-1", name: "Lohitaksha R", department: "Tech" }],
-      [{ userId: HR_HEAD, role: "hr_head" }, { userId: ADMIN, role: "org_super_admin" }, { userId: MANAGER, role: "manager" }],
-      new Map([[HR_HEAD, "Anita Verma"], [ADMIN, "Org Admin"]]),
+      [{ userId: HR_HEAD, role: "hr_head" }, { userId: ADMIN, role: "org_super_admin" }, { userId: MANAGER, role: "manager" }, { userId: TECH, role: "tech" }],
+      new Map([[HR_HEAD, "Anita Verma"], [ADMIN, "Org Admin"], [TECH, "Tech Person"]]),
     );
-    assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao"]);
-    assert.deepEqual(pools.directors.map((p) => p.name), ["Org Admin"]);
+    assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Tech Person"]);
+    assert.deepEqual(pools.directors.map((p) => p.name), ["Org Admin", "Tech Person"]);
     const strict = { hr: pools.hr, directors: pools.directors };
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), strict), /Director must be an org super admin/);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), strict), /HR Head must be someone in the HR team/);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), strict), /Director must be a Director, org super admin, or Tech team member/);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), strict), /HR Head must be someone in HR or Tech/);
 
-    await saveRecruitmentConfig(client, ORG, { directorCtcLevel: 1_500_000, targetDays: 21 }, by(ADMIN, "Org Admin"));
+    const previous = await saveRecruitmentConfig(client, ORG, { directorCtcLevel: 1_500_000, targetDays: 21 }, by(ADMIN, "Org Admin"));
     const [change] = await q<{ summary: string; changed_by_name: string }>("select summary, changed_by_name from public.recruitment_stage_changes where organization_id = $1 order by created_at desc limit 1", [ORG]);
     assert.deepEqual(change, { summary: "Hiring approvals: Director above: 15 LPA (was 10 LPA) · target days: 21 (was 30)", changed_by_name: "Org Admin" });
+    assert.deepEqual((await requisitionAccess(client, TECH, ORG)).approverLevels, []);
+    await saveRecruitmentConfig(client, ORG, { hrHead: { backupUserId: TECH }, director: { userId: TECH } }, by(ADMIN, "Org Admin"), strict);
+    const techAccess = await requisitionAccess(client, TECH, ORG);
+    assert.deepEqual(techAccess.approverLevels, ["hr_head", "director"]);
+    assert.equal(techAccess.seesAll, false);
     // Back as the tests below expect.
-    await saveRecruitmentConfig(client, ORG, { directorCtcLevel: 1_000_000, targetDays: 30 });
+    await saveRecruitmentConfig(client, ORG, { hrHead: previous.hrHead, director: previous.director, directorCtcLevel: 1_000_000, targetDays: 30 });
   });
 
   // Owner 2026-11-20: who may raise a request (their sidebar item) is set by the Tech team and admins.
@@ -273,7 +285,7 @@ describe("manpower requisitions", () => {
   it("reminds the approver at 24 h and 48 h and escalates at 72 h, once each per level", async () => {
     const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Pantry Executive", submit: true }, { notify });
     const t0 = new Date(r.levelEnteredAt!).getTime();
-    const at = (hours: number) => new Date(t0 + hours * 3_600_000);
+    const at = (hours: number) => afterWorkingHours(t0, hours);
     // Only this test's counters (the job also chases holds and unassigned roles, tested below).
     const runRequisitionReminders = async (...a: Parameters<typeof runJob>) => { const x = await runJob(...a); return { reminders: x.reminders, escalations: x.escalations }; };
     assert.deepEqual(await runRequisitionReminders(client, ORG, deps, at(10)), { reminders: 0, escalations: 0 });
@@ -344,7 +356,7 @@ describe("manpower requisitions", () => {
     const quiet = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Carpenter", submit: true });
     const t0 = new Date(quiet.levelEnteredAt!).getTime();
     sent.length = 0;
-    const job = async (hours: number) => runRequisitionReminders(client, ORG, deps, new Date(t0 + hours * 3_600_000));
+    const job = async (hours: number) => runRequisitionReminders(client, ORG, deps, afterWorkingHours(t0, hours));
     assert.equal((await job(25)).reminders >= 1, true, "the head is reminded at 24 h");
     assert.ok(sent.some((s) => s.to === "meena@example.com" && /^Reminder:/.test(s.subject)));
     sent.length = 0;
@@ -361,13 +373,13 @@ describe("manpower requisitions", () => {
     // On hold at the head for over 48 h: the HR Head may decide in the head's place, as the HR Head.
     const held = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Mason", submit: true });
     await decideRequisition(client, ORG, by(HEAD, "Meena Iyer"), held.id, { decision: "hold", reason: "Waiting for the site plan." });
-    const later = () => new Date(new Date(held.levelEnteredAt!).getTime() + 50 * 3_600_000);
+    const later = () => afterWorkingHours(+new Date(held.levelEnteredAt!), 50);
     assert.equal(canDecide((await getRequisition(client, ORG, held.id)).requisition, HR_HEAD, hrAccess, later()), true);
     await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), held.id, { decision: "resume" }, { now: later });
     const steppedIn = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), held.id, { decision: "approve", inPlan: true }, { now: () => new Date(later().getTime() + 60_000) }).catch((e: Error) => e);
     // The resume restarted the head's 48 h, so the HR Head must wait again.
     assert.match(String(steppedIn), /Only the department head/);
-    const afterWait = () => new Date(later().getTime() + 49 * 3_600_000);
+    const afterWait = () => afterWorkingHours(+later(), 49);
     const done = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), held.id, { decision: "approve", inPlan: true }, { now: afterWait });
     assert.deepEqual([done.status, done.inPlan], ["approved", true]);
     const step = (await getRequisition(client, ORG, held.id)).approvals.find((a) => a.action === "approved")!;
@@ -389,19 +401,19 @@ describe("manpower requisitions", () => {
 
     const t0 = new Date(approved.decidedAt!).getTime();
     const notices = async () => (await q<{ n: number }>("select count(*)::int as n from public.recruitment_requisition_notices where requisition_id = $1 and kind = 'unassigned_48'", [r.id]))[0].n;
-    await runRequisitionReminders(client, ORG, deps, new Date(t0 + 24 * 3_600_000));
+    await runRequisitionReminders(client, ORG, deps, afterWorkingHours(t0, 24));
     assert.equal(await notices(), 0);
     sent.length = 0;
-    await runRequisitionReminders(client, ORG, deps, new Date(t0 + 49 * 3_600_000));
+    await runRequisitionReminders(client, ORG, deps, afterWorkingHours(t0, 49));
     assert.ok((await notices()) > 0);
     assert.ok(sent.some((s) => s.to === "anita@example.com" && /No recruiter yet: Fire Safety Officer/.test(s.subject)), "the HR Head");
     const once = await notices();
-    await runRequisitionReminders(client, ORG, deps, new Date(t0 + 60 * 3_600_000));
+    await runRequisitionReminders(client, ORG, deps, afterWorkingHours(t0, 60));
     assert.equal(await notices(), once, "once");
 
     assert.equal((await listRequisitions(client, ORG, { userId: HR_HEAD, seesAll: true })).find((x) => x.id === r.id)?.pipelineCount, 0, "the tracker's candidates in pipeline");
     assert.equal((await updatePosition(client, ORG, position.id, { recruiterId: HR_BACKUP })).recruiterId, HR_BACKUP);
-    assert.equal((await unassignedRoles(client, ORG, new Date(t0 + 60 * 3_600_000))).some((x) => x.id === r.id), false, "assigned: no more alerts");
+    assert.equal((await unassignedRoles(client, ORG, afterWorkingHours(t0, 60))).some((x) => x.id === r.id), false, "assigned: no more alerts");
   });
 
   it("on hold over 15 days: the raiser is asked on day 15 and 20, the HR Head on day 25; 'still needed' tells the approver", async () => {
@@ -409,7 +421,7 @@ describe("manpower requisitions", () => {
     await assert.rejects(confirmStillNeeded(client, ORG, by(MANAGER, "Ravi Kumar"), r.id, null), /not on hold/);
     const held = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "hold", reason: "Budget review." });
     const t0 = new Date(held.holdSince!).getTime();
-    const holds = async (days: number) => (await runRequisitionReminders(client, ORG, deps, new Date(t0 + days * 86_400_000 + 3_600_000))).holdChasers;
+    const holds = async (days: number) => (await runRequisitionReminders(client, ORG, deps, afterWorkingHours(t0, days * 24 + 1))).holdChasers;
     sent.length = 0;
     assert.equal(await holds(10), 0);
     assert.equal(await holds(16), 1);
@@ -562,5 +574,15 @@ describe("manpower requisitions", () => {
     // Thursday 2026-11-19 09:00 to Tuesday 2026-11-24 09:00: Fri, Sat, (Sun skipped), Mon, Tue = 4 working days.
     assert.equal(workingDaysBetween(new Date("2026-11-19T09:00:00Z"), new Date("2026-11-24T09:00:00Z")), 4);
     assert.equal(workingDaysBetween(new Date("2026-11-19T09:00:00Z"), new Date("2026-11-19T18:00:00Z")), 0);
+  });
+
+  it("returns a submitted hiring request before running its deliveries", async () => {
+    const deferred: Array<() => Promise<void>> = [];
+    const notify = requisitionNotifier(client, ORG, { ...deps, deferDelivery: work => deferred.push(work) });
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Deferred delivery", submit: true }, { notify });
+    assert.equal(r.status, "submitted");
+    assert.equal(sent.length, 0);
+    await Promise.all(deferred.map(work => work()));
+    assert.ok(sent.some(message => message.to === "anita@example.com" && message.subject.includes("awaits your approval")));
   });
 });

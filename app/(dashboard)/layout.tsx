@@ -91,7 +91,7 @@ export default function DashboardLayout({
     // The Accounts (Finance) workspace renders its OWN chrome via its nested
     // layout — same pattern as the FMS dashboard — so skip the shared sidebar.
     // Owner 2026-11-25: so does the Recruitment workspace (its own rail and the way back to the app).
-    const isAccountsWorkspace = !!pathname && /\/(accounts|aop|recruitment)(\/|$)/.test(pathname);
+    const isStandaloneWorkspace = !!pathname && /\/(accounts|aop|recruitment|hiring-requests)(\/|$)/.test(pathname);
 
     if (isFullDashboard || isPettyCashWorkspace) {
         // FMS dashboard renders its own chrome (no shared sidebar) — still surface
@@ -99,8 +99,7 @@ export default function DashboardLayout({
         return <><AppZoom /><PettyCashShell>{isPettyCashWorkspace ? children : undefined}</PettyCashShell><ModuleSwitch /></>;
     }
 
-    if (isAccountsWorkspace) {
-        // Accounts workspace provides its own sidebar; render it bare.
+    if (isStandaloneWorkspace) {
         return <><AppZoom />{children}</>;
     }
 

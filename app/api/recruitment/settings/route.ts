@@ -11,8 +11,7 @@ export const runtime = "nodejs";
 /*
  * Who approves hiring requests, the CTC level and the target days. Owner 2026-11-20: in the Tech dashboard's HR Configs
  * tab ("move this Hiring request approvals section to the tech login"), changed by the Tech team and admins
- * (requisitions.ts, mayConfigureApprovals). The HR Head is picked from the HR team, the Director from the org super
- * admins ("these dropdowns … must only have hr team members, and directors must have org super admins").
+ * (requisitions.ts, mayConfigureApprovals).
  */
 
 /** Query: orgId. { config, canConfigure, pools: { hr, directors } }; for those who may not change it, only the people set. */

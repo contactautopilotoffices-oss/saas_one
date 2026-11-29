@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Activity, useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { BadgeIndianRupee, CircleAlert, ClipboardList, FileSpreadsheet, FileText, FolderKanban, Gauge, Layers, Lock, Mail, Search, Send, Settings2, Upload, Users, UserSearch } from 'lucide-react';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
@@ -71,8 +71,9 @@ const VIEWS: Array<{ id: View; label: string; icon: React.ComponentType<{ classN
     { id: 'settings', label: 'Configurations', icon: Settings2 },
 ];
 
-export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', view: viewProp, onViewChange, hideTabs = false }: {
+export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', view: viewProp, onViewChange, hideTabs = false, initialPositionId, refreshingView, importRefreshes }: {
     orgId: string;
+    initialPositionId?: string;
     /** The filters' collapse button follows the host console's sidebar button: "panel" (Tech) or "chevron" (HR logins). */
     collapseStyle?: PanelToggleVariant;
     /**
@@ -83,6 +84,8 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
     onViewChange?: (view: View) => void;
     /** The host shows the module's name and its own navigation, so the name and the tab bar are left out. */
     hideTabs?: boolean;
+    refreshingView?: View | null;
+    importRefreshes?: { resumes: number; sheets: number };
 }) {
     const [readingRequest, setReadingRequest] = useState(0);
     const [importRequest, setImportRequest] = useState(0);
@@ -101,7 +104,9 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
     const [dataVersion, setDataVersion] = useState(0);
     // A position opened in Search (its filters loaded) or in the Pipeline. The nonce makes the same position reopenable.
     const [searchRequest, setSearchRequest] = useState<{ position: Position; nonce: number } | null>(null);
-    const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number } | null>(null);
+    const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number } | null>(
+        initialPositionId ? { positionId: initialPositionId, nonce: 1 } : null,
+    );
 
     const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
         setToast(t => ({ message, type, id: (t?.id ?? 0) + 1 }));
@@ -121,7 +126,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
     const [counts, setCounts] = useState<Counts>(NO_COUNTS);
     const [tick, setTick] = useState(0);
     useEffect(() => {
-        if (noAccess) return;
+        if (noAccess || hideTabs) return;
         const ctrl = new AbortController();
         const signal = ctrl.signal;
         void Promise.all([
@@ -147,8 +152,8 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
             });
         });
         return () => ctrl.abort();
-    }, [orgId, dataVersion, view, tick, noAccess, reportError]);
-    const reading = counts.reading > 0;
+    }, [orgId, dataVersion, tick, noAccess, hideTabs, reportError]);
+    const reading = !hideTabs && counts.reading > 0;
     useEffect(() => {
         if (!reading) return;
         const t = setInterval(() => setTick(n => n + 1), STATUS_POLL_MS);
@@ -238,6 +243,8 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
 
                 {VIEWS.map(({ id, label }) => visited[id] && (
                     <div key={id} data-recruitment-screen={id} role={hideTabs ? "region" : "tabpanel"} id={`cand-panel-${id}`} aria-label={hideTabs ? label : undefined} aria-labelledby={hideTabs ? undefined : `cand-tab-${id}`} hidden={view !== id} className="min-w-0">
+                      {/* Resume and sheet imports finish even when their tabs are hidden. */}
+                      <Activity mode={(view === id && refreshingView !== id) || id === 'resumes' || id === 'sheets' ? 'visible' : 'hidden'}>
                         {id === 'search' && <SearchView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
                         {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
                         {id === 'requisitions' && <RequisitionsView key={requisitionVersion} orgId={orgId} mode="hr" />}
@@ -245,12 +252,13 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                         {id === 'positions' && <PositionsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} onSearch={openSearch} onPipeline={openPipeline} />}
                         {id === 'pipeline' && <PipelineView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} selectPosition={pipelineRequest} onSearch={openSearch} />}
                         {id === 'candidates' && <RecordsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} />}
-                        {id === 'sheets' && <SheetsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} />}
-                        {id === 'resumes' && <ResumesView orgId={orgId} readingRequest={readingRequest} importRequest={importRequest} onDataChanged={onDataChanged} />}
+                        {id === 'sheets' && <SheetsView orgId={orgId} dataVersion={dataVersion + (importRefreshes?.sheets ?? 0)} onDataChanged={onDataChanged} />}
+                        {id === 'resumes' && <ResumesView orgId={orgId} readingRequest={readingRequest} importRequest={importRequest} refreshVersion={importRefreshes?.resumes} onDataChanged={onDataChanged} />}
                         {id === 'outreach' && <OutreachView orgId={orgId} onSearch={() => open('search')} />}
                         {id === 'email' && <EmailView orgId={orgId} onSettings={() => open('resumes')} onRequisitions={() => { setRequisitionVersion(n => n + 1); open('requisitions'); }} />}
                         {/* Owner 2026-11-20: the hiring request approvers are in the Tech dashboard's HR Configs tab */}
                         {id === 'settings' && <RecruitmentSettings orgId={orgId} />}
+                      </Activity>
                     </div>
                 ))}
             </div>

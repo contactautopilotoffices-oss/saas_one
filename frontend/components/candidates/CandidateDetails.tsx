@@ -12,6 +12,7 @@ import { api, qs } from './api';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
 import { MessageLog, RemoveDataButton } from './PrivacyControls';
+import { CandidateConsentPanel } from './RecruitmentPrivacyView';
 import AssessmentSender from './AssessmentSender';
 import { formatDate, formatInr, formatMonths, formatNotice, STATUS_DOT } from './format';
 import { InterviewsList } from './InterviewScheduler';
@@ -82,15 +83,19 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
     // The lists hand over a record without the resume fields or the blacklist entry: fetch the full record once per opening.
     const [full, setFull] = useState<{ id: string; record: CandidateRecord } | null>(null);
+    const [removalAccess, setRemovalAccess] = useState<{ orgId: string; recordId: string } | null>(null);
     const [refreshNonce, setRefreshNonce] = useState(0);
     const [refreshed, setRefreshed] = useState(0);
     useEffect(() => {
         if (!open) return;
         const ctrl = new AbortController();
-        void api<{ record: CandidateRecord }>(`/api/candidates/${encodeURIComponent(record.id)}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ record: CandidateRecord; canRemoveData?: boolean }>(`/api/candidates/${encodeURIComponent(record.id)}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             setRefreshed(refreshNonce);
-            if (res.ok) setFull({ id: record.id, record: res.data.record });
+            if (res.ok) {
+                setFull({ id: record.id, record: res.data.record });
+                setRemovalAccess(res.data.canRemoveData ? { orgId, recordId: record.id } : null);
+            }
             else if (res.noAccess) reportError(res);
             else if (refreshNonce) notify(res.error, 'error');
         });
@@ -304,7 +309,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 {/* Owner 2026-11-24: on the person's request, their details are wiped and nothing is sent to them again. */}
                                 {r.fullName !== 'Removed on request' && (
                                     <div className="[&>button]:w-full [&>button]:justify-start [&>button]:rounded-lg" onClickCapture={close}>
-                                        <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { setFull(null); setHistoryNonce(n => n + 1); onChanged?.(); }} />
+                                        {removalAccess?.orgId === orgId && removalAccess.recordId === r.id && <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { setFull(null); setHistoryNonce(n => n + 1); onChanged?.(); }} />}
                                     </div>
                                 )}
                             </>
@@ -396,6 +401,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </section>
                 )}
 
+                {tab === 'overview' && open && <CandidateConsentPanel orgId={orgId} candidateId={r.candidateId} name={r.fullName} />}
                 {tab === 'overview' && (
                     <>
                         {score && <CandidateScore score={score} />}

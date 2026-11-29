@@ -59,6 +59,7 @@ export interface Person { id: string; name: string | null; email: string | null;
 export interface NotifyDeps {
   sendEmail: (to: string, subject: string, html: string) => Promise<void>;
   sendWhatsApp: (phone: string, campaign: string, params: string[], userName?: string) => Promise<void>;
+  deferDelivery?: (work: () => Promise<void>) => void;
   /** The one-time decision link for this approver, or null when links are not available. */
   decisionLink: (orgId: string, requisition: Requisition, approverId: string, level: RequisitionLevel) => Promise<string | null>;
   /** Stops every unused decision link for this request (before new ones are issued). Optional: tests leave it out. */
@@ -207,6 +208,10 @@ async function note(client: SupabaseClient, orgId: string, requisitionId: string
 
 /** Sends one message each way it can, writing a notice per attempt. Never throws. */
 async function deliver(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, kind: string, level: RequisitionLevel | null, to: { emails: string[]; whatsapp: { person: Person; campaign: string; params: string[] }[] }, subject: string, html: string): Promise<void> {
+  if (deps.deferDelivery) {
+    deps.deferDelivery(() => deliver(client, orgId, { ...deps, deferDelivery: undefined }, r, kind, level, to, subject, html));
+    return;
+  }
   for (const email of [...new Set(to.emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]) {
     try {
       await deps.sendEmail(email, subject, html);
@@ -378,6 +383,10 @@ async function stakeholders(client: SupabaseClient, orgId: string, r: Requisitio
 async function inApp(deps: NotifyDeps, orgId: string, userIds: (string | null | undefined)[], title: string, message: string): Promise<void> {
   const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
   if (!ids.length || !deps.notifyInApp) return;
+  if (deps.deferDelivery) {
+    deps.deferDelivery(() => inApp({ ...deps, deferDelivery: undefined }, orgId, ids, title, message));
+    return;
+  }
   try {
     await deps.notifyInApp(orgId, ids, { title, message: message.slice(0, 500), deepLink: `/${orgId}/hiring-requests` });
   } catch (error) {
@@ -530,10 +539,10 @@ export async function runRequisitionReminders(client: SupabaseClient, orgId: str
       if (!had.has("escalation_72")) { await notifyEscalated(client, orgId, deps, r, level); escalations += 1; }
       continue;
     }
-    const due = REMINDER_HOURS.filter((h) => hoursAtLevel >= h).map((h) => `reminder_${h}` as "reminder_24" | "reminder_48").filter((k) => !had.has(k));
+    const due = REMINDER_HOURS.filter((h) => hoursAtLevel >= h).map((h) => `reminder_${h}` as "reminder_24" | "reminder_48");
     // Only the latest due reminder: a request found at 50 h gets the 48 h one, not two.
     const latest = due[due.length - 1];
-    if (latest) { await notifyAwaiting(client, orgId, deps, r, r.currentApproverId, level, latest); reminders += 1; }
+    if (latest && !had.has(latest)) { await notifyAwaiting(client, orgId, deps, r, r.currentApproverId, level, latest); reminders += 1; }
   }
   for (const { requisition: r, daysOnHold, confirmedAt } of await heldRequisitions(client, orgId, now)) {
     const had = await sentSince(client, orgId, r.id, ["hold_15", "hold_20", "hold_25"], r.holdSince);
@@ -543,9 +552,9 @@ export async function runRequisitionReminders(client: SupabaseClient, orgId: str
     }
     // A raiser who already confirmed it is still needed is not asked again in this hold.
     if (confirmedAt) continue;
-    const due = HOLD_CHASE_DAYS.filter((d) => daysOnHold >= d).map((d) => `hold_${d}` as "hold_15" | "hold_20").filter((k) => !had.has(k));
+    const due = HOLD_CHASE_DAYS.filter((d) => daysOnHold >= d).map((d) => `hold_${d}` as "hold_15" | "hold_20");
     const latest = due[due.length - 1];
-    if (latest) { await chaseHold(client, orgId, deps, r, latest, null); holdChasers += 1; }
+    if (latest && !had.has(latest)) { await chaseHold(client, orgId, deps, r, latest, null); holdChasers += 1; }
   }
   for (const r of await unassignedRoles(client, orgId, now, UNASSIGNED_HOURS)) {
     if ((await sentSince(client, orgId, r.id, ["unassigned_48"], null)).has("unassigned_48")) continue;

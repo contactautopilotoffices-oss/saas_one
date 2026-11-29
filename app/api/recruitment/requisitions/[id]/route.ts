@@ -1,7 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
+import { defaultNotifyDeps, requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
 import {
   canDecide, canEndorse, confirmStillNeeded, endorseRequisition, getRequisition, hasEndorsed, maySee, requisitionJdPdf, submitRequisition, updateRequisition, withdrawRequisition,
 } from "@/backend/lib/candidates/requisitions";
@@ -76,7 +76,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const by = await actorFor(auth.admin, auth.user);
     // Owner 2026-11-24: a submitted role must come from the form's list (or "Others").
     const submitting = fields.action === "submit" || (fields.action === undefined && fields.submit === true);
-    const notify = requisitionNotifier(auth.admin, auth.orgId);
+    const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(), deferDelivery: after });
     if (fields.action === "withdraw") return NextResponse.json({ requisition: await withdrawRequisition(auth.admin, auth.orgId, by, id, fields.reason) });
     if (fields.action === "still_needed") return NextResponse.json({ requisition: await confirmStillNeeded(auth.admin, auth.orgId, by, id, fields.note, { notify }) });
     if (fields.action === "endorse") return NextResponse.json({ requisition: await endorseRequisition(auth.admin, auth.orgId, by, id, fields.note) });

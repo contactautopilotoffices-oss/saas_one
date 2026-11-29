@@ -18,7 +18,7 @@ import { uploadAssignmentBrief } from "../../backend/lib/candidates/assignment-b
 import { scoreAssignment } from "../../backend/lib/candidates/assignment-score";
 import { cancelAssignment, listAssignments, listDocuments, requestDocuments, reviewDocument, sendAssignment } from "../../backend/lib/candidates/assignments";
 import {
-  attachOfferPdf, fileInterview, setInterviewStatus, submitScorecard, breakupGroups, createOffer, decideOffer, editBreakup, editLetter, listHandovers, publicOffer, publicOfferPdf, releaseOffer, respondOnPage, staffOfferPdf, type FlowDeps,
+  attachOfferPdf, fileInterview, setInterviewStatus, submitScorecard, breakupGroups, createOffer, decideOffer, editBreakup, editLetter, listHandovers, markHandoverTaken, publicOffer, publicOfferPdf, releaseOffer, respondOnPage, retryHandover, runOfferJobs, staffOfferPdf, type FlowDeps,
 } from "../../backend/lib/candidates/hiring";
 import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings";
 import { addMembers, createPosition } from "../../backend/lib/candidates/positions";
@@ -193,7 +193,7 @@ describe("assignment, documents and the letter of intent", () => {
     const edited = await editBreakup(client, ORG, ME, offer.id, { breakup }, deps);
     await assert.rejects(decideOffer(client, ORG, by(MANAGER, "Rakesh"), offer.id, { decision: "approve", approvalRevision: offer.approvalRevision }, deps), /annexure or approval step changed/);
     assert.deepEqual([edited.status, edited.currentLevel, edited.breakup.Basic], ["pending", "hiring_manager", 22_500]);
-    const [entry] = (await db.query<{ action: string; entity_id: string }>("select action, entity_id from public.recruitment_audit_log where entity_type = 'offer'")).rows;
+    const [entry] = (await db.query<{ action: string; entity_id: string }>("select action, entity_id from public.recruitment_audit_log where entity_type = 'offer' and action = 'breakup_edit'")).rows;
     assert.deepEqual(entry, { action: "breakup_edit", entity_id: offer.id });
     await assert.rejects(db.query("delete from public.recruitment_audit_log"), /insert-only/);
     const g = breakupGroups(edited.breakup, DEFAULT_OUTREACH.offer);
@@ -237,14 +237,38 @@ describe("assignment, documents and the letter of intent", () => {
     await assert.rejects(attachOfferPdf(client, ORG, ME, offer.id, "new.pdf", pdf), /before release/);
     assert.deepEqual([page?.status, page?.firstName, page?.breakup.net], ["open", "Neha", 43_000]);
     await assert.rejects(respondOnPage(client, token, { response: "declined" }, deps), /why/);
+    await assert.rejects(retryHandover(client, ORG, released.id, deps), /Only an accepted/);
+    await db.exec("alter table public.recruitment_handovers rename to handovers_unavailable");
     assert.deepEqual(await respondOnPage(client, token, { response: "accepted" }, deps), { status: "accepted" });
+    await assert.rejects(listHandovers(client, ORG), /database update/);
+    await db.exec("alter table public.handovers_unavailable rename to recruitment_handovers");
     await assert.rejects(respondOnPage(client, token, { response: "declined", reason: "changed my mind" }, deps), /already answered/);
     assert.equal((await publicOffer(client, token))?.status, "accepted");
+
+    assert.equal((await listHandovers(client, ORG)).length, 0, "acceptance survives a handover outage");
+    await db.exec("alter table public.recruitment_documents rename to documents_unavailable");
+    await assert.rejects(retryHandover(client, ORG, released.id, deps), /database update/);
+    await db.exec("alter table public.documents_unavailable rename to recruitment_documents");
+    assert.equal((await listHandovers(client, ORG)).length, 0, "a failed read must not create an incomplete snapshot");
+    await runOfferJobs(client, ORG, deps);
 
     const [handover] = await listHandovers(client, ORG);
     assert.deepEqual([handover.candidateName, handover.joiningDate, handover.status], ["Neha Kulkarni", "2027-01-04", "pending"]);
     assert.equal(((handover.snapshot as { documents: unknown[] }).documents).length, 2, "the documents go with it");
+    assert.equal(handover.snapshot.acceptedVia, "candidate");
+    assert.equal(handover.snapshot.letterFileName, "Neha offer letter.pdf");
     assert.ok(emails.some((e) => e.to === "anita@example.com" && /ready for onboarding/.test(e.subject)), "the HR team is told");
+    const notifications = emails.length;
+    await markHandoverTaken(client, ORG, ME, handover.id);
+    await assert.rejects(markHandoverTaken(client, ORG, ME, handover.id), /already taken/);
+    await Promise.all([retryHandover(client, ORG, released.id, deps), runOfferJobs(client, ORG, deps)]);
+    const handovers = await listHandovers(client, ORG);
+    assert.equal(handovers.length, 1);
+    assert.equal(handovers[0].status, "taken", "retries never reopen or overwrite a taken handover");
+    assert.deepEqual(handovers[0].snapshot, handover.snapshot);
+    assert.equal(emails.length, notifications, "retries do not duplicate the handover notification");
+    assert.equal((await db.query("select id from public.recruitment_audit_log where action = 'handover_taken'")).rows.length, 1);
+    await assert.rejects(retryHandover(client, "00000000-0000-0000-0000-000000000000", released.id, deps), /no longer there/);
   });
 
   it("keeps sent briefs independent of template edits and restricts downloads to an active assignment", async () => {

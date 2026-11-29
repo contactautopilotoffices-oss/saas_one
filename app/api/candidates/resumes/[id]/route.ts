@@ -2,9 +2,10 @@ import { NextResponse } from "next/server";
 
 import { RESUME_RATE_LIMIT, WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { setResumeCandidate } from "@/backend/lib/candidates/resume-text";
+import { audit } from "@/backend/lib/candidates/audit";
 import { cancelResumeReading, deleteResumeFile, resumeFileText, resumeLink, resumeOpen, resumeStorage, updateResumeMetadata } from "@/backend/lib/candidates/resumes";
 
-import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -43,6 +44,7 @@ export async function GET(request: Request, { params }: Params) {
       return NextResponse.redirect(opened.url, { status: 302, headers: { "Cache-Control": "no-store" } });
     }
     const { url } = await resumeLink(auth.admin, resumeStorage(auth.admin), auth.orgId, id);
+    await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "resume_download", entityType: "resume", entityId: id, after: { count: 1 } });
     return NextResponse.redirect(url, { status: 302, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error, "Couldn't open the resume");

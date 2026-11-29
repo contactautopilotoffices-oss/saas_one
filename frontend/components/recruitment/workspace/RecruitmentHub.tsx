@@ -16,6 +16,7 @@ import { BTN, BTN_PRI, GLASS, H2, initials, INK2, INK3, plural, ROTATE, TONE, ty
 import HubPipeline from './HubPipeline';
 import HubInsights from './HubInsights';
 import HubInterviews from './HubInterviews';
+import { onInterviewUpdate } from '@/frontend/components/candidates/interview-updates';
 
 // The Halo brief uses recorded facts; candidate actions reuse the existing profile and edit workflows.
 
@@ -114,13 +115,9 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
 
     useEffect(() => {
         const ctrl = new AbortController();
-        const signal = ctrl.signal;
-        void Promise.all([
-            api<RecruitmentDashboard>(`/api/candidates/dashboard${qs({ orgId, hub: 1 })}`, { signal }),
-            api<RequisitionListResponse>(`/api/recruitment/requisitions${qs({ orgId })}`, { signal }),
-            api<CandidateListResponse>(`/api/candidates${qs({ orgId, pageSize: 4 })}`, { signal }),
-        ]).then(([dash, list, candidates]) => {
-            if (signal.aborted) return;
+        const options = { signal: ctrl.signal, timeoutMs: 15_000 };
+        void api<RecruitmentDashboard>(`/api/candidates/dashboard${qs({ orgId, hub: 1 })}`, options).then(dash => {
+            if (ctrl.signal.aborted) return;
             if (!dash.ok) {
                 if (dash.aborted) return;
                 if (dash.noAccess) { setNoAccess(true); return; }
@@ -128,14 +125,25 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
                 return;
             }
             setError('');
+            setNoAccess(false);
             setData(dash.data);
             setAsOf(Date.now());
-            // The hiring requests are a bonus here: if they fail to load, the bar is simply left out.
-            setReqs(list.ok ? list.data : null);
-            setPeople(candidates.ok ? candidates.data.records : []);
+        });
+        void api<RequisitionListResponse>(`/api/recruitment/requisitions${qs({ orgId })}`, options).then(list => {
+            if (!ctrl.signal.aborted) setReqs(list.ok ? list.data : null);
+        });
+        void api<CandidateListResponse>(`/api/candidates${qs({ orgId, pageSize: 4 })}`, options).then(candidates => {
+            if (!ctrl.signal.aborted) setPeople(candidates.ok ? candidates.data.records : []);
         });
         return () => ctrl.abort();
     }, [orgId, nonce]);
+
+    useEffect(() => onInterviewUpdate(orgId, ({ id, status }) => {
+        if (status) setData(current => current && { ...current, today: { ...current.today, interviews: status === 'cancelled'
+            ? current.today.interviews.filter(iv => iv.id !== id)
+            : current.today.interviews.map(iv => iv.id === id ? { ...iv, status } : iv) } });
+        setNonce(n => n + 1);
+    }), [orgId]);
 
     const waitingOnMe = useMemo(
         () => (reqs?.requisitions ?? []).filter(r => r.status === 'submitted' && r.currentLevel !== null && (r.currentLevel === 'hod' ? !!reqs?.access.userId && r.currentApproverId === reqs.access.userId : reqs?.access.approverLevels.includes(r.currentLevel))),
@@ -216,7 +224,7 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
     const inSevenDays = dateInIndia(asOf + 7 * 86_400_000);
     const joining = (data.offersInPlay ?? []).flatMap(o => o.status === 'accepted' && o.joiningDate && o.joiningDate >= today && o.joiningDate <= inSevenDays ? [o.joiningDate] : []).sort();
     const strip: Array<{ value: string; label: string; note: string; tone: Tone }> = [
-        { value: m?.timeToFill.days == null ? '—' : String(m.timeToFill.days), label: 'Days to hire', note: m ? `Average, last ${m.periodDays} days` : 'Not enough data yet', tone: 'v' },
+        { value: m?.timeToHire?.days == null ? '—' : String(m.timeToHire.days), label: 'Days to hire', note: m ? `Average, last ${m.periodDays} days` : 'Not enough data yet', tone: 'v' },
         { value: String(t.waiting.length), label: 'Waiting over 2 days', note: 'In the early rounds', tone: 'b' },
         { value: String(joining.length), label: 'Joining soon', note: joining[0] ? `Next on ${formatDate(joining[0])}` : 'Next seven days', tone: 'p' },
         { value: String(late.length), label: 'Roles past target', note: worst?.title ?? 'All roles on track', tone: 'c' },
@@ -267,7 +275,6 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
                         <span className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-indigo-600 text-white"><Sparkles className="h-[17px] w-[17px]" aria-hidden /></span>
                         Your morning brief
                         <span className="grow" />
-                        <button type="button" onClick={() => setNonce(n => n + 1)} className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-semibold ${INK3} hover:bg-white/60 dark:hover:bg-white/10`}><RefreshCw className="h-3.5 w-3.5" aria-hidden />Refresh</button>
                     </div>
                     <p className="halo-brief-copy m-0 mt-5 font-bold leading-[1.38] tracking-[-0.02em]">
                         {brief.map((w, i) => w.tone

@@ -1503,6 +1503,9 @@ export interface RecruitmentDashboard {
   sources: { source: string; count: number }[];
   /** Owner 2026-11-24: the last 90 days, for the HR Head and the Director. */
   metrics?: RecruitmentMetrics;
+  conversion?: RecruitmentReport["funnel"];
+  conversionRoles?: RecruitmentReport["positions"];
+  canViewAudit?: boolean;
 }
 
 /** Owner 2026-11-25 (Hub → Interviews): one interview on the calendar, across all candidates. */
@@ -1519,17 +1522,43 @@ export interface CalendarInterview {
   mode: string | null;
   venue: string | null;
   status: InterviewStatus;
+  canManage?: boolean;
   /** The panel, from its scorecards (one per interviewer). */
   panel: string[];
 }
 
 export interface RecruitmentMetrics {
   periodDays: number;
-  /** Days from the position opening to the offer's acceptance (average, and how many offers it covers). */
+  /** Days from requisition approval to offer acceptance. */
   timeToFill: { days: number | null; offers: number };
+  timeToFillBreakdown: (RecruitmentMetrics["timeToFill"] & { role: string; department: string | null; recruiter: string })[];
+  timeToHire: { days: number | null; offers: number };
+  timeToHireBreakdown: (RecruitmentMetrics["timeToHire"] & { role: string; source: string })[];
   offerAcceptance: { released: number; accepted: number; declined: number; waiting: number; ratePct: number | null };
-  rejectionReasons: { reason: string; count: number }[];
+  offerDrop: { accepted: number; dropped: number; ratePct: number | null; reasons: { reason: string; count: number }[] };
+  databaseReuse: { pipelines: number; reused: number; ratePct: number | null };
+  feedbackTurnaround: { days: number | null; scorecards: number; byPanel: { panel: string; days: number | null; scorecards: number }[] };
+  sourceEffectiveness: { source: string; sourced: number; shortlisted: number; interviewed: number; joined: number }[];
+  rejectionReasons: { reason: string; stage?: string; count: number }[];
   /** Hours from submitting to the final decision. */
   approvalTurnaround: { requisitionHours: number | null; requisitions: number; offerHours: number | null; offers: number };
+  approvalByApprover: { approver: string; kind: "Hiring request" | "Offer"; hours: number | null; count: number }[];
   recruiterLoad: { recruiter: string; openRoles: number; inPipeline: number; ageing: number }[];
+}
+
+export interface RecruitmentReport {
+  from: string;
+  to: string;
+  metrics: RecruitmentMetrics;
+  positions: { id: string; role: string; location: string | null }[];
+  openRoles: { id: string; role: string; department: string | null; location: string | null; recruiter: string; workingDaysOpen: number; targetDays: number; candidates: number }[];
+  hires: { role: string; department: string | null; source: string; joined: number }[];
+  funnel: { column: string; reached: number; rejected: number; advanced: number | null }[];
+}
+
+export interface MonthlyRecruitmentPack {
+  month: string;
+  generatedAt: string;
+  reviewedAt: string | null;
+  report: RecruitmentReport;
 }

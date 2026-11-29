@@ -44,6 +44,10 @@ export function recordsToCsv(records: CandidateRecord[]): string {
     return lines.join('\r\n');
 }
 
+export function rowsToCsv(rows: (string | number | null)[][]): string {
+    return rows.map(row => row.map(cell).join(',')).join('\r\n');
+}
+
 /** Saves the CSV under `name` (the byte-order mark makes Excel read the rupee sign and Indian names correctly). */
 export function downloadCsv(name: string, csv: string): void {
     const blob = new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' });

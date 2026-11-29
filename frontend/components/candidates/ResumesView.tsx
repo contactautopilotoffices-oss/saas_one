@@ -418,7 +418,7 @@ function attentionOf(f: ResumeFile): { kind: string; why: string } {
     return { kind: 'Could not be read', why: f.textError ?? 'The text of this file could not be read.' };
 }
 
-export default function ResumesView({ orgId, readingRequest = 0, importRequest = 0, onDataChanged }: { orgId: string; readingRequest?: number; importRequest?: number; onDataChanged?: () => void }) {
+export default function ResumesView({ orgId, readingRequest = 0, importRequest = 0, refreshVersion = 0, onDataChanged }: { orgId: string; readingRequest?: number; importRequest?: number; refreshVersion?: number; onDataChanged?: () => void }) {
     const [workspace, setWorkspace] = useState<'library' | 'import' | 'attention'>(importRequest ? 'import' : 'library');
     const [seenImportRequest, setSeenImportRequest] = useState(importRequest);
     if (seenImportRequest !== importRequest) { setSeenImportRequest(importRequest); setWorkspace('import'); }
@@ -570,8 +570,9 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
     const patchRun = (patch: Partial<Run>) => { if (mounted.current) setRun(r => (r ? { ...r, ...patch } : r)); };
 
     /** Bumped after an upload or a delete so the list and the summary below refetch. */
-    const [nonce, setNonce] = useState(0);
-    const reloadLibrary = () => setNonce(n => n + 1);
+    const [revision, setRevision] = useState(0);
+    const nonce = revision + refreshVersion;
+    const reloadLibrary = () => setRevision(n => n + 1);
     const profile = useCandidateProfile(orgId, () => { reloadLibrary(); onDataChanged?.(); });
 
     const startUpload = async (files: Picked[]) => {

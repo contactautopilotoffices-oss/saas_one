@@ -322,10 +322,10 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
 
   // Owner 2026-11-15: the blacklist lives on the filter view. Hiding (the default) or showing only the blacklisted
   // reads that view; before the migration, or for "all", the table's own view as before.
-  const useFilterView = mode !== "all" && Date.now() - listBlacklistMissingAt >= LIST_RECHECK_MS;
+  const useFilterView = Date.now() - listBlacklistMissingAt >= LIST_RECHECK_MS;
   const run = (view: string, columns: string, withBlacklist: boolean) => {
     let q = client.from(view).select(columns, { count: "exact" }).eq("organization_id", orgId);
-    if (withBlacklist) q = q.eq("blacklisted", mode === "only");
+    if (withBlacklist && mode !== "all") q = q.eq("blacklisted", mode === "only");
     return applyFilters(q, options).order("updated_at", { ascending: false }).order("id").range(from, from + pageSize - 1);
   };
   let { data, error, count } = useFilterView

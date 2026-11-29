@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { linkPositionJd } from "@/backend/lib/candidates/jd-library";
 import { createPosition, listPositions } from "@/backend/lib/candidates/positions";
 
@@ -15,7 +16,8 @@ export async function GET(request: Request) {
   if (auth.error) return auth.error;
   const status = params.get("status");
   try {
-    return NextResponse.json({ positions: await listPositions(auth.admin, auth.orgId, status === "closed" || status === "all" ? status : "open") });
+    const yours = params.get("scope") === "mine" && !resolveCandidateAccess(auth.roles, "configure");
+    return NextResponse.json({ positions: await listPositions(auth.admin, auth.orgId, status === "closed" || status === "all" ? status : "open", false, yours ? auth.user.id : undefined, params.get("view") !== "pipeline") });
   } catch (error) {
     return errorResponse(error, "Couldn't load the positions");
   }

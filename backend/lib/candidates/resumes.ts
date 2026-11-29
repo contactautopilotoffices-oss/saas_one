@@ -728,7 +728,7 @@ export async function resumeSummary(client: SupabaseClient, orgId: string): Prom
     byStatus("rejected"),
     byStatus("other"),
     // Details still to be read: every file whose text is read or still being read (a file given up on never gets there).
-    base().eq("text_status", "ready").in("extract_status", ["pending", "working"]),
+    base().in("text_status", ["pending", "working", "scan", "scanning", "ready"]).in("extract_status", ["pending", "working"]),
     ready().in("text_status", ["scan", "scanning"]),
   ]);
   if (error) fail("count the resumes", error);
@@ -835,8 +835,9 @@ export async function resumeFileText(client: SupabaseClient, orgId: string, id: 
 }
 
 /** A download link for one file, valid for RESUME_LINK_SECONDS; the browser saves it under its original name. */
-export async function resumeLink(client: SupabaseClient, storage: ResumeStorage, orgId: string, id: unknown): Promise<{ url: string; fileName: string }> {
+export async function resumeLink(client: SupabaseClient, storage: ResumeStorage, orgId: string, id: unknown, candidateId?: string): Promise<{ url: string; fileName: string }> {
   const row = await getRow(client, orgId, id);
+  if (candidateId && (row.candidate_id !== candidateId || row.status !== "ready")) throw new CandidateActionError(404, "That resume is no longer here.");
   const { data, error } = await storage.createSignedUrl(row.storage_path, RESUME_LINK_SECONDS, { download: downloadName(row.file_name, row.file_type) });
   if (error || !data) fail("make the download link", error);
   return { url: data.signedUrl, fileName: row.file_name };

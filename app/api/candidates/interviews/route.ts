@@ -1,11 +1,12 @@
 import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/candidates/interview-analysis";
 import { defaultInterviewDeps, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
 import { interviewsBetween } from "@/backend/lib/candidates/recruitment-dashboard";
 
-import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
     if (from || to) {
       const span = [new Date(from ?? ""), new Date(to ?? "")];
       if (span.some((d) => Number.isNaN(d.getTime()))) return NextResponse.json({ error: "from and to must be dates" }, { status: 400 });
-      return NextResponse.json({ interviews: await interviewsBetween(auth.admin, auth.orgId, span[0], span[1]) });
+      return NextResponse.json({ interviews: await interviewsBetween(auth.admin, auth.orgId, span[0], span[1], { userId: auth.user.id, all: resolveCandidateAccess(auth.roles, "configure") }) });
     }
     const candidateId = params.get("candidateId") ?? "";
     if (!UUID.test(candidateId)) return NextResponse.json({ error: "candidateId is required" }, { status: 400 });
@@ -52,8 +53,8 @@ export async function GET(request: Request) {
 
 /**
  * Schedule an interview: { orgId, applicationId, positionId, round, at ("2026-11-21T11:00", India time), mode
- * (online | hybrid | in_person), venue?, interviewerIds?, note?, moveTo?, notify: { whatsapp, email, interviewers } }.
- * Online and hybrid make the video meeting (one link). Invites go only where HR ticked; the reply says what went.
+ * (online | in_person), venue?, interviewerIds?, note?, moveTo?, notify: { whatsapp, email, interviewers } }.
+ * Online creates a video meeting. Invites go only where HR ticked.
  */
 export async function POST(request: Request) {
   const body = await readJson(request);
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
+    await requirePositionOwner(auth, body.positionId);
     const fields = { ...body };
     delete fields.orgId;
     const result = await scheduleInterview(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), fields, defaultInterviewDeps(new URL(request.url).origin));

@@ -27,6 +27,8 @@ import { addMembers } from "./positions";
 import { CandidateActionError, createRecord, updateRecord } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
 import { ownQuestions, questionsFor } from "./screening-questions";
+import { canUseCandidate, candidateConsent, recordPublicConsent } from "./candidate-consent";
+import { getRetentionPolicy } from "./retention";
 
 const LINKS = "recruitment_application_links";
 const APPLICATIONS = "recruitment_applications";
@@ -88,12 +90,17 @@ export async function personalLink(client: SupabaseClient, orgId: string, a: { c
 }
 
 /** The position's open link, for job postings (made once, then reused). */
-export async function openLink(client: SupabaseClient, orgId: string, positionId: string | null, createdBy: string): Promise<ApplicationLink> {
+export async function openLink(client: SupabaseClient, orgId: string, positionId: string | null, createdBy: string, postingSource?: string): Promise<ApplicationLink> {
   if (positionId !== null && !UUID.test(positionId)) throw new CandidateActionError(400, "Choose a position.");
   const find = async () => {
     let q = client.from(LINKS).select("id, token, kind, position_id").eq("organization_id", orgId).eq("kind", "open").is("disabled_at", null);
     q = positionId ? q.eq("position_id", positionId) : q.is("position_id", null);
-    const { data, error } = await q.limit(1);
+    let { data, error } = await (postingSource ? q.eq("posting_source", postingSource) : q.is("posting_source", null)).limit(1);
+    if (!postingSource && error && /posting_source/.test(error.message)) {
+      let legacy = client.from(LINKS).select("id, token, kind, position_id").eq("organization_id", orgId).eq("kind", "open").is("disabled_at", null);
+      legacy = positionId ? legacy.eq("position_id", positionId) : legacy.is("position_id", null);
+      ({ data, error } = await legacy.limit(1));
+    }
     if (error) fail("make the application link", error);
     return ((data ?? []) as { id: string; token: string; kind: "open"; position_id: string | null }[])[0] ?? null;
   };
@@ -104,7 +111,9 @@ export async function openLink(client: SupabaseClient, orgId: string, positionId
     if (error) fail("check the position", error);
     if (!data) throw new CandidateActionError(404, "That position no longer exists.");
   }
-  const { data, error } = await client.from(LINKS).insert({ organization_id: orgId, token: newToken(), kind: "open", position_id: positionId, created_by: createdBy }).select("id, token, kind, position_id").single();
+  const { data, error } = await client.from(LINKS).insert({ organization_id: orgId, token: newToken(), kind: "open", position_id: positionId, created_by: createdBy,
+    ...(postingSource ? { posting_source: postingSource } : {}),
+  }).select("id, token, kind, position_id").single();
   if (error) {
     if ((error as { code?: string }).code === "23505") { const again = await find(); if (again) return toLink(again); }
     fail("make the application link", error);
@@ -124,14 +133,24 @@ export async function screeningLink(client: SupabaseClient, orgId: string, a: { 
 
 interface LinkRow {
   id: string; organization_id: string; token: string; kind: "personal" | "open" | "screening" | "assignment" | "documents"; candidate_id: string | null; application_id: string | null;
-  position_id: string | null; created_by: string | null; disabled_at: string | null;
+  position_id: string | null; created_by: string | null; disabled_at: string | null; posting_source?: string | null;
 }
 async function linkByToken(client: SupabaseClient, token: string): Promise<LinkRow | null> {
   if (!TOKEN.test(token)) return null;
-  const { data, error } = await client.from(LINKS).select("id, organization_id, token, kind, candidate_id, application_id, position_id, created_by, disabled_at").eq("token", token).maybeSingle();
+  const { data, error } = await client.from(LINKS).select("*").eq("token", token).maybeSingle();
   if (error) fail("open the form", error);
   const row = data as LinkRow | null;
-  return row && !row.disabled_at ? row : null;
+  if (!row || row.disabled_at) return null;
+  if (row.posting_source && row.position_id) {
+    const position = await client.from("candidate_positions").select("id").eq("organization_id", row.organization_id)
+      .eq("id", row.position_id).eq("status", "open").is("deleted_at", null).maybeSingle();
+    if (position.error) fail("open the form", position.error);
+    if (!position.data) return null;
+  }
+  if (row.candidate_id) {
+    if (!canUseCandidate(await candidateConsent(client, row.organization_id, row.candidate_id))) return null;
+  }
+  return row;
 }
 
 // The public form ------------------------------------------------------------------------------------------------------
@@ -196,10 +215,11 @@ export const screeningForm = (s: OutreachSettings, own: ApplicationField[] | nul
 export async function publicForm(client: SupabaseClient, token: string, downloadBrief = false): Promise<PublicForm | null> {
   const link = await linkByToken(client, token);
   if (!link) return null;
-  const [config, position, person] = await Promise.all([
+  const [config, position, person, policy] = await Promise.all([
     loadRecruitmentConfig(client, link.organization_id),
     link.position_id ? client.from("candidate_positions").select("title, location, deleted_at").eq("organization_id", link.organization_id).eq("id", link.position_id).maybeSingle() : Promise.resolve({ data: null }),
     link.candidate_id ? client.from("candidates").select("full_name").eq("organization_id", link.organization_id).eq("id", link.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
+    getRetentionPolicy(client, link.organization_id),
   ]);
   const p = position.data as { title?: string; location?: string | null; deleted_at?: string | null } | null;
   if (p?.deleted_at) return null;
@@ -212,8 +232,12 @@ export async function publicForm(client: SupabaseClient, token: string, download
     const { data: s } = await client.from(SCREENINGS).select("status").eq("link_id", link.id).maybeSingle();
     if ((s as { status?: string } | null)?.status === "answered") return null;
   }
+  const form = screening ? screeningForm(config.outreach, await ownQuestions(client, link.organization_id, link.position_id)) : config.outreach.applicationForm ?? DEFAULT_OUTREACH.applicationForm;
+  const reviewDays = [...new Set(Object.values(policy))].sort((a, b) => a - b);
+  const period = reviewDays.length ? `We review inactive records after ${reviewDays.length === 1 ? reviewDays[0] : `${reviewDays[0]} to ${reviewDays.at(-1)}`} days for statuses covered by our retention schedule.`
+    : "The recruitment team reviews inactive records under its retention process.";
   return {
-    form: screening ? screeningForm(config.outreach, await ownQuestions(client, link.organization_id, link.position_id)) : (config.outreach.applicationForm ?? DEFAULT_OUTREACH.applicationForm),
+    form: { ...form, intro: `${form.intro}\n\nWe collect contact details, work history and answers to assess your application. ${period} To ask us to remove your data, contact the recruitment team using the contact from your job posting or invitation.` },
     companyName: config.outreach.companyName,
     role: p?.title ?? null,
     location: p?.location ?? null,
@@ -338,10 +362,8 @@ export async function submitApplication(
     role = (data as { title?: string } | null)?.title ?? null;
   }
   const { record } = await createRecord(client, orgId, null, {
-    ...fields, candidateSource: APPLICATION_SOURCE, sourcingDate: new Date().toISOString().slice(0, 10), ...(role ? { role } : {}),
+    ...fields, candidateSource: link.posting_source ?? APPLICATION_SOURCE, sourcingDate: new Date().toISOString().slice(0, 10), ...(role ? { role } : {}),
   });
-  // Owner 2026-11-24 (product safety): when and on what basis the person agreed to us keeping their data.
-  await client.from("candidates").update({ consent_at: new Date().toISOString(), consent_basis: "Job application form" }).eq("organization_id", orgId).eq("id", record.candidateId);
 
   // The answers and the resume, kept as given.
   const { data: saved, error } = await client.from(APPLICATIONS).insert({
@@ -349,6 +371,7 @@ export async function submitApplication(
     answers, consent: true, ip: input.ip?.slice(0, 80) ?? null, user_agent: input.userAgent?.slice(0, 300) ?? null,
   }).select("id").single();
   if (error) fail("save the application", error);
+  await recordPublicConsent(client, orgId, record.candidateId, "Job application form");
   const applicationRowId = (saved as { id: string }).id;
   if (input.resume) {
     const ext = RESUME_TYPES[input.resume.type];
@@ -586,7 +609,7 @@ async function submitScreening(client: SupabaseClient, link: LinkRow, settings: 
     candidateId: row.candidate_id, applicationId, positionId: row.position_id, action: "remark",
     toValue: "Answered the screening questions", meta: { kind: "screening_answered", screeningId: row.id },
   });
-  await client.from("candidates").update({ consent_at: now, consent_basis: "Screening questions" }).eq("organization_id", orgId).eq("id", row.candidate_id);
+  await recordPublicConsent(client, orgId, row.candidate_id, "Screening questions");
   return { thanks: form.thanks, applicationId: row.id };
 }
 

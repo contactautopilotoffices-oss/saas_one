@@ -7,7 +7,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  const auth = await requireCandidateAccess(params.get('orgId'));
+  const auth = await requireCandidateAccess(params.get('orgId'), params.get('view') === 'items' ? 'hr' : 'integrations');
   if (auth.error) return auth.error;
   const limited = rateLimited('resume-mail-read', auth.user.id, { maxRequests: 90, windowMs: 60_000 });
   if (limited) return limited;
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, body.action === 'preview' || body.action === 'import' ? 'hr' : 'integrations');
   if (auth.error) return auth.error;
   const limited = rateLimited('resume-mail-write', auth.user.id, { maxRequests: 30, windowMs: 60_000 });
   if (limited) return limited;

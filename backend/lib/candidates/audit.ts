@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { Actor } from "./actions";
 
-export type AuditAction = "export" | "ctc_edit" | "offer_edit" | "breakup_edit" | "merge" | "removal" | "delete" | "hard_delete" | "document_view" | "assignment_view";
+export type AuditAction = "export" | "search" | "resume_download" | "privacy_review" | "stage_change" | "approval" | "offer_event" | "permission_change" | "ctc_edit" | "offer_edit" | "breakup_edit" | "merge" | "removal" | "delete" | "hard_delete" | "document_view" | "assignment_view" | "handover_taken";
 
 export async function audit(
   client: SupabaseClient, orgId: string, by: Actor | null,
@@ -55,16 +55,26 @@ export async function markContacted(client: SupabaseClient, orgId: string, candi
 
 export interface AuditEntry { id: string; at: string; user: string | null; action: string; entityType: string; entityId: string | null; detail: string | null; before: unknown; after: unknown }
 
-export async function listAudit(client: SupabaseClient, orgId: string, opts: { page?: number; action?: string | null } = {}): Promise<{ entries: AuditEntry[]; total: number }> {
+export async function listAudit(client: SupabaseClient, orgId: string, opts: { page?: number; action?: string | null; month?: string; privateDetails?: boolean } = {}): Promise<{ entries: AuditEntry[]; total: number }> {
   const size = 50;
   const page = Math.max(1, opts.page ?? 1);
   let q = client.from("recruitment_audit_log").select("id, created_at, user_name, action, entity_type, entity_id, detail, before_value, after_value", { count: "exact" }).eq("organization_id", orgId);
   if (opts.action) q = q.eq("action", opts.action);
-  const { data, error, count } = await q.order("created_at", { ascending: false }).range((page - 1) * size, page * size - 1);
+  if (opts.month) {
+    const [year, month] = opts.month.split("-").map(Number);
+    const localOffset = 5.5 * 3_600_000;
+    const from = new Date(Date.UTC(year, month - 1, 1) - localOffset).toISOString();
+    const to = new Date(Date.UTC(year, month, 1) - localOffset).toISOString();
+    q = q.gte("created_at", from).lt("created_at", to).in("action", ["export", "resume_download"]);
+  }
+  const { data, error, count } = await q.order("created_at", { ascending: false }).order("id").range((page - 1) * size, page * size - 1);
   if (error) return { entries: [], total: 0 };
   return {
     total: count ?? 0,
     entries: ((data ?? []) as { id: string; created_at: string; user_name: string | null; action: string; entity_type: string; entity_id: string | null; detail: string | null; before_value: unknown; after_value: unknown }[])
-      .map((r) => ({ id: r.id, at: r.created_at, user: r.user_name, action: r.action, entityType: r.entity_type, entityId: r.entity_id, detail: r.detail, before: r.before_value, after: r.after_value })),
+      .map((r) => ({ id: r.id, at: r.created_at, user: r.user_name, action: r.action, entityType: r.entity_type,
+        entityId: opts.privateDetails === false ? null : r.entity_id, detail: opts.privateDetails === false ? null : r.detail,
+        before: opts.privateDetails === false ? null : r.before_value,
+        after: opts.privateDetails === false ? (r.action === "export" || r.action === "resume_download" ? r.after_value : null) : r.after_value })),
   };
 }

@@ -14,6 +14,7 @@
  * Nothing here reaches WhatsApp or Zoho in a test: the senders are injected (owner rule: no WhatsApp sends in tests).
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { canContactCandidate } from "./candidate-consent";
 import { z } from "zod";
 
 import { recordAction, type Actor } from "./actions";
@@ -225,6 +226,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
   if (error || !person) return skip("This person is no longer in the database.");
   const p = person as { full_name: string | null; email: string | null; phone: string | null; location: string | null; blacklisted_at: string | null };
   if (p.blacklisted_at) return skip("Blacklisted: no message goes to them.");
+  if (!await canContactCandidate(client, orgId, row.candidate_id)) return skip("Candidate contact is blocked. Check consent and contact restrictions.");
 
   const template = row.channel === "whatsapp" ? c.whatsapp_template : c.email_template;
   if (!template) return skip("No template for this channel.");

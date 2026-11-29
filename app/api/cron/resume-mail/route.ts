@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { canUseCandidateSearch, getCandidatesAdmin } from '@/backend/lib/candidates/access';
+import { canManageRecruitmentIntegration, getCandidatesAdmin } from '@/backend/lib/candidates/access';
 import { dueResumeMail, MAIL_CONNECTIONS, syncResumeMail } from '@/backend/lib/candidates/resume-mail';
 
 export const runtime = 'nodejs';
@@ -13,8 +13,8 @@ export async function GET(request: Request) {
   let synced = 0; let failed = 0;
   for (const c of await dueResumeMail(db)) {
     if (Date.now() - started > 60_000) break;
-    if (!c.connected_by || !await canUseCandidateSearch(c.connected_by, c.organization_id, db)) {
-      await db.from(MAIL_CONNECTIONS).update({ active: false, last_error: 'The connected user no longer has Recruitment access. An authorised HR user must reconnect.' })
+    if (!c.connected_by || !await canManageRecruitmentIntegration(c.connected_by, c.organization_id, db)) {
+      await db.from(MAIL_CONNECTIONS).update({ active: false, last_error: 'The connected user no longer has recruitment integration access. An authorised user must reconnect.' })
         .eq('organization_id', c.organization_id).eq('id', c.id);
       continue;
     }

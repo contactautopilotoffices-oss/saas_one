@@ -224,7 +224,7 @@ function describe(a: CandidateAction): React.ReactNode {
             const m = a.meta as { kind?: string; at?: string; mode?: string | null; interviewer?: string | null; round?: string; rating?: number; recommendation?: string };
             if (m.kind === 'interview') {
                 const when = m.at ? new Date(m.at).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-                return <>{when}{m.mode ? ` · ${MODE_LABEL[m.mode] ?? m.mode}` : ''}{m.interviewer ? ` · with ${m.interviewer}` : ''}</>;
+                return <>{when}{m.mode && MODE_LABEL[m.mode] ? ` · ${MODE_LABEL[m.mode]}` : ''}{m.interviewer ? ` · with ${m.interviewer}` : ''}</>;
             }
             if (m.kind === 'feedback') {
                 const stars = typeof m.rating === 'number' ? `${'★'.repeat(m.rating)}${'☆'.repeat(5 - m.rating)}` : '';
@@ -243,7 +243,7 @@ function factValue(field: string, value: unknown): string {
     return String(value);
 }
 
-const MODE_LABEL: Record<string, string> ={ in_person: 'In person', video: 'Video call', phone: 'Phone', online: 'Video call', hybrid: 'Hybrid' };
+const MODE_LABEL: Record<string, string> ={ in_person: 'In person', video: 'Video call', phone: 'Phone', online: 'Video call' };
 const RECOMMENDATION_LABEL: Record<string, string> = { move_ahead: 'Move ahead', hold: 'Hold', reject: 'Reject' };
 const NOTE_LABEL: Record<string, string> = { interview: 'Interview scheduled', feedback: 'Interview feedback' };
 /** The entry's heading: an interview or feedback note reads as such, not as "Remark". */

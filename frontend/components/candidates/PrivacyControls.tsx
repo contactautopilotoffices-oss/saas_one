@@ -73,7 +73,7 @@ export function RemoveDataButton({ orgId, record, onRemoved }: { orgId: string; 
         const res = await api<{ records: number }>('/api/candidates/remove-data', { json: { orgId, candidateId: record.candidateId, reason } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
-        notify('Their details are removed and nothing will be sent to them again', 'success');
+        notify('Candidate removal completed', 'success');
         setOpen(false);
         onRemoved();
     };
@@ -81,7 +81,7 @@ export function RemoveDataButton({ orgId, record, onRemoved }: { orgId: string; 
         <>
             <button type="button" onClick={() => { setReason(''); setOpen(true); }} className="inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-text-secondary hover:bg-error/[.08] hover:text-error">Remove data…</button>
             <Dialog open={open} onClose={() => setOpen(false)} title={`Remove ${record.fullName}'s data`} labelId={`remove-${record.id}`} size="sm"
-                description="For a person who asked us to delete their details. Their name, email, phone, company and location are wiped from every record of theirs, their links stop working, and nothing is ever sent to them again. This cannot be undone. Their resume files stay until you delete the records permanently."
+                description="For a person who asked us to delete their details. This closes their recruitment links and permanently removes their linked files, interviews, offers and handover from Recruitment."
                 footer={<button type="button" onClick={() => void remove()} disabled={busy || !reason.trim()} className={BTN_DANGER_FILLED}>{busy && <Spinner />}Remove their data</button>}>
                 <label className={LABEL} htmlFor={`remove-reason-${record.id}`}>How the request came in</label>
                 <input id={`remove-reason-${record.id}`} value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="e.g. Email from the person, 24 Nov" className={`${INPUT} mt-1`} />
@@ -92,7 +92,9 @@ export function RemoveDataButton({ orgId, record, onRemoved }: { orgId: string; 
 
 const ACTION_LABELS: Record<string, string> = {
     export: 'Export', ctc_edit: 'Salary changed', offer_edit: 'Offer CTC changed', breakup_edit: 'Breakup changed', merge: 'Merge', removal: 'Data removed',
-    delete: 'Record deleted', hard_delete: 'Deleted permanently', document_view: 'Document opened', assignment_view: 'Assignment file opened',
+    delete: 'Record deleted', hard_delete: 'Deleted permanently', document_view: 'Document opened', assignment_view: 'Assignment file opened', handover_taken: 'Handover taken',
+    privacy_review: 'Privacy review', search: 'Candidate search', resume_download: 'Résumé download',
+    stage_change: 'Stage changed', approval: 'Approval action', offer_event: 'Offer event', permission_change: 'Permission changed',
 };
 
 /** The audit log: who exported, changed a salary or an offer, removed data, opened a document. */
@@ -100,19 +102,22 @@ export function AuditLog({ orgId }: { orgId: string }) {
     const [data, setData] = useState<{ entries: AuditEntry[]; total: number } | null>(null);
     const [page, setPage] = useState(1);
     const [action, setAction] = useState('');
+    const [month, setMonth] = useState('');
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ entries: AuditEntry[]; total: number }>(`/api/candidates/audit${qs({ orgId, page, action: action || undefined })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted) setData(res.ok ? res.data : { entries: [], total: 0 }); });
+        void api<{ entries: AuditEntry[]; total: number }>(`/api/candidates/audit${qs({ orgId, page, action: action || undefined, month: month || undefined })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted) setData(res.ok ? res.data : { entries: [], total: 0 }); });
         return () => ctrl.abort();
-    }, [orgId, page, action]);
+    }, [orgId, page, action, month]);
     const show = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'object' ? Object.entries(v as Record<string, unknown>).map(([k, x]) => `${k}: ${typeof x === 'object' ? JSON.stringify(x) : String(x)}`).join(', ') : String(v));
     return (
         <section className={`${CARD} space-y-2 px-4 py-3`} aria-label="Audit log">
             <div className="flex flex-wrap items-center gap-2">
                 <h2 className="font-display text-base font-semibold text-text-primary">Audit log</h2>
-                <select aria-label="Which actions" value={action} onChange={e => { setAction(e.target.value); setPage(1); }} className={`${INPUT} ml-auto h-8 w-auto text-sm`}>
+                <label className="ml-auto text-xs">Monthly export activity <input type="month" className={`${INPUT} h-8 w-auto`} value={month} onChange={e => { setMonth(e.target.value); setAction(''); setPage(1); }} /></label>
+                <select aria-label="Which actions" value={action} onChange={e => { setAction(e.target.value); setPage(1); }} disabled={!!month} className={`${INPUT} h-8 w-auto text-sm`}>
                     <option value="">Everything</option>{Object.entries(ACTION_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                 </select>
+                <a className={BTN_GHOST} href={`/api/candidates/audit${qs({ orgId, download: '1', action: action || undefined, month: month || undefined })}`}>Export to Excel</a>
             </div>
             {!data ? <Spinner /> : !data.entries.length ? <p className="text-sm text-text-secondary">Nothing logged yet.</p> : (
                 <ol className="space-y-1 text-sm">
@@ -121,7 +126,7 @@ export function AuditLog({ orgId }: { orgId: string }) {
                             <span className="tabular-nums text-text-tertiary">{formatDate(e.at)}</span>
                             <span className="font-medium text-text-primary">{e.user ?? 'Someone'}</span>
                             <span className="text-text-secondary">{ACTION_LABELS[e.action] ?? e.action}{e.detail ? `: ${e.detail}` : ''}</span>
-                            {(e.before !== null || e.after !== null) && e.action !== 'export' && <span className="text-xs text-text-tertiary">{e.before !== null ? `was ${show(e.before)}` : ''}{e.after !== null ? ` · now ${show(e.after)}` : ''}</span>}
+                            {(e.before !== null || e.after !== null) && <span className="text-xs text-text-tertiary">{e.before !== null ? `was ${show(e.before)}` : ''}{e.after !== null ? ` · ${show(e.after)}` : ''}</span>}
                         </li>
                     ))}
                 </ol>

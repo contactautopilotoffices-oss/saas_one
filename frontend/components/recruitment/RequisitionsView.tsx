@@ -80,7 +80,7 @@ const toBody = (f: FormState) => ({
 /** The select's value for a role typed under "Others". */
 const OTHER_ROLE = '__other__';
 
-export default function RequisitionsView({ orgId, mode }: { orgId: string; mode: 'hr' | 'manager' }) {
+export default function RequisitionsView({ orgId, mode, refreshVersion = 0 }: { orgId: string; mode: 'hr' | 'manager'; refreshVersion?: number }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionListResponse | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -99,7 +99,7 @@ export default function RequisitionsView({ orgId, mode }: { orgId: string; mode:
             setState(res.data);
         });
         return () => ctrl.abort();
-    }, [orgId, nonce, notify, reportError]);
+    }, [orgId, nonce, refreshVersion, notify, reportError]);
     const refresh = () => setNonce(n => n + 1);
     const access = state?.access;
     const all = state?.requisitions ?? [];
@@ -133,7 +133,11 @@ export default function RequisitionsView({ orgId, mode }: { orgId: string; mode:
     return (
         <div className="space-y-5">
             <RequisitionForm orgId={orgId} open={form.open} requisition={form.requisition} department={state?.requesterDepartment ?? null} hierarchy={state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
-                onSaved={r => { setForm({ open: false, requisition: null }); refresh(); if (r.status === 'draft') setOpenId(r.id); }} />
+                onSaved={r => {
+                    setForm({ open: false, requisition: null });
+                    setState(current => current && ({ ...current, requisitions: [r, ...current.requisitions.filter(item => item.id !== r.id)] }));
+                    if (r.status === 'draft') setOpenId(r.id);
+                }} />
             <RequisitionDrawer orgId={orgId} id={openId} onClose={() => setOpenId(null)} onChanged={refresh}
                 onEdit={r => { setOpenId(null); setForm({ open: true, requisition: r }); }} />
 
@@ -206,13 +210,13 @@ export default function RequisitionsView({ orgId, mode }: { orgId: string; mode:
                                     <th scope="col" className={K_TH}>Status</th>
                                     <th scope="col" className={K_TH}>Waiting on</th>
                                     <th scope="col" className={K_TH_R}>In pipeline</th>
-                                    <th scope="col" className={K_TH_R}>Age</th>
+                                    <th scope="col" className={K_TH_R}>Working days</th>
                                     <th scope="col" className={K_TH}><span className="sr-only">Action</span></th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {shown.map(r => {
-                                    const late = r.status === 'submitted' && r.ageDays > SLA_DAYS;
+                                    const late = r.status === 'submitted' && r.ageDays >= SLA_DAYS;
                                     const mine = waitingOnMe(r);
                                     return (
                                         <tr key={r.id} className={K_TR}>

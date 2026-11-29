@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { attachOfferPdf, decideOffer, defaultFlowDeps, editBreakup, editLetter, logContact, offerPdfDownload, recordJoining, recordResponse, releaseOffer, staffOfferPdf } from "@/backend/lib/candidates/hiring";
 
-import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionResource, UUID } from "../../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -24,7 +24,7 @@ export async function GET(request: Request, { params }: Params) {
 }
 
 export async function POST(request: Request, { params }: Params) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
+  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"), "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return missing();
@@ -36,6 +36,7 @@ export async function POST(request: Request, { params }: Params) {
     return NextResponse.json({ error: "Choose an offer letter PDF up to 4 MB." }, { status: 400 });
   }
   try {
+    await requirePositionResource(auth, "recruitment_offers", id);
     const offer = await attachOfferPdf(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), id, file.name, Buffer.from(await file.arrayBuffer()));
     return NextResponse.json({ offer });
   } catch (error) {
@@ -56,13 +57,14 @@ export async function POST(request: Request, { params }: Params) {
 export async function PATCH(request: Request, { params }: Params) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, body.action === "decide" ? "reports" : "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
+    if (body.action !== "decide") await requirePositionResource(auth, "recruitment_offers", id);
     const by = await actorFor(auth.admin, auth.user);
     const deps = defaultFlowDeps();
     const a = body.action;

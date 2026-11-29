@@ -212,6 +212,14 @@
       "schedule": "15 * * * *"
     },
     {
+      "path": "/api/cron/recruitment-followups",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/recruitment-monthly",
+      "schedule": "30 3 * * *"
+    },
+    {
       "path": "/api/cron/tracker-sync",
       "schedule": "40 * * * *"
     },

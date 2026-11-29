@@ -15,7 +15,7 @@ export async function completeResumeMailCallback(params: URLSearchParams): Promi
   try {
     const state = params.get('state') ?? '';
     const st = await resumeMailOAuthState(getCandidatesAdmin(), state);
-    const auth = await requireCandidateAccess(st.organization_id);
+    const auth = await requireCandidateAccess(st.organization_id, 'integrations');
     if (auth.error) {
       return {
         ok: false,

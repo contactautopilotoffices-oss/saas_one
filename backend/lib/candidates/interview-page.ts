@@ -11,6 +11,7 @@ import { hasInterviewConsent, saveInterviewConsent } from './interview-consent';
 import { randomBytes } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { canUseCandidate, candidateConsent } from "./candidate-consent";
 
 import { recordAction } from "./actions";
 import { systemActor } from "./applications";
@@ -64,7 +65,8 @@ async function byToken(client: SupabaseClient, token: string): Promise<Row | nul
     if (/public_token|rsvp|does not exist|schema cache/.test(error.message ?? "")) return null;
     throw new CandidateActionError(500, "The interview page could not be opened. Please try again.");
   }
-  return data as unknown as Row | null;
+  const row = data as unknown as Row | null;
+  return row && canUseCandidate(await candidateConsent(client, row.organization_id, row.candidate_id)) ? row : null;
 }
 
 async function onlineMeeting(db: SupabaseClient, row: Row) {

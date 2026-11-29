@@ -24,6 +24,7 @@ import { saveInterviewConsent } from './interview-consent';
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { z } from "zod";
 
 import { assertInPosition, listActions, loadBlacklist, recordAction, REMARK_MAX, type Actor } from "./actions";
@@ -154,6 +155,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const venue = input.venue || null;
 
   const record = await getRecord(client, orgId, input.applicationId);
+  if (!canUseCandidate(await candidateConsent(client, orgId, record.candidateId))) throw new CandidateActionError(409, "Check the candidate's consent before scheduling an interview.");
   const positionId = await assertInPosition(client, orgId, record.candidateId, input.positionId);
   const { data: pos, error: posErr } = await client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
@@ -205,9 +207,13 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   if (input.moveTo) await moveMember(client, orgId, by, positionId, await memberId(client, orgId, positionId, record.candidateId), input.moveTo, null);
 
   // The invites, only those HR ticked.
-  const sent: InterviewSend[] = [];
+  const deliveries: Array<InterviewSend | Promise<InterviewSend>> = [];
   const label = istLabel(input.at);
-  const blacklisted = Boolean(await loadBlacklist(client, orgId, record.candidateId));
+  const [blacklist, contactable, panel] = await Promise.all([
+    loadBlacklist(client, orgId, record.candidateId), canContactCandidate(client, orgId, record.candidateId),
+    input.notify.interviewers && interviewers.length ? client.from("users").select("id, email").in("id", interviewers.map(p => p.id)) : null,
+  ]);
+  const blacklisted = Boolean(blacklist) || !contactable;
   const where = online ? `Join the video call here: ${joinUrl}` : `Please come to: ${venue ?? "our office"}`;
 
   if (input.notify.whatsapp) {
@@ -221,11 +227,11 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     const message = configured && !configured.gaps.length && t
       ? { campaign: t.campaign ?? "", params: configured.params }
       : { campaign: campaignFor("interview_invite"), params: [firstName(record.fullName), param(input.round), param(role), param(label), param(where)] };
-    sent.push(await inviteOnWhatsApp(client, orgId, by, deps, { record, positionId, role, interviewId, round: input.round, where, blacklisted, now, ...message }));
+    deliveries.push(inviteOnWhatsApp(client, orgId, by, deps, { record, positionId, role, interviewId, round: input.round, where, blacklisted, now, ...message }));
   }
   if (input.notify.email) {
-    if (blacklisted) sent.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "This person is blacklisted. No message goes to them." });
-    else if (!record.email) sent.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "No email address on record." });
+    if (blacklisted) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "This person is blacklisted. No message goes to them." });
+    else if (!record.email) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "No email address on record." });
     else {
       const html = emailHtml(`Hello ${firstName(record.fullName)}, your ${input.round} interview for the ${role} role at ${settings.companyName}`,
         [["When", label], ["How", online ? "Video call" : "In person"], ...(venue && !online ? [["Where", venue] as [string, string]] : []),
@@ -233,40 +239,34 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
           ...(settings.companyProfileUrl ? [["About us", settings.companyProfileUrl] as [string, string]] : []),
           ...(pageUrl ? [["The job, and confirm you will attend", pageUrl] as [string, string]] : [])],
         joinUrl, online ? "Open the link a few minutes early. You will be let in when the interview starts. This call will be recorded." : "If this time does not suit you, please tell the recruiter who called you.");
-      sent.push(await tryEmail(deps, record.email, `Interview for ${role} at ${settings.companyName} · ${label}`, html, { to: "candidate", name: record.fullName }));
+      deliveries.push(tryEmail(deps, record.email, `Interview for ${role} at ${settings.companyName} · ${label}`, html, { to: "candidate", name: record.fullName }));
     }
   }
   // Owner 2026-11-24: the hiring manager, the department head and the Director hear of it (not the people on the panel,
   // who have their own invite, nor the person who booked it).
-  if (deps.alertStakeholders) {
-    try {
-      await deps.alertStakeholders(orgId, positionId, {
+  const stakeholders = deps.alertStakeholders?.(orgId, positionId, {
         title: `Interview booked: ${record.fullName} · ${role}`,
         message: `${input.round} interview with ${record.fullName} for ${role} on ${label}${online ? " (video call)" : venue ? ` at ${venue}` : ""}${names ? `, with ${names}` : ""}. Booked by ${by.name ?? "HR"}.`,
         exceptUserIds: [by.id, ...interviewers.map((p) => p.id)],
-      });
-    } catch (e) {
-      console.error("[candidates] interview: stakeholders not told", e);
-    }
-  }
-  if (input.notify.interviewers && interviewers.length) {
-    const { data } = await client.from("users").select("id, email").in("id", interviewers.map((p) => p.id));
-    const emails = new Map(((data ?? []) as { id: string; email: string | null }[]).map((u) => [u.id, u.email]));
+  }).catch(e => console.error("[candidates] interview: stakeholders not told", e));
+  if (panel) {
+    const emails = new Map(((panel.data ?? []) as { id: string; email: string | null }[]).map((u) => [u.id, u.email]));
     const about = [record.currentDesignation, record.currentOrganization].filter(Boolean).join(" at ");
     for (const p of interviewers) {
       const email = emails.get(p.id);
-      if (!email) { sent.push({ to: "interviewer", channel: "email", name: p.name, ok: false, note: "No email address on their account." }); continue; }
+      if (!email) { deliveries.push({ to: "interviewer", channel: "email", name: p.name, ok: false, note: "No email address on their account." }); continue; }
       const html = emailHtml(`Interview: ${record.fullName} for ${role}`,
         [["Round", input.round], ["When", label], ["How", online ? "Video call" : "In person"],
           ...(venue && !online ? [["Where", venue] as [string, string]] : []), ...(about ? [["Candidate", about] as [string, string]] : []), ...(names ? [["Interviewers", names] as [string, string]] : []),
           ...(input.note ? [["Note", input.note] as [string, string]] : []), ["Scheduled by", by.name ?? "HR"]],
         joinUrl, online ? "You go straight in with your login; the candidate waits until someone in the call lets them in. The call is recorded and the notes appear on the candidate's profile." : "HR records the interview from the Recruitment module; the notes appear on the candidate's profile.", cardLinks.get(p.id) ?? null);
-      sent.push(await tryEmail(deps, email, `Interview: ${record.fullName} · ${input.round} · ${label}`, html, { to: "interviewer", name: p.name }));
+      deliveries.push(tryEmail(deps, email, `Interview: ${record.fullName} · ${input.round} · ${label}`, html, { to: "interviewer", name: p.name }));
     }
   }
 
-  const [interview] = (await listInterviews(client, orgId, record.candidateId, deps.appUrl)).filter((i) => i.meetingId === (meeting?.id ?? null) && i.at === input.at);
-  return { interview, sent };
+  const [sent, interviews] = await Promise.all([Promise.all(deliveries), listInterviews(client, orgId, record.candidateId, deps.appUrl), stakeholders]);
+  const [legacyInterview] = interviews.filter(i => i.meetingId === (meeting?.id ?? null) && i.at === input.at);
+  return { interview: interviews.find(i => i.followUpId === interviewId) ?? legacyInterview, sent };
 }
 
 async function memberId(client: SupabaseClient, orgId: string, positionId: string, candidateId: string): Promise<string> {

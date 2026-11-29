@@ -1,17 +1,25 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { Activity, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import {
     ArrowLeft, BadgeIndianRupee, BarChart3, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
-    Layers, Mail, Plus, Search, Send, Settings2, Sparkles, Users, Sun, Moon,
+    Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Sparkles, Users, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
 import RecruitmentHub, { HubTabs, type HubTab } from './RecruitmentHub';
 import { useTheme } from '@/frontend/context/ThemeContext';
+import { api, qs } from '@/frontend/components/candidates/api';
+import { BTN_SECONDARY, Spinner } from '@/frontend/components/candidates/ui';
+import RecruitmentPrivacyView from '@/frontend/components/candidates/RecruitmentPrivacyView';
+import RecruitmentDashboardView from '@/frontend/components/candidates/RecruitmentDashboardView';
+import OffersView from '@/frontend/components/candidates/OffersView';
+import { AuditLog } from '@/frontend/components/candidates/PrivacyControls';
+import HiringManagerCandidates from '../HiringManagerCandidates';
+import RequisitionsView from '../RequisitionsView';
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
@@ -21,7 +29,8 @@ import { useTheme } from '@/frontend/context/ThemeContext';
  * on the same screen.
  */
 
-type WorkspaceView = 'home' | RecruitmentView;
+type WorkspaceView = 'home' | 'privacy' | RecruitmentView;
+type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; privacy: boolean; requests: boolean };
 
 const RAIL: Array<{ id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'home', label: 'Home', icon: LayoutDashboard },
@@ -37,12 +46,13 @@ const RAIL: Array<{ id: WorkspaceView; label: string; icon: React.ComponentType<
     { id: 'sheets', label: 'Sheets', icon: FileSpreadsheet },
     { id: 'dashboard', label: 'Reports', icon: BarChart3 },
     { id: 'settings', label: 'Settings', icon: Settings2 },
+    { id: 'privacy', label: 'Privacy', icon: ClipboardList },
 ];
 
 const TITLES: Record<WorkspaceView, string> = {
     home: 'Recruitment', search: 'Search', requisitions: 'Hiring requests', positions: 'Positions', pipeline: 'Pipeline',
     offers: 'Offers', candidates: 'People', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
-    dashboard: 'Reports', settings: 'Settings',
+    dashboard: 'Reports', settings: 'Settings', privacy: 'Privacy',
 };
 
 const DESCRIPTIONS: Record<WorkspaceView, string> = {
@@ -59,27 +69,48 @@ const DESCRIPTIONS: Record<WorkspaceView, string> = {
     sheets: 'Keep recruitment trackers connected and up to date.',
     dashboard: 'Understand hiring progress and where to focus next.',
     settings: 'Shape the stages, decisions and templates your team uses.',
+    privacy: 'Review consent and inactive candidate records.',
 };
 
 const isView = (v: string | null): v is RecruitmentView => !!v && (RECRUITMENT_VIEW_IDS as readonly string[]).includes(v);
 
 export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
-    const router = useRouter();
-    const pathname = usePathname();
     const searchParams = useSearchParams();
     const { user, membership } = useAuth();
     const [tab, setTab] = useState<HubTab>('overview');
     const { theme, toggleTheme } = useTheme();
+    const [accessAttempt, setAccessAttempt] = useState(0);
+    const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
+    const [importRefreshes, setImportRefreshes] = useState({ resumes: 0, sheets: 0 });
+    const [accessState, setAccessState] = useState<{ orgId: string; access: Access | null; error: string } | null>(null);
+    useEffect(() => {
+        const ctrl = new AbortController();
+        void api<Access>(`/api/recruitment/access${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
+            if (!ctrl.signal.aborted) setAccessState({ orgId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error });
+        });
+        return () => ctrl.abort();
+    }, [orgId, accessAttempt]);
 
     const viewParam = searchParams?.get('view') ?? null;
-    const view: WorkspaceView = isView(viewParam) ? viewParam : 'home';
+    const access = accessState?.orgId === orgId ? accessState.access : null;
+    const view: WorkspaceView = viewParam === 'privacy' && access?.privacy ? 'privacy'
+        : isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
+    useEffect(() => {
+        if (!refreshingView) return;
+        const frame = requestAnimationFrame(() => setRefreshingView(null));
+        return () => cancelAnimationFrame(frame);
+    }, [refreshingView]);
+    const refreshTab = () => {
+        if (access?.hr && (view === 'resumes' || view === 'sheets')) setImportRefreshes(current => ({ ...current, [view]: current[view] + 1 }));
+        else setRefreshingView(view);
+    };
+    const refreshButton = <button type="button" className={BTN_SECONDARY} onClick={refreshTab} disabled={refreshingView === view} aria-label="Refresh this tab"><RefreshCw className="h-4 w-4" aria-hidden />Refresh</button>;
 
     const go = useCallback((next: WorkspaceView) => {
-        const params = new URLSearchParams(searchParams?.toString() ?? '');
-        if (next === 'home') params.delete('view'); else params.set('view', next);
-        const q = params.toString();
-        router.replace(`${pathname}${q ? `?${q}` : ''}`, { scroll: false });
-    }, [pathname, router, searchParams]);
+        const url = new URL(window.location.href);
+        if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
+        if (url.href !== window.location.href) window.history.replaceState(null, '', url);
+    }, []);
 
     // Back to the app: the HR logins' home is the HR console, everyone else's (Tech, admins) the dashboard.
     // Same role source as the shared sidebar.
@@ -89,15 +120,36 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const firstName = ((user?.user_metadata?.full_name as string | undefined) || user?.email?.split('@')[0] || '').split(' ')[0];
     const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
 
+    if (accessState?.orgId !== orgId) return <div className="p-5"><Spinner /></div>;
+    if (!access) return <div className="space-y-2 p-5">
+        <p role="alert">{accessState.error || 'Recruitment is unavailable for this account.'}</p>
+        <button type="button" className={BTN_SECONDARY} onClick={() => { setAccessState(null); setAccessAttempt(n => n + 1); }}>Try again</button>
+    </div>;
+    if (!access.hr) {
+        const section = view === 'offers' && access.reports ? 'offers' : view === 'requisitions' && (access.requests || access.reports)
+            ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
+        return <main className="mx-auto max-w-6xl space-y-4 p-5">
+            <Link href={appHref} className={BTN_SECONDARY}><ArrowLeft className="h-4 w-4" />Back to dashboard</Link>
+            <nav aria-label="Recruitment sections" className="flex flex-wrap gap-2">
+                {access.reports && <><button type="button" className={BTN_SECONDARY} onClick={() => go('dashboard')}>Reports</button>
+                    <button type="button" className={BTN_SECONDARY} onClick={() => go('offers')}>Offer approvals</button></>}
+                {(access.requests || access.reports) && <button type="button" className={BTN_SECONDARY} onClick={() => go('requisitions')}>Hiring requests</button>}
+                {refreshButton}
+            </nav>
+            <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
+            {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
+            {section === 'offers' && <OffersView orgId={orgId} />}
+            {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} /><HiringManagerCandidates orgId={orgId} /></>}
+            {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p>No recruitment workspace is assigned to this account.</p>)}
+            </Activity>
+        </main>;
+    }
+
     return (
         // data-recruitment-workspace switches on the workspace skin in app/globals.css (neutral surface tokens, this page only).
         <div data-recruitment-workspace="" className="relative isolate flex min-h-[calc(100dvh/var(--app-zoom,1))] flex-col overflow-hidden bg-[#f4f5fc] text-[#17152e] md:flex-row dark:bg-[#171717] dark:text-[#fafaf9]">
             <a href="#recruitment-main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-white focus:p-3 focus:text-stone-700">Skip to recruitment content</a>
-            {/* Soft colour behind the glass (design "21 · Hub"). Decoration only. */}
-            <div aria-hidden className="pointer-events-none absolute -top-44 left-40 -z-10 h-[520px] w-[520px] rounded-full bg-indigo-300 opacity-[.10] blur-[100px] motion-safe:animate-[rw-drift_17s_ease-in-out_infinite_alternate] dark:opacity-[.16]" />
-            <div aria-hidden className="pointer-events-none absolute -right-32 top-64 -z-10 h-[460px] w-[460px] rounded-full bg-violet-300 opacity-[.10] blur-[100px] motion-safe:animate-[rw-drift_17s_ease-in-out_-6s_infinite_alternate] dark:opacity-[.16]" />
-            <div aria-hidden className="pointer-events-none absolute -bottom-52 left-[34%] -z-10 h-[500px] w-[500px] rounded-full bg-indigo-200 opacity-[.12] blur-[100px] motion-safe:animate-[rw-drift_17s_ease-in-out_-11s_infinite_alternate] dark:opacity-[.16]" />
-            <style>{'@keyframes rw-drift{from{transform:translate(0,0) scale(1)}to{transform:translate(50px,-36px) scale(1.14)}}'}</style>
+            <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_30%_0%,#a5b4fc,transparent_45%),radial-gradient(ellipse_at_100%_45%,#c4b5fd,transparent_40%)] opacity-15 dark:opacity-10" />
 
             <nav
                 aria-label="Recruitment sections"
@@ -106,7 +158,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                 <div className="hidden justify-center pb-2.5 pt-0.5 md:flex">
                     <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-indigo-600 text-white"><Sparkles className="h-5 w-5" aria-hidden /></span>
                 </div>
-                {RAIL.map(({ id, label, icon: Icon }) => {
+                {RAIL.filter(item => item.id === 'privacy' ? access.privacy : item.id !== 'settings' || access.configure).map(({ id, label, icon: Icon }) => {
                     const on = view === id;
                     return (
                         <button
@@ -144,6 +196,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                     </div>
                     {view === 'home' && <HubTabs tab={tab} setTab={setTab} />}
                     <div className="grow" />
+                    {refreshButton}
                     {view !== 'search' && (
                         <button
                             type="button"
@@ -168,16 +221,21 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                     )}
                 </header>
 
-                {view === 'home' && <RecruitmentHub orgId={orgId} firstName={firstName} onOpen={go} tab={tab} setTab={setTab} />}
+                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} firstName={firstName} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
+                {view === 'privacy' && <Activity mode={refreshingView === 'privacy' ? 'hidden' : 'visible'}><RecruitmentPrivacyView orgId={orgId} /></Activity>}
 
                 {/* Every other rail item is the existing Recruitment view. Kept mounted once opened, so going Home and
                     back never loses a search or an upload in progress. */}
                 <div data-recruitment-views="" className="min-w-0">
                     <CandidateSearchTab
+                        key={orgId}
                         orgId={orgId}
                         collapseStyle="chevron"
-                        view={view === 'home' ? null : view}
+                        view={view === 'home' || view === 'privacy' ? null : view}
                         onViewChange={go}
+                        initialPositionId={searchParams?.get('position') ?? undefined}
+                        refreshingView={isView(refreshingView) ? refreshingView : null}
+                        importRefreshes={importRefreshes}
                         hideTabs
                     />
                 </div>

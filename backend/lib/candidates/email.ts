@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { canContactCandidate } from './candidate-consent';
 import { z } from 'zod';
 import { ZohoMailService, ZohoMailSendError } from '@/backend/services/zohoMailService';
 import { htmlToText } from '@/backend/lib/mail/text';
@@ -107,6 +108,7 @@ async function candidateRecipient(db: SupabaseClient, orgId: string, candidateId
   emailDb(result.error);
   if (!result.data || !z.string().email().safeParse(result.data.email).success) throw new CandidateActionError(400, 'This candidate needs a valid email address on their record.');
   if (result.data.blacklisted_at) throw new CandidateActionError(409, 'This candidate is blacklisted. No email will be sent.');
+  if (!await canContactCandidate(db, orgId, candidateId)) throw new CandidateActionError(409, 'Check the candidate’s consent before sending email.');
   return String(result.data.email).trim().toLowerCase();
 }
 export async function saveEmailDraft(db: SupabaseClient, orgId: string, userId: string, input: unknown) {
@@ -153,6 +155,11 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
     const blocked = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', m.recipient.replace(/[\\%_]/g, '\\$&')).not('blacklisted_at', 'is', null).limit(1);
     emailDb(blocked.error);
     if (blocked.data?.length) throw new CandidateActionError(409, 'This email address belongs to a blacklisted candidate. No email will be sent.');
+    const matches = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', m.recipient.replace(/[\\%_]/g, '\\$&'));
+    emailDb(matches.error);
+    for (const person of matches.data ?? []) {
+      if (!await canContactCandidate(db, orgId, person.id)) throw new CandidateActionError(409, 'Check the candidate’s consent before sending email.');
+    }
     const reply = m.reply_to_id ? await row(db, orgId, m.reply_to_id) : null;
     if (reply && (reply.connection_id !== c.id || reply.direction !== 'incoming' || reply.sender !== m.recipient)) throw new CandidateActionError(409, 'The reply destination changed. Create a fresh draft.');
     const g = grant(c, db);

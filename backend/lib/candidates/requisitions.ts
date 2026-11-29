@@ -21,7 +21,7 @@
  * Who the approvers are, the CTC level and the target days are set in the Tech dashboard's HR Configs tab (owner
  * 2026-11-20: "move this Hiring request approvals section to the tech login in HR configs tab"; the Tech team and admins
  * change them; organization_settings.recruitment_config), never in code. The HR Head is picked from the HR team, the
- * Director from the org super admins (approverPools). Nothing here sends anything: every
+ * Director from directors and org super admins, with Tech users eligible for either (approverPools). Nothing here sends anything: every
  * change hands an event to `deps.notify` (the routes pass requisition-notify.ts; tests pass a recorder).
  *
  * Access is the caller's job (the routes' requireOrgMember); everything here runs with the service role.
@@ -31,10 +31,12 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { namesOf, type Actor } from "./actions";
-import { CANDIDATE_ACCESS_ROLES } from "./config";
+import { audit } from "./audit";
 import { DEFAULT_REJECTION_REASONS } from "./stage-list";
 import { EMPTY_FILTERS } from "./filters";
 import { DEFAULT_OUTREACH, SettingsError, toOutreachSettings, validateOutreachSettings, type OutreachSettings } from "./outreach-settings";
+import { workingHoursBetween } from "./workdays";
+import { canActAtApprovalLevel, candidateRoleFacts, resolveCandidateAccess } from "./access";
 import { createPosition } from "./positions";
 import { CandidateActionError } from "./records";
 import {
@@ -85,20 +87,10 @@ const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : typeo
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v) || null);
 const day = (v: unknown): string | null => { const s = isoOrNull(v); return s ? s.slice(0, 10) : null; };
 const num = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : Number(v));
-const daysBetween = (from: string | null, to: string | null, now: Date) => (from ? Math.max(0, Math.floor(((to ? new Date(to) : now).getTime() - new Date(from).getTime()) / 86_400_000)) : 0);
+const daysBetween = (from: string | null, to: string | null, now: Date) =>
+  from ? Math.floor(workingHoursBetween(new Date(from), to ? new Date(to) : now) / 24) : 0;
 
-/** Working days (Monday to Saturday) between two instants, for the SLA. */
-export function workingDaysBetween(from: Date, to: Date): number {
-  if (to <= from) return 0;
-  let days = 0;
-  const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate()));
-  const end = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate()));
-  while (d < end) {
-    d.setUTCDate(d.getUTCDate() + 1);
-    if (d.getUTCDay() !== 0) days += 1;
-  }
-  return days;
-}
+export { workingDaysBetween } from "./workdays";
 
 // Settings ------------------------------------------------------------------------------------------------------------
 
@@ -146,6 +138,7 @@ export async function saveOutreachSettings(client: SupabaseClient, orgId: string
     throw error;
   }
   const current = await loadRecruitmentConfig(client, orgId);
+  if (body && typeof body === "object" && !("deadlines" in body)) outreach.deadlines = current.outreach.deadlines;
   const existingFiles = new Set(current.outreach.assignment.library.map(t => t.attachment?.key));
   for (const { attachment } of outreach.assignment.library) {
     if (attachment && !existingFiles.has(attachment.key)) {
@@ -166,6 +159,7 @@ export async function saveOutreachSettings(client: SupabaseClient, orgId: string
       JSON.stringify(current.outreach.applicationForm) !== JSON.stringify(outreach.applicationForm) ? `application form (${outreach.applicationForm.fields.length} questions)` : null,
       JSON.stringify(current.outreach.templates) !== JSON.stringify(outreach.templates) ? `message templates (${outreach.templates.length})` : null,
       JSON.stringify(current.outreach.auto) !== JSON.stringify(outreach.auto) ? `automatic outreach ${outreach.auto.enabled ? "on" : "off"}` : null,
+      JSON.stringify(current.outreach.deadlines) !== JSON.stringify(outreach.deadlines) ? "working-day deadlines" : null,
       current.outreach.companyName !== outreach.companyName ? `company name "${outreach.companyName}"` : null,
     ].filter(Boolean);
     const { error: logError } = await client.from("recruitment_stage_changes").insert({
@@ -379,13 +373,12 @@ export async function mayConfigureApprovals(client: SupabaseClient, userId: stri
 export interface PickablePerson { id: string; name: string; department: string | null; role: string | null }
 
 export const HR_ROLES: readonly string[] = ["hr", "hr_head", "hr_manager", "hr_ops"];
-export const DIRECTOR_ROLES: readonly string[] = ["org_super_admin"];
+export const DIRECTOR_ROLES: readonly string[] = ["org_super_admin", "director"];
 const isHrDepartment = (d: string | null | undefined) => /^(hr|human\s*resources?)\b/i.test((d ?? "").trim());
 
 /**
- * Owner 2026-11-20: "these dropdowns … must only have hr team members, and directors must have org super admins".
- * HR Head (and backup): the Task Manager's Human Resources department, and anyone with an HR role. Director (and
- * backup): the org super admins. `people` is the Task Manager's list; `roles` the organisation's active roles by person;
+ * HR Head and backup come from HR or Tech. Director and backup come from directors, org super admins or Tech.
+ * `people` is the Task Manager's list; `roles` the organisation's active roles by person;
  * `names` fills in someone with the role who is not on the Task Manager's list.
  */
 export function approverPools(
@@ -405,8 +398,8 @@ export function approverPools(
   const ids = new Set([...people.map((p) => p.id), ...roles.map((r) => r.userId)]);
   const sort = (list: PickablePerson[]) => list.sort((a, b) => a.name.localeCompare(b.name));
   return {
-    hr: sort([...ids].filter((id) => isHrDepartment(byId.get(id)?.department) || has(id, HR_ROLES)).map(person)),
-    directors: sort([...ids].filter((id) => has(id, DIRECTOR_ROLES)).map(person)),
+    hr: sort([...ids].filter((id) => isHrDepartment(byId.get(id)?.department) || has(id, [...HR_ROLES, "tech"])).map(person)),
+    directors: sort([...ids].filter((id) => has(id, [...DIRECTOR_ROLES, "tech"])).map(person)),
   };
 }
 
@@ -563,15 +556,15 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
   const parsed = ConfigInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Those settings are not valid.");
   const current = await loadRecruitmentConfig(client, orgId);
-  // Owner 2026-11-20: the HR Head from the HR team, the Director from the org super admins (a person already set may stay).
+  // Keep existing assignments when saving other settings.
   if (pools) {
     const check = (label: string, wanted: string | null | undefined, was: string | null, pool: PickablePerson[], who: string) => {
       if (wanted && wanted !== was && !pool.some((p) => p.id === wanted)) throw new CandidateActionError(400, `The ${label} must be ${who}.`);
     };
-    check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "someone in the HR team");
-    check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "someone in the HR team");
-    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "an org super admin");
-    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "an org super admin");
+    check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "someone in HR or Tech");
+    check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "someone in HR or Tech");
+    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "a Director, org super admin, or Tech team member");
+    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "a Director, org super admin, or Tech team member");
   }
   const next: RecruitmentConfig = {
     hrHead: { userId: parsed.data.hrHead?.userId === undefined ? current.hrHead.userId : parsed.data.hrHead.userId, backupUserId: parsed.data.hrHead?.backupUserId === undefined ? current.hrHead.backupUserId : parsed.data.hrHead.backupUserId },
@@ -617,7 +610,7 @@ const approversAt = (c: RecruitmentConfig, level: ApprovalLevel): string[] => [s
 /** Hours a request has waited at its current level (0 when unknown). */
 const hoursAtLevel = (levelEnteredAt: unknown, now: Date) => {
   const at = isoOrNull(levelEnteredAt);
-  return at ? Math.max(0, (now.getTime() - new Date(at).getTime()) / 3_600_000) : 0;
+  return at ? workingHoursBetween(new Date(at), now) : 0;
 };
 
 /**
@@ -655,10 +648,12 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
   ]);
   const isMaster = Boolean((userRow.data as { is_master_admin?: boolean } | null)?.is_master_admin);
   const roles = ((orgRows.data ?? []) as { role: string | null; is_active: boolean | null }[]).filter((r) => r.is_active !== false).map((r) => (r.role ?? "").toLowerCase());
-  const seesAll = isMaster || roles.some((r) => (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(r) || ["director", "org_admin", "owner", "master_admin", "super_admin"].includes(r));
+  const facts = { isMasterAdmin: isMaster, orgRoles: roles };
+  const seesAll = resolveCandidateAccess(facts, "reports");
   const headOf = departmentsHeadedBy(config, userId);
   // Owner 2026-11-24: a department head decides first on their departments' requests.
-  const approverLevels: RequisitionLevel[] = [...(headOf.length ? ["hod" as const] : []), ...APPROVAL_LEVELS.filter((level) => approversAt(config, level).includes(userId))];
+  const approverLevels: RequisitionLevel[] = [...(headOf.length && canActAtApprovalLevel(facts, "hod") ? ["hod" as const] : []),
+    ...APPROVAL_LEVELS.filter((level) => canActAtApprovalLevel(facts, level) && approversAt(config, level).includes(userId))];
   const canRaise = await canRaiseRequisitions(client, userId, orgId, config);
   // Someone picked to raise requests, or a department head, counts as a member even with only property roles.
   return { seesAll, approverLevels, configured: configured(config), canRaise, headOf, userId, config, member: isMaster || roles.length > 0 || canRaise || headOf.length > 0 };
@@ -931,6 +926,8 @@ async function record(client: SupabaseClient, orgId: string, requisitionId: stri
     reason: entry.reason ?? null, by_user: by?.id ?? null, by_name: by?.name ?? null, via: entry.via ?? "app", created_at: new Date().toISOString(),
   });
   if (error) fail("record the step", error);
+  await audit(client, orgId, by, { action: "approval", entityType: "requisition", entityId: requisitionId,
+    after: { level: entry.level, action: entry.action, inPlan: entry.inPlan }, detail: entry.reason });
 }
 
 /**
@@ -1107,6 +1104,9 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   // The HR Head deciding at the department head's level (after 48 h) decides as the HR Head.
   const steppingIn = level === "hod" && by.id !== row.current_approver_id;
   const acting: RequisitionLevel = steppingIn ? "hr_head" : level;
+  if (!canActAtApprovalLevel(await candidateRoleFacts(by.id, orgId, client), acting)) {
+    throw new CandidateActionError(403, "Your active recruitment role cannot approve at this step.");
+  }
   const noted = (text: string | null) => (steppingIn ? [text, `Decided in place of the department head (no decision in ${HOD_DECISION_HOURS} hours).`].filter(Boolean).join(" ") : text);
 
   const now = nowDate.toISOString();
@@ -1319,7 +1319,8 @@ export async function unassignedRoles(client: SupabaseClient, orgId: string, now
   if (!rows.length) return [];
   const { data: positions } = await client.from("candidate_positions").select("id, recruiter_id, status").eq("organization_id", orgId).in("id", rows.map((r) => r.position_id as string)).is("deleted_at", null);
   const open = new Set(((positions ?? []) as { id: string; recruiter_id: string | null; status: string }[]).filter((p) => !p.recruiter_id && p.status === "open").map((p) => p.id));
-  return rows.filter((r) => open.has(r.position_id as string)).map((r) => toRequisition(r, new Map(), now));
+  return rows.filter((r) => open.has(r.position_id as string) && hoursAtLevel(r.decided_at, now) >= hours)
+    .map((r) => toRequisition(r, new Map(), now));
 }
 
 /** Who may decide now: it waits at a level this person approves at, and they did not raise it. */
@@ -1343,8 +1344,7 @@ export async function waitingRequisitions(client: SupabaseClient, orgId: string,
   const names = await namesOf(client, rows.map((r) => r.current_approver_id as string).filter(Boolean));
   return rows.map((r) => {
     const requisition = toRequisition(r, names, now);
-    const since = requisition.levelEnteredAt ? new Date(requisition.levelEnteredAt).getTime() : now.getTime();
-    return { requisition, hoursAtLevel: Math.max(0, (now.getTime() - since) / 3_600_000) };
+    return { requisition, hoursAtLevel: hoursAtLevel(requisition.levelEnteredAt, now) };
   });
 }
 

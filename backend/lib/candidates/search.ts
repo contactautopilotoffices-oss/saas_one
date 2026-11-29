@@ -102,7 +102,9 @@ export async function searchCandidates(
   const hits = (data ?? []) as HybridRow[];
   const matchingCount = hits[0]?.matching_count ?? 0;
   const rows = await getRecordRows(client, orgId, hits.map((h) => h.application_id));
-  const byId = new Map(rows.map((row) => [row.id, toRecord(row)]));
+  const { eligibleCandidateIds } = await import("./candidate-consent");
+  const eligible = await eligibleCandidateIds(client, orgId, [...new Set(rows.map(row => row.candidate_id))]);
+  const byId = new Map(rows.filter(row => eligible.has(row.candidate_id)).map((row) => [row.id, toRecord(row)]));
   const records = hits.map((h) => byId.get(h.application_id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
   const retrievedAt = Date.now();
 

@@ -20,7 +20,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},membership:{},loading:false});` :
     args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr'];` :
     args.path==='next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
-    `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const router={replace(url){history.replaceState(null,'',url);dispatchEvent(new PopStateEvent('popstate'))},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>'/test-org/recruitment'; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
+    `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   }}]
  });
  const css=(await postcss([tailwind()]).process(await readFile('app/globals.css','utf8'),{from:resolve('app/globals.css')})).css;
@@ -37,21 +37,50 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
   if (screenshots) await mkdir(screenshots,{recursive:true});
   for(const width of [1440,390]) {
    const page=await browser.newPage({viewport:{width,height:1000},reducedMotion:'reduce'});
-   const errors=[]; page.on('pageerror',e=>{errors.push(e.message); console.error(e.message)});
+   page.setDefaultTimeout(10_000);
+   const errors=[]; page.on('pageerror',e=>{errors.push(e.message); console.error(e.stack)});
    const candidate = {id:'candidate-1',candidateId:'person-1',fullName:'Asha Rao',email:'asha@example.com',phone:'9876543210',currentDesignation:'Facility Manager',currentOrganization:'Example Ltd',location:'Mumbai',role:'Senior Facility Manager',status:'in_process',totalExpMonths:72,relevantExpMonths:48,noticePeriodDays:30,currentInhand:50000,expectedInhand:65000,sheetId:null,sheetName:null,sourceRow:null,candidateSource:'Referral',sourcingDate:'2026-11-20',remark:null,createdAt:'2026-11-20',updatedAt:'2026-11-25',deletedAt:null,indexed:true};
    const stages=[{key:'screening',name:'Screening',column:'Screening',kind:'progress',tone:'violet',whatsapp:false,message:null,needsRemark:false,hidden:false},{key:'interview',name:'Interview',column:'Interview',kind:'progress',tone:'teal',whatsapp:false,message:null,needsRemark:false,hidden:false}];
    const position={id:'position-1',title:'Senior Facility Manager',status:'open',department:'Operations',location:'Mumbai',employmentType:'full_time',createdAt:'2026-11-20',daysOpen:6,targetDays:30,inPipeline:1,counts:{screening:1},filters:{},prefer:{},summary:'Lead workplace operations and a growing facilities team.',openings:2,recruiterId:null,budgetMin:null,budgetMax:null};
    const offer={id:'offer-1',candidateName:'Asha Rao',candidateId:'person-1',positionTitle:position.title,positionId:position.id,status:'pending',proposedCtc:780000,bandMin:600000,bandMax:900000,variancePct:null,breakup:{},joiningDate:'2026-12-15',canDecide:true,currentLevel:'hr_head',letterGaps:[],events:[],createdAt:'2026-11-25'};
-   await page.route('**/api/**',route=>{
+   const member={id:'member-1',positionId:position.id,candidateId:candidate.candidateId,applicationId:candidate.id,record:candidate,stage:'screening',stageChangedAt:'2026-11-10',addedAt:'2026-11-10',remark:null};
+   const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+   const interviews=[
+    {id:'interview-1',candidateName:'Asha Rao',round:'First round',at:`${today}T10:00:00+05:30`},
+    {id:'interview-2',candidateName:'Priya Shah',round:'Final round',at:`${today}T12:00:00+05:30`},
+   ].map(iv=>({...iv,applicationId:candidate.id,positionTitle:position.title,mode:'online',status:'scheduled',joinPath:'/meet/example',panel:[],canManage:true}));
+   let accessReads=0, summaryReads=0, pipelineReads=0, pendingDrop;
+   await page.route('**/api/**',async route=>{
     const url=route.request().url();
     let body;
-    if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
+    if(url.includes('/recruitment/access?')) {
+     if (++accessReads===1 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
+     body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
+    }
+    else if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
     else if(url.includes('/positions?')) body={positions:[position]};
-    else if(url.includes('/members?')) body={members:[{id:'member-1',applicationId:candidate.id,record:candidate,stage:'screening',stageChangedAt:'2026-11-10',addedAt:'2026-11-10',remark:null}]};
+    else if(url.includes('/members?')) {
+     if (++pipelineReads===1 && width===1440) return route.fulfill({status:503,json:{error:'Test pipeline failure'}});
+     body={members:[member]};
+    }
+    else if(url.endsWith('/members/member-1') && route.request().method()==='PATCH') {
+     const move=route.request().postDataJSON();
+     const accepted=await new Promise(resolve=>{pendingDrop={move,resolve};});
+     if (!accepted) return route.fulfill({status:400,json:{error:'Test move rejected'}});
+     member.stage=move.stage;
+     body={member,notification:null,screening:null};
+    }
     else if(url.includes('/stages?')) body={stages,changes:[],counts:{}};
+    else if(url.includes('/resumes/summary?')) { summaryReads++; body={total:0,totalBytes:0,devices:[],linked:0,unlinked:0,textPending:0,scanPending:0,extractPending:0,unreadable:0,rejected:0,other:0}; }
+    else if(url.includes('/resumes?')) body={files:[],total:0};
     else if(url.includes('/recruiters?')) body={people:[]};
-    else if(url.includes('/dashboard?')) body={activeCandidates:2,interviewWeek:[{date:'2026-11-23',count:1}],spotlight:[{record:candidate,position,column:'Screening',member:{id:'member-1',score:null}},{record:{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'},position,column:'Interview',member:{id:'member-2',score:{overall:4,scorecards:1,rounds:[{round:'HR',overall:4,scorecards:1}]}}}],roles:[{...position,recruiterName:null,ageing:false,byColumn:[1,0],rejectedByColumn:[0,0],nextAction:'Review screening candidates'}],funnel:[{column:'Screening',count:1,rejected:0},{column:'Interview',count:0,rejected:0}],sources:[{source:'Referral',count:1}],today:{interviews:[],scorecardsPending:[],waiting:[],offersAwaiting:[]},metrics:null};
-    else if(url.includes('/interviews?')) body={interviews:[]};
+    else if(url.includes('/dashboard?')) body={activeCandidates:2,interviewWeek:[{date:today,count:2}],spotlight:[{record:candidate,position,column:'Screening',member:{id:'member-1',score:null}},{record:{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'},position,column:'Interview',member:{id:'member-2',score:{overall:4,scorecards:1,rounds:[{round:'HR',overall:4,scorecards:1}]}}}],roles:[{...position,recruiterName:null,ageing:false,byColumn:[1,0],rejectedByColumn:[0,0],nextAction:'Review screening candidates'}],funnel:[{column:'Screening',count:1,rejected:0},{column:'Interview',count:0,rejected:0}],sources:[{source:'Referral',count:1}],today:{interviews:interviews.filter(iv=>iv.status!=='cancelled'),scorecardsPending:[],waiting:[],offersAwaiting:[]},metrics:null};
+    else if(url.includes('/interviews?')) body={interviews:interviews.filter(iv=>iv.status!=='cancelled')};
+    else if(url.endsWith('/interviews/follow-up')) {
+     const {id,status}=route.request().postDataJSON();
+     interviews.find(iv=>iv.id===id).status=status;
+     body={status,told:0};
+    }
     else if(url.includes('/offers?')) body=url.includes('handovers=')?{handovers:[]}:{offers:[offer,{...offer,id:'offer-2',candidateName:'Priya Shah',canDecide:false}]};
     else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
     else if(url.includes('/sheets?')) body={sheets:[]};
@@ -59,6 +88,10 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body || {error:'Could not load this section. Try again.'})});
    });
    await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment`);
+   if (width===1440) {
+    await page.getByRole('alert').getByText('Test access failure').waitFor();
+    await page.getByRole('button',{name:'Try again'}).click();
+   }
    await page.getByRole('tab',{name:'Overview',exact:true}).waitFor();
    await page.evaluate(()=>document.fonts.ready);
    assert.ok(await page.evaluate(()=>document.fonts.check('16px Manrope')));
@@ -75,6 +108,21 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     await page.getByRole('region',{name:region,exact:true}).waitFor();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${tab} fits ${width}px`);
     if (screenshots) await page.screenshot({path:`${screenshots}/hub-${tab.toLowerCase()}-${width}.png`,fullPage:true});
+   }
+   if (width===1440) {
+    await page.getByRole('tab',{name:'Interviews',exact:true}).click();
+    const lineup=page.getByRole('region',{name:"Today's line-up"});
+    const details=page.getByRole('region',{name:'Interview details'});
+    await lineup.getByRole('button',{name:/Asha Rao/}).click();
+    await details.getByRole('button',{name:'Mark done'}).click();
+    await details.getByText('Done',{exact:true}).waitFor();
+    assert.equal(await details.getByRole('link',{name:'Join the call'}).count(),0);
+    assert.equal(await page.getByText('Hybrid',{exact:true}).count(),0);
+    await lineup.getByRole('button',{name:/Priya Shah/}).click();
+    page.once('dialog',dialog=>dialog.accept());
+    await details.getByRole('button',{name:'Cancel interview'}).click();
+    await details.getByRole('status').getByText('Interview cancelled.').waitFor();
+    assert.equal(await lineup.getByRole('button',{name:/Priya Shah/}).count(),0);
    }
    await page.getByRole('tab',{name:'Candidates',exact:true}).click();
    const spotlight=page.getByRole('region',{name:'Candidate spotlight',exact:true});
@@ -96,6 +144,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    if (screenshots) await page.screenshot({path:`${screenshots}/home-${width}.png`,fullPage:true});
    await page.locator('#recruitment-nav-positions').click();
    await page.getByRole('button',{name:'Senior Facility Manager',exact:true}).waitFor();
+   assert.equal(summaryReads,0,'the workspace does not request unused resume badges');
+   assert.equal(new URL(page.url()).searchParams.get('view'),'positions');
    await page.getByRole('button',{name:'List view',exact:true}).click();
    assert.equal(await page.locator('[data-job-layout]').getAttribute('data-job-layout'),'list');
    await page.getByRole('searchbox',{name:'Search jobs',exact:true}).fill('Senior');
@@ -130,7 +180,44 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     if(id==='dashboard') { await screen.getByRole('button',{name:'Role health',exact:true}).click(); await screen.getByRole('region',{name:'Roles',exact:true}).waitFor(); }
     if(id==='settings') { await screen.getByRole('button',{name:'Offer letters',exact:true}).click(); await screen.getByRole('heading',{name:'Offer letters',exact:true}).waitFor(); }
     if(id==='requisitions') { await screen.getByRole('button',{name:/Waiting for your decision/}).click(); await screen.getByRole('region',{name:'Approval inbox'}).waitFor(); }
-    if(id==='pipeline') { await screen.getByRole('region',{name:'Role brief'}).waitFor(); await screen.getByText('1 candidate needs a follow-up').click(); }
+    if(id==='pipeline') {
+     await screen.getByRole('region',{name:'Role brief'}).waitFor();
+     if (width===1440) {
+      await screen.getByRole('alert').getByText('Test pipeline failure').waitFor();
+      await screen.getByRole('button',{name:'Retry pipeline'}).click();
+     }
+     await screen.getByText('1 candidate needs a follow-up').click();
+     if (width===1440) {
+      const source=screen.getByRole('group',{name:'Screening',exact:true});
+      const target=screen.getByRole('group',{name:'Interview',exact:true});
+      const card={name:'Move Asha Rao'};
+      const drop=async accepted=>{
+       const from=await source.getByRole('listitem',card).boundingBox();
+       const to=await target.boundingBox();
+       await page.mouse.move(from.x+from.width-22,from.y+12);
+       await page.mouse.down();
+       await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:12});
+       await page.mouse.up();
+       try {
+        await target.getByRole('listitem',card).waitFor({timeout:3000});
+        assert.deepEqual(pendingDrop.move,{orgId:'test-org',stage:'interview',expectedStage:'screening'});
+       } finally { pendingDrop?.resolve(accepted); }
+      };
+      const reads=pipelineReads;
+      await drop(false);
+      await source.getByRole('listitem',card).waitFor();
+      await drop(true);
+      await screen.getByLabel('Position',{exact:true}).locator('xpath=self::*[not(@disabled)]').waitFor();
+      await target.getByRole('listitem',card).waitFor();
+      assert.equal(pipelineReads,reads,'a successful move does not reload the board');
+      await screen.getByRole('button',{name:/^table$/i}).click();
+      const refreshed=page.waitForResponse(response=>response.url().includes('/members?') && response.ok());
+      await page.getByRole('button',{name:'Refresh this tab'}).click();
+      await refreshed;
+      assert.equal(await screen.getByRole('button',{name:/^table$/i}).getAttribute('aria-pressed'),'true');
+      assert.equal(summaryReads,0,'refreshing Pipeline leaves the other tabs alone');
+     }
+    }
     if (screenshots) await page.screenshot({path:`${screenshots}/${id}-${width}.png`,fullPage:true});
    }
    await page.getByRole('button',{name:'Switch to dark theme'}).click();

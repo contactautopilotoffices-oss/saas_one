@@ -19,6 +19,7 @@
  * and the tests pass a fake, so no test can message a real number.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { canContactCandidate } from "./candidate-consent";
 import { z } from "zod";
 
 import { loadBlacklist, recordAction, type Actor } from "./actions";
@@ -241,6 +242,7 @@ export async function previewOutreach(client: SupabaseClient, orgId: string, inp
   const text = stage ? (message === undefined || message === null ? stage.defaultText : oneLine(message)) : "";
 
   const blacklist = await loadBlacklist(client, orgId, record.candidateId);
+  const contactAllowed = !blacklist && await canContactCandidate(client, orgId, record.candidateId);
   const phoneKey = record.phone ? parsePhone(record.phone).key : null;
 
   // Told already for this position and kind: the unique index says the same, this just tells the person first.
@@ -257,13 +259,14 @@ export async function previewOutreach(client: SupabaseClient, orgId: string, inp
   const sent = ((earlier ?? []) as unknown as { created_at: string | Date; created_by_name: string | null; position_id: string | null }[]).find((r) => (r.position_id ?? null) === (positionId ?? null)) ?? null;
 
   const checks = {
-    notBlacklisted: !blacklist,
+    notBlacklisted: contactAllowed,
     phoneValid: Boolean(phoneKey),
     notSentBefore: !sent,
     roleNamed: Boolean(roleTitle),
     withinHours: withinSendingHours(now),
   };
-  const blockedBy = !checks.notBlacklisted ? "This person is blacklisted. No message goes to them."
+  const blockedBy = blacklist ? "This person is blacklisted. No message goes to them."
+    : !contactAllowed ? "Candidate contact is blocked. Check consent and contact restrictions."
     : !checks.phoneValid ? "No valid Indian mobile number on record."
     : !checks.notSentBefore ? `Already told${stage ? ` about ${stage.name}` : ""}${sent?.created_by_name ? ` by ${sent.created_by_name}` : ""} on ${iso(sent?.created_at).slice(0, 10)}.`
     : !checks.roleNamed ? "No role to name in the message: add the person to a position, or set the record's role."

@@ -6,6 +6,7 @@ import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/re
 import { CandidateActionError } from "@/backend/lib/candidates/records";
 import { actionPage } from "@/backend/lib/emailActions/page";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult } from "@/backend/lib/emailActions/tokens";
+import { requireAssignedReviewer } from "../../../_lib/reviewer";
 
 /**
  * An offer approver's one-time link (owner 2026-11-24, 23 Nov meeting: "annexure approval by the hiring manager and the
@@ -22,11 +23,12 @@ const used = () => html(actionPage({ kind: "error", title: "This link is not val
 type Peek = { entityType: string; payload: Record<string, unknown> };
 
 function decisionPage(summary: OfferLinkSummary, level: OfferLevel, error: string | null, chosen: string, reason: string): string {
+  const compensation = level === "hr_head" || level === "director";
   const g = summary.groups ?? breakupGroups(summary.breakup ?? {}, { earnings: [], deductions: [], benefits: [] });
   const rows: [string, string][] = [
-    ["Candidate", summary.candidateName], ["Role", summary.role ?? "—"], ["Offer CTC", lpa(summary.ctc)],
-    ["Budget band", `${lpa(summary.bandMin)} to ${lpa(summary.bandMax)}`], ["Joining", summary.joiningDate ?? "—"], ["Proposed by", summary.proposedBy ?? "—"],
+    ["Candidate", summary.candidateName], ["Role", summary.role ?? "—"], ["Joining", summary.joiningDate ?? "—"], ["Proposed by", summary.proposedBy ?? "—"],
   ];
+  if (compensation) rows.push(["Offer CTC", lpa(summary.ctc)], ["Budget band", `${lpa(summary.bandMin)} to ${lpa(summary.bandMax)}`]);
   const group = (title: string, list: [string, number][], total: [string, number] | null) => list.length
     ? `<tr><td colspan="2" class="g">${esc(title)}</td></tr>${list.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${inr(v)}</td></tr>`).join("")}${total ? `<tr><td><b>${esc(total[0])}</b></td><td class="n"><b>${inr(total[1])}</b></td></tr>` : ""}`
     : "";
@@ -38,8 +40,8 @@ function decisionPage(summary: OfferLinkSummary, level: OfferLevel, error: strin
 <p class="muted">Your decision as ${esc(OFFER_LEVEL_LABELS[level])}. The candidate sees nothing until every approval is in. Nothing is recorded until you press the button.</p>
 ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
 </section><section class="rf-card"><h2>Offer details</h2><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
-${breakup ? `<p class="muted">Salary breakup (annexure)</p><table>${breakup}</table>` : `<p class="muted">No breakup given yet.</p>`}
-${summary.note ? `<p class="muted">Note from HR</p><div class="just">${esc(summary.note)}</div>` : ""}
+${compensation && breakup ? `<p class="muted">Salary breakup (annexure)</p><table>${breakup}</table>` : ""}
+${compensation && summary.note ? `<p class="muted">Note from HR</p><div class="just">${esc(summary.note)}</div>` : ""}
 </section><section class="rf-card"><form method="POST" action=""><fieldset><legend>Your decision</legend>
 ${choice("approve", "Approve", level === "director" ? "The letter goes to HR to release." : "It goes on to the next approver.")}
 ${choice("revise", "Send back for a change", "HR changes the offer or the breakup. Say what to change.")}
@@ -59,17 +61,23 @@ const read = (peek: Peek | null) => {
   return summary && level && level in OFFER_LEVEL_LABELS ? { summary, level } : null;
 };
 
-export async function GET(_request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const got = read((await peekEmailActionToken(token)) as Peek | null);
-  if (!got) return used();
+  const peek = await peekEmailActionToken(token);
+  const got = read(peek);
+  if (!peek || !got) return used();
+  const denied = await requireAssignedReviewer(request, peek, got.level);
+  if (denied) return denied;
   return html(decisionPage(got.summary, got.level, null, "", ""));
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  const got = read((await peekEmailActionToken(token)) as Peek | null);
-  if (!got) return used();
+  const peek = await peekEmailActionToken(token);
+  const got = read(peek);
+  if (!peek || !got) return used();
+  const denied = await requireAssignedReviewer(request, peek, got.level);
+  if (denied) return denied;
   let decision = "";
   let reason = "";
   try {

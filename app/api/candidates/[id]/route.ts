@@ -1,7 +1,9 @@
 import { after, NextResponse } from "next/server";
 
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { changeRecordWithHistory } from "@/backend/lib/candidates/actions";
 import { audit } from "@/backend/lib/candidates/audit";
+import { canUseCandidate, candidateConsent } from "@/backend/lib/candidates/candidate-consent";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { indexPending } from "@/backend/lib/candidates/indexing";
 import { getFullRecord } from "@/backend/lib/candidates/filter-search";
@@ -35,8 +37,12 @@ export async function GET(request: Request, { params }: Params) {
       recordId = data.id;
     }
     const record = await getFullRecord(auth.admin, auth.orgId, recordId);
+    if (!canUseCandidate(await candidateConsent(auth.admin, auth.orgId, record.candidateId))) {
+      record.email = null;
+      record.phone = null;
+    }
     record.trackerValues = await savedTrackerValues(auth.admin, auth.orgId, record.id, record.sheetId);
-    return NextResponse.json({ record });
+    return NextResponse.json({ record, canRemoveData: resolveCandidateAccess(auth.roles, "remove_data") });
   } catch (error) {
     return errorResponse(error, "Couldn't load the candidate");
   }

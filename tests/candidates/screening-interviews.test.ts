@@ -17,7 +17,7 @@ import { DEFAULT_OUTREACH, FLOW_TEMPLATES, toOutreachSettings } from "../../back
 import { addMembers, createPosition, listMembers, moveMember } from "../../backend/lib/candidates/positions";
 import { createRecord, getRecord } from "../../backend/lib/candidates/records";
 import { loadRecruitmentConfig, saveOutreachSettings } from "../../backend/lib/candidates/requisitions";
-import { onStageMove, runScreeningJobs, screeningViews, type ScreeningSender } from "../../backend/lib/candidates/screening";
+import { onStageMove, runScreeningJobs, screeningViews, startScreening, type ScreeningSender } from "../../backend/lib/candidates/screening";
 
 import { freshDb } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -47,15 +47,20 @@ describe("screening and interview pages", () => {
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Shweta', 'shweta@example.com') on conflict do nothing", [USER]);
     client = pgliteSupabase(db);
+    await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, screening: { ...DEFAULT_OUTREACH.screening, enabled: true } });
     positionId = (await createPosition(client, ORG, ME, { title: "AI Intern", location: "Mumbai" })).id;
   });
   after(async () => { await db.close(); });
 
   it("keeps HR's older saved settings and adds the screening, interview and rejection templates", () => {
+    assert.equal(DEFAULT_OUTREACH.screening.enabled, false, "automatic sends require HR to opt in");
     const old = toOutreachSettings({ companyName: "Autopilot Offices", templates: DEFAULT_OUTREACH.templates.filter((t) => !FLOW_TEMPLATES.some((f) => f.id === t.id)), auto: { enabled: true } });
     assert.equal(old.auto.enabled, true, "what HR saved is kept");
     assert.ok(FLOW_TEMPLATES.every((f) => old.templates.some((t) => t.id === f.id)), "the new templates are added");
     assert.equal(old.screening.stageKey, "screening_pending");
+    const internalOnly = toOutreachSettings({ ...DEFAULT_OUTREACH, templates: DEFAULT_OUTREACH.templates.filter(t => t.id !== "wa_screening") });
+    assert.equal(internalOnly.screening.enabled, false);
+    assert.ok(internalOnly.templates.some(t => t.id === "wa_screening"), "the removed template is restored without enabling sends");
   });
 
   it("sends the screening questions once when someone reaches the screening stage, naming the HR person", async () => {
@@ -94,6 +99,7 @@ describe("screening and interview pages", () => {
     const moved = await moveMember(client, ORG, ME, positionId, member.id, "screening_pending", null);
     sent.length = 0;
     await onStageMove(client, ORG, ME, positionId, moved, send);
+    await db.query("update public.recruitment_screenings set sent_at = '2026-11-23T05:30:00Z' where candidate_id = $1", [record.candidateId]);
     const [row] = (await db.query<{ sent_at: Date }>("select sent_at from public.recruitment_screenings where candidate_id = $1", [record.candidateId])).rows;
     const t0 = new Date(row.sent_at).getTime();
     // 11:00 IST on a weekday, 25 h later.
@@ -102,6 +108,8 @@ describe("screening and interview pages", () => {
     let h = 25; while (!working(at(h))) h += 1;
     assert.deepEqual(await runScreeningJobs(client, ORG, send, at(h)), { chased: 1, noResponse: 0 });
     assert.deepEqual(await runScreeningJobs(client, ORG, send, at(h)), { chased: 0, noResponse: 0 }, "once");
+    assert.deepEqual(await runScreeningJobs(client, ORG, send, at(49)), { chased: 1, noResponse: 0 }, "second reminder");
+    assert.deepEqual(await runScreeningJobs(client, ORG, send, at(49)), { chased: 0, noResponse: 0 });
     const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
     assert.deepEqual((await runScreeningJobs(client, ORG, send, at(settings.screening.noResponseAfterHours + 1))).noResponse, 1);
     const now = (await listMembers(client, ORG, positionId)).find((m) => m.id === member.id)!;
@@ -116,7 +124,53 @@ describe("screening and interview pages", () => {
     const { member } = await memberFor({ fullName: "Ravi Iyer", phone: "9876512347" });
     const moved = await moveMember(client, ORG, ME, positionId, member.id, "screening_pending", null);
     assert.equal(await onStageMove(client, ORG, ME, positionId, moved, send), null);
+    assert.equal((await startScreening(client, ORG, ME, { positionId, candidateId: moved.candidateId, applicationId: moved.applicationId }, send)).status, "skipped");
     await saveOutreachSettings(client, ORG, settings);
+    await db.query("update public.candidates set blacklisted_at = now() where id = $1", [moved.candidateId]);
+    const before = sent.length;
+    assert.equal((await onStageMove(client, ORG, ME, positionId, moved, send))?.status, "skipped");
+    assert.equal(sent.length, before);
+  });
+
+  it("does not chase disabled links, blacklisted candidates, or candidates who left screening; pausing stops existing jobs", async () => {
+    const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
+    const people = [];
+    for (let i = 0; i < 3; i++) {
+      const { record, member } = await memberFor({ fullName: `Screening safety ${i}`, phone: `987651235${i}` });
+      const moved = await moveMember(client, ORG, ME, positionId, member.id, "screening_pending", null);
+      await onStageMove(client, ORG, ME, positionId, moved, send);
+      people.push({ record, member });
+    }
+    await db.query("update public.recruitment_application_links set disabled_at = now() where candidate_id = $1", [people[0].record.candidateId]);
+    await db.query("update public.candidates set blacklisted_at = now() where id = $1", [people[1].record.candidateId]);
+    await moveMember(client, ORG, ME, positionId, people[2].member.id, "l1_pending", "Ready for manager review");
+    await db.query("update public.recruitment_screenings set sent_at = '2026-11-23T05:30:00Z' where status = 'sent'");
+    const before = sent.length;
+    assert.deepEqual(await runScreeningJobs(client, ORG, send, new Date("2026-11-24T06:30:00Z")), { chased: 0, noResponse: 0 });
+    assert.deepEqual(await runScreeningJobs(client, ORG, send, new Date("2026-11-27T06:30:00Z")), { chased: 0, noResponse: 0 });
+    assert.equal(sent.length, before);
+    const { record, member } = await memberFor({ fullName: "Paused screening", phone: "9876512353" });
+    const moved = await moveMember(client, ORG, ME, positionId, member.id, "screening_pending", null);
+    await onStageMove(client, ORG, ME, positionId, moved, send);
+    await saveOutreachSettings(client, ORG, { ...settings, screening: { ...settings.screening, enabled: false } });
+    const afterSend = sent.length;
+    assert.deepEqual(await runScreeningJobs(client, ORG, send, new Date(Date.now() + 200 * HOUR)), { chased: 0, noResponse: 0 });
+    assert.equal(sent.length, afterSend);
+    assert.equal((await screeningViews(client, ORG, record.candidateId)).views[0].screening?.status, "sent");
+    await saveOutreachSettings(client, ORG, settings);
+    await assert.rejects(startScreening(client, ORG, ME, { positionId, candidateId: record.candidateId, applicationId: record.id, memberId: people[0].member.id }, send), /not in that position/);
+  });
+
+  it("allows retry after a definite refusal but holds an uncertain delivery to avoid duplicate messages", async () => {
+    const { record, member } = await memberFor({ fullName: "Delivery check", phone: "9876512354" });
+    const moved = await moveMember(client, ORG, ME, positionId, member.id, "screening_pending", null);
+    assert.equal((await onStageMove(client, ORG, ME, positionId, moved, async () => ({ success: false, error: "Template refused" })))?.status, "failed");
+    let calls = 0;
+    const uncertain: ScreeningSender = async () => { calls += 1; throw new Error("Connection interrupted"); };
+    assert.match((await onStageMove(client, ORG, ME, positionId, moved, uncertain))?.note ?? "", /delivery is uncertain/);
+    assert.equal((await onStageMove(client, ORG, ME, positionId, moved, uncertain))?.status, "skipped");
+    assert.equal(calls, 1);
+    assert.equal((await screeningViews(client, ORG, record.candidateId)).views[0].screening?.status, "sending");
   });
 
   it("gives each interview a page with the job, the guidelines and Yes / No, and tells the booker about a No", async () => {
