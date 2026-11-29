@@ -40,15 +40,14 @@ export async function GET(request: NextRequest) {
       console.error(`[candidates] requisition reminders failed for ${orgId}`, error);
     }
   }
-  const flow = defaultFlowDeps();
   for (const orgId of await organisationsWithFlow(admin)) {
     if (Date.now() - started > 50_000) break;
     try {
-      const i = await runInterviewJobs(admin, orgId, flow);
+      const i = await runInterviewJobs(admin, orgId, defaultFlowDeps(orgId));
       totals.interviewReminders += i.reminders;
       totals.interviewNudges += i.nudges;
       totals.scorecardChasers += i.chasers;
-      totals.offerNotices += await runOfferJobs(admin, orgId, flow);
+      totals.offerNotices += await runOfferJobs(admin, orgId, defaultFlowDeps(orgId));
     } catch (error) {
       console.error(`[candidates] hiring follow-ups failed for ${orgId}`, error);
     }

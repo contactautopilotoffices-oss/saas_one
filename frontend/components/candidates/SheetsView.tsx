@@ -3,27 +3,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CircleAlert, CircleCheck, FileSpreadsheet, ListChecks, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { SHEET_FIELDS, type SheetMapping } from '@/backend/lib/candidates/sheet-fields';
+import type { reviewSheet } from '@/backend/lib/candidates/import-review';
 import { sourceLabel } from '@/backend/lib/candidates/known';
 import {
-    SOURCE_KIND_LABELS, SOURCE_KINDS,
-    type CandidateSheet, type ImportSummary, type PurgeResponse, type ReindexResponse, type SheetsResponse, type SourceKind, type UploadConflict, type UploadMode,
+    type CandidateSheet, type ImportSummary, type ReindexResponse, type SheetsResponse, type SourceKind, type UploadConflict, type UploadMode,
 } from '@/backend/lib/candidates/types';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import { api, apiUpload, qs } from './api';
-import { DeleteSheetDialog, TypedConfirmDialog } from './DangerDialogs';
+import { DeleteSheetDialog } from './DangerDialogs';
 import { formatCount, formatDate } from './format';
 import IssuesModal, { IssueJobChip } from './IssuesModal';
 import TrackerConnections from './TrackerConnections';
+import { useRecruitmentSources } from './useRecruitmentSources';
 import UploadConflictModal from './UploadConflictModal';
 import { EASE_PATIENT, Spinner, useUi } from './ui';
 import {
-    EmptyBlock, K_BTN, K_BTN_DANGER_OUTLINE, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_CARD_BASE, K_FIELD, K_ICON_BTN, K_LABEL, K_TABLE, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
+    EmptyBlock, K_BTN, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_FIELD, K_ICON_BTN, K_LABEL, K_TABLE, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
     PageHeader, Segmented, SelectPill, StatusPill,
 } from './page-kit';
 
+type ImportPreview = NonNullable<Awaited<ReturnType<typeof reviewSheet>>['preview']>;
+
 const MAX_BYTES = 4 * 1024 * 1024;
-/** Must match CLEAR_ALL_CONFIRMATION in backend/lib/candidates/config.ts (the server checks it too). */
-const CLEAR_ALL_PHRASE = 'DELETE ALL';
 const ACCEPT = '.xlsx,.xls,.csv';
 const EXT_OK = /\.(xlsx|xls|csv)$/i;
 /**
@@ -109,8 +111,9 @@ function Uploads({ n }: { n: number }) {
 
 export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgId: string; dataVersion: number; onDataChanged: () => void }) {
     const { notify, reportError } = useUi();
+    const { sources, error: sourceError } = useRecruitmentSources(orgId);
     const [deleted, setDeleted] = useState(false);
-    const [workspace, setWorkspace] = useState<'library' | 'import' | 'connections' | 'maintenance'>('library');
+    const [workspace, setWorkspace] = useState<'library' | 'import' | 'connections'>('library');
     const [nonce, setNonce] = useState(0);
     const [loaded, setLoaded] = useState<Loaded | null>(null);
 
@@ -118,6 +121,10 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [progress, setProgress] = useState<UploadProgress | null>(null);
     const uploading = progress !== null;
     const [uploadError, setUploadError] = useState('');
+    const [review, setReview] = useState<{file:File;mode?:UploadMode;preview:ImportPreview}|null>(null);
+    const [mapping,setMapping]=useState<SheetMapping>({});
+    const [headerRow,setHeaderRow]=useState(0);
+    const [reviewDirty,setReviewDirty]=useState(false);
     const [summary, setSummary] = useState<ImportSummary | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
     const [conflict, setConflict] = useState<UploadConflict['conflict'] | null>(null);
@@ -130,7 +137,6 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [deleteTarget, setDeleteTarget] = useState<{ sheet: CandidateSheet; key: number } | null>(null);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [deleteBusy, setDeleteBusy] = useState<'soft' | 'permanent' | null>(null);
-    const [clearState, setClearState] = useState<{ open: boolean; key: number; busy: boolean }>({ open: false, key: 0, busy: false });
     const [busyId, setBusyId] = useState<string | null>(null);
 
     const inputRef = useRef<HTMLInputElement | null>(null);
@@ -184,7 +190,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     // Owner 2026-11-16: where the sheet came from (optional): own search, a job portal, a vendor and its name.
     const [uploadSource, setUploadSource] = useState<{ kind: '' | SourceKind; name: string }>({ kind: '', name: '' });
 
-    const upload = async (file: File, mode?: UploadMode) => {
+    const upload = async (file: File, mode?: UploadMode, approve=false, refresh=false) => {
         setUploadError('');
         if (!EXT_OK.test(file.name)) { setUploadError('Choose an Excel (.xlsx, .xls) or CSV file.'); return; }
         if (file.size > MAX_BYTES) { setUploadError(`That file is ${(file.size / (1024 * 1024)).toFixed(1)} MB. The limit is 4 MB.`); return; }
@@ -195,10 +201,13 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         const form = new FormData();
         form.set('orgId', orgId);
         form.set('file', file);
+        form.set('mapping',JSON.stringify(approve || refresh ? mapping : {}));
+        form.set('headerRow',String(approve || refresh ? headerRow : 0));
+        if(approve && review) form.set('reviewId',review.preview.reviewId);
         if (mode) form.set('mode', mode);
         // Owner 2026-11-16: where the sheet came from (optional).
-        if (uploadSource.kind) { form.set('sourceKind', uploadSource.kind); if (uploadSource.name.trim()) form.set('sourceName', uploadSource.name.trim()); }
-        const res = await apiUpload<ImportSummary>(
+        if (uploadSource.kind) { form.set('sourceKind', uploadSource.kind); if (uploadSource.name.trim()) form.set('sourceName', uploadSource.name.trim()); else form.set('sourceName', sources[uploadSource.kind] ?? uploadSource.kind); }
+        const res = await apiUpload<ImportSummary | {preview:ImportPreview}>(
             '/api/candidates/sheets', form,
             fraction => { if (mounted.current) setProgress(p => (p && p.phase === 'sending' ? { ...p, fraction } : p)); },
             () => { if (mounted.current) setProgress(p => (p ? { ...p, phase: 'saving', fraction: 1 } : p)); },
@@ -226,6 +235,13 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         }
         setConflictOpen(false);
         setPendingFile(null);
+        if('preview' in res.data) {
+            setReview({file,mode,preview:res.data.preview});
+            if(!refresh) {setMapping({});setHeaderRow(0);}
+            setReviewDirty(false);
+            return;
+        }
+        setReview(null);
         setSummary(res.data);
         if (deleted) setDeleted(false);
         notify(`${res.data.sheet.name} imported`, 'success');
@@ -244,34 +260,19 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         setDeleteOpen(true);
     };
 
-    const doDelete = async (permanent: boolean) => {
+    const doDelete = async () => {
         const s = deleteTarget?.sheet;
         if (!s) return;
-        setDeleteBusy(permanent ? 'permanent' : 'soft');
-        const res = await api<PurgeResponse | { ok: true }>(
-            `/api/candidates/sheets/${encodeURIComponent(s.id)}${qs({ orgId, permanent })}`, { method: 'DELETE' },
+        setDeleteBusy('soft');
+        const res = await api<{ ok: true }>(
+            `/api/candidates/sheets/${encodeURIComponent(s.id)}${qs({ orgId })}`, { method: 'DELETE' },
         );
         if (!mounted.current) return;
         setDeleteBusy(null);
         if (!res.ok) { reportError(res); return; }
         setDeleteOpen(false);
         if (summary?.sheet.id === s.id) setSummary(null);
-        if (permanent && 'records' in res.data) {
-            const { records, people } = res.data;
-            notify(`${s.name} deleted permanently: ${formatCount(records)} ${records === 1 ? 'record' : 'records'}, ${formatCount(people)} ${people === 1 ? 'candidate' : 'candidates'}`, 'success');
-        } else notify(`${s.name} moved to deleted`, 'success');
-        reload(); onDataChanged();
-    };
-
-    const doClearAll = async () => {
-        setClearState(c => ({ ...c, busy: true }));
-        const res = await api<PurgeResponse>('/api/candidates/clear', { json: { orgId, confirm: CLEAR_ALL_PHRASE } });
-        if (!mounted.current) return;
-        setClearState(c => ({ ...c, busy: false, open: res.ok ? false : c.open }));
-        if (!res.ok) { reportError(res); return; }
-        setSummary(null);
-        const { sheets: n, records, people } = res.data;
-        notify(`Cleared ${formatCount(n)} ${n === 1 ? 'sheet' : 'sheets'}, ${formatCount(records)} records and ${formatCount(people)} candidates`, 'success');
+        notify(`${s.name} moved to deleted`, 'success');
         reload(); onDataChanged();
     };
 
@@ -289,9 +290,6 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         <>
             <button type="button" onClick={() => void doRestore(s)} disabled={busyId === s.id} className={K_BTN_GHOST}>
                 {busyId === s.id ? <Spinner /> : <RotateCcw className="h-4 w-4" />}Restore
-            </button>
-            <button type="button" onClick={() => askDelete(s)} disabled={busyId === s.id || s.status === 'importing'} className={K_BTN_GHOST_DANGER} aria-label={`Delete ${s.name} permanently`}>
-                <Trash2 className="h-4 w-4" />{compact ? 'Delete' : <span className="sr-only">Delete permanently</span>}
             </button>
         </>
     ) : (
@@ -318,7 +316,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                     : `${formatCount(sheets.length)} ${sheets.length === 1 ? 'sheet' : 'sheets'} · ${formatCount(liveTotal)} live records${flaggedTotal ? ` · ${formatCount(flaggedTotal)} flagged` : ''}`) : 'Sourcing sheets and trackers'}
                 actions={<button type="button" onClick={() => { setWorkspace('import'); inputRef.current?.click(); }} disabled={uploading} className={K_BTN_PRIMARY}><Upload className="h-4 w-4" aria-hidden />Upload sheet</button>} />
 
-            <Segmented label="Sheet workspace" value={workspace} onChange={setWorkspace} options={[{value:'library',label:'Source library'}, {value:'import',label:'Import a sheet'}, {value:'connections',label:'Connected trackers'}, {value:'maintenance',label:'Data maintenance'}]} />
+            <Segmented label="Sheet workspace" value={workspace} onChange={setWorkspace} options={[{value:'library',label:'Source library'}, {value:'import',label:'Import a sheet'}, {value:'connections',label:'Connected trackers'}]} />
             <div hidden={workspace !== 'import'} className="space-y-4">
             <div className="recruitment-hero"><h2 className="text-lg font-semibold">Bring your sourcing data together</h2><p className="mt-2 text-sm text-text-secondary">Upload a sheet, review the import result, then resolve flagged rows before using them in recruitment.</p></div>
             {/* Upload */}
@@ -359,15 +357,43 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
             {/* Owner 2026-11-16: where the sheet came from. Optional; a vendor's rows for people the team already had are noted. */}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-text-secondary">
                 <span aria-hidden>This sheet is from</span>
+                {sourceError && <p role="alert" className="text-sm text-error">{sourceError}</p>}
                 <SelectPill label="Where this sheet is from" value={uploadSource.kind} onChange={v => setUploadSource(s => ({ ...s, kind: v as '' | SourceKind }))} disabled={!!progress}>
                     <option value="">Not said (optional)</option>
-                    {SOURCE_KINDS.map(k => <option key={k} value={k}>{SOURCE_KIND_LABELS[k]}</option>)}
+                    {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
                 </SelectPill>
                 {(uploadSource.kind === 'vendor' || uploadSource.kind === 'portal') && (
                     <input value={uploadSource.name} onChange={e => setUploadSource(s => ({ ...s, name: e.target.value }))} disabled={!!progress} maxLength={120}
                         placeholder={uploadSource.kind === 'vendor' ? 'Vendor name' : 'Portal name (LinkedIn, Indeed…)'} aria-label={uploadSource.kind === 'vendor' ? 'Vendor name' : 'Portal name'} className={`${K_FIELD} w-56`} />
                 )}
             </div>
+
+            {review && <section className={K_CARD} aria-label="Review spreadsheet import">
+                <h3 className="font-semibold">Review {review.file.name} before importing</h3>
+                <p className="text-sm text-text-secondary">Confirm the column mappings. Unmapped columns are saved as legacy notes. Nothing is live until you approve.</p>
+                <label className={K_LABEL}>Header row (0 = automatic)
+                    <input className={K_FIELD} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {review.preview.columns.map(column=><label className={K_LABEL} key={column.header}>{column.header}
+                        <select aria-label={column.header} className={K_FIELD} value={Object.hasOwn(mapping,column.header)?mapping[column.header]??'':column.field??''} onChange={e=>{setMapping(m=>({...m,[column.header]:e.target.value as keyof typeof SHEET_FIELDS || null}));setReviewDirty(true);}}>
+                            <option value="">Keep as legacy note</option>
+                            {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                        </select>
+                    </label>)}
+                </div>
+                <p className="my-3 text-sm">New: {review.preview.report.imported} · Merged: {review.preview.report.merged} · Rejected: {review.preview.report.rejected} · Flagged: {review.preview.report.flagged}</p>
+                {review.preview.warnings.map((w,i)=><p className="text-sm" key={i}>{w}</p>)}
+                <div className="max-h-48 overflow-auto text-sm">
+                    {review.preview.rows.map(row=><p key={row.rowNumber}>Row {row.rowNumber}: {row.name??'Rejected'}{row.issues.length?` — ${row.issues.join('; ')}`:''}</p>)}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                    <button className={K_BTN} disabled={uploading} onClick={()=>void upload(review.file,review.mode,false,true)}>Refresh preview</button>
+                    <button className={K_BTN_PRIMARY} disabled={uploading || reviewDirty || review.preview.report.imported+review.preview.report.merged===0} onClick={()=>void upload(review.file,review.mode,true)}>Approve import</button>
+                    <button className={K_BTN_GHOST} disabled={uploading} onClick={()=>setReview(null)}>Cancel</button>
+                </div>
+                {reviewDirty && <p className="text-sm">Refresh the preview to review your changes before approval.</p>}
+            </section>}
 
             {uploadError && (
                 <p role="alert" className="flex gap-2.5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-inset ring-red-200 dark:bg-red-500/15 dark:text-red-100 dark:ring-red-500/30">
@@ -525,44 +551,17 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 onCancel={() => { setConflictOpen(false); setPendingFile(null); }}
             />
 
-            {/* Danger zone */}
-            <section hidden={workspace !== 'maintenance'} aria-labelledby="danger-heading" className={`${K_CARD_BASE} flex flex-col gap-x-3 gap-y-3 border-red-200 px-4 py-4 sm:flex-row sm:items-center sm:px-5 dark:border-red-500/30`}>
-                <div className="min-w-0 flex-1">
-                    <h3 id="danger-heading" className="text-sm font-semibold text-text-primary">Clear all candidate data</h3>
-                    <p className="mt-0.5 text-sm text-text-tertiary">Permanently erase every sheet, record and candidate, including deleted ones. Search history is kept.</p>
-                </div>
-                <button type="button" onClick={() => setClearState(c => ({ open: true, key: c.key + 1, busy: false }))} className={`${K_BTN_DANGER_OUTLINE} self-start sm:self-auto`}>
-                    <Trash2 className="h-4 w-4" />Clear all data
-                </button>
-            </section>
-
             <IssuesModal orgId={orgId} request={issues} open={issuesOpen} onClose={() => setIssuesOpen(false)} />
 
             <DeleteSheetDialog
                 key={deleteTarget?.key ?? 0}
                 sheet={deleteTarget?.sheet ?? null}
                 open={deleteOpen}
-                alreadyDeleted={!!deleteTarget?.sheet.deletedAt}
                 busy={deleteBusy}
                 onClose={() => setDeleteOpen(false)}
-                onMoveToDeleted={() => void doDelete(false)}
-                onDeletePermanently={() => void doDelete(true)}
+                onMoveToDeleted={() => void doDelete()}
             />
 
-            <TypedConfirmDialog
-                key={clearState.key}
-                open={clearState.open}
-                labelId="clear-all-title"
-                title="Clear all candidate data?"
-                phrase={CLEAR_ALL_PHRASE}
-                confirmText="Erase everything"
-                busy={clearState.busy}
-                onClose={() => setClearState(c => ({ ...c, open: false }))}
-                onConfirm={() => void doClearAll()}
-            >
-                Every sheet, record and candidate in this organisation is erased for good, including deleted ones you could
-                otherwise restore, and anything still waiting to be indexed. This cannot be undone.
-            </TypedConfirmDialog>
         </div>
     );
 }

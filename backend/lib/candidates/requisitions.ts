@@ -37,7 +37,7 @@ import { EMPTY_FILTERS } from "./filters";
 import { DEFAULT_OUTREACH, SettingsError, toOutreachSettings, validateOutreachSettings, type OutreachSettings } from "./outreach-settings";
 import { workingHoursBetween } from "./workdays";
 import { canActAtApprovalLevel, candidateRoleFacts, resolveCandidateAccess } from "./access";
-import { createPosition } from "./positions";
+import { createPosition, getPosition } from "./positions";
 import { CandidateActionError } from "./records";
 import {
   APPROVAL_LEVEL_LABELS, APPROVAL_LEVELS, HOD_DECISION_HOURS, REQUEST_TYPES, REQUISITION_DECISIONS,
@@ -48,7 +48,7 @@ const TABLE = "recruitment_requisitions";
 const APPROVALS = "recruitment_requisition_approvals";
 const SETTINGS = "organization_settings";
 const COLUMNS =
-  "id, requisition_no, status, current_level, current_approver_id, level_entered_at, role_title, department, location, positions, request_type, replacing_name, " +
+  "id, requisition_no, status, fulfilment_status, current_level, current_approver_id, level_entered_at, role_title, department, location, positions, request_type, replacing_name, " +
   "budget_min_ctc, budget_max_ctc, required_skills, min_experience_years, max_experience_years, jd_file_name, requested_in_plan, qualification, target_joining_date, justification, reporting_manager, internal_mobility, structure_note, role_is_new, in_plan, needs_director, " +
   "hold_since, hold_reason, decided_at, decision_reason, position_id, raised_by, raised_by_name, submitted_at, created_at, updated_at";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,6 +66,7 @@ const missingRelation = (error: { code?: string; message?: string } | null | und
   Boolean(error) && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error?.code ?? "") || /recruitment_requisition|recruitment_config|does not exist|schema cache/i.test(error?.message ?? ""));
 
 function fail(what: string, error: { code?: string; message?: string }): never {
+  if (error.code === "P4090") throw new CandidateActionError(409, error.message ?? "The headcount plan changed. Refresh and review the request again.");
   if (error.code === "23514" && /recruitment_requisitions_experience_range/.test(error.message ?? "")) {
     throw new CandidateActionError(400, "Maximum experience must be at least the minimum.");
   }
@@ -87,10 +88,17 @@ const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : typeo
 const isoOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : iso(v) || null);
 const day = (v: unknown): string | null => { const s = isoOrNull(v); return s ? s.slice(0, 10) : null; };
 const num = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : Number(v));
-const daysBetween = (from: string | null, to: string | null, now: Date) =>
-  from ? Math.floor(workingHoursBetween(new Date(from), to ? new Date(to) : now) / 24) : 0;
+const daysBetween = (from: string | null, to: string | null, now: Date, holidays: readonly string[] = []) =>
+  from ? Math.floor(workingHoursBetween(new Date(from), to ? new Date(to) : now, holidays) / 24) : 0;
 
 export { workingDaysBetween } from "./workdays";
+
+export async function checkHeadcountPlan(client: SupabaseClient, orgId: string, id: string, config?: RecruitmentConfig): Promise<NonNullable<Requisition["headcountCheck"]> | null> {
+  if (!(config ?? await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled) return null;
+  const { data, error } = await client.rpc("recruitment_check_headcount", { p_org: orgId, p_request: id });
+  if (error) fail("check the approved headcount plan", error);
+  return data as NonNullable<Requisition["headcountCheck"]>;
+}
 
 // Settings ------------------------------------------------------------------------------------------------------------
 
@@ -138,7 +146,18 @@ export async function saveOutreachSettings(client: SupabaseClient, orgId: string
     throw error;
   }
   const current = await loadRecruitmentConfig(client, orgId);
-  if (body && typeof body === "object" && !("deadlines" in body)) outreach.deadlines = current.outreach.deadlines;
+  if (body && typeof body === "object") {
+    for (const key of ["deadlines", "sources", "postingChannels", "holidays", "requisitionTiming", "headcountPlan"] as const) {
+      if (!(key in body)) Object.assign(outreach, { [key]: current.outreach[key] });
+    }
+  }
+  if (body && typeof body === "object" && "deadlines" in body && body.deadlines && typeof body.deadlines === "object" && !("requisitionApproval" in body.deadlines)) {
+    outreach.deadlines.requisitionApproval = current.outreach.deadlines.requisitionApproval;
+  }
+  outreach.headcountPlan.activatedAt = outreach.headcountPlan.enabled
+    ? current.outreach.headcountPlan.enabled && current.outreach.headcountPlan.activatedAt
+      ? current.outreach.headcountPlan.activatedAt : new Date().toISOString()
+    : current.outreach.headcountPlan.activatedAt;
   const existingFiles = new Set(current.outreach.assignment.library.map(t => t.attachment?.key));
   for (const { attachment } of outreach.assignment.library) {
     if (attachment && !existingFiles.has(attachment.key)) {
@@ -608,9 +627,9 @@ const slotOf = (c: RecruitmentConfig, level: ApprovalLevel) => (level === "hr_he
 const approversAt = (c: RecruitmentConfig, level: ApprovalLevel): string[] => [slotOf(c, level).userId, slotOf(c, level).backupUserId].filter((id): id is string => Boolean(id));
 
 /** Hours a request has waited at its current level (0 when unknown). */
-const hoursAtLevel = (levelEnteredAt: unknown, now: Date) => {
+const hoursAtLevel = (levelEnteredAt: unknown, now: Date, holidays: readonly string[] = []) => {
   const at = isoOrNull(levelEnteredAt);
-  return at ? workingHoursBetween(new Date(at), now) : 0;
+  return at ? workingHoursBetween(new Date(at), now, holidays) : 0;
 };
 
 /**
@@ -621,7 +640,7 @@ const hoursAtLevel = (levelEnteredAt: unknown, now: Date) => {
 function approversFor(c: RecruitmentConfig, row: Record<string, unknown>, level: RequisitionLevel, now: Date): string[] {
   if (level !== "hod") return approversAt(c, level);
   const head = (row.current_approver_id as string | null) ?? null;
-  const late = hoursAtLevel(row.level_entered_at, now) >= HOD_DECISION_HOURS;
+  const late = hoursAtLevel(row.level_entered_at, now, c.outreach.holidays) >= c.outreach.requisitionTiming.hodDecisionHours;
   return [...new Set([head, ...(late ? approversAt(c, "hr_head") : [])].filter((id): id is string => Boolean(id)))];
 }
 
@@ -656,17 +675,18 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
     ...APPROVAL_LEVELS.filter((level) => canActAtApprovalLevel(facts, level) && approversAt(config, level).includes(userId))];
   const canRaise = await canRaiseRequisitions(client, userId, orgId, config);
   // Someone picked to raise requests, or a department head, counts as a member even with only property roles.
-  return { seesAll, approverLevels, configured: configured(config), canRaise, headOf, userId, config, member: isMaster || roles.length > 0 || canRaise || headOf.length > 0 };
+  return { canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, configured: configured(config), canRaise, headOf, userId, config, member: isMaster || roles.length > 0 || canRaise || headOf.length > 0 };
 }
 
 // Rows -----------------------------------------------------------------------------------------------------------------
 
-function toRequisition(row: Record<string, unknown>, names: Map<string, string | null>, now: Date): Requisition {
+function toRequisition(row: Record<string, unknown>, names: Map<string, string | null>, now: Date, holidays: readonly string[] = [], approvalSlaDays = APPROVAL_SLA_WORKING_DAYS): Requisition {
   const submittedAt = isoOrNull(row.submitted_at);
   return {
     id: row.id as string,
     requisitionNo: (row.requisition_no as string | null) ?? null,
     status: row.status as RequisitionStatus,
+    fulfilmentStatus: (row.fulfilment_status as Requisition["fulfilmentStatus"]) ?? "open",
     currentLevel: (row.current_level as RequisitionLevel | null) ?? null,
     currentApproverId: (row.current_approver_id as string | null) ?? null,
     currentApproverName: row.current_approver_id ? names.get(row.current_approver_id as string) ?? null : null,
@@ -703,7 +723,9 @@ function toRequisition(row: Record<string, unknown>, names: Map<string, string |
     submittedAt,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
-    ageDays: daysBetween(submittedAt, isoOrNull(row.decided_at), now),
+    approvalSlaDays,
+    approvalOverdue: row.status === "submitted" && !!submittedAt && workingHoursBetween(new Date(submittedAt), now, holidays) >= approvalSlaDays * 24,
+    ageDays: daysBetween(submittedAt, isoOrNull(row.decided_at), now, holidays),
   };
 }
 
@@ -752,6 +774,7 @@ async function withExtras(client: SupabaseClient, orgId: string, list: Requisiti
 
 /** The requests this person may see (maySee), newest first. */
 export async function listRequisitions(client: SupabaseClient, orgId: string, viewer: { userId: string; seesAll: boolean; headOf?: string[] }, now = new Date()): Promise<Requisition[]> {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   let q = client.from(TABLE).select(COLUMNS).eq("organization_id", orgId).is("deleted_at", null).order("created_at", { ascending: false }).limit(300);
   // A department head also sees their departments' requests: filtered below (department names may hold any character).
   if (!viewer.seesAll && !viewer.headOf?.length) q = q.or(`raised_by.eq.${viewer.userId},current_approver_id.eq.${viewer.userId}`);
@@ -759,18 +782,20 @@ export async function listRequisitions(client: SupabaseClient, orgId: string, vi
   if (error) fail("load the requests", error);
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
   const names = await namesOf(client, rows.map((r) => r.current_approver_id as string).filter(Boolean));
-  return withExtras(client, orgId, rows.map((r) => toRequisition(r, names, now)).filter((r) => maySee(r, viewer)));
+  return withExtras(client, orgId, rows.map((r) => toRequisition(r, names, now, outreach.holidays, outreach.deadlines.requisitionApproval)).filter((r) => maySee(r, viewer)));
 }
 
 export async function getRequisition(client: SupabaseClient, orgId: string, id: string, now = new Date()): Promise<{ requisition: Requisition; approvals: RequisitionApproval[] }> {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   const row = await loadRow(client, orgId, id);
   const [names, { data, error }] = await Promise.all([
     namesOf(client, [row.current_approver_id as string].filter(Boolean)),
     client.from(APPROVALS).select("id, level, action, in_plan, reason, by_name, via, created_at").eq("organization_id", orgId).eq("requisition_id", row.id as string).order("created_at", { ascending: false }),
   ]);
   if (error) fail("load the request's history", error);
-  const [requisition] = await withExtras(client, orgId, [toRequisition(row, names, now)]);
+  const [requisition] = await withExtras(client, orgId, [toRequisition(row, names, now, outreach.holidays, outreach.deadlines.requisitionApproval)]);
   requisition.previous = await previousFor(client, orgId, requisition.roleTitle, requisition.id);
+  if (["draft", "submitted", "on_hold", "sent_back"].includes(requisition.status)) requisition.headcountCheck = await checkHeadcountPlan(client, orgId, id);
   const approvals = ((data ?? []) as Record<string, unknown>[]).map((a) => ({
     id: a.id as string,
     level: (a.level as RequisitionLevel | null) ?? null,
@@ -850,11 +875,11 @@ function formColumns(input: RequisitionFormInput, partial: boolean): Record<stri
  * What the form must have before it can be submitted (Stage 1's fields; the budget band is required because Stage 2
  * routes on it). The requester declares the headcount plan status for the HR Head to review.
  */
-function readyToSubmit(row: Record<string, unknown>): string | null {
+function readyToSubmit(row: Record<string, unknown>, manualPlan = true): string | null {
   if (!String(row.role_title ?? "").trim()) return "Give the role a title.";
   if (row.budget_max_ctc === null || row.budget_max_ctc === undefined) return "Give the budget band (maximum CTC per year).";
   if (!String(row.justification ?? "").trim()) return "Say why the role is needed (the justification).";
-  if (typeof row.requested_in_plan !== "boolean") return "Choose In plan or Out of plan.";
+  if (manualPlan && typeof row.requested_in_plan !== "boolean") return "Choose In plan or Out of plan.";
   if (row.internal_mobility !== true && row.internal_mobility !== false) return "Answer whether someone already in the company could fill it (internal mobility).";
   if (row.request_type === "replacement" && !String(row.replacing_name ?? "").trim()) return "Say who is being replaced.";
   return null;
@@ -955,7 +980,8 @@ export async function createRequisition(client: SupabaseClient, orgId: string, b
   if (deps.requesterDepartment) columns.department = deps.requesterDepartment;
   checkExperience(columns);
   if (b.submit === true) {
-    const problem = readyToSubmit(columns) ?? checkAgainstHierarchy(deps.hierarchy, columns, Boolean(deps.requesterDepartment));
+    const planEnabled = (await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled;
+    const problem = readyToSubmit(columns, !planEnabled) ?? checkAgainstHierarchy(deps.hierarchy, columns, Boolean(deps.requesterDepartment));
     if (problem) throw new CandidateActionError(400, problem);
   }
   const now = (deps.now ?? (() => new Date()))().toISOString();
@@ -980,7 +1006,7 @@ export async function updateRequisition(client: SupabaseClient, orgId: string, b
   if (deps.requesterDepartment) columns.department = deps.requesterDepartment;
   checkExperience({ ...row, ...columns });
   if (Object.keys(columns).length) {
-    await guardedUpdate(client, orgId, row, undefined, { ...columns, updated_at: new Date().toISOString() }, "save the request");
+    await guardedUpdate(client, orgId, row, undefined, { ...columns, updated_by: by.id, updated_at: new Date().toISOString() }, "save the request");
   }
   if (b.submit === true) return submitRequisition(client, orgId, by, row.id as string, deps);
   const { requisition } = await getRequisition(client, orgId, row.id as string);
@@ -1012,15 +1038,17 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
   if (row.status !== "draft" && row.status !== "sent_back") throw new CandidateActionError(409, "This request has already been submitted.");
   validateRequesterDepartment(deps.requesterDepartment, row.department);
   if (deps.requesterDepartment && !row.department) throw new CandidateActionError(400, "Edit the request to set your department before submitting.");
-  const problem = readyToSubmit(row) ?? checkAgainstHierarchy(deps.hierarchy, row, Boolean(deps.requesterDepartment));
-  if (problem) throw new CandidateActionError(400, problem);
   const config = await loadRecruitmentConfig(client, orgId);
+  const plan = await checkHeadcountPlan(client, orgId, id, config);
+  if (plan) row.requested_in_plan = plan.inPlan;
+  const problem = readyToSubmit(row, !config.outreach.headcountPlan.enabled) ?? checkAgainstHierarchy(deps.hierarchy, row, Boolean(deps.requesterDepartment));
+  if (problem) throw new CandidateActionError(400, problem);
   const first = firstLevelFor(config, by.id, row.department as string | null);
   const now = (deps.now ?? (() => new Date()))().toISOString();
 
   // Guarded on the status it was read in, so a double click submits once (and uses up one request number).
-  await guardedUpdate(client, orgId, row, undefined, {
-    status: "submitted", current_level: first.level, current_approver_id: first.approverId, level_entered_at: now,
+  await guardedUpdate(client, orgId, row, undefined, { updated_by: by.id,
+    requested_in_plan: row.requested_in_plan, status: "submitted", current_level: first.level, current_approver_id: first.approverId, level_entered_at: now,
     in_plan: null, needs_director: false, hold_since: null, hold_reason: null, decided_at: null, decision_reason: null,
     submitted_at: now, updated_at: now,
   }, "submit the request");
@@ -1048,7 +1076,7 @@ export async function withdrawRequisition(client: SupabaseClient, orgId: string,
   if (!["draft", "submitted", "sent_back", "on_hold"].includes(row.status as string)) throw new CandidateActionError(409, "This request has already been decided.");
   const reason = typeof reasonInput === "string" ? reasonInput.trim().slice(0, 1000) || null : null;
   const now = new Date().toISOString();
-  await guardedUpdate(client, orgId, row, undefined, { status: "withdrawn", current_level: null, current_approver_id: null, decided_at: now, decision_reason: reason, updated_at: now }, "withdraw the request");
+  await guardedUpdate(client, orgId, row, undefined, { updated_by: by.id, status: "withdrawn", current_level: null, current_approver_id: null, decided_at: now, decision_reason: reason, updated_at: now }, "withdraw the request");
   await record(client, orgId, row.id as string, by, { action: "withdrawn", reason });
   const { requisition } = await getRequisition(client, orgId, row.id as string);
   return requisition;
@@ -1092,7 +1120,7 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   if (row.raised_by === by.id) throw new CandidateActionError(403, "A request cannot be approved by the person who raised it.");
   if (!approversFor(config, row, level, nowDate).includes(by.id)) {
     throw new CandidateActionError(403, level === "hod"
-      ? `Only the department head can decide on this request now. The HR Head can decide in their place after ${HOD_DECISION_HOURS} hours.`
+      ? `Only the department head can decide on this request now. The HR Head can decide in their place after ${config.outreach.requisitionTiming.hodDecisionHours} working hours.`
       : `Only the ${APPROVAL_LEVEL_LABELS[level]} (or their backup) can decide on this request now.`);
   }
   if ((decision === "reject" || decision === "send_back" || decision === "hold") && !reason) {
@@ -1107,13 +1135,13 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   if (!canActAtApprovalLevel(await candidateRoleFacts(by.id, orgId, client), acting)) {
     throw new CandidateActionError(403, "Your active recruitment role cannot approve at this step.");
   }
-  const noted = (text: string | null) => (steppingIn ? [text, `Decided in place of the department head (no decision in ${HOD_DECISION_HOURS} hours).`].filter(Boolean).join(" ") : text);
+  const noted = (text: string | null) => (steppingIn ? [text, `Decided in place of the department head (no decision in ${config.outreach.requisitionTiming.hodDecisionHours} working hours).`].filter(Boolean).join(" ") : text);
 
   const now = nowDate.toISOString();
   const via = deps.via ?? "app";
   // Only moves the request if it still stands where it was read (same status, same level): two approvers deciding at
   // the same moment cannot both win, so a request is never approved twice or opens two positions.
-  const update = (values: Record<string, unknown>, what: string) => guardedUpdate(client, orgId, row, level, { ...values, updated_at: now }, what);
+  const update = (values: Record<string, unknown>, what: string) => guardedUpdate(client, orgId, row, level, { ...values, updated_by: by.id, updated_at: now }, what);
   const done = async (): Promise<Requisition> => (await getRequisition(client, orgId, row.id as string)).requisition;
 
   if (decision === "hold") {
@@ -1150,8 +1178,9 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
     return requisition;
   }
   if (acting === "hr_head") {
-    if (parsed.data.inPlan === undefined) throw new CandidateActionError(400, "Tick whether the role is in the approved plan before approving.");
-    const inPlan = parsed.data.inPlan;
+    const plan = await checkHeadcountPlan(client, orgId, id, config);
+    if (!plan && parsed.data.inPlan === undefined) throw new CandidateActionError(400, "Tick whether the role is in the approved plan before approving.");
+    const inPlan = plan ? plan.inPlan : parsed.data.inPlan!;
     const needsDirector = !inPlan || aboveCtcLevel(config, num(row.budget_max_ctc));
     if (needsDirector) {
       const director = approversAt(config, "director").find((uid) => uid !== row.raised_by) ?? null;
@@ -1183,17 +1212,49 @@ export async function passFromDepartmentHead(client: SupabaseClient, orgId: stri
     if (error instanceof CandidateActionError && error.status === 409) return null;
     throw error;
   }
-  await record(client, orgId, row.id as string, null, { level: "hod", action: "escalated", reason: `The department head did not decide within ${HOD_DECISION_HOURS} hours, so it passed to the ${APPROVAL_LEVEL_LABELS[next.level]}.` });
+  await record(client, orgId, row.id as string, null, { level: "hod", action: "escalated", reason: `The department head did not decide within ${config.outreach.requisitionTiming.hodDecisionHours} working hours, so it passed to the ${APPROVAL_LEVEL_LABELS[next.level]}.` });
   const { requisition } = await getRequisition(client, orgId, row.id as string);
   await emit(deps, { kind: "awaiting", requisition, approverId: next.approverId, level: next.level });
   return requisition;
+}
+
+/** Opens or recovers the single position belonging to an approved request. */
+export async function openRequisitionPosition(client: SupabaseClient, orgId: string, by: Actor, id: string) {
+  const row = await loadRow(client, orgId, id);
+  if (row.status !== "approved") throw new CandidateActionError(409, "Approve the hiring request before opening a position.");
+  if (row.position_id) return getPosition(client, orgId, row.position_id as string);
+  const config = await loadRecruitmentConfig(client, orgId);
+  const jd = row.jd_file_name ? await client.from(TABLE).select("jd_text").eq("organization_id", orgId).eq("id", id).single() : null;
+  if (jd?.error) fail("read the job description", jd.error);
+  const skills = Array.isArray(row.required_skills) ? (row.required_skills as string[]) : [];
+  const band = [num(row.budget_min_ctc), num(row.budget_max_ctc)].map((v) => (v === null ? null : `₹${(v / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} LPA`));
+  const summary = [
+    `Opened from requisition ${row.requisition_no ?? ""} raised by ${row.raised_by_name ?? "a manager"}.`,
+    band[0] || band[1] ? `Budget band ${band[0] ?? "—"} to ${band[1] ?? "—"} (CTC).` : null,
+    row.target_joining_date ? `Target joining ${day(row.target_joining_date)}.` : null,
+    row.request_type === "replacement" ? `Replacement for ${row.replacing_name ?? "an employee"}.` : "New position.",
+    row.justification ? `Justification: ${String(row.justification).slice(0, 1200)}` : null,
+  ].filter(Boolean).join(" ");
+  const position = await createPosition(client, orgId, by, {
+    title: row.role_title, department: row.department ?? null, location: row.location ?? null, openings: Number(row.positions) || 1,
+    education: row.qualification ?? null, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
+    jdText: (jd?.data?.jd_text as string | null) ?? undefined,
+    jdFileName: (row.jd_file_name as string | null) ?? undefined,
+    filters: { ...EMPTY_FILTERS, keywords: skills.map((text) => ({ text, required: false })), expMin: num(row.min_experience_years), expMax: num(row.max_experience_years) },
+    // Spec A03: nobody recruits for it until HR assigns someone (the approver is not the recruiter).
+    recruiterId: null,
+  }, id);
+  const linked = await client.from(TABLE).update({ position_id: position.id }).eq("organization_id", orgId).eq("id", id);
+  if (linked.error) fail("link the approved position", linked.error);
+  await record(client, orgId, id, by, { action: "position_opened", reason: position.title });
+  return position;
 }
 
 /** Stage 2's exit, approved: the role becomes active. A position is opened from the request. */
 async function approveFinal(client: SupabaseClient, orgId: string, by: Actor, row: Record<string, unknown>, config: RecruitmentConfig, reason: string | null, now: string, deps: RequisitionDeps, level: RequisitionLevel, step: { inPlan?: boolean; via: "app" | "link"; recordAs: RequisitionLevel; note: string | null }): Promise<Requisition> {
   const id = row.id as string;
   // Guarded on the level it waits at: only the first of two approvers clicking at once gets here; the other is told it was already decided.
-  await guardedUpdate(client, orgId, row, level, {
+  await guardedUpdate(client, orgId, row, level, { updated_by: by.id,
     status: "approved", current_level: null, current_approver_id: null, decided_at: now, decision_reason: reason, updated_at: now,
     ...(step.inPlan !== undefined ? { in_plan: step.inPlan, needs_director: false } : {}),
   }, "approve the request");
@@ -1201,31 +1262,9 @@ async function approveFinal(client: SupabaseClient, orgId: string, by: Actor, ro
 
   let positionId: string | null = null;
   try {
-    const jd = row.jd_file_name ? await client.from(TABLE).select("jd_text").eq("organization_id", orgId).eq("id", id).single() : null;
-    if (jd?.error) fail("read the job description", jd.error);
-    const skills = Array.isArray(row.required_skills) ? (row.required_skills as string[]) : [];
-    const band = [num(row.budget_min_ctc), num(row.budget_max_ctc)].map((v) => (v === null ? null : `₹${(v / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} LPA`));
-    const summary = [
-      `Opened from requisition ${row.requisition_no ?? ""} raised by ${row.raised_by_name ?? "a manager"}.`,
-      band[0] || band[1] ? `Budget band ${band[0] ?? "—"} to ${band[1] ?? "—"} (CTC).` : null,
-      row.target_joining_date ? `Target joining ${day(row.target_joining_date)}.` : null,
-      row.request_type === "replacement" ? `Replacement for ${row.replacing_name ?? "an employee"}.` : "New position.",
-      row.justification ? `Justification: ${String(row.justification).slice(0, 1200)}` : null,
-    ].filter(Boolean).join(" ");
-    const position = await createPosition(client, orgId, by, {
-      title: row.role_title, department: row.department ?? null, location: row.location ?? null, openings: Number(row.positions) || 1,
-      education: row.qualification ?? null, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
-      jdText: (jd?.data?.jd_text as string | null) ?? undefined,
-      jdFileName: (row.jd_file_name as string | null) ?? undefined,
-      filters: { ...EMPTY_FILTERS, keywords: skills.map((text) => ({ text, required: false })), expMin: num(row.min_experience_years), expMax: num(row.max_experience_years) },
-      // Spec A03: nobody recruits for it until HR assigns someone (the approver is not the recruiter).
-      recruiterId: null,
-    });
-    positionId = position.id;
-    await client.from(TABLE).update({ position_id: position.id }).eq("organization_id", orgId).eq("id", id);
-    await record(client, orgId, id, by, { action: "position_opened", reason: position.title });
+    positionId = (await openRequisitionPosition(client, orgId, by, id)).id;
   } catch (error) {
-    // The approval stands; the position can be opened by hand from the request.
+    // Keep the approval; HR can retry opening this request's position without another approval.
     console.error("[candidates] position from requisition failed", error);
   }
 
@@ -1288,6 +1327,7 @@ export async function confirmStillNeeded(client: SupabaseClient, orgId: string, 
 
 /** For the hourly job: requests on hold, with the days on hold and when (if) the raiser last confirmed it is still needed. */
 export async function heldRequisitions(client: SupabaseClient, orgId: string, now = new Date()): Promise<{ requisition: Requisition; daysOnHold: number; confirmedAt: string | null }[]> {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   const { data, error } = await client.from(TABLE).select(COLUMNS).eq("organization_id", orgId).eq("status", "on_hold").is("deleted_at", null);
   if (error) {
     if (missingRelation(error)) return [];
@@ -1298,19 +1338,19 @@ export async function heldRequisitions(client: SupabaseClient, orgId: string, no
   const names = await namesOf(client, rows.map((r) => r.current_approver_id as string).filter(Boolean));
   const { data: confirms } = await client.from(APPROVALS).select("requisition_id, created_at").eq("organization_id", orgId).eq("action", "still_needed").in("requisition_id", rows.map((r) => r.id as string));
   return rows.map((r) => {
-    const requisition = toRequisition(r, names, now);
+    const requisition = toRequisition(r, names, now, outreach.holidays, outreach.deadlines.requisitionApproval);
     const since = requisition.holdSince ?? requisition.updatedAt;
     const confirmedAt = ((confirms ?? []) as { requisition_id: string; created_at: unknown }[])
       .filter((c) => c.requisition_id === requisition.id && new Date(iso(c.created_at)).getTime() >= new Date(since).getTime()).map((c) => iso(c.created_at)).sort().pop() ?? null;
-    return { requisition, daysOnHold: daysBetween(since, null, now), confirmedAt };
+    return { requisition, daysOnHold: daysBetween(since, null, now, outreach.holidays), confirmedAt };
   });
 }
 
 /** Spec A03's escalation: approved requests whose position still has no recruiter, approved at least `hours` ago (within 30 days). */
 export async function unassignedRoles(client: SupabaseClient, orgId: string, now = new Date(), hours = 48): Promise<Requisition[]> {
-  const from = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   const to = new Date(now.getTime() - hours * 3_600_000).toISOString();
-  const { data, error } = await client.from(TABLE).select(COLUMNS).eq("organization_id", orgId).eq("status", "approved").is("deleted_at", null).not("position_id", "is", null).gte("decided_at", from).lte("decided_at", to);
+  const { data, error } = await client.from(TABLE).select(COLUMNS).eq("organization_id", orgId).eq("status", "approved").is("deleted_at", null).not("position_id", "is", null).lte("decided_at", to);
   if (error) {
     if (missingRelation(error)) return [];
     fail("load the approved requests", error);
@@ -1319,8 +1359,8 @@ export async function unassignedRoles(client: SupabaseClient, orgId: string, now
   if (!rows.length) return [];
   const { data: positions } = await client.from("candidate_positions").select("id, recruiter_id, status").eq("organization_id", orgId).in("id", rows.map((r) => r.position_id as string)).is("deleted_at", null);
   const open = new Set(((positions ?? []) as { id: string; recruiter_id: string | null; status: string }[]).filter((p) => !p.recruiter_id && p.status === "open").map((p) => p.id));
-  return rows.filter((r) => open.has(r.position_id as string) && hoursAtLevel(r.decided_at, now) >= hours)
-    .map((r) => toRequisition(r, new Map(), now));
+  return rows.filter((r) => open.has(r.position_id as string) && hoursAtLevel(r.decided_at, now, outreach.holidays) >= hours)
+    .map((r) => toRequisition(r, new Map(), now, outreach.holidays, outreach.deadlines.requisitionApproval));
 }
 
 /** Who may decide now: it waits at a level this person approves at, and they did not raise it. */
@@ -1328,13 +1368,14 @@ export function canDecide(requisition: Requisition, userId: string, access: Requ
   if (!(requisition.status === "submitted" || requisition.status === "on_hold") || requisition.currentLevel === null || requisition.raisedBy === userId) return false;
   // Owner 2026-11-24: at the department head's level, the head it waits on; after 48 h, the HR Head too.
   if (requisition.currentLevel === "hod") {
-    return requisition.currentApproverId === userId || (access.approverLevels.includes("hr_head") && hoursAtLevel(requisition.levelEnteredAt, now) >= HOD_DECISION_HOURS);
+    return requisition.currentApproverId === userId || (access.approverLevels.includes("hr_head") && hoursAtLevel(requisition.levelEnteredAt, now, access.holidays) >= (access.hodDecisionHours ?? HOD_DECISION_HOURS));
   }
   return access.approverLevels.includes(requisition.currentLevel);
 }
 
 /** For the reminders job: the requests waiting at a level, with how long they have waited there. */
 export async function waitingRequisitions(client: SupabaseClient, orgId: string, now = new Date()): Promise<{ requisition: Requisition; hoursAtLevel: number }[]> {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   const { data, error } = await client.from(TABLE).select(COLUMNS).eq("organization_id", orgId).eq("status", "submitted").is("deleted_at", null).not("current_level", "is", null);
   if (error) {
     if (missingRelation(error)) return [];
@@ -1343,8 +1384,8 @@ export async function waitingRequisitions(client: SupabaseClient, orgId: string,
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
   const names = await namesOf(client, rows.map((r) => r.current_approver_id as string).filter(Boolean));
   return rows.map((r) => {
-    const requisition = toRequisition(r, names, now);
-    return { requisition, hoursAtLevel: hoursAtLevel(requisition.levelEnteredAt, now) };
+    const requisition = toRequisition(r, names, now, outreach.holidays, outreach.deadlines.requisitionApproval);
+    return { requisition, hoursAtLevel: hoursAtLevel(requisition.levelEnteredAt, now, outreach.holidays) };
   });
 }
 
@@ -1353,10 +1394,9 @@ export async function waitingRequisitions(client: SupabaseClient, orgId: string,
  * role may still have no recruiter).
  */
 export async function organisationsWithWaiting(client: SupabaseClient, now = new Date()): Promise<string[]> {
-  const since = new Date(now.getTime() - 30 * 86_400_000).toISOString();
   const [waiting, approved] = await Promise.all([
     client.from(TABLE).select("organization_id").in("status", ["submitted", "on_hold"]).is("deleted_at", null).limit(2000),
-    client.from(TABLE).select("organization_id").eq("status", "approved").gte("decided_at", since).is("deleted_at", null).limit(2000),
+    client.from(TABLE).select("organization_id").eq("status", "approved").lte("decided_at", now.toISOString()).is("deleted_at", null).limit(2000),
   ]);
   const rows = [...((waiting.error ? [] : waiting.data) ?? []), ...((approved.error ? [] : approved.data) ?? [])] as { organization_id: string }[];
   return [...new Set(rows.map((r) => r.organization_id))];

@@ -16,6 +16,7 @@ import {
   boardColumns, DEFAULT_STAGES, describeChanges, nextRoundStage, oneLine, parseStageList, reasonNeeded, rejectStageFor, withReason, STAGE_KIND_LABELS, STAGE_KINDS, StageListError, toStageKind, type StageDef, type StageInput,
 } from "../../backend/lib/candidates/stage-list";
 import { loadStages, saveStages } from "../../backend/lib/candidates/stages";
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";
 
 import { freshDb, STAGES_MIGRATION } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -54,7 +55,7 @@ describe("the stage list (pure)", () => {
     assert.equal(reasonNeeded(DEFAULT_STAGES, "l1_pending", "l1_reject"), "reject");
     assert.equal(reasonNeeded(DEFAULT_STAGES, "l2_pending", "l1_pending"), "back");
     assert.equal(reasonNeeded(DEFAULT_STAGES, "l1_pending", "l2_pending"), null);
-    assert.equal(reasonNeeded(DEFAULT_STAGES, "l1_pending", "backout"), null, "out of the flow is not a round");
+    assert.equal(reasonNeeded(DEFAULT_STAGES, "l1_pending", "backout"), "reject", "leaving the flow requires a reason");
     assert.equal(reasonNeeded(DEFAULT_STAGES, "l1_pending", "l1_pending"), null);
     assert.equal(withReason("Salary mismatch", "  asked 40k "), "Salary mismatch — asked 40k");
     assert.equal(withReason("Other", " "), "Other");
@@ -113,6 +114,7 @@ describe("stages before and after the migration", () => {
     const members = await listMembers(client, ORG, positionId);
     const member = (name: string) => members.find((m) => m.candidateId === people[name])!;
     assert.deepEqual(members.map((m) => m.stage), ["sourced", "sourced", "sourced", "sourced"]);
+    await completeScreeningReview(client, ORG, ME, member("Aarti").id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, member("Aarti").id, "shortlisted", null);
     await moveMember(client, ORG, ME, positionId, member("Bhavin").id, "screening", null);
     await assert.rejects(moveMember(client, ORG, ME, positionId, member("Chirag").id, "others", ""), /remark is required/);
@@ -159,6 +161,7 @@ describe("stages before and after the migration", () => {
     const disha = members.find((m) => m.candidateId === people.Disha)!;
     await assert.rejects(moveMember(client, ORG, ME, positionId, disha.id, "backout", "x"), /hidden/);
     await assert.rejects(moveMember(client, ORG, ME, positionId, disha.id, "screening_reject", ""), /remark is required/);
+    await completeScreeningReview(client, ORG, ME, disha.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, disha.id, l4.key, null);
     const [entry] = await listActions(client, ORG, people.Disha);
     assert.deepEqual([entry.fromValue, entry.toValue], ["Sourced", "L4 Pending"]);
@@ -201,6 +204,7 @@ describe("stages before and after the migration", () => {
     const reject = rejectStageFor(now, "screening_pending")!;
     await assert.rejects(moveMember(client, ORG, ME, positionId, esha.id, reject.key, null), /reason|remark is required/);
     const next = nextRoundStage(now, "screening_pending")!;
+    await completeScreeningReview(client, ORG, ME, esha.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, esha.id, next.key, null);
     await assert.rejects(moveMember(client, ORG, ME, positionId, esha.id, "screening_pending", null), /needs a reason/);
     await moveMember(client, ORG, ME, positionId, esha.id, "screening_pending", "Interviewer asked for a second screening.");

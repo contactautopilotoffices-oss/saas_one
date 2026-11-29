@@ -100,10 +100,12 @@ export default function SourcingDialog({ orgId, position, onClose, onAdded }: {
 
                 <section className={`${WELL} space-y-3 p-4`} aria-label="Job posting">
                     <div><h3 className="font-semibold">Job posting</h3><p className="text-sm text-text-secondary">{statusText[state.postingStatus]} · {state.postingDueAt ? `Deadline ${date(state.postingDueAt)} IST` : `Target ${state.postingDays} working days from approval`}</p></div>
-                    <fieldset disabled={!writable} className="space-y-3">
+                    {!state.searchedAt && <p className="text-sm text-text-secondary">Search the candidate database above before preparing an external job post.</p>}
+                    <fieldset disabled={!writable || !state.searchedAt} className="space-y-3">
                         <div className="grid gap-2 sm:grid-cols-2">
                             <label className={LABEL}>Channel<select className={`${INPUT} mt-1 w-full`} value={channel} onChange={e => { setChannel(e.target.value as JobPosting['channel']); clearChannelLink(); }}>
-                                {Object.entries(POSTING_CHANNELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                                {!state.channels[channel] && <option value={channel}>Choose a channel</option>}
+                                {Object.entries(state.channels).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                             </select></label>
                             <label className={LABEL}>Portal, referral source, or consultant<input className={`${INPUT} mt-1 w-full`} maxLength={150} value={channelDetail} onChange={e => { setChannelDetail(e.target.value); clearChannelLink(); }} /></label>
                         </div>
@@ -121,7 +123,7 @@ export default function SourcingDialog({ orgId, position, onClose, onAdded }: {
                     </fieldset>
                     {state.postings.length > 0 && <ul className="divide-y divide-border">
                         {state.postings.map(post => <li key={post.id} className="py-2 text-sm">
-                            <details><summary>{[POSTING_CHANNELS[post.channel], post.channelDetail, date(post.postedAt), post.jdVersion === null ? null : `JD version ${post.jdVersion}`].filter(Boolean).join(' · ')}</summary>
+                            <details><summary>{[post.channelLabel ?? state.channels[post.channel] ?? (POSTING_CHANNELS as Record<string, string>)[post.channel] ?? post.channel, post.channelDetail, date(post.postedAt), post.jdVersion === null ? null : `JD version ${post.jdVersion}`].filter(Boolean).join(' · ')}</summary>
                                 {post.postUrl && <a href={post.postUrl} target="_blank" rel="noopener noreferrer" className="text-primary underline">Open published post</a>}
                                 <p className="mt-1 whitespace-pre-wrap break-words text-text-secondary">{post.postText}</p>
                             </details>

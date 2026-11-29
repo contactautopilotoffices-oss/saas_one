@@ -70,6 +70,7 @@ describe("schedule interview", () => {
     const { record } = await createRecord(client, ORG, USER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accountant" });
     farah = { id: record.id, candidateId: record.candidateId };
     await addMembers(client, ORG, ME, positionId, [farah.id]);
+    await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", farah.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
   });
   beforeEach(() => { resetHistoryCheck(); resetInterviewAnalysisChecks(); });
   after(async () => {
@@ -98,14 +99,15 @@ describe("schedule interview", () => {
     // company profile, the guidelines, the video link and Yes / No), recorded with the interview.
     assert.equal(log.whatsapp.length, 1);
     const [wa] = log.whatsapp;
-    assert.deepEqual([wa.phone, wa.campaignName, wa.userName], ["919876500002", "hr_candidate_interview_invite_v1", "Farah Naik"]);
-    assert.deepEqual(wa.templateParams.slice(0, 5), ["Farah", "L1", "Assistant Manager – Accounts", "Autopilot Offices", "Sat, 21 Nov 2026 at 11:00 am (IST)"]);
-    assert.match(wa.templateParams[5], /^https:\/\/app\.example\.com\/interview\/[A-Za-z0-9_-]{32}$/);
+    assert.deepEqual([wa.phone, wa.campaignName, wa.userName], ["919876500002", "hr_candidate_interview_invite_v3", "Farah Naik"]);
+    assert.equal(wa.templateParams.length,5);
+    assert.deepEqual(wa.templateParams.slice(0, 4), ["Farah", "Assistant Manager – Accounts", "Autopilot Offices", "Sat, 21 Nov 2026 at 11:00 am (IST)"]);
+    assert.match(wa.templateParams[4], /^https:\/\/app\.example\.com\/interview\/[A-Za-z0-9_-]{32}$/);
     const [row] = (await db.query<{ kind: string; status: string; interview_id: string | null }>("select kind, status, interview_id from public.candidate_outreach")).rows;
     assert.deepEqual([row.kind, row.status, typeof row.interview_id], ["interview_invite", "sent", "string"]);
 
     // Email: the candidate, and the interviewer who has an address; the one without is reported, not skipped silently.
-    assert.deepEqual(log.emails.map((e) => e.to), ["farah@example.com", "priya@example.com"]);
+    assert.deepEqual(log.emails.map((e) => e.to).sort(), ["farah@example.com", "priya@example.com"]);
     assert.match(log.emails[0].html, /guest\/secret-link/);
     assert.deepEqual(sent.map((s) => [s.to, s.channel, s.name, s.ok]), [
       ["candidate", "whatsapp", "Farah Naik", true], ["candidate", "email", "Farah Naik", true],
@@ -143,13 +145,14 @@ describe("schedule interview", () => {
 
     const before = (await listActions(client, ORG, farah.candidateId)).length;
     const broken: InterviewDeps = { ...deps, async createMeeting() { throw new Error("Online meetings are not set up yet."); } };
-    await assert.rejects(scheduleInterview(client, ORG, ME, base, broken), /not set up/);
+    await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, at: "2026-11-21T13:00" }, broken), /not set up/);
     assert.equal((await listActions(client, ORG, farah.candidateId)).length, before);
   });
 
   it("never messages a blacklisted person", async () => {
     const { record } = await createRecord(client, ORG, USER, { fullName: "Ganesh P", phone: "9876500003", email: "g@example.com", role: "Accountant" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await setBlacklist(client, ORG, ME, record.candidateId, { reason: "asked_not_to_contact" });
     const { deps, log } = fakes();
     const { sent } = await scheduleInterview(client, ORG, ME, {
@@ -304,6 +307,7 @@ describe("interview analysis before migration 20261126000002", () => {
       const positionId = (await createPosition(client, ORG, ME, { title: "Accountant" })).id;
       const { record } = await createRecord(client, ORG, USER, { fullName: "Mira K", phone: "9876500005", role: "Accountant" });
       await addMembers(client, ORG, ME, positionId, [record.id]);
+    await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
       const { deps } = fakes();
       await scheduleInterview(client, ORG, ME, {
         applicationId: record.id, positionId, round: "L1", at: "2026-11-21T11:00", mode: "online", notify: { whatsapp: false, email: false, interviewers: false },
@@ -330,6 +334,7 @@ describe("schedule interview before migration 20261119000002", () => {
       const positionId = (await createPosition(client, ORG, ME, { title: "Accountant" })).id;
       const { record } = await createRecord(client, ORG, USER, { fullName: "Hina S", phone: "9876500004", role: "Accountant" });
       await addMembers(client, ORG, ME, positionId, [record.id]);
+    await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
       const { deps, log } = fakes();
       const { sent } = await scheduleInterview(client, ORG, ME, {
         applicationId: record.id, positionId, round: "L1", at: "2026-11-21T11:00", mode: "online", notify: { whatsapp: true, email: false, interviewers: false },
@@ -341,3 +346,4 @@ describe("schedule interview before migration 20261119000002", () => {
     }
   });
 });
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

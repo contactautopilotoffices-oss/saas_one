@@ -1,10 +1,13 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronLeft, ClipboardList, ClipboardPlus, ListFilter, Mail, Plug, Plus, RefreshCw, Reply, Search, Send, Settings, UserRound, X } from 'lucide-react';
 import type { RecruitmentEmail } from '@/backend/lib/candidates/email';
 import type { CandidateRecord } from '@/backend/lib/candidates/types';
 import CandidatePicker from './CandidatePicker';
+import { MailPanel } from './ResumeMail';
+import ProviderConnections from './ProviderConnections';
 import EmailCandidateContext, { CAPS, InitialsAvatar } from './EmailCandidateContext';
 import { api, qs } from './api';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, EmptyState, FIELD, LABEL, Spinner, Tag } from './ui';
@@ -121,7 +124,8 @@ function DirectionMenu({ value, disabled, onChange }: { value: string; disabled:
   );
 }
 
-export default function EmailView({ orgId, onSettings, onRequisitions }: { orgId: string; onSettings: () => void; onRequisitions: () => void }) {
+export default function EmailView({ orgId, onRequisitions }: { orgId: string; onSettings: () => void; onRequisitions: () => void }) {
+  const [settingsOpen,setSettingsOpen]=useState(false);
   const [boxes, setBoxes] = useState<Mailbox[]>([]);
   const [boxId, setBoxId] = useState('');
   const [canRaise, setCanRaise] = useState(false);
@@ -134,7 +138,7 @@ export default function EmailView({ orgId, onSettings, onRequisitions }: { orgId
   const [page, setPage] = useState(1);
   const [loaded, setLoaded] = useState<{ key: string; messages: RecruitmentEmail[]; total: number } | null>(null);
   const [detail, setDetail] = useState<{ message: RecruitmentEmail; thread: RecruitmentEmail[]; requisitionId: string | null } | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft,setDraft]=useDraftState<Draft|null>(`${orgId}:email`,null);
   const [review, setReview] = useState<RecruitmentEmail | null>(null);
   const [request, setRequest] = useState<{ id: string; roleTitle: string; department: string; location: string; positions: string; budgetMaxCtc: string; justification: string } | null>(null);
   // A filter over the emails already loaded on this page (nothing is fetched for it).
@@ -254,7 +258,7 @@ export default function EmailView({ orgId, onSettings, onRequisitions }: { orgId
           <option value="">Choose a mailbox</option>{boxes.map(b => <option key={b.id} value={b.id}>{b.address}{!b.connected ? ' (disconnected)' : !b.active ? ' (paused)' : !b.can_send ? ' (read-only)' : ''}</option>)}
         </select>
       </label>
-      <div className="min-w-0 basis-60 grow sm:grow-0">
+      <div className="min-w-0 basis-72 grow sm:grow-0 [&>div]:!w-full [&_input]:min-w-0 [&_input]:w-full">
         {!candidate && <CandidatePicker orgId={orgId} label="Find candidate for email" busy={busy} autoFocus={false} onPick={c => { setCandidate(c); setPage(1); }} onCancel={() => { setCandidate(null); setPage(1); }} />}
         {candidate && <div className="flex h-9 min-w-0 items-center gap-x-2 rounded-xl bg-surface px-3 text-sm ring-1 ring-inset ring-border">
           <UserRound className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />
@@ -262,19 +266,22 @@ export default function EmailView({ orgId, onSettings, onRequisitions }: { orgId
           <button type="button" className={`shrink-0 rounded text-xs font-semibold text-primary underline ${FOCUS}`} onClick={() => { setCandidate(null); setPage(1); }}>Clear candidate</button>
         </div>}
       </div>
-      <button type="button" disabled={busy || !box?.connected || !box.active || !box.folder_id} className={BTN_SECONDARY} onClick={async () => { const r = await call<{ added: number; complete: boolean }>('sync'); if (r) setNotice(`${r.added} new emails loaded. ${r.complete ? 'This pass is complete.' : 'Click Continue checking for older emails.'}`); }}><RefreshCw className="h-4 w-4" aria-hidden />{box && box.email_scan_start > 1 ? 'Continue checking' : 'Check emails'}</button>
+      <button type="button" disabled={busy || !box?.connected || !box.active} className={BTN_SECONDARY} onClick={async () => { const r = await call<{ added: number; complete: boolean }>('sync'); if (r) setNotice(`${r.added} new emails loaded. ${r.complete ? 'This pass is complete.' : 'Click Continue checking for older emails.'}`); }}><RefreshCw className="h-4 w-4" aria-hidden />{box && box.email_scan_start > 1 ? 'Continue checking' : 'Check emails'}</button>
+      <button type="button" className={BTN_SECONDARY} disabled={busy||!canReply} onClick={async()=>{setBusy(true);const r=await api('/api/candidates/providers',{json:{orgId,action:'company-mailbox',connectionId:boxId}});setBusy(false);if(r.ok)setNotice('This mailbox is now the sender for recruitment workflow emails.');else setError(r.error);}}>Use for recruitment emails</button>
       <div className="ml-auto flex flex-wrap items-center gap-x-1 gap-y-1">
         {!box?.can_send || !box.connected ? <button type="button" className={ICON_BTN} disabled={busy} aria-label="Connect Zoho for sending" title="Connect Zoho for sending" onClick={() => void enableSend()}><Plug className="h-4 w-4" aria-hidden /></button> : null}
         <button type="button" className={ICON_BTN} disabled={busy} aria-label="Refresh connections" title="Refresh connections" onClick={() => { setError(''); setNonce(n => n + 1); }}><RefreshCw className="h-4 w-4" aria-hidden /></button>
-        <button type="button" className={ICON_BTN} disabled={busy} aria-label="Mailbox and folder settings" title="Mailbox and folder settings" onClick={onSettings}><Settings className="h-4 w-4" aria-hidden /></button>
+        <button type="button" className={ICON_BTN} disabled={busy} aria-label="Mailbox and folder settings" title="Mailbox and folder settings" onClick={()=>setSettingsOpen(true)}><Settings className="h-4 w-4" aria-hidden /></button>
         <button type="button" className={BTN_GHOST} onClick={onRequisitions}><ClipboardList className="h-4 w-4" aria-hidden />Open Requisitions</button>
       </div>
       <p className="basis-full text-xs text-text-secondary">
-        {box && <>Reading folder: {box.folder_name || 'Choose one in mailbox settings'}. Email checks are manual and read 30 emails at a time. </>}
+        {box && <>Reading folder: {box.folder_name || 'Not configured — open mailbox settings and choose Inbox'}. Email checks read 30 emails at a time. </>}
         Nothing is sent or submitted automatically. Emails loaded here are visible to people with Recruitment access.
       </p>
     </div>
 
+    <Dialog open={settingsOpen} onClose={()=>{setSettingsOpen(false);setNonce(n=>n+1);}} title="HR mailbox settings and resume import" labelId="inbox-settings" size="lg"><MailPanel orgId={orgId} onImported={()=>setNonce(n=>n+1)}/></Dialog>
+    <ProviderConnections orgId={orgId}/>
     {errorMessage}{notice && <p role="status" className="text-sm text-text-primary">{notice}</p>}
     {busy && <p role="status" className="flex items-center gap-x-2 text-sm text-text-primary"><Spinner />Working…</p>}
 

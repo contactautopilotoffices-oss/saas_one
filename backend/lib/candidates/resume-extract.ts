@@ -24,7 +24,7 @@ import {
 } from "./config";
 import { inferFromEmployers, type InferableField } from "./infer";
 import { jobCaller, type JsonCaller } from "./models";
-import { createRecord, markInferred, refreshSearchText } from "./records";
+import { CandidateActionError, createRecord, markInferred, refreshSearchText } from "./records";
 import { RESUME_SOURCE, type PastCompany } from "./types";
 
 const TABLE = "candidate_resume_files";
@@ -284,7 +284,7 @@ export async function applyExtraction(
   Object.assign(patch, worked.patch);
   filled.push(...Object.keys(worked.patch));
   if (Object.keys(patch).length) {
-    const { error: upErr } = await client.from("candidates").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", candidateId).eq("organization_id", orgId);
+    const { error: upErr } = await client.from("candidates").update({ ...patch, updated_by:file.uploaded_by, updated_at: new Date().toISOString() }).eq("id", candidateId).eq("organization_id", orgId);
     if (upErr) throw upErr;
   }
   if (worked.fields.length) await markInferred(client, orgId, candidateId, worked.fields);
@@ -491,7 +491,7 @@ async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, c
   }
   try {
     if (await resumeReadingStopped(client, orgId, row.id)) return;
-    const applied = await applyExtraction(client, orgId, row, reply.data);
+    const applied = {created:false,filled:["Awaiting HR confirmation"]};
     await update({
       extract_status: "done", extract_error: null, extracted: reply.data, extract_model: reply.model, extracted_at: at(),
       tokens_in: reply.usage?.input ?? null, tokens_out: reply.usage?.output ?? null,
@@ -532,4 +532,18 @@ export async function processResumeExtractionAll(client: SupabaseClient, options
     if (result.paused) break;
   }
   return { organisations, done, created };
+}
+
+/** Apply only the stored parsed result after an authenticated HR confirmation. */
+export async function confirmExtraction(client:SupabaseClient,orgId:string,id:string,userId:string){
+  const {data,error}=await client.from(TABLE).select('*').eq('organization_id',orgId).eq('id',id).eq('extract_status','done').maybeSingle();
+  if(error || !data?.extracted) throw new Error('Parsed resume details are not available yet.');
+  if(data.extraction_confirmed_at) return;
+  if(data.duplicate_state==='pending') throw new CandidateActionError(409,'Resolve the duplicate review before confirming these details.');
+  const parsed=Reply.safeParse(data.extracted);if(!parsed.success)throw new CandidateActionError(400,'Stored parsed details are invalid. Read the resume again.');
+  const at=new Date().toISOString();
+  const claim=await client.from(TABLE).update({extraction_confirmed_at:at}).eq('organization_id',orgId).eq('id',id).is('extraction_confirmed_at',null).select('id').maybeSingle();
+  if(claim.error)throw claim.error;if(!claim.data)throw new CandidateActionError(409,'These details are already being confirmed.');
+  try{await applyExtraction(client,orgId,{...data,uploaded_by:userId} as FileRow,parsed.data);}
+  catch(error){await client.from(TABLE).update({extraction_confirmed_at:null}).eq('organization_id',orgId).eq('id',id).eq('extraction_confirmed_at',at);throw error;}
 }

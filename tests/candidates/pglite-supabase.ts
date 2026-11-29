@@ -53,6 +53,7 @@ class Query implements PromiseLike<Result> {
   private head = false;
   private rows: Row[] = [];
   private values: Row = {};
+  private conflictColumns=["id"];
   private where: string[] = [];
   private params: unknown[] = [];
   private orderBy: string[] = [];
@@ -84,7 +85,8 @@ class Query implements PromiseLike<Result> {
     this.rows = Array.isArray(rows) ? rows : [rows];
     return this;
   }
-  upsert(rows: Row | Row[]) {
+  upsert(rows: Row | Row[],options?:{onConflict?:string}) {
+    this.conflictColumns=(options?.onConflict??"id").split(",");
     this.op = "upsert";
     this.rows = Array.isArray(rows) ? rows : [rows];
     return this;
@@ -172,6 +174,10 @@ class Query implements PromiseLike<Result> {
     return this;
   }
   contains(column: string, value: unknown) {
+    if (Array.isArray(value) && column === "applied_position_ids") {
+      this.where.push(`${column} @> ${this.p(`{${value.join(",")}}`)}::uuid[]`);
+      return this;
+    }
     this.where.push(`${column} @> ${this.p(value)}::jsonb`);
     return this;
   }
@@ -228,7 +234,7 @@ class Query implements PromiseLike<Result> {
       sql = `insert into ${table} (${cols.join(", ")}) values ${tuples.join(", ")}`;
       if (this.op === "upsert") {
         const updates = cols.filter((c) => c !== "id").map((c) => `${c} = excluded.${c}`);
-        sql += ` on conflict (id) do update set ${updates.join(", ")}`;
+        sql += ` on conflict (${this.conflictColumns.join(",")}) do update set ${updates.join(", ")}`;
       }
       sql += ` returning ${this.returning ?? "*"}`;
     }

@@ -5,6 +5,9 @@ import type { RecruitmentConfig, RequisitionHierarchy } from "@/backend/lib/cand
 
 /** Owner 2026-11-24: the employee master's departments and designations (the active employee profiles of the organisation). */
 export async function employeeMasterHierarchy(client: SupabaseClient, orgId: string): Promise<RecruitmentConfig["hierarchy"]> {
+  const imported=await client.from('recruitment_employee_master').select('department,designation').eq('organization_id',orgId);
+  if(imported.error && !['42P01','PGRST205'].includes(imported.error.code))throw imported.error;
+  if(imported.data?.length)return hierarchyFromEmployees(imported.data);
   const { data, error } = await client.from("employee_profiles").select("department, designation")
     .eq("is_active", true).or(`organization_id.eq.${orgId},organization_id.is.null`).limit(10_000);
   if (error) throw error;

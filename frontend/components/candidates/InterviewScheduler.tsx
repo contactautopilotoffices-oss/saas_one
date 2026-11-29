@@ -1,5 +1,8 @@
 'use client';
+import {ProviderActions} from './ProviderConnections';
 
+import { useDraftState } from './useDraftState';
+import LastChanged from './LastChanged';
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { CalendarClock, Check, Copy, Mic, Search, Video, X } from 'lucide-react';
@@ -70,14 +73,16 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     onSaved: (moved: string | null) => void;
 }) {
     const { notify, reportError } = useUi();
-    const [round, setRound] = useState(() => roundFor(stages, member.stage));
-    const [at, setAt] = useState(tomorrowAt11);
-    const [mode, setMode] = useState<InterviewMode>('online');
-    const [venue, setVenue] = useState('');
+    const [round,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:round`,() => position.interviewRounds?.[0] ?? roundFor(stages, member.stage));
+    const [at,setAt,clearat]=useDraftState(`${orgId}:interview:${member.id}:at`,tomorrowAt11);
+    const [slots, setSlots] = useState<string[]>([]);
+    const [findingSlots, setFindingSlots] = useState(false);
+    const [mode,setMode,clearmode]=useDraftState<InterviewMode>(`${orgId}:interview:${member.id}:mode`,'online');
+    const [venue,setVenue,clearvenue]=useDraftState(`${orgId}:interview:${member.id}:venue`,'');
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [query, setQuery] = useState('');
-    const [note, setNote] = useState('');
-    const [moveTo, setMoveTo] = useState('');
+    const [note,setNote,clearnote]=useDraftState(`${orgId}:interview:${member.id}:note`,'');
+    const [moveTo,setMoveTo,clearmoveTo]=useDraftState(`${orgId}:interview:${member.id}:moveTo`,'');
     const canWhatsApp = !!record.phone && !record.blacklisted;
     const canEmail = !!record.email && !record.blacklisted;
     const [toWhatsApp, setToWhatsApp] = useState(canWhatsApp);
@@ -101,6 +106,16 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     }, [people, query]);
     const choices = stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && !x.needsRemark) })).filter(g => g.stages.length);
     const first = record.fullName.split(' ')[0];
+    const findSlots = async () => {
+        const from = new Date(`${at}:00+05:30`);
+        if (!Number.isFinite(+from)) { notify('Choose a valid starting time.', 'error'); return; }
+        setFindingSlots(true);
+        const res = await api<{ slots: string[] }>(`/api/candidates/interviews${qs({ orgId, slots: '1', positionId: position.id, applicationId: record.id, panel: [...picked].join(','), from: from.toISOString() })}`);
+        setFindingSlots(false);
+        if (!res.ok) { notify(res.error, 'error'); return; }
+        setSlots(res.data.slots);
+        if (!res.data.slots.length) notify('No free slots found in the next 14 days.', 'info');
+    };
 
     const save = async () => {
         if (!at || !round.trim() || busy) return;
@@ -115,6 +130,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         const moved = moveTo ? findStage(stages, moveTo)?.name ?? null : null;
+        clearround();clearat();clearmode();clearvenue();clearnote();clearmoveTo();
         setDone({ ...res.data, moved });
         onSaved(moved);
     };
@@ -151,7 +167,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             <p className="flex items-center gap-x-2 text-sm font-semibold text-text-primary"><CalendarClock className="h-4 w-4 text-text-tertiary" aria-hidden />Schedule an interview</p>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
                 <label className="block text-xs font-medium text-text-secondary">Round
-                    <input value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />
+                    {position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}><option value="">Choose the planned round</option>{position.interviewRounds.map(r => <option key={r}>{r}</option>)}</select> : <input value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />}
                 </label>
                 <label className="block text-xs font-medium text-text-secondary">When (India time)
                     <input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1`} />
@@ -210,6 +226,11 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                 )}
             </div>
 
+            <div className="mt-3 space-y-2">
+                <button type="button" className={BTN_SECONDARY} disabled={findingSlots} onClick={() => void findSlots()}>{findingSlots ? 'Finding slots…' : 'Find available 60-minute slots'}</button>
+                <p className="text-xs text-text-tertiary">Checks the candidate and selected panel against bookings in this application, during working days, 9 am–7 pm IST. External calendars are not connected.</p>
+                <div className="flex flex-wrap gap-2">{slots.map(slot => <button key={slot} type="button" className={BTN_GHOST} onClick={() => { setAt(slot); setSlots([]); }}>{interviewWhen(slot)}</button>)}</div>
+            </div>
             <label className="mt-2 block text-xs font-medium text-text-secondary">Note (optional, for the interviewers and the history)
                 <input value={note} onChange={e => setNote(e.target.value)} maxLength={REMARK_MAX} placeholder="What this round should check" className={`${INPUT} mt-1`} />
             </label>
@@ -353,6 +374,8 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                             : 'text-text-secondary';
                 return (
                     <li key={i.id} className={`${CARD} px-4 py-3`}>
+                        <LastChanged orgId={orgId} table="recruitment_interviews" id={i.id} version={i.status}/>
+                        <ProviderActions orgId={orgId} id={i.id} kind="interview"/>
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                             <span className="text-sm font-semibold text-text-primary">{i.round ?? 'Interview'} · {interviewWhen(i.at)}</span>
                             <span className="text-xs text-text-secondary">{[i.positionTitle, i.mode && (INTERVIEW_MODE_LABELS as Record<string, string>)[i.mode], i.venue].filter(Boolean).join(' · ')}</span>

@@ -179,6 +179,7 @@ describe("job application form and outreach", () => {
     const record = await add({ fullName: "Meera Nair", email: "meera@example.com" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
     const member = (await listMembers(client, ORG, positionId)).find(m => m.candidateId === record.candidateId)!;
+    await completeScreeningReview(client, ORG, ME, member.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, member.id, "final_select", null);
     await db.exec(readFileSync("supabase/migrations/20261122000002_recruitment_mail.sql", "utf8"));
     await db.exec(readFileSync("supabase/migrations/20261122000003_recruitment_email.sql", "utf8"));
@@ -223,3 +224,4 @@ describe("job application form and outreach", () => {
     assert.equal((await getCampaign(client, ORG, auto!.id)).status, "done");
   });
 });
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

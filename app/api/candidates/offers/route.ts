@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   delete fields.orgId;
   try {
     await requirePositionOwner(auth, fields.positionId);
-    return NextResponse.json({ offer: await createOffer(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), fields, defaultFlowDeps()) }, { status: 201 });
+    return NextResponse.json({ offer: await createOffer(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), fields, defaultFlowDeps(auth.orgId)) }, { status: 201 });
   } catch (error) {
     return errorResponse(error, "Couldn't make the offer");
   }
@@ -55,7 +55,7 @@ export async function PATCH(request: Request) {
   try {
     if (body.action === "retry_handover") {
       if (typeof body.offerId !== "string" || !UUID.test(body.offerId)) return NextResponse.json({ error: "Pick the accepted offer." }, { status: 400 });
-      await retryHandover(auth.admin, auth.orgId, body.offerId, defaultFlowDeps());
+      await retryHandover(auth.admin, auth.orgId, body.offerId, defaultFlowDeps(auth.orgId));
       return NextResponse.json({ ok: true });
     }
     if (typeof body.handoverId !== "string" || !UUID.test(body.handoverId)) return NextResponse.json({ error: "Pick the handover." }, { status: 400 });

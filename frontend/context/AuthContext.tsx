@@ -385,6 +385,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [supabase, fetchMembership]);
 
     const signOut = useCallback(async () => {
+        try{for(const key of Object.keys(sessionStorage)) if(key.startsWith("recruitment-draft:")) sessionStorage.removeItem(key);}catch{}
         if (user?.id) membershipCache.delete(user.id);
         
         // 🚀 Optimistic Update: Clear local state immediately for instant UI response

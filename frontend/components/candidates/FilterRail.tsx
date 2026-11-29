@@ -1,16 +1,16 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import PanelToggle, { PANEL_TOGGLE_LOOK, PanelToggleIcon, type PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
-import { STATUS_LABELS, RECORD_STATUSES, type RecordStatus } from '@/backend/lib/candidates/types';
+import { STATUS_LABELS, RECORD_STATUSES } from '@/backend/lib/candidates/types';
 import {
     DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, NOTICE_BUCKETS, SOURCED_MONTHS,
     type EducationLevel, type EducationMode, type FieldAvailability, type NoticeBucket, type ResumeField, type SearchFilters, type SourcedMonths,
 } from '@/backend/lib/candidates/filters';
-import { STATUS_DOT } from './format';
+import { api, qs } from './api';
 import { NumberInput, OptionInput, TokenField } from './FieldPickers';
-import { Dropdown, Reveal, type DropdownOption } from './ui';
+import { INPUT, Dropdown, Reveal, type DropdownOption } from './ui';
 
 const FIELD_LABEL = 'text-[13px] font-semibold text-text-primary';
 /** Workspace skin (owner 2026-11-25): a visible teal focus ring on every control in the panel. */
@@ -22,10 +22,6 @@ const RESUME_NOTE = 'Available once resumes are added';
 /** Owner 2026-11-07: gender, age and disability stay greyed out, with no data stored, until HR and legal sign off. */
 const APPROVAL_NOTE = 'Needs HR and legal approval';
 
-const STATUS_FILTER_OPTIONS: DropdownOption<RecordStatus | ''>[] = [
-    { value: '', label: 'Any status' },
-    ...RECORD_STATUSES.map(s => ({ value: s, label: STATUS_LABELS[s], dot: STATUS_DOT[s] })),
-];
 const UNIT_OPTIONS: DropdownOption<SearchFilters['salaryUnit']>[] = [{ value: 'year', label: 'Lacs/yr' }, { value: 'month', label: '₹K/mo' }];
 const DEFENCE_FILTER_OPTIONS: DropdownOption<SearchFilters['defence']>[] = [
     { value: '', label: 'All candidates' },
@@ -115,6 +111,9 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
     collapseLabel: string;
 }) {
     const [section, setSection] = useState<SectionId | null>(null);
+    const [pastRoles,setPastRoles] = useState<{id:string;title:string}[]>([]);
+    useEffect(()=>{ const ctrl=new AbortController(); void api<{positions:{id:string;title:string}[]}>(`/api/candidates/positions${qs({orgId,status:'all'})}`,{signal:ctrl.signal}).then(res=>{if(!ctrl.signal.aborted && res.ok) setPastRoles(res.data.positions);}); return ()=>ctrl.abort(); },[orgId]);
+
     const [preferredOpen, setPreferredOpen] = useState(false);
     const [showPpg, setShowPpg] = useState(false);
     const f = filters;
@@ -124,7 +123,7 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
     const setEducation = (level: EducationLevel, patch: Partial<{ mode: EducationMode; picks: string[] }>) =>
         update({ education: { ...f.education, [level]: { ...f.education[level], ...patch } } });
 
-    const employmentCount = [f.role.trim(), f.company.trim(), f.designation.trim(), f.industry.trim(), f.status, f.sourcedMonths].filter(Boolean).length;
+    const employmentCount = [f.role.trim(), f.company.trim(), f.designation.trim(), f.industry.trim(), f.status, f.sourcedMonths].filter(Boolean).length + (f.roles?.length ?? 0) + (f.designations?.length ?? 0) + (f.sources?.length ?? 0) + (f.statuses?.length ?? 0);
     const educationCount = EDUCATION_LEVELS.filter(l => f.education[l.id].mode === 'none' || (f.education[l.id].mode === 'specific' && f.education[l.id].picks.length > 0)).length
         + [f.institute.trim(), f.educationTypes.length, f.degreeYearFrom !== null || f.degreeYearTo !== null].filter(Boolean).length;
     const diversityCount = [f.careerBreak, f.defence].filter(Boolean).length;
@@ -209,6 +208,7 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                 <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-x-2 gap-y-2">
                         <span className={FIELD_LABEL}>Salary</span>
+                        <select className={INPUT} aria-label="Salary type" value={f.salaryType ?? 'inhand'} onChange={e=>update({salaryType:e.target.value as 'ctc'|'inhand',salaryMin:null,salaryMax:null})}><option value="inhand">In-hand pay</option><option value="ctc">CTC (total package)</option></select>
                         <Segment label="Which salary" value={f.salaryBasis} options={[['current', 'Current'], ['expected', 'Expected']]} onChange={salaryBasis => update({ salaryBasis })} />
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -240,9 +240,15 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                         <span className={FIELD_LABEL}>Last contacted</span>
                         <div role="group" aria-label="Last contacted" className="flex flex-wrap gap-1.5">
                             <Pill on={!f.notContactedDays} onClick={() => update({ notContactedDays: null })}>Any</Pill>
-                            {([7, 30, 90] as const).map(d => <Pill key={d} on={f.notContactedDays === d} onClick={() => update({ notContactedDays: d })}>{`Not in ${d} days`}</Pill>)}
+                            {([7, 30, 90, 180] as const).map(d => <Pill key={d} on={f.notContactedDays === d} onClick={() => update({ notContactedDays: d })}>{d===180?'Not in 6 months':`Not in ${d} days`}</Pill>)}
                         </div>
                     </div>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                        <label>Contacted from<input className={INPUT} aria-label="Contacted from" type="date" value={f.contactedAfter ?? ''} onChange={e=>update({contactedAfter:e.target.value||null})}/></label>
+                        <label>Contacted to<input className={INPUT} aria-label="Contacted to" type="date" value={f.contactedBefore ?? ''} onChange={e=>update({contactedBefore:e.target.value||null})}/></label>
+                    </div>
+                    <label className="block text-sm">Applied for role<select className={INPUT} aria-label="Applied for role" value={f.appliedPositionId ?? ''} onChange={e=>update({appliedPositionId:e.target.value||null})}><option value="">Any past hiring request</option>{pastRoles.map(role=><option key={role.id} value={role.id}>{role.title}</option>)}</select></label>
+                    <label className="flex gap-2 text-sm"><input type="checkbox" checked={!!f.includeIncomplete} onChange={e=>update({includeIncomplete:e.target.checked})}/>Include incomplete profiles (no phone or email)</label>
                     {/* Owner 2026-11-15: blacklisted people are left out of every search unless asked for. */}
                     <label className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
                         <input type="checkbox" checked={f.showBlacklisted} onChange={e => update({ showBlacklisted: e.target.checked })} className="h-4 w-4 accent-primary" />
@@ -254,22 +260,21 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                 <div className="divide-y divide-border-subtle">
                     <Section title="Employment details" count={employmentCount} open={section === 'employment'} onToggle={() => toggle('employment')}>
                         <Field label="Role sourced for" htmlFor="cand-role">
-                            <OptionInput id="cand-role" orgId={orgId} field="role" value={f.role} onChange={role => update({ role })} placeholder="e.g. Leasing Manager" />
+                            <TokenField id="cand-role" orgId={orgId} field="role" tokens={(f.roles ?? (f.role?[f.role]:[])).map(text=>({text}))} onAdd={values=>update({role:'',roles:[...(f.roles ?? (f.role?[f.role]:[])),...values]})} onRemove={text=>update({role:'',roles:(f.roles ?? (f.role?[f.role]:[])).filter(x=>x!==text)})} placeholder="Add roles"/>
                         </Field>
                         <Field label="Current company" htmlFor="cand-company">
                             <OptionInput id="cand-company" orgId={orgId} field="company" value={f.company} onChange={company => update({ company })} placeholder="Company name" />
                         </Field>
                         <Field label="Current designation" htmlFor="cand-designation">
-                            <OptionInput id="cand-designation" orgId={orgId} field="designation" value={f.designation} onChange={designation => update({ designation })} placeholder="e.g. Senior Manager" />
+                            <TokenField id="cand-designation" orgId={orgId} field="designation" tokens={(f.designations ?? (f.designation?[f.designation]:[])).map(text=>({text}))} onAdd={values=>update({designation:'',designations:[...(f.designations ?? (f.designation?[f.designation]:[])),...values]})} onRemove={text=>update({designation:'',designations:(f.designations ?? (f.designation?[f.designation]:[])).filter(x=>x!==text)})} placeholder="Add designations"/>
                         </Field>
                         <Gate open={has('industry')} note={RESUME_NOTE}>
                             <Field label="Industry" htmlFor="cand-industry">
                                 <OptionInput id="cand-industry" orgId={orgId} field="industry" value={f.industry} onChange={industry => update({ industry })} placeholder="e.g. Real estate" />
                             </Field>
                         </Gate>
-                        <Field label="Status">
-                            <div><Dropdown label="Status" value={f.status} options={STATUS_FILTER_OPTIONS} onChange={status => update({ status })} /></div>
-                        </Field>
+                        <Field label="Sources" htmlFor="cand-sources"><TokenField id="cand-sources" orgId={orgId} field="source" tokens={(f.sources??[]).map(text=>({text}))} onAdd={values=>update({sources:[...(f.sources??[]),...values]})} onRemove={text=>update({sources:(f.sources??[]).filter(x=>x!==text)})} placeholder="Add sources"/></Field>
+                        <Field label="Statuses"><div className="flex flex-wrap gap-2">{RECORD_STATUSES.map(status=>{const selected=f.statuses ?? (f.status?[f.status]:[]);return <label key={status} className="text-xs"><input type="checkbox" checked={selected.includes(status)} onChange={e=>update({status:'',statuses:e.target.checked?[...selected,status]:selected.filter(s=>s!==status)})}/>{STATUS_LABELS[status]}</label>;})}</div></Field>
                         <Field label="Sourced in">
                             <div role="group" aria-label="Sourced in" className="flex flex-wrap gap-1.5">
                                 <Pill on={f.sourcedMonths === null} onClick={() => update({ sourcedMonths: null })}>Any time</Pill>

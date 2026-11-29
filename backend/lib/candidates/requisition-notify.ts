@@ -20,22 +20,14 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { APPROVAL_LEVEL_LABELS, HOD_DECISION_HOURS, REQUISITION_STATUS_LABELS, experienceText, type Requisition, type RequisitionLevel } from "./types";
+import { indiaDay, workingHoursBetween } from "./workdays";
+import { APPROVAL_LEVEL_LABELS, REQUISITION_STATUS_LABELS, experienceText, type Requisition, type RequisitionLevel } from "./types";
 import { activeRoles, headOfDepartment, heldRequisitions, HR_ROLES, loadRecruitmentConfig, passFromDepartmentHead, unassignedRoles, waitingRequisitions, type RequisitionEvent } from "./requisitions";
 
 const NOTICES = "recruitment_requisition_notices";
 const TOKEN_ENTITY = "recruitment_requisition";
 /** The in-app notification's type (the bell; also the Omnichannel matrix key that may switch its push off). */
 const IN_APP_TYPE = "requisition_update";
-/** Stage 2's clock: reminders at 24 h and 48 h, escalation at 72 h, at each level. */
-export const REMINDER_HOURS = [24, 48] as const;
-export const ESCALATION_HOURS = 72;
-/** Spec A24: on hold over 15 days, ask the raiser on day 15 and day 20; day 25 to the HR Head. */
-export const HOLD_CHASE_DAYS = [15, 20] as const;
-export const HOLD_ESCALATION_DAYS = 25;
-/** Spec A03: an opened role with no recruiter after 2 days goes to the HR Head. */
-export const UNASSIGNED_HOURS = 48;
-
 /** The Omnichannel matrix's event keys for the "recruitment" module (OmnichannelNotificationSettings.tsx lists the same). */
 export const REQUISITION_EVENT_KEYS = {
   awaiting: "requisition_awaiting_approval",
@@ -81,6 +73,7 @@ const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").r
 
 /** What the one-time decision page shows (kept on the token, so the page needs no id to render). */
 export interface LinkSummary {
+  headcountAutomatic?: boolean;
   requisitionNo: string | null; roleTitle: string; department: string | null; location: string | null; positions: number; requestType: string; replacingName: string | null;
   budgetMinCtc: number | null; budgetMaxCtc: number | null; minExperienceYears: number | null; qualification: string | null; targetJoiningDate: string | null; justification: string | null;
   raisedByName: string | null;
@@ -89,6 +82,7 @@ export interface LinkSummary {
   maxExperienceYears?: number | null; requestedInPlan?: boolean | null; jdFileName?: string | null;
 }
 export const linkSummary = (r: Requisition): LinkSummary => ({
+  headcountAutomatic: !!r.headcountCheck,
   requisitionNo: r.requisitionNo, roleTitle: r.roleTitle, department: r.department, location: r.location, positions: r.positions, requestType: r.requestType, replacingName: r.replacingName,
   budgetMinCtc: r.budgetMinCtc, budgetMaxCtc: r.budgetMaxCtc, minExperienceYears: r.minExperienceYears, qualification: r.qualification, targetJoiningDate: r.targetJoiningDate,
   justification: r.justification ? r.justification.slice(0, 1500) : null, raisedByName: r.raisedByName,
@@ -99,9 +93,10 @@ export const linkSummary = (r: Requisition): LinkSummary => ({
 export const mobilityText = (v: boolean | null | undefined) => (v === true ? "Yes: someone in the company may fill it" : v === false ? "No" : "—");
 
 /** The real senders (the routes and the cron). */
-export function defaultNotifyDeps(): NotifyDeps {
+export function defaultNotifyDeps(mailOrgId?: string): NotifyDeps {
   return {
     async sendEmail(to, subject, html) {
+      if(mailOrgId){const {companyEmail}=await import('./company-email');const {getCandidatesAdmin}=await import('./access');return companyEmail(getCandidatesAdmin(),mailOrgId,to,subject,html);}
       const { EmailService } = await import("@/backend/services/EmailService");
       await EmailService.sendEmail({ to, subject, html });
     },
@@ -243,7 +238,7 @@ async function notifyAwaiting(client: SupabaseClient, orgId: string, deps: Notif
   const subject = `${reminder ? "Reminder: " : ""}Hiring request ${r.requisitionNo ?? ""} awaits your approval · ${r.roleTitle}`;
   const html = `
     <p>Hello ${esc(firstName(approver?.name ?? null))},</p>
-    <p>${reminder ? `This hiring request has waited ${kind === "reminder_24" ? "a day" : "two days"} for your decision as ${APPROVAL_LEVEL_LABELS[level]}.` : `A hiring request needs your decision as ${APPROVAL_LEVEL_LABELS[level]}.`}</p>
+    <p>${reminder ? `This hiring request has waited the configured reminder period for your decision as ${APPROVAL_LEVEL_LABELS[level]}.` : `A hiring request needs your decision as ${APPROVAL_LEVEL_LABELS[level]}.`}</p>
     ${summaryHtml(r)}
     ${link ? `<p style="margin-top:16px"><a href="${esc(link)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Review and decide</a></p><p style="color:#64748b;font-size:12px">The link works once, for 7 days, without signing in. You can also decide from the app under Hiring requests.</p>` : `<p>Open the app and go to Hiring requests to decide.</p>`}`;
   const params = [firstName(approver?.name ?? null), r.requisitionNo ?? "", r.roleTitle, r.raisedByName ?? "", link ?? `${deps.appUrl}/dashboard?tab=grievance&hr=hiring`];
@@ -287,17 +282,17 @@ async function notifyDirectorInformed(client: SupabaseClient, orgId: string, dep
 }
 
 /** 72 h without a decision: the Director (at the HR Head's level) or the matrix's escalation recipients are told. */
-async function notifyEscalated(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, level: RequisitionLevel): Promise<void> {
+async function notifyEscalated(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, level: RequisitionLevel, overall = false): Promise<void> {
   const config = await loadRecruitmentConfig(client, orgId);
   // At the HR Head's level the Director is the escalation; at the Director's level, the Director's backup (and whoever the matrix names).
-  const escalateTo = level === "hr_head" ? [config.director.userId, config.director.backupUserId] : [config.director.backupUserId, config.hrHead.userId];
+  const escalateTo = overall ? [...new Set([config.hrHead.userId, config.hrHead.backupUserId, config.director.userId, config.director.backupUserId, r.currentApproverId])] : level === "hr_head" ? [config.director.userId, config.director.backupUserId] : [config.director.backupUserId, config.hrHead.userId];
   const [who, extra] = await Promise.all([people(client, [...escalateTo, r.currentApproverId]), deps.matrixRecipients(orgId, REQUISITION_EVENT_KEYS.escalation, { approverId: r.currentApproverId })]);
-  const targets = escalateTo.filter((id): id is string => Boolean(id) && id !== r.currentApproverId).map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
+  const targets = escalateTo.filter((id): id is string => Boolean(id) && (overall || id !== r.currentApproverId)).map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
   const waitingOn = r.currentApproverId ? who.get(r.currentApproverId) : undefined;
-  const subject = `Escalation: hiring request ${r.requisitionNo ?? ""} has waited 3 days · ${r.roleTitle}`;
-  const html = `<p>This hiring request has waited over 72 hours for ${esc(waitingOn?.name ?? APPROVAL_LEVEL_LABELS[level])}'s decision as ${APPROVAL_LEVEL_LABELS[level]}.</p>${summaryHtml(r)}<p>Open the app under Hiring requests to see it.</p>`;
+  const subject = overall ? `Escalation: overall approval overdue: ${r.requisitionNo ?? ""} · ${r.roleTitle}` : `Escalation: hiring request ${r.requisitionNo ?? ""} needs an escalation · ${r.roleTitle}`;
+  const html = `${overall ? `<p>The whole approval chain has exceeded ${config.outreach.deadlines.requisitionApproval} working days from submission. Moving to another approver does not restart this deadline.</p>` : ""}<p>This hiring request has reached the configured escalation deadline for ${esc(waitingOn?.name ?? APPROVAL_LEVEL_LABELS[level])}'s decision as ${APPROVAL_LEVEL_LABELS[level]}.</p>${summaryHtml(r)}<p>Open the app under Hiring requests to see it.</p>`;
   const params = [r.requisitionNo ?? "", r.roleTitle, waitingOn?.name ?? APPROVAL_LEVEL_LABELS[level], r.raisedByName ?? ""];
-  await deliver(client, orgId, deps, r, "escalation_72", level, {
+  await deliver(client, orgId, deps, r, overall ? "approval_sla" : "escalation_72", overall ? null : level, {
     emails: [...targets.map((p) => p.email ?? ""), ...extra.emails].filter(Boolean),
     whatsapp: [...targets, ...extra.users.filter((u) => !targets.some((t) => t.id === u.id))].map((person) => ({ person, campaign: CAMPAIGNS.escalation, params })),
   }, subject, html);
@@ -439,7 +434,7 @@ async function notifyDecidedOthers(client: SupabaseClient, orgId: string, deps: 
 }
 
 /** The routes' notifier: one event from requisitions.ts -> the messages for it. */
-export function requisitionNotifier(client: SupabaseClient, orgId: string, deps: NotifyDeps = defaultNotifyDeps()): (event: RequisitionEvent) => Promise<void> {
+export function requisitionNotifier(client: SupabaseClient, orgId: string, deps: NotifyDeps = defaultNotifyDeps(orgId)): (event: RequisitionEvent) => Promise<void> {
   return async (event) => {
     // The request moved on (a new level, or a decision): earlier one-time links must stop working before new ones go out,
     // so an old link cannot decide a resubmitted request with its old details, and the link just issued is not revoked.
@@ -486,7 +481,8 @@ async function sentSince(client: SupabaseClient, orgId: string, requisitionId: s
 /** Spec A24: day 15 and day 20 to the raiser ("still needed, or withdraw?"), day 25 to the HR Head. */
 async function chaseHold(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, kind: "hold_15" | "hold_20" | "hold_25", confirmedAt: string | null): Promise<void> {
   const config = await loadRecruitmentConfig(client, orgId);
-  const days = kind === "hold_25" ? HOLD_ESCALATION_DAYS : kind === "hold_20" ? 20 : 15;
+  const timing = config.outreach.requisitionTiming;
+  const days = kind === "hold_25" ? timing.holdEscalationDays : kind === "hold_20" ? timing.secondHoldDays : timing.firstHoldDays;
   const ids = kind === "hold_25" ? [config.hrHead.userId, config.hrHead.backupUserId] : [r.raisedBy];
   const who = await people(client, [...ids, r.currentApproverId]);
   const to = ids.filter((id): id is string => Boolean(id)).map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
@@ -520,43 +516,55 @@ async function notifyUnassigned(client: SupabaseClient, orgId: string, deps: Not
  * raiser, day 25 to the HR Head, once each per hold); for every role opened without a recruiter after 48 h, the HR Head
  * (A03, once). Returns what it sent, for the cron's log.
  */
-export async function runRequisitionReminders(client: SupabaseClient, orgId: string, deps: NotifyDeps = defaultNotifyDeps(), now = deps.now?.() ?? new Date()): Promise<{ reminders: number; escalations: number; holdChasers: number; unassigned: number }> {
+export async function runRequisitionReminders(client: SupabaseClient, orgId: string, deps: NotifyDeps = defaultNotifyDeps(orgId), now = deps.now?.() ?? new Date()): Promise<{ reminders: number; escalations: number; holdChasers: number; unassigned: number }> {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
+  const timing = outreach.requisitionTiming;
   let reminders = 0;
   let escalations = 0;
   let holdChasers = 0;
   let unassigned = 0;
+  if (outreach.holidays.includes(indiaDay(now))) return { reminders, escalations, holdChasers, unassigned };
   for (const { requisition: r, hoursAtLevel } of await waitingRequisitions(client, orgId, now)) {
     const level = r.currentLevel;
     if (!level || !r.currentApproverId) continue;
+    const overallOverdue = !!r.submittedAt && workingHoursBetween(new Date(r.submittedAt), now, outreach.holidays) >= outreach.deadlines.requisitionApproval * 24;
+    let overallSent = false;
+    if (overallOverdue
+      && !(await sentSince(client, orgId, r.id, ["approval_sla"], r.submittedAt)).has("approval_sla")) {
+      await notifyEscalated(client, orgId, deps, r, level, true);
+      overallSent = true;
+      escalations += 1;
+    }
     // Owner 2026-11-24: the department head gets the 24 h reminder; at 48 h the request passes to the HR Head on its own
     // (who is then asked, and reminded and escalated on their own clock).
-    if (level === "hod" && hoursAtLevel >= HOD_DECISION_HOURS) {
+    if (level === "hod" && hoursAtLevel >= timing.hodDecisionHours) {
       if (await passFromDepartmentHead(client, orgId, r.id, { notify: requisitionNotifier(client, orgId, deps), now: () => now })) escalations += 1;
       continue;
     }
+    if (overallSent || (overallOverdue && hoursAtLevel >= timing.escalationHours)) continue;
     const had = await sentKinds(client, orgId, r.id, level);
-    if (hoursAtLevel >= ESCALATION_HOURS) {
+    if (hoursAtLevel >= timing.escalationHours) {
       if (!had.has("escalation_72")) { await notifyEscalated(client, orgId, deps, r, level); escalations += 1; }
       continue;
     }
-    const due = REMINDER_HOURS.filter((h) => hoursAtLevel >= h).map((h) => `reminder_${h}` as "reminder_24" | "reminder_48");
+    const due = ([ [timing.firstReminderHours, "reminder_24"], [timing.secondReminderHours, "reminder_48"] ] as const).filter(([hours]) => hoursAtLevel >= hours).map(([, kind]) => kind);
     // Only the latest due reminder: a request found at 50 h gets the 48 h one, not two.
     const latest = due[due.length - 1];
     if (latest && !had.has(latest)) { await notifyAwaiting(client, orgId, deps, r, r.currentApproverId, level, latest); reminders += 1; }
   }
   for (const { requisition: r, daysOnHold, confirmedAt } of await heldRequisitions(client, orgId, now)) {
     const had = await sentSince(client, orgId, r.id, ["hold_15", "hold_20", "hold_25"], r.holdSince);
-    if (daysOnHold >= HOLD_ESCALATION_DAYS) {
+    if (daysOnHold >= timing.holdEscalationDays) {
       if (!had.has("hold_25")) { await chaseHold(client, orgId, deps, r, "hold_25", confirmedAt); holdChasers += 1; }
       continue;
     }
     // A raiser who already confirmed it is still needed is not asked again in this hold.
     if (confirmedAt) continue;
-    const due = HOLD_CHASE_DAYS.filter((d) => daysOnHold >= d).map((d) => `hold_${d}` as "hold_15" | "hold_20");
+    const due = ([ [timing.firstHoldDays, "hold_15"], [timing.secondHoldDays, "hold_20"] ] as const).filter(([days]) => daysOnHold >= days).map(([, kind]) => kind);
     const latest = due[due.length - 1];
     if (latest && !had.has(latest)) { await chaseHold(client, orgId, deps, r, latest, null); holdChasers += 1; }
   }
-  for (const r of await unassignedRoles(client, orgId, now, UNASSIGNED_HOURS)) {
+  for (const r of await unassignedRoles(client, orgId, now, timing.unassignedHours)) {
     if ((await sentSince(client, orgId, r.id, ["unassigned_48"], null)).has("unassigned_48")) continue;
     await notifyUnassigned(client, orgId, deps, r);
     unassigned += 1;

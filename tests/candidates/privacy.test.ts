@@ -46,7 +46,7 @@ test("candidate removal closes links, retries failed storage, and erases only th
     await db.query("insert into auth.users (id) values ($1)", [ACTOR]);
     const client = pgliteSupabase(db);
     const by = { id: ACTOR, name: "HR Head" };
-    const { record } = await createRecord(client, ORG, ACTOR, { fullName: "Remove Me", email: "remove@example.test", currentInhand: 1000 });
+    const { record } = await createRecord(client, ORG, ACTOR, { fullName: "Remove Me", email: "remove@example.test", currentInhand: 1000, alternatePhone:"9876543210",state:"Goa",dateOfBirth:"1990-01-01",currentAnnualCtc:1200000,legacyNotes:"Private certification",certifications:["Safety"] });
     const { record: other } = await createRecord(client, OTHER, ACTOR, { fullName: "Keep Me", email: "keep@example.test" });
     const position = await createPosition(client, ORG, by, { title: "Test role" });
     await db.query(`insert into public.recruitment_interviews (id, organization_id, candidate_id, position_id, at, at_local, status)
@@ -84,6 +84,8 @@ test("candidate removal closes links, retries failed storage, and erases only th
     assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 0 });
     assert.deepEqual(deleted, [`${ORG}/resume.pdf`]);
     assert.deepEqual((await db.query("select full_name, email from public.candidates where id = $1", [record.candidateId])).rows, [{ full_name: "Removed on request", email: null }]);
+    assert.deepEqual((await db.query("select alternate_phone,state,date_of_birth,current_ctc,certifications from candidates where id=$1",[record.candidateId])).rows,[{alternate_phone:null,state:null,date_of_birth:null,current_ctc:null,certifications:[]}]);
+    assert.ok((await db.query("select legacy_notes from candidate_applications where candidate_id=$1",[record.candidateId])).rows.every(row=>row.legacy_notes===null));
     assert.equal((await db.query("select id from public.recruitment_applications where candidate_id = $1", [record.candidateId])).rows.length, 0);
     assert.equal((await db.query("select id from public.recruitment_handovers where offer_id = $1", [offer.id])).rows.length, 0);
     assert.equal((await db.query("select id from public.candidate_resume_files where candidate_id = $1", [other.candidateId])).rows.length, 1);

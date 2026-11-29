@@ -1,5 +1,6 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Copy, FileUp, FolderPlus, History, Search, Trash2 } from 'lucide-react';
 import type { JdDetail, JdSummary } from '@/backend/lib/candidates/types';
@@ -106,9 +107,9 @@ function UseButton({ orgId, jd, onUse }: { orgId: string; jd: JdSummary; onUse: 
 /** A new JD: the role, the department, and the text pasted or read from a file. */
 function AddJd({ orgId, onCancel, onSaved }: { orgId: string; onCancel: () => void; onSaved: (jd: JdDetail) => void }) {
     const { notify, reportError } = useUi();
-    const [title, setTitle] = useState('');
-    const [department, setDepartment] = useState('');
-    const [content, setContent] = useState('');
+    const [title,setTitle,clearTitle]=useDraftState(`${orgId}:jd:new:title`,'');
+    const [department,setDepartment,clearDepartment]=useDraftState(`${orgId}:jd:new:department`,'');
+    const [content,setContent,clearContent]=useDraftState(`${orgId}:jd:new:content`,'');
     const [busy, setBusy] = useState(false);
     const fileRef = useRef<HTMLInputElement | null>(null);
     const save = async (file?: File) => {
@@ -126,6 +127,7 @@ function AddJd({ orgId, onCancel, onSaved }: { orgId: string; onCancel: () => vo
         if (fileRef.current) fileRef.current.value = '';
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         notify(`${res.data.jd.title} added to the library as v1`, 'success');
+        clearTitle();clearDepartment();clearContent();
         onSaved(res.data.jd);
     };
     return (
@@ -159,7 +161,7 @@ function JdDialog({ orgId, jdId, onClose, onChanged, onOpened, onUse }: {
     const [jd, setJd] = useState<JdDetail | null>(null);
     const [viewing, setViewing] = useState<number | null>(null);
     const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState({ title: '', department: '', content: '', note: '' });
+    const [draft,setDraft,clearDraft]=useDraftState(`${orgId}:jd:${jdId}`,{ title: '', department: '', content: '', note: '' });
     const [busy, setBusy] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     useEffect(() => {
@@ -188,6 +190,7 @@ function JdDialog({ orgId, jdId, onClose, onChanged, onOpened, onUse }: {
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         notify(res.data.jd.currentVersion > shown.currentVersion ? `Saved as v${res.data.jd.currentVersion}; earlier versions are kept` : 'Saved (the text did not change, so no new version)', 'success');
+        clearDraft();
         setJd(res.data.jd); setEditing(false); setViewing(null);
         onChanged();
     };

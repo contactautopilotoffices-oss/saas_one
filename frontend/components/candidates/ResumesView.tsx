@@ -1,9 +1,11 @@
 'use client';
 
+import { useRecruitmentSources } from './useRecruitmentSources';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, CircleAlert, CircleCheck, Download, FileCheck, FileText, Folder, FolderDown, FolderOpen, Link2, RefreshCw, ScanText, Square, SquareCheck, Trash2, Upload, X } from 'lucide-react';
 import {
-    MATCH_REASON_LABELS, SOURCE_KIND_LABELS, SOURCE_KINDS, TEXT_STATUS_LABELS,
+    MATCH_REASON_LABELS, TEXT_STATUS_LABELS,
     type CandidateRecord, type PreparedUpload, type ResumeConfirmResponse, type ResumeFile, type ResumeFilesResponse, type ResumeLinksResponse, type ResumeManifestResponse, type ResumeRepeat, type ResumeSummary, type SourceKind, type UploadSource,
 } from '@/backend/lib/candidates/types';
 import { daysSince, PICK_LABELS, pickVerdict, RESUME_BATCH, RESUME_LINK_BATCH, RESUME_REMIND_AFTER_DAYS, sinceLastUpload, thisYearRange, type PickVerdict } from '@/backend/lib/candidates/resume-pick';
@@ -77,22 +79,23 @@ type Run = {
 };
 type Preset = 'year' | 'all' | 'custom';
 
-function ResumeSourceFields({ value, onChange, label, disabled, automatic = false }: {
-    value: UploadSource | null; onChange: (source: UploadSource | null) => void; label: string; disabled?: boolean; automatic?: boolean;
+function ResumeSourceFields({ value, onChange, label, disabled, automatic = false, sources }: {
+    sources: Record<string, string>; value: UploadSource | null; onChange: (source: UploadSource | null) => void; label: string; disabled?: boolean; automatic?: boolean;
 }) {
     const choice = value === null ? 'auto' : value.kind === 'portal' && value.name?.toLowerCase() === 'linkedin' ? 'linkedin' : value.kind ?? 'unknown';
     return <div className="flex flex-wrap items-center gap-2">
         <select aria-label={label} value={choice} disabled={disabled} className={`${K_FIELD} max-w-full`} onChange={e => {
             const kind = e.target.value;
-            onChange(kind === 'auto' ? null : kind === 'unknown' ? { kind: null, name: null } : kind === 'linkedin' ? { kind: 'portal', name: 'LinkedIn' } : { kind: kind as SourceKind, name: null });
+            onChange(kind === 'auto' ? null : kind === 'unknown' ? { kind: null, name: null } : kind === 'linkedin' ? { kind: 'portal', name: 'LinkedIn' } : { kind: kind as SourceKind, name: sources[kind] ?? null });
         }}>
             {automatic && <option value="auto">Detect from filename</option>}
             <option value="unknown">Unknown</option>
             <option value="linkedin">LinkedIn</option>
-            {SOURCE_KINDS.map(k => <option key={k} value={k}>{SOURCE_KIND_LABELS[k]}</option>)}
+            {value?.kind && choice !== 'linkedin' && !sources[value.kind] && <option value={value.kind}>{value.name || value.kind} (retired)</option>}
+            {Object.entries(sources).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
         </select>
-        {(choice === 'portal' || choice === 'vendor') && <input aria-label={`${label} name`} placeholder={choice === 'vendor' ? 'Vendor name' : 'Portal name'}
-            maxLength={120} disabled={disabled} value={value?.name ?? ''} onChange={e => onChange({ kind: choice, name: e.target.value })} className={`${K_FIELD} w-40 max-w-full`} />}
+        {value?.kind && <input aria-label={`${label} name`} placeholder={choice === 'vendor' ? 'Vendor name' : 'Portal name'}
+            maxLength={120} disabled={disabled} value={value?.name ?? ''} onChange={e => onChange({ kind: value!.kind, name: e.target.value })} className={`${K_FIELD} w-40 max-w-full`} />}
     </div>;
 }
 
@@ -419,6 +422,7 @@ function attentionOf(f: ResumeFile): { kind: string; why: string } {
 }
 
 export default function ResumesView({ orgId, readingRequest = 0, importRequest = 0, refreshVersion = 0, onDataChanged }: { orgId: string; readingRequest?: number; importRequest?: number; refreshVersion?: number; onDataChanged?: () => void }) {
+    const { sources, error: sourceError } = useRecruitmentSources(orgId);
     const [workspace, setWorkspace] = useState<'library' | 'import' | 'attention'>(importRequest ? 'import' : 'library');
     const [seenImportRequest, setSeenImportRequest] = useState(importRequest);
     if (seenImportRequest !== importRequest) { setSeenImportRequest(importRequest); setWorkspace('import'); }
@@ -738,6 +742,8 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
     const loading = loaded?.key !== key;
     const files = loaded?.data?.files ?? [];
     const total = loaded?.data?.total ?? 0;
+    const [parsedReview,setParsedReview]=useState<{id:string;details:unknown;confirmed:boolean}|null>(null);
+    const reviewParsed=async(id:string)=>{const res=await api<{extracted:unknown;extraction_confirmed_at:string|null}>(`/api/candidates/resumes/${id}${qs({orgId,parsed:1})}`);if(res.ok)setParsedReview({id,details:res.data.extracted,confirmed:!!res.data.extraction_confirmed_at});else reportError(res);};
     const [editing, setEditing] = useState<{ file: ResumeFile; source: UploadSource; sourcedRole: string } | null>(null);
     const [savingDetails, setSavingDetails] = useState(false);
     const editDetails = (f: ResumeFile) => setEditing({ file: f, source: { kind: f.sourceKind, name: f.sourceName }, sourcedRole: f.sourcedRole ?? '' });
@@ -828,7 +834,6 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
     useEffect(() => {
         if (readingRequest) showInList('reading');
         // A new request opens the queue even when the Resumes screen is already mounted.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [readingRequest]);
     const [cancelling, setCancelling] = useState<string | null>(null);
     const cancelReading = async (f: ResumeFile) => {
@@ -1088,7 +1093,7 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
 
                 <div className="mt-3 flex flex-wrap items-end gap-4">
                     <div><p className={`${K_LABEL} mb-1`}>Batch source</p>
-                        <ResumeSourceFields value={uploadSource} onChange={setUploadSource} label="Batch source" disabled={uploading} automatic />
+                        <ResumeSourceFields sources={sources} value={uploadSource} onChange={setUploadSource} label="Batch source" disabled={uploading} automatic />
                     </div>
                     <label className={K_LABEL}>Designation / role sourced for
                         <input list="resume-role-titles" value={batchRole} onChange={e => setBatchRole(e.target.value)} disabled={uploading} maxLength={200}
@@ -1137,7 +1142,7 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
                                                 {p.folder && <span className="block truncate text-xs text-text-tertiary" title={p.folder}>{p.folder}</span>}
                                             </span>
                                             <div className="flex w-full flex-wrap gap-2 pl-8 sm:w-auto sm:pl-0">
-                                                <ResumeSourceFields value={detailsFor(p).source} label={`Source for ${p.file.name}`} disabled={uploading}
+                                                <ResumeSourceFields sources={sources} value={detailsFor(p).source} label={`Source for ${p.file.name}`} disabled={uploading}
                                                     onChange={source => setFileDetails(d => ({ ...d, [p.key]: { ...d[p.key], source: source ?? undefined } }))} />
                                                 <input aria-label={`Designation for ${p.file.name}`} list="resume-role-titles" maxLength={200} disabled={uploading}
                                                     value={detailsFor(p).sourcedRole ?? ''} placeholder="Designation / role"
@@ -1394,9 +1399,10 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
                         <option value="other">Other documents</option>
                         <option value="rejected">Removed</option>
                     </SelectPill>
+                    {sourceError && <p role="alert" className="text-sm text-error">{sourceError}</p>}
                     <SelectPill label="Resume source" value={sourceFilter} onChange={setSourceFilter}>
-                        <option value="">All sources</option><option value="naukri">Naukri</option><option value="linkedin">LinkedIn</option>
-                        <option value="own">Our own search</option><option value="portal">Other job portals</option><option value="vendor">Vendor</option><option value="unknown">Unknown</option>
+                        <option value="">All sources</option><option value="linkedin">LinkedIn</option>
+                        {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}<option value="unknown">Unknown</option>
                     </SelectPill>
                     <input aria-label="Filter by designation" placeholder="Filter by designation" list="resume-role-titles" value={roleFilter} onChange={e => setRoleFilter(e.target.value)} className={`${K_FIELD} w-48`} maxLength={200} />
                     <SelectPill label="Uploaded by" value={deviceFilter} onChange={setDeviceFilter}>
@@ -1545,13 +1551,15 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
             </section>
             </div>
 
+            <Dialog open={parsedReview!==null} onClose={()=>setParsedReview(null)} labelId="parsed-review" title="Review parsed resume" footer={<button className={K_BTN_PRIMARY} disabled={savingDetails || !parsedReview?.details || parsedReview.confirmed} onClick={async()=>{if(!parsedReview)return;setSavingDetails(true);const r=await api(`/api/candidates/resumes/${parsedReview.id}`,{method:'PATCH',json:{orgId,confirmExtraction:true}});setSavingDetails(false);if(!r.ok){reportError(r);return;}setParsedReview(null);onDataChanged?.();notify('Parsed details confirmed','success');}}>Confirm and apply details</button>}><pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(parsedReview?.details,null,2)}</pre><p className="text-sm">Confirm these extracted details, then edit the candidate profile if corrections are needed.</p></Dialog>
             <Dialog open={editing !== null} onClose={() => { if (!savingDetails) setEditing(null); }} labelId="resume-details-title" title="Edit resume details" size="sm"
                 description={editing?.file.fileName} footer={<>
+                    <button className={K_BTN} onClick={()=>editing && void reviewParsed(editing.file.id)}>Review parsed details</button>
                     <button type="button" disabled={savingDetails} onClick={() => setEditing(null)} className={K_BTN}>Cancel</button>
                     <button type="button" disabled={savingDetails} onClick={() => void saveDetails()} className={K_BTN_PRIMARY}>{savingDetails && <Spinner />}Save</button>
                 </>}>
                 {editing && <div className="space-y-4">
-                    <ResumeSourceFields value={editing.source} label="Resume source" onChange={source => setEditing({ ...editing, source: source ?? { kind: null, name: null } })} disabled={savingDetails} />
+                    <ResumeSourceFields sources={sources} value={editing.source} label="Resume source" onChange={source => setEditing({ ...editing, source: source ?? { kind: null, name: null } })} disabled={savingDetails} />
                     <label className={`block ${K_LABEL}`}>Designation / role sourced for<input list="resume-role-titles" value={editing.sourcedRole} maxLength={200} disabled={savingDetails}
                         onChange={e => setEditing({ ...editing, sourcedRole: e.target.value })} className={`${K_FIELD} mt-1 w-full`} /></label>
                     <p className="text-xs text-text-secondary">The candidate&rsquo;s current job title and original sourcing history stay unchanged.</p>

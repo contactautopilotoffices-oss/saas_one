@@ -103,8 +103,9 @@ export function sourceLabel(source: UploadSource | { kind: SourceKind | null; na
   if (!source?.kind) return "";
   if (source.kind === "vendor") return source.name ? `from vendor ${source.name}` : "from a vendor";
   if (source.kind === "portal") return source.name ? `from a job portal (${source.name})` : "from a job portal";
-  if (source.kind === "naukri") return "from Naukri";
-  return "from our own search";
+  if (source.kind === "naukri") return source.name ? `from ${source.name}` : "from Naukri";
+  if (source.kind === "own") return source.name ? `from ${source.name}` : "from our own search";
+  return `from ${source.name || source.kind}`;
 }
 
 /** The two columns an upload row carries, when the upload said where it came from. */

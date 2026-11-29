@@ -1,7 +1,8 @@
+import { joiningMessage } from "@/backend/lib/candidates/hiring";
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { attachOfferPdf, decideOffer, defaultFlowDeps, editBreakup, editLetter, logContact, offerPdfDownload, recordJoining, recordResponse, releaseOffer, staffOfferPdf } from "@/backend/lib/candidates/hiring";
+import { attachOfferPdf, changeJoiningDate, decideOffer, defaultFlowDeps, editBreakup, editLetter, logContact, offerPdfDownload, recordJoining, recordResponse, releaseOffer, staffOfferPdf } from "@/backend/lib/candidates/hiring";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionResource, UUID } from "../../_lib/auth";
 
@@ -66,8 +67,9 @@ export async function PATCH(request: Request, { params }: Params) {
   try {
     if (body.action !== "decide") await requirePositionResource(auth, "recruitment_offers", id);
     const by = await actorFor(auth.admin, auth.user);
-    const deps = defaultFlowDeps();
+    const deps = defaultFlowDeps(auth.orgId);
     const a = body.action;
+    if(a==='joining_message')return NextResponse.json(await joiningMessage(auth.admin,auth.orgId,by,id,body,deps));
     const offer =
       a === "decide" ? await decideOffer(auth.admin, auth.orgId, by, id, { decision: body.decision, reason: body.reason, approvalRevision: body.approvalRevision, expectedLevel: body.expectedLevel }, deps)
       : a === "breakup" || a === "revise_offer" ? await editBreakup(auth.admin, auth.orgId, by, id, {
@@ -76,7 +78,8 @@ export async function PATCH(request: Request, { params }: Params) {
       : a === "letter" ? await editLetter(auth.admin, auth.orgId, by, id, { letter: body.letter, joiningDate: body.joiningDate })
       : a === "release" ? await releaseOffer(auth.admin, auth.orgId, by, id, deps)
       : a === "response" ? await recordResponse(auth.admin, auth.orgId, by, id, { response: body.response, reason: body.reason, joiningDate: body.joiningDate }, deps)
-      : a === "contact" ? await logContact(auth.admin, auth.orgId, by, id, body.note)
+      : a === "joining_date" ? await changeJoiningDate(auth.admin, auth.orgId, by, id, { joiningDate: body.joiningDate, reason: body.reason }, deps)
+      : a === "contact" ? await logContact(auth.admin, auth.orgId, by, id, body.note, body.outcome)
       : a === "joining" ? await recordJoining(auth.admin, auth.orgId, by, id, { outcome: body.outcome, reason: body.reason }, deps)
       : null;
     if (!offer) return NextResponse.json({ error: "Unknown action." }, { status: 400 });

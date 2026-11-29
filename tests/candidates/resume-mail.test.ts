@@ -4,7 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { PGlite } from '@electric-sql/pglite';
 import { encryptToken } from '../../backend/lib/mail/token-crypto';
-import { connection, disconnectResumeMail, dueResumeMail, grant, importResumeMail, listResumeMail, listResumeMailItems, pauseResumeMail, previewResumeMail, saveResumeMailSettings, syncResumeMail, type MailStorage } from '../../backend/lib/candidates/resume-mail';
+import { configureInbox, connection, disconnectResumeMail, dueResumeMail, grant, importResumeMail, listResumeMail, listResumeMailItems, pauseResumeMail, previewResumeMail, saveResumeMailSettings, syncResumeMail, type MailStorage } from '../../backend/lib/candidates/resume-mail';
 import { finishResumeMailOAuth, recruitmentAccountsServer, resumeMailOAuthState, startResumeMailOAuth } from '../../backend/lib/candidates/resume-mail-oauth';
 import { ZohoMailService, type ZohoMailListItem } from '../../backend/services/zohoMailService';
 import { freshDb } from './db-stub';
@@ -75,6 +75,8 @@ describe('Recruitment Zoho resume imports', () => {
     assert.equal((await listResumeMail(client, OTHER)).connections.length, 0);
     await assert.rejects(previewResumeMail(client, OTHER, CONN, mail), /no longer here/);
     await assert.rejects(importResumeMail(client, OTHER, CONN, USER, { ids: [CONN] }, mail, storage), /no longer here/);
+    await configureInbox(client,ORG,CONN,{...mail,listFolders:async()=>[{folderId:'123',folderName:'Inbox'}]});
+    const inbox=await connection(client,ORG,CONN);assert.equal(inbox.folder_id,'123');assert.equal(new Date(inbox.since_date!).toISOString().slice(0,10),'1970-01-01');assert.equal(inbox.sync_every,'manual');assert.equal((await listResumeMailItems(client,ORG,CONN,'pending',1)).total,0);
     await assert.rejects(saveResumeMailSettings(client, ORG, CONN, settings({ sinceDate: '2026-02-30' }), mail), /valid/);
     await assert.rejects(saveResumeMailSettings(client, ORG, CONN, settings({ folderId: '999' }), mail), /folder/);
     await assert.rejects(saveResumeMailSettings(client, ORG, CONN, settings({ syncEvery: 'hourly' }), mail), /first preview/);

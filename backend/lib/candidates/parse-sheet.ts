@@ -21,24 +21,10 @@ import {
   statusFromRemark,
   type Parsed,
 } from "./normalize";
-import type { RecordStatus } from "./types";
+import type { CandidateProfileFields, RecordStatus } from "./types";
 
-export type SheetField =
-  | "fullName"
-  | "email"
-  | "phone"
-  | "currentOrganization"
-  | "currentDesignation"
-  | "location"
-  | "totalExp"
-  | "role"
-  | "candidateSource"
-  | "sourcingDate"
-  | "relevantExp"
-  | "notice"
-  | "currentInhand"
-  | "expectedInhand"
-  | "remark";
+import { SHEET_FIELDS, type SheetField, type SheetMapping } from "./sheet-fields";
+export { SHEET_FIELDS, type SheetField, type SheetMapping } from "./sheet-fields";
 
 /** Header text -> lower-case letters and digits only. "Notice Period (In Days)" -> "noticeperiodindays". */
 export function headerKey(header: unknown): string {
@@ -49,6 +35,15 @@ export function headerKey(header: unknown): string {
 export function fieldForHeader(header: unknown): SheetField | null {
   const k = headerKey(header);
   if (!k) return null;
+  if (/^(dob|dateofbirth|birthdate)$/.test(k)) return 'dateOfBirth';
+  if (/^(alternatephone|alternatemobile|secondaryphone)$/.test(k)) return 'alternatePhone';
+  if (k==='state') return 'state';
+  if (/^(willingtorelocate|relocation|relocate)$/.test(k)) return 'willingToRelocate';
+  if (/^certif/.test(k)) return 'certifications';
+  if (/^(lastworkingday|lastworkingdate|lwd)$/.test(k)) return 'lastWorkingDay';
+  if (k.startsWith('current') && k.includes('ctc')) return 'currentAnnualCtc';
+  if (k.startsWith('expected') && k.includes('ctc')) return 'expectedAnnualCtc';
+
   if (/^(srno|sno|slno|serialno|sr|no|index)$/.test(k)) return null;
   if (k.startsWith("relevant")) return "relevantExp";
   if (k.startsWith("totalexp") || k === "experience" || k === "exp" || k === "totalexperience") return "totalExp";
@@ -70,7 +65,7 @@ export function fieldForHeader(header: unknown): SheetField | null {
   return null;
 }
 
-export interface CleanRow {
+export interface CleanRow extends CandidateProfileFields {
   fullName: string;
   email: string | null;
   emailKey: string | null;
@@ -102,6 +97,8 @@ export interface SheetRow {
 }
 
 export interface ParsedSheet {
+  columns?: {header:string;field:SheetField|null}[];
+  headerRow?: number;
   worksheet: string;
   rows: SheetRow[];
   /** Fields found in the header row. */
@@ -135,6 +132,7 @@ export function cleanRow(cells: Partial<Record<SheetField, unknown>>): { clean: 
   take(email);
   const phone = parsePhone(cells.phone);
   take(phone);
+  if (!email.value && !phone.value) issues.push("Incomplete: no valid phone or email; hidden from default searches");
   if (phone.extra?.length) remarkExtras.push(`Other phone: ${phone.extra.join(", ")}`);
 
   const split = splitOrganization(cleanText(cells.currentOrganization), cleanText(cells.currentDesignation));
@@ -157,9 +155,26 @@ export function cleanRow(cells: Partial<Record<SheetField, unknown>>): { clean: 
   const writtenRemark = cleanText(cells.remark);
   const remark = [writtenRemark, ...remarkExtras].filter(Boolean).join(" | ") || null;
 
+  const extended: CandidateProfileFields = {};
+  for (const field of ['alternatePhone','state','legacyNotes'] as const) if (cells[field] !== undefined) extended[field] = cleanText(cells[field]);
+  for (const field of ['dateOfBirth','lastWorkingDay'] as const) if (cells[field] !== undefined) extended[field] = take(parseDate(cells[field]));
+  if (cells.certifications !== undefined) extended.certifications = (cleanText(cells.certifications) ?? '').split(/[,;]/).map(s=>s.trim()).filter(Boolean);
+  if (cells.willingToRelocate !== undefined) {
+    const value=cleanText(cells.willingToRelocate)?.toLowerCase();
+    extended.willingToRelocate=value && /^(yes|y|true|1)$/.test(value)?true:value && /^(no|n|false|0)$/.test(value)?false:null;
+    if (value && extended.willingToRelocate===null) issues.push('Relocation must be Yes or No');
+  }
+  for (const field of ['currentAnnualCtc','expectedAnnualCtc'] as const) if (cells[field] !== undefined) {
+    const value=cleanText(cells[field]);
+    const match=value?.replace(/[₹,]/g,'').trim().match(/^(\d+(?:\.\d+)?)\s*(lpa|lakhs?|lacs?)?(?:\s*(?:per annum|per year|annually))?$/i);
+    const amount=match?Number(match[1])*(match[2]?100000:1):null;
+    if (value && (amount===null || !Number.isInteger(amount) || amount>1000000000)) issues.push(`${SHEET_FIELDS[field]}: use annual rupees or LPA`);
+    extended[field]=amount!==null && Number.isInteger(amount) && amount<=1000000000?amount:null;
+  }
   return {
     issues,
     clean: {
+      ...extended,
       fullName,
       email: email.value,
       emailKey: email.key,
@@ -211,9 +226,10 @@ function findHeader(grid: unknown[][]): number | null {
 }
 
 /** A header row's column names (blanks named by position) and fields; a field repeated in the row is used once. */
-function columnsOf(line: unknown[], warnings: string[]): { headers: string[]; fields: (SheetField | null)[] } {
+function columnsOf(line: unknown[], warnings: string[], mapping?: SheetMapping): { headers: string[]; fields: (SheetField | null)[] } {
   const headers = line.map((h, i) => cellText(h) || `Column ${i + 1}`);
-  const fields = line.map(fieldForHeader);
+  if (new Set(headers).size !== headers.length) throw new SheetError('Give repeated spreadsheet columns different names before mapping.');
+  const fields = headers.map((header,i)=>mapping && Object.hasOwn(mapping,header)?mapping[header]:fieldForHeader(line[i]));
   const inRow = new Set<SheetField>();
   fields.forEach((field, i) => {
     if (!field) return;
@@ -233,7 +249,7 @@ function rowList(rowNumbers: number[]): string {
 }
 
 /** Parse a workbook. Uses the first worksheet that has a recognisable header row. */
-export function parseSheet(data: Uint8Array, fileName: string): ParsedSheet {
+export function parseSheet(data: Uint8Array, fileName: string, mapping?: SheetMapping, headerRow = 0): ParsedSheet {
   const isCsv = /\.csv$/i.test(fileName);
   let workbook: XLSX.WorkBook;
   try {
@@ -246,11 +262,11 @@ export function parseSheet(data: Uint8Array, fileName: string): ParsedSheet {
   const warnings: string[] = [];
   for (const name of workbook.SheetNames) {
     const grid = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, raw: true, defval: null, blankrows: true });
-    const headerIndex = findHeader(grid);
-    if (headerIndex === null) continue;
+    const headerIndex = headerRow ? headerRow-1 : findHeader(grid) ?? (mapping ? grid.findIndex(row=>row.some(cell=>cellText(cell)!=="")) : null);
+    if (headerIndex === null || headerIndex<0 || headerIndex>=grid.length) continue;
 
     if (workbook.SheetNames.length > 1) warnings.push(`Read the worksheet "${name}"; other worksheets were ignored.`);
-    let { headers, fields } = columnsOf(grid[headerIndex] ?? [], warnings);
+    let { headers, fields } = columnsOf(grid[headerIndex] ?? [], warnings, mapping);
     const seen = new Set<SheetField>(fields.filter((f): f is SheetField => f !== null));
 
     // A tracker can repeat its header row further down, sometimes with columns added or moved (owner's Standard
@@ -261,7 +277,7 @@ export function parseSheet(data: Uint8Array, fileName: string): ParsedSheet {
       const line = grid[r] ?? [];
       if (line.every((cell) => cellText(cell) === "")) continue;
       if (isHeaderLine(line)) {
-        ({ headers, fields } = columnsOf(line, warnings));
+        ({ headers, fields } = columnsOf(line, warnings, mapping));
         for (const f of fields) if (f) seen.add(f);
         repeatedHeaders.push(r + 1);
         continue;
@@ -278,6 +294,10 @@ export function parseSheet(data: Uint8Array, fileName: string): ParsedSheet {
         if (field) cells[field] = cell;
       });
       const { clean, issues } = cleanRow(cells);
+      if (clean) {
+        const legacy = headers.flatMap((header,index)=>!fields[index] && raw[header] ? [`${header}: ${raw[header]}`] : []);
+        if (legacy.length) clean.legacyNotes=[clean.legacyNotes,...legacy].filter(Boolean).join(' | ');
+      }
       rows.push({ rowNumber: r + 1, raw, clean, issues });
     }
     if (!rows.length) throw new SheetError("The sheet has a header row but no candidate rows.");
@@ -285,7 +305,7 @@ export function parseSheet(data: Uint8Array, fileName: string): ParsedSheet {
       const many = repeatedHeaders.length > 1;
       warnings.push(`${many ? "Rows" : "Row"} ${rowList(repeatedHeaders)} ${many ? "repeat" : "repeats"} the column names; read as column names, not as candidates.`);
     }
-    return { worksheet: name, rows, fields: [...seen], warnings };
+    return { worksheet: name, rows, fields: [...seen], warnings, columns: headers.map((header,i)=>({header,field:fields[i]})), headerRow:headerIndex+1 };
   }
   throw new SheetError(
     'No header row found. The first rows must include a "Candidate Name" column and at least two others (e.g. Role, Location, Total Exp).',

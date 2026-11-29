@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { loadRecruitmentConfig } from "./requisitions";
 import { allRows } from "./paged-rows";
 import { boardColumns, findStage, firstStage } from "./stage-list";
 import { loadStages } from "./stages";
@@ -40,6 +41,7 @@ async function entriesFor(client: SupabaseClient, orgId: string, until: string, 
 }
 
 export async function recruitmentReport(client: SupabaseClient, orgId: string, from: Date, to: Date, positionId?: string): Promise<RecruitmentReport> {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   const start = from.toISOString();
   const end = to.toISOString();
   const within = (value: string | null) => !!value && Date.parse(value) >= +from && Date.parse(value) < +to;
@@ -230,9 +232,9 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
     if (!within(event.created_at) || (event.meta?.stageKind !== "rejected" && stage?.kind !== "rejected")) return [];
     return [{ stage: event.meta?.column ?? stage?.column ?? event.to_value, reason: event.remark?.trim() || "No reason given" }];
   });
-  const openRoles = positions.filter(p => !wasBeforeEnd(p.closed_at)).map(p => ({
+  const openRoles = positions.filter(p => approvedPosition.has(p.id) && !wasBeforeEnd(p.closed_at)).map(p => ({
     id: p.id, role: p.title, department: p.department, location: p.location, recruiter: recruiterOf(p),
-    workingDaysOpen: workingDaysBetween(new Date(p.created_at), new Date(+to - 1)), targetDays: p.target_days,
+    workingDaysOpen: workingDaysBetween(new Date(approvedPosition.get(p.id)!.decided_at!), new Date(+to - 1), outreach.holidays), targetDays: p.target_days,
     candidates: entries.filter(e => {
       if (e.position_id !== p.id || wasBeforeEnd(e.deleted_at)) return false;
       if (wasBeforeEnd(e.stage_changed_at)) return findStage(stages, e.stage)?.kind === "progress";

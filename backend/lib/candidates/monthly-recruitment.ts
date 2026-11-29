@@ -4,7 +4,7 @@ import { CandidateActionError } from "./records";
 import { recruitmentReport } from "./recruitment-report";
 import { loadRecruitmentConfig } from "./requisitions";
 import type { MonthlyRecruitmentPack } from "./types";
-import { indiaDay, INDIA_OFFSET } from "./workdays";
+import { isWorkingDay,indiaDay, INDIA_OFFSET } from "./workdays";
 
 const TABLE = "recruitment_monthly_reports";
 const monthPattern = /^\d{4}-(?:0[1-9]|1[0-2])$/;
@@ -21,6 +21,8 @@ export async function monthlyReportOrgs(client: SupabaseClient): Promise<string[
 }
 
 export async function generateMonthlyRecruitmentPack(client: SupabaseClient, orgId: string, now = new Date()): Promise<boolean> {
+  const config=await loadRecruitmentConfig(client,orgId);
+  if(!isWorkingDay(now,config.outreach.holidays))return false;
   const to = new Date(`${indiaDay(now).slice(0, 7)}-01T00:00:00+05:30`);
   const previous = new Date(+to + INDIA_OFFSET);
   previous.setUTCMonth(previous.getUTCMonth() - 1);

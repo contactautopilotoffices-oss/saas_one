@@ -17,6 +17,10 @@ const COLUMNS: [string, (r: CandidateRecord) => string | number | null | undefin
     ['Total experience', r => (r.totalExpMonths === null ? '' : formatMonths(r.totalExpMonths))],
     ['Relevant experience', r => (r.relevantExpMonths === null ? '' : formatMonths(r.relevantExpMonths))],
     ['Notice period', r => (r.noticePeriodDays === null ? '' : formatNotice(r.noticePeriodDays))],
+    ['Current annual CTC (Rs/year)', r => r.currentAnnualCtc],
+    ['Expected annual CTC (Rs/year)', r => r.expectedAnnualCtc],
+    ['Last contacted', r => r.lastContactedAt],
+    ['Legacy notes', r => r.legacyNotes],
     ['Current in-hand (Rs/month)', r => r.currentInhand],
     ['Expected in-hand (Rs/month)', r => r.expectedInhand],
     ['Role sourced for', r => r.role],
@@ -72,4 +76,14 @@ export function whatsappHref(phone: string): string | null {
     if (digits.length === 11 && digits.startsWith('0')) digits = digits.slice(1);
     if (digits.length === 10) digits = `91${digits}`;
     return digits.length >= 11 && digits.length <= 15 ? `https://wa.me/${digits}` : null;
+}
+
+/** Count CSV rows outside quoted cells, excluding the header. */
+export function csvRecordCount(text:string):number{
+ let rows=0,quoted=false;
+ for(let i=0;i<text.length;i++){
+  if(text[i]==='"'){if(quoted && text[i+1]==='"')i++;else quoted=!quoted;}
+  else if(text[i]==='\n' && !quoted)rows++;
+ }
+ return Math.max(0,rows+(text.length && !text.endsWith('\n')?1:0)-1);
 }

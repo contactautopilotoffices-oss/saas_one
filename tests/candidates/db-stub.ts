@@ -112,6 +112,7 @@ export async function freshDb(options: { resumeSourcing?: boolean; resumeFields?
   const db = new PGlite();
   await db.exec(STUBS);
   await db.exec(MIGRATION);
+  await db.exec("alter table public.candidates add column updated_by uuid references auth.users(id)");
   await db.exec(TASK_AI_MODELS_MIGRATION);
   await db.exec(AI_MODELS_MIGRATION);
   await db.exec(PURGE_AI_FIX_MIGRATION);
@@ -150,6 +151,22 @@ export async function freshDb(options: { resumeSourcing?: boolean; resumeFields?
   if (options.resumeFields !== false && options.stages !== false) await db.exec(STAGES_MIGRATION);
   if (options.resumeFields !== false && options.stages !== false && options.interviews !== false) await db.exec(INTERVIEWS_MIGRATION);
   if (options.resumeFields !== false && options.resumeSourcing !== false) await db.exec(RESUME_SOURCING_MIGRATION);
+  for (const table of ["candidate_positions", "candidate_position_members", "recruitment_requisitions", "recruitment_offers", "recruitment_interviews", "recruitment_scorecards", "recruitment_documents", "recruitment_handovers"]) {
+    if ((await db.query<{ name: string | null }>("select to_regclass($1) as name", [`public.${table}`])).rows[0].name) {
+      await db.exec(`alter table public.${table} add column if not exists updated_by uuid references auth.users(id)`);
+    }
+  }
+  if (options.resumeFields !== false) await db.exec("alter table candidate_positions add column requisition_id uuid");
+  if (options.resumeFields !== false) await db.exec("alter table candidate_positions add column interview_rounds text[] not null default '{}'");
+  if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec("alter table recruitment_requisitions add column fulfilment_status text not null default 'open'");
+  if (options.resumeFields !== false && options.hiringFlow !== false) await db.exec("alter table recruitment_offers add column approval_started_at timestamptz, add column last_response_at timestamptz, add column unanswered_since timestamptz");
+  if (options.resumeFields !== false && options.hiringFlow !== false && options.requisitionFollowups !== false) {
+    await db.exec(readFileSync(path.join("supabase", "migrations", "20261129000006_recruitment_candidate_search.sql"), "utf8").replace(/grant select,insert,update,delete on public.candidate_import_reviews to service_role;/, ""));
+  }
+  if(options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000007_recruitment_workflow_completion.sql','utf8'));
+  await db.exec("alter table candidate_resume_files add column if not exists extraction_confirmed_at timestamptz");
+  if(options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000008_recruitment_reporting_integrations.sql','utf8').replace(/^grant .* to service_role;$/gm,''));
+  if(options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000009_recruitment_final_phase_one.sql','utf8'));
   return db;
 }
 

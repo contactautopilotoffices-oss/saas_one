@@ -3,8 +3,9 @@
 import React, { useEffect, useState } from 'react';
 import { AlarmClock, BadgeIndianRupee, BarChart3, BriefcaseBusiness, CalendarClock, ClipboardList, Clock3, Download, Hourglass, Percent, RefreshCw, Timer } from 'lucide-react';
 import { INTERVIEW_STATUS_LABELS, OFFER_STATUS_LABELS, type RecruitmentDashboard, type RecruitmentReport } from '@/backend/lib/candidates/types';
+import { useUi } from './ui';
 import { api, qs } from './api';
-import { downloadCsv, rowsToCsv as csv } from './export-csv';
+import { downloadCsv as saveCsv,csvRecordCount, rowsToCsv as csv } from './export-csv';
 import { AuditLog } from './PrivacyControls';
 import MonthlyRecruitmentView from './MonthlyRecruitmentView';
 import { EmptyBlock, K_BTN, K_BTN_GHOST, K_CARD, K_LABEL, K_SECTION_TITLE, K_TABLE, K_TABLE_WRAP, K_TD, K_TH, K_TR, KpiTile, Loading, PageHeader, Segmented, StatusPill } from './page-kit';
@@ -17,8 +18,17 @@ import { EmptyBlock, K_BTN, K_BTN_GHOST, K_CARD, K_LABEL, K_SECTION_TITLE, K_TAB
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
+function useAuditedCsv(orgId:string){
+ const {notify}=useUi();
+ return async(name:string,contents:string)=>{
+ const r=await api('/api/candidates/audit',{json:{orgId,action:'export',count:csvRecordCount(contents),what:name}});
+ if(!r.ok){notify('Export stopped: the audit record could not be saved.','error');return;}
+ saveCsv(name,contents);
+ };
+}
 export default function RecruitmentDashboardView({ orgId, restricted = false }: { orgId: string; restricted?: boolean }) {
-    const [report, setReport] = useState<'overview' | 'roles' | 'funnel' | 'sources' | 'monthly' | 'audit'>('overview');
+    const downloadCsv=useAuditedCsv(orgId);
+    const [report, setReport] = useState<'overview' | 'roles' | 'funnel' | 'sources' | 'monthly' | 'audit' | 'database'>('overview');
     const [role, setRole] = useState('');
     const [roleFunnel, setRoleFunnel] = useState<{ id: string; funnel: RecruitmentReport['funnel'] } | null>(null);
     const [funnelError, setFunnelError] = useState('');
@@ -38,10 +48,9 @@ export default function RecruitmentDashboardView({ orgId, restricted = false }: 
     useEffect(() => {
         if (!role) return;
         const ctrl = new AbortController();
-        setFunnelError('');
         void api<{ funnel: RecruitmentReport['funnel'] }>(`/api/candidates/dashboard${qs({ orgId, funnelPosition: role })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
-            if (res.ok) setRoleFunnel({ id: role, funnel: res.data.funnel }); else setFunnelError(res.error);
+            if (res.ok) {setFunnelError('');setRoleFunnel({ id: role, funnel: res.data.funnel });} else setFunnelError(res.error);
         });
         return () => ctrl.abort();
     }, [orgId, role, nonce]);
@@ -76,7 +85,8 @@ export default function RecruitmentDashboardView({ orgId, restricted = false }: 
                 sub={`${data.roles.length} open ${data.roles.length === 1 ? 'role' : 'roles'}${ageing ? ` · ${ageing} ageing` : ''} · ${t.interviews.length} ${t.interviews.length === 1 ? 'interview' : 'interviews'} today`}
                 actions={refresh} />
 
-            <Segmented label="Report sections" value={report} onChange={setReport} options={[{value:'overview',label:'Hiring overview'}, {value:'roles',label:'Role health'}, {value:'funnel',label:'Conversion funnel'}, {value:'sources',label:'Sources'}, {value:'monthly',label:'Monthly pack'}, ...(data.canViewAudit ? [{value:'audit' as const,label:'Activity & audit'}] : [])]} />
+            <Segmented label="Report sections" value={report} onChange={setReport} options={[{value:'overview',label:'Hiring overview'}, {value:'roles',label:'Role health'}, {value:'funnel',label:'Conversion funnel'}, {value:'sources',label:'Sources'}, {value:'monthly',label:'Monthly pack'},{value:'database',label:'Database'}, ...(data.canViewAudit ? [{value:'audit' as const,label:'Activity & audit'}] : [])]} />
+            {report==='database' && <section className={`${K_CARD} grid gap-3 p-4 sm:grid-cols-4`} aria-label="Database overview"><KpiTile icon={BriefcaseBusiness} label="Total candidates" value={data.database?.total??'—'}/><KpiTile icon={CalendarClock} label="Added this month" value={data.database?.addedThisMonth??'—'}/><KpiTile icon={Percent} label="Database reuse" value={data.metrics?.databaseReuse.ratePct==null?'—':`${data.metrics.databaseReuse.ratePct}%`}/><KpiTile icon={ClipboardList} label="Retention review" value={data.database?.retentionReview??'Unavailable'}/></section>}
             {!restricted && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" role="group" aria-label="Today at a glance">
                 <KpiTile icon={CalendarClock} label="Interviews today" value={t.interviews.length} />
                 <KpiTile icon={ClipboardList} label="Scorecards pending" value={t.scorecardsPending.length} />
@@ -117,7 +127,7 @@ export default function RecruitmentDashboardView({ orgId, restricted = false }: 
                 )}
             </section>
 
-            <div hidden={report !== 'overview'}>{data.metrics && <Metrics m={data.metrics} />}</div>
+            <div hidden={report !== 'overview'}>{data.metrics && <Metrics orgId={orgId} m={data.metrics} />}</div>
 
             <section hidden={report !== 'funnel'} className={`${K_CARD} pb-4`} aria-label="Funnel">
                 {head('Funnel', () => downloadCsv('recruitment-funnel.csv', csv([['Round', 'Reached', 'Advanced later', 'Rejected'], ...(funnel ?? []).map(f => [f.column, f.reached, f.advanced, f.rejected])])), 'Candidates who entered the pipeline in the last 90 days.')}
@@ -154,7 +164,8 @@ export default function RecruitmentDashboardView({ orgId, restricted = false }: 
 }
 
 /** Owner 2026-11-24: the last 90 days at a glance. */
-function Metrics({ m }: { m: NonNullable<RecruitmentDashboard['metrics']> }) {
+function Metrics({ m,orgId }: {orgId:string; m: NonNullable<RecruitmentDashboard['metrics']> }) {
+    const downloadCsv=useAuditedCsv(orgId);
     const hours = (h: number | null) => (h === null ? '—' : h >= 48 ? `${Math.round(h / 24 * 10) / 10} days` : `${h} h`);
     const exportMetrics = () => downloadCsv('recruitment-metrics.csv', csv([
         ['Measure', 'Value', 'Note'],

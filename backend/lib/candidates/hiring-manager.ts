@@ -9,7 +9,9 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { recordAction, type Actor } from "./actions";
-import { interviewExtras } from "./hiring";
+import { createOffer, defaultFlowDeps, interviewExtras, type FlowDeps } from "./hiring";
+import { managerReviews, requireCompletedInterviews } from "./interview-plan";
+import { requireScreeningReview } from "./screening-review";
 import { canUseCandidate, candidateConsent, eligibleCandidateIds } from "./candidate-consent";
 import { allRows } from "./paged-rows";
 import { listMembers, moveMember } from "./positions";
@@ -24,6 +26,7 @@ export interface HmCandidate {
   interviews: { round: string | null; at: string; mode: string | null; status: string; scorecards: { panelName: string | null; overall: number | null; recommendation: string | null; comments: string | null }[] }[];
   assignment: { title: string; status: string; submittedAt: string | null; submissionLink: string | null } | null;
   canDecide: boolean;
+  reviewStage?: string;
 }
 export interface HmPosition { id: string; title: string; location: string | null; status: string; requisitionNo: string | null; candidates: HmCandidate[] }
 
@@ -49,6 +52,7 @@ export async function hiringManagerView(client: SupabaseClient, orgId: string, u
     const all = await listMembers(client, orgId, p.id);
     const visible = await eligibleCandidateIds(client, orgId, all.map(m => m.candidateId));
     const members = all.filter(m => visible.has(m.candidateId));
+    const reviews = await managerReviews(client, orgId, p.id);
     const candidateIds = members.map((m) => m.candidateId);
     const [{ data: ivs }, { data: asg }] = candidateIds.length ? await Promise.all([
       client.from("recruitment_interviews").select("id, candidate_id, round, at, mode, status").eq("organization_id", orgId).eq("position_id", p.id).in("candidate_id", candidateIds).order("at", { ascending: true }),
@@ -67,12 +71,13 @@ export async function hiringManagerView(client: SupabaseClient, orgId: string, u
       candidates: members.map((m) => {
         const r = m.record;
         const a = assignments.get(m.candidateId) ?? null;
+        const reviewStage = m.stage === "on_hold" ? reviews.find(r => r.meta.memberId === m.id && r.meta.decision === "hold")?.meta.reviewStage : m.stage;
         return {
           memberId: m.id, name: r?.fullName ?? "Candidate", stage: m.stage, stageName: stageName.get(m.stage) ?? m.stage, stageChangedAt: m.stageChangedAt,
           currentDesignation: r?.currentDesignation ?? null, currentOrganization: r?.currentOrganization ?? null,
           totalExpYears: r?.totalExpMonths != null ? Math.round((r.totalExpMonths / 12) * 10) / 10 : null, noticePeriodDays: r?.noticePeriodDays ?? null,
           location: r?.location ?? null,
-          canDecide: p.status === "open" && !!managerTargets(m.stage),
+          canDecide: p.status === "open" && !!managerTargets(reviewStage ?? ""), reviewStage,
           interviews: interviews.filter((i) => i.candidate_id === m.candidateId).map((i) => ({
             round: i.round, at: i.at, mode: i.mode, status: extras.get(i.id)?.status ?? i.status,
             scorecards: blind.has(i.id) ? [] : (extras.get(i.id)?.scorecards ?? []).filter((c: { submittedAt: string | null }) => c.submittedAt).map((c: { panelName: string | null; overall: number | null; recommendation: string | null; comments: string | null }) => ({ panelName: c.panelName, overall: c.overall, recommendation: c.recommendation, comments: c.comments })),
@@ -90,11 +95,11 @@ const managerTargets = (stage: string) => stage === "l1_pending" ? { select: "l1
 
 const Decision = z.object({
   positionId: z.uuid(), memberId: z.uuid(), expectedStage: z.string().min(1).max(40),
-  decision: z.enum(["feedback", "select", "reject"]), note: z.string().trim().max(500),
+  decision: z.enum(["feedback", "select", "hold", "reject"]), note: z.string().trim().max(500),
   proposedCtc: z.number().int().positive().max(1_000_000_000).optional(),
 });
 
-export async function recordHiringManagerDecision(client: SupabaseClient, orgId: string, by: Actor, body: unknown) {
+export async function recordHiringManagerDecision(client: SupabaseClient, orgId: string, by: Actor, body: unknown, deps: FlowDeps = defaultFlowDeps(orgId)) {
   const parsed = Decision.safeParse(body);
   if (!parsed.success) throw new CandidateActionError(400, "Check the candidate, decision and proposed CTC.");
   const input = parsed.data;
@@ -111,23 +116,35 @@ export async function recordHiringManagerDecision(client: SupabaseClient, orgId:
   const m = member.data;
   if (!canUseCandidate(await candidateConsent(client, orgId, m.candidate_id))) throw new CandidateActionError(404, "That candidate is unavailable for this request.");
   if (m.stage !== input.expectedStage) throw new CandidateActionError(409, "The candidate's stage changed. Refresh before sending a decision.");
+  const previous = m.stage === "on_hold" ? (await managerReviews(client, orgId, input.positionId)).find(r => r.meta.memberId === m.id && r.meta.decision === "hold") : null;
+  const reviewStage = m.stage === "on_hold" ? previous?.meta.reviewStage ?? "" : m.stage;
   if (input.decision !== "select" && !input.note) throw new CandidateActionError(400, "Add feedback or a reason for rejecting.");
-  if (input.proposedCtc && (input.decision !== "select" || m.stage !== "final_select")) {
+  if (input.proposedCtc && (input.decision !== "select" || reviewStage !== "final_select")) {
     throw new CandidateActionError(400, "Propose CTC when recording final selection.");
   }
   if (input.decision !== "feedback") {
-    const target = managerTargets(m.stage)?.[input.decision];
+    const target = input.decision === "hold" && managerTargets(reviewStage) ? "on_hold" : managerTargets(reviewStage)?.[input.decision as "select" | "reject"];
     if (!target) throw new CandidateActionError(409, "This stage is not waiting for a hiring manager decision.");
     if (input.decision === "select") {
       const i = await client.from("recruitment_interviews").select("id").eq("organization_id", orgId).eq("position_id", input.positionId)
         .eq("candidate_id", m.candidate_id).eq("status", "done").limit(1).maybeSingle();
       if (i.error) throw i.error;
       if (!i.data) throw new CandidateActionError(409, "The interview must be marked done before selection.");
-      if (m.stage === "final_select") {
-        const ready = await client.from("recruitment_followup_candidates").select("completed_at").eq("organization_id", orgId)
-          .eq("id", input.memberId).maybeSingle();
-        if (ready.error) throw ready.error;
-        if (!ready.data?.completed_at) throw new CandidateActionError(409, "Complete all rounds and panel scorecards before final selection.");
+      if (reviewStage === "final_select") {
+        if (!input.proposedCtc || !m.application_id) throw new CandidateActionError(400, "Give the proposed annual CTC to select the candidate and start offer approval.");
+        await requireCompletedInterviews(client, orgId, input.positionId, m.candidate_id);
+        await requireScreeningReview(client, orgId, input.positionId, m.candidate_id, m.id);
+        const { data: existing, error } = await client.from("recruitment_offers").select("id, proposed_ctc")
+          .eq("organization_id", orgId).eq("position_id", input.positionId).eq("candidate_id", m.candidate_id)
+          .in("status", ["pending", "approved", "released", "accepted"]).limit(1).maybeSingle();
+        if (error) throw error;
+        if (existing && Number(existing.proposed_ctc) !== input.proposedCtc) throw new CandidateActionError(409, "An offer already exists with a different CTC. HR must revise it through offer approval.");
+        await recordAction(client, orgId, by, { candidateId: m.candidate_id, applicationId: m.application_id, positionId: input.positionId,
+          action: "remark", toValue: "Final selection: offer approval requested", remark: input.note || null,
+          meta: { kind: "hiring_manager_review", memberId: m.id, reviewStage, decision: "select", proposedCtc: input.proposedCtc } });
+        if (!existing) await createOffer(client, orgId, by, { applicationId: m.application_id, positionId: input.positionId, proposedCtc: input.proposedCtc, note: input.note }, deps);
+        await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
+        return;
       }
     }
     await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
@@ -135,21 +152,21 @@ export async function recordHiringManagerDecision(client: SupabaseClient, orgId:
   await recordAction(client, orgId, by, {
     candidateId: m.candidate_id, applicationId: m.application_id, positionId: input.positionId, action: "remark",
     toValue: input.proposedCtc ? `Hiring manager proposed ₹${input.proposedCtc.toLocaleString("en-IN")} annual CTC` : "Hiring manager review",
-    remark: input.note || null, meta: { kind: "hiring_manager_review", decision: input.decision, proposedCtc: input.proposedCtc ?? null },
+    remark: input.note || null, meta: { kind: "hiring_manager_review", memberId: m.id, reviewStage, decision: input.decision, proposedCtc: input.proposedCtc ?? null },
   });
 }
 
 export async function departmentHiringSummary(client: SupabaseClient, orgId: string, userId: string) {
   const config = await loadRecruitmentConfig(client, orgId);
   if (!config.departmentHeads.some(row => row.userId === userId)) return [];
-  const requests = await allRows<{ department: string | null; status: string }>((from, to) =>
-    client.from("recruitment_requisitions").select("department, status").eq("organization_id", orgId)
+  const requests = await allRows<{ department: string | null; status: string; fulfilment_status: string }>((from, to) =>
+    client.from("recruitment_requisitions").select("department, status, fulfilment_status").eq("organization_id", orgId)
       .is("deleted_at", null).order("id").range(from, to));
   const result = new Map<string, { department: string; open: number; waiting: number; onHold: number }>();
   for (const row of requests) {
     if (!row.department || headOfDepartment(config, row.department) !== userId) continue;
     const entry = result.get(row.department) ?? { department: row.department, open: 0, waiting: 0, onHold: 0 };
-    if (row.status === "approved") entry.open += 1;
+    if (row.status === "approved" && row.fulfilment_status !== "filled") entry.open += 1;
     if (row.status === "submitted") entry.waiting += 1;
     if (row.status === "on_hold") entry.onHold += 1;
     result.set(row.department, entry);

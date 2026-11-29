@@ -37,7 +37,7 @@ describe("filter panel against the real schema", () => {
   let db: PGlite;
   let client: SupabaseClient;
 
-  const add = (orgId: string, fullName: string, fields: Record<string, unknown>) => createRecord(client, orgId, USER, { fullName, ...fields });
+  const add = (orgId: string, fullName: string, fields: Record<string, unknown>) => createRecord(client, orgId, USER, { fullName, email:`${fullName.toLowerCase()}@example.test`, ...fields });
   const names = async (filters: SearchFilters) => (await filterRecords(client, ORG, filters, 1, 50, TODAY)).records.map((r) => r.fullName).sort();
 
   before(async () => {

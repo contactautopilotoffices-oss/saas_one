@@ -9,6 +9,7 @@ import { decisionFollowupSummary, organisationsWithRecruitmentFollowups, runRecr
 import { loadRecruitmentConfig, saveDepartmentHeads, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { addWorkingDays, workingDaysBetween, workingHoursBetween } from "../../backend/lib/candidates/workdays";
 import { freshDb } from "./db-stub";
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const orgId = "11111111-1111-4111-8111-111111111111";
@@ -56,7 +57,10 @@ it("follows up with the right people once, retries delivery, and stops after the
       const { record } = await createRecord(client, orgId, recruiter, { fullName, role: "Designer" });
       await addMembers(client, orgId, actor, position.id, [record.id]);
       const [member] = (await db.query<{ id: string }>("select id from public.candidate_position_members where application_id = $1", [record.id])).rows;
-      if (stage !== "sourced") await moveMember(client, orgId, actor, position.id, member.id, stage, null);
+      if (stage !== "sourced") {
+        await completeScreeningReview(client, orgId, actor, member.id, { note: "Screened for manager review", currentAnnualCtc: null, expectedAnnualCtc: null });
+        await moveMember(client, orgId, actor, position.id, member.id, stage, null);
+      }
       await db.query("update public.candidate_position_members set stage_changed_at = $1 where id = $2", [date("11-21"), member.id]);
       await db.query("update public.candidate_applications set created_at = $1 where id = $2", [date("11-21"), record.id]);
       return { member, record };

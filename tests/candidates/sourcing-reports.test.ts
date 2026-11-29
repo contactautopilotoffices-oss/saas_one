@@ -24,7 +24,7 @@ const date = (day: string) => new Date(`2026-${day}T09:00:00+05:30`);
 async function setup() {
   const db = await freshDb();
   await db.exec("create role service_role");
-  for (const migration of ["20261128000004_recruitment_followups", "20261128000005_recruitment_sourcing_reports"]) {
+  for (const migration of ["20261128000004_recruitment_followups", "20261128000005_recruitment_sourcing_reports", "20261129000002_recruitment_configurable_sources"]) {
     await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, "utf8"));
   }
   const client = pgliteSupabase(db);
@@ -50,7 +50,11 @@ it("requires the role search, tracks channel links and posted JD version, and ch
     const linked = await linkPositionJd(client, orgId, by, { ...position, jdText: jd }, { save: true });
     assert.equal(linked.jd?.version, 1);
     await assert.rejects(updatePositionSourcing(client, orgId, by, position.id, { action: "complete" }), { status: 409 });
-    await createRecord(client, orgId, recruiter, { fullName: "Database Match", currentDesignation: "Designer", location: "Mumbai" });
+    await assert.rejects(updatePositionSourcing(client, orgId, by, position.id, { action: "draft", channel: "job_portal", channelDetail: "LinkedIn" }), { status: 409 });
+    await assert.rejects(updatePositionSourcing(client, orgId, by, position.id, { action: "record", channel: "job_portal", postText: jd, postedAt: approval.toISOString() }), { status: 409 });
+    assert.equal((await db.query("select id from recruitment_application_links where position_id = $1", [position.id])).rows.length, 0);
+    assert.equal((await db.query("select id from recruitment_job_postings where position_id = $1", [position.id])).rows.length, 0);
+    await createRecord(client, orgId, recruiter, { fullName: "Database Match",email:"match@example.test", currentDesignation: "Designer", location: "Mumbai" });
     const search = await updatePositionSourcing(client, orgId, by, position.id, { action: "search" }, approval);
     assert.equal(search.matches?.records[0]?.fullName, "Database Match");
     assert.equal(search.sourcing?.matchCount, 1);

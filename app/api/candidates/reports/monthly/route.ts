@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { audit } from "@/backend/lib/candidates/audit";
+import { requireAudit } from "@/backend/lib/candidates/audit";
 import { getMonthlyRecruitmentPack, reviewMonthlyRecruitmentPack } from "@/backend/lib/candidates/monthly-recruitment";
 import { recruitmentWorkbook } from "@/backend/lib/candidates/recruitment-workbook";
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
@@ -17,7 +17,7 @@ export async function GET(request: Request) {
     if (!data.pack?.reviewedAt) return NextResponse.json({ error: "The HR Head must review this pack before it can be downloaded." }, { status: 409 });
     const file = await recruitmentWorkbook(data.pack);
     const { openRoles, hires, funnel, metrics } = data.pack.report;
-    await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "monthly_recruitment_pack",
+    await requireAudit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "monthly_recruitment_pack",
       after: { month: data.pack.month, count: openRoles.length + hires.length + funnel.length + metrics.sourceEffectiveness.length } });
     return new NextResponse(file, { headers: {
       "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

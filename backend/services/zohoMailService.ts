@@ -628,13 +628,21 @@ export class ZohoMailService {
     /** A single reviewed message; no automatic retry after the provider may have accepted it. */
     static async sendMessageWithGrant(
         grant: ZohoMailGrant,
-        input: { from: string; to: string; subject: string; body: string; replyMessageId?: string },
+        input: { from: string; to: string; subject: string; body: string; replyMessageId?: string; html?: boolean; attachments?: {filename:string;content:Buffer;contentType?:string}[] },
     ): Promise<{ messageId: string | null; threadId: string | null }> {
         let token: string; let apiDomain: string; let acct: string;
         try {
             ({ token, apiDomain } = await this.tokenFromGrant(grant));
             acct = await this.accountIdFor(token, apiDomain, input.from);
         } catch { throw new ZohoMailSendError('Reconnect this mailbox with permission to send email.', true); }
+        const attachments: {storeName:string;attachmentName:string;attachmentPath:string}[]=[];
+        for(const file of input.attachments??[]){
+            const form=new FormData();form.append('attach',new Blob([new Uint8Array(file.content)],{type:file.contentType||'application/octet-stream'}),file.filename);
+            const uploaded=await fetch(`${apiDomain}/api/accounts/${acct}/messages/attachments?uploadType=multipart`,{method:'POST',headers:{Authorization:`Zoho-oauthtoken ${token}`},body:form,redirect:'error',signal:AbortSignal.timeout(25000)});
+            const payload=await uploaded.json().catch(()=>null);
+            if(!uploaded.ok||!Array.isArray(payload?.data)||payload.data.length!==1||!payload.data[0].storeName||!payload.data[0].attachmentPath||!payload.data[0].attachmentName)throw new ZohoMailSendError('Attachment upload failed; email was not sent.',true);
+            attachments.push(payload.data[0]);
+        }
         const suffix = input.replyMessageId ? `/${encodeURIComponent(input.replyMessageId)}` : '';
         let res: Response;
         try {
@@ -642,7 +650,7 @@ export class ZohoMailService {
                 method: 'POST', signal: AbortSignal.timeout(25_000), redirect: 'error',
                 headers: { Authorization: `Zoho-oauthtoken ${token}`, 'Content-Type': 'application/json' },
                 body: JSON.stringify({ fromAddress: input.from, toAddress: input.to, subject: input.subject, content: input.body,
-                    mailFormat: 'plaintext', encoding: 'UTF-8', ...(input.replyMessageId ? { action: 'reply' } : {}) }),
+                    mailFormat: input.html?'html':'plaintext', encoding: 'UTF-8', attachments, ...(input.replyMessageId ? { action: 'reply' } : {}) }),
             });
         } catch { throw new ZohoMailSendError('Zoho did not confirm the send. Check Sent in Zoho before trying again.', false); }
         const data = await res.json().catch(() => null);

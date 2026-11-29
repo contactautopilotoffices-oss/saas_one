@@ -33,7 +33,8 @@ export async function GET(request: Request) {
         lines.push(...entries.map(e => [new Date(e.at).toISOString(), e.user, e.action, e.entityType, e.entityId, e.detail, e.before, e.after].map(csv).join(",")));
         if (entries.length < 50) break;
       }
-      await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "recruitment_audit", after: { count: lines.length - 1 } });
+      const saved=await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "recruitment_audit", after: { count: lines.length - 1 } });
+      if(!saved) return NextResponse.json({error:"Export stopped: the audit record could not be saved."},{status:503});
       return new NextResponse("\uFEFF" + lines.join("\r\n"), { headers: {
         "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="recruitment-audit.csv"', "Cache-Control": "private, no-store",
       } });
@@ -54,6 +55,7 @@ export async function POST(request: Request) {
   if (body.action !== "export") return NextResponse.json({ error: "Only exports are reported here." }, { status: 400 });
   const count = Math.max(0, Math.min(1_000_000, Math.round(Number(body.count) || 0)));
   const what = typeof body.what === "string" ? body.what.slice(0, 200) : "candidates";
-  await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "candidates", detail: `Exported ${count} ${what} to CSV`, after: { count } });
+  const saved=await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "candidates", detail: `Exported ${count} ${what} to CSV`, after: { count } });
+  if(!saved) return NextResponse.json({error:"Export stopped: the audit record could not be saved."},{status:503});
   return NextResponse.json({ ok: true });
 }

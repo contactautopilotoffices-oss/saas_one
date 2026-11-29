@@ -38,7 +38,8 @@ test('recruitment email previews before sending and creates reviewed hiring draf
             } else if (body.action === 'send') { draft.status = 'sent'; data = { message: draft }; }
             else if (body.action === 'sync') { synced = true; data = { complete: true, added: 1 }; }
             else if (body.action === 'requisition') { requestCreated = true; data = { requisition: { id: 'req', status: 'draft' } }; }
-          } else if (url.pathname === '/api/candidates') data = { records: [candidate] };
+          } else if (url.pathname === '/api/candidates/resume-mail') data = url.searchParams.get('view')==='folders'?{folders:[{folderId:'123',folderName:'Inbox'}]}:url.searchParams.get('view')==='items'?{items:[],total:0}:{connections:[box]};
+          else if (url.pathname === '/api/candidates') data = { records: [candidate] };
           else if (url.searchParams.get('view') === 'message') data = { message: incoming, thread: [incoming], requisitionId: requestCreated ? 'req' : null };
           else if (url.searchParams.get('view') === 'messages') data = { messages: [...(synced && !url.searchParams.get('candidateId') ? [incoming] : []), ...(draft ? [draft] : [])], total: synced ? 1 : 0 };
           else data = { connections: [box], canRaise: true };
@@ -46,6 +47,11 @@ test('recruitment email previews before sending and creates reviewed hiring draf
         };
       });
       await page.goto(`http://127.0.0.1:${server.address().port}`);
+      const input=page.getByLabel('Find candidate for email'),check=page.getByRole('button',{name:'Check emails',exact:true});
+      await check.waitFor();const a=await input.boundingBox(),b=await check.boundingBox();assert.ok(a&&b);assert.equal(a.x<b.x+b.width&&a.x+a.width>b.x&&a.y<b.y+b.height&&a.y+a.height>b.y,false,'search and Check emails must not overlap');
+      await page.getByRole('button',{name:'Mailbox and folder settings',exact:true}).click();
+      await page.getByRole('dialog').getByLabel('Emails from date').waitFor();assert.equal(await page.getByRole('dialog').getByLabel('Mail folder').count(),1);
+      await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
       await page.getByLabel('Find candidate for email').fill('Asha');
       await page.getByRole('button', { name: /Asha.*9876543210/ }).click();
       await page.getByRole('button', { name: 'Write to candidate' }).click();

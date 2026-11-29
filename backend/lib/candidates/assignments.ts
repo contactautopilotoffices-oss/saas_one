@@ -19,7 +19,7 @@ import { logMessage } from "./audit";
 import { RESUME_BUCKET } from "./config";
 import { parsePhone } from "./normalize";
 import { briefDownloadUrl } from "./assignment-brief-storage";
-import { BriefAttachmentSchema, whatsappParams, type OutreachSettings } from "./outreach-settings";
+import { BriefAttachmentSchema, fillTemplate,whatsappParams, type OutreachSettings } from "./outreach-settings";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
 import { defaultScreeningSender, type ScreeningSender } from "./screening";
@@ -48,15 +48,16 @@ async function person(client: SupabaseClient, orgId: string, candidateId: string
     blocked: Boolean(row.blacklisted_at || row.removed_at) || !await canContactCandidate(client, orgId, candidateId), role: pos?.title ?? null, location: pos?.location ?? null };
 }
 
-async function whatsapp(settings: OutreachSettings, templateId: string, p: Person, values: Record<string, string | null>, send: Sender): Promise<{ ok: boolean; note: string | null }> {
+async function whatsapp(settings: OutreachSettings, templateId: string, p: Person, values: Record<string, string | null>, send: Sender): Promise<{ ok: boolean; note: string | null;templateId?:string;content?:string;recipient?:string }> {
   const t = settings.templates.find((x) => x.id === templateId && x.channel === "whatsapp");
   if (!t) return { ok: false, note: "The WhatsApp template is missing (Recruitment → Outreach)." };
   if (!p.phoneKey) return { ok: false, note: "No valid Indian mobile number on record." };
   const { params, gaps } = whatsappParams(t, { first_name: p.fullName.split(/\s+/)[0] || null, full_name: p.fullName || null, company: settings.companyName, role: p.role, location: p.location, ...values });
   if (gaps.length) return { ok: false, note: `Nothing to fill ${gaps.map((g) => `{{${g}}}`).join(", ")}.` };
+  const details={templateId:t.id,recipient:`91${p.phoneKey}`,content:fillTemplate(t.body,{first_name:p.fullName.split(/\s+/)[0],full_name:p.fullName,company:settings.companyName,role:p.role,location:p.location,...values}).text};
   try {
     const r = await send({ phone: `91${p.phoneKey}`, campaignName: t.campaign ?? "", templateParams: params, userName: p.fullName || undefined });
-    return r.success ? { ok: true, note: null } : { ok: false, note: `WhatsApp did not accept the message: ${(r.error ?? "unknown error").slice(0, 200)}` };
+    return r.success ? { ...details,ok: true, note: null } : { ...details,ok: false, note: `WhatsApp did not accept the message: ${(r.error ?? "unknown error").slice(0, 200)}` };
   } catch (e) {
     return { ok: false, note: `WhatsApp did not accept the message: ${e instanceof Error ? e.message.slice(0, 200) : "unknown error"}` };
   }
@@ -121,7 +122,7 @@ export async function sendAssignment(client: SupabaseClient, orgId: string, by: 
   const id = (row as { id: string }).id;
   const sent = await whatsapp(settings, settings.assignment.whatsappTemplateId, p, { assignment_title: title, due_date: due ? istDue(due) : "the date in the brief", assignment_link: link.url }, deps.send ?? defaultScreeningSender);
   await client.from(ASSIGNMENTS).update({ send_error: sent.ok ? null : sent.note }).eq("id", id);
-  await logMessage(client, orgId, { candidateId: input.candidateId, channel: "whatsapp", kind: "assignment", ok: sent.ok, error: sent.note, by: by.name });
+  await logMessage(client, orgId, { candidateId: input.candidateId, channel: "whatsapp", kind: "assignment", ok: sent.ok, error: sent.note, by: by.name,senderId:by.id,templateId:sent.templateId,content:sent.content,recipient:sent.recipient });
   await recordAction(client, orgId, by, {
     candidateId: input.candidateId, applicationId: input.applicationId, positionId: input.positionId, action: sent.ok ? "outreach_sent" : "remark",
     toValue: sent.ok ? `WhatsApp: assignment "${title}"` : `Assignment "${title}" saved; the WhatsApp did not go (${sent.note})`, meta: { kind: "assignment_sent", assignmentId: id },
@@ -211,7 +212,7 @@ export async function requestDocuments(client: SupabaseClient, orgId: string, by
     throw e;
   }
   const sent = await whatsapp(settings, settings.documents.whatsappTemplateId, p, { documents_link: link.url }, deps.send ?? defaultScreeningSender);
-  await logMessage(client, orgId, { candidateId: a.candidateId, channel: "whatsapp", kind: "documents_request", ok: sent.ok, error: sent.note, by: by.name });
+  await logMessage(client, orgId, { candidateId: a.candidateId, channel: "whatsapp", kind: "documents_request", ok: sent.ok, error: sent.note, by: by.name,senderId:by.id,templateId:sent.templateId,content:sent.content,recipient:sent.recipient });
   await recordAction(client, orgId, by, {
     candidateId: a.candidateId, applicationId: a.applicationId, positionId: a.positionId, action: sent.ok ? "outreach_sent" : "remark",
     toValue: sent.ok ? "WhatsApp: documents request" : `Documents link made; the WhatsApp did not go (${sent.note})`, meta: { kind: "documents_requested" },

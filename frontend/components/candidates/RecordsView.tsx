@@ -12,7 +12,6 @@ import ModalPortal from '@/frontend/components/ui/ModalPortal';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import { api, qs } from './api';
 import CandidateDetails from './CandidateDetails';
-import { PERMANENT_PHRASE, TypedConfirmDialog } from './DangerDialogs';
 import { downloadCsv, recordsToCsv } from './export-csv';
 import { formatCount, formatDate, formatDateShort, formatInr, formatMonths, formatNotice } from './format';
 import RecordForm from './RecordForm';
@@ -112,8 +111,8 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
     const [busyId, setBusyId] = useState<string | null>(null);
     // Ticked rows belong to one view (filters + page): a different view starts with nothing ticked.
     const [selection, setSelection] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
-    // Bulk delete (owner 2026-11-03): ticked rows or all matching -> deleted (restorable); purge -> erased for good.
-    const [bulk, setBulk] = useState<{ kind: 'selected' | 'matching' | 'purge'; ids: string[]; count: number; open: boolean; key: number } | null>(null);
+    // Records are archived and can be restored; privacy removal is a separate workflow.
+    const [bulk, setBulk] = useState<{ kind: 'selected' | 'matching'; ids: string[]; count: number; open: boolean; key: number } | null>(null);
     const [bulkBusy, setBulkBusy] = useState(false);
     // Redesign (owner 2026-11-11): a name opens the candidate's workspace (resume beside the details), as in Search.
     const [details, setDetails] = useState<{ record: CandidateRecord; open: boolean } | null>(null);
@@ -166,7 +165,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         return { key: selectionKey, ids: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] };
     });
     const togglePage = () => setSelection({ key: selectionKey, ids: allOnPage ? [] : records.map(r => r.id) });
-    const openBulk = (kind: 'selected' | 'matching' | 'purge', ids: string[], count: number) =>
+    const openBulk = (kind: 'selected' | 'matching', ids: string[], count: number) =>
         setBulk(b => ({ kind, ids, count, open: true, key: (b?.key ?? 0) + 1 }));
 
     const doBulk = async () => {
@@ -174,27 +173,25 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         setBulkBusy(true);
         const json = bulk.kind === 'matching'
             ? { orgId, action: 'delete', filter: { q: q.trim(), status, sheetId } }
-            : { orgId, action: bulk.kind === 'purge' ? 'purge' : 'delete', ids: bulk.ids };
+            : { orgId, action: 'delete', ids: bulk.ids };
         const res = await api<BulkResponse>('/api/candidates/bulk', { json });
         setBulkBusy(false);
         if (!res.ok) { reportError(res); return; }
         setBulk(b => (b ? { ...b, open: false } : b));
         setSelection({ key: '', ids: [] });
         const n = res.data.records;
-        notify(bulk.kind === 'purge'
-            ? `${formatCount(n)} ${n === 1 ? 'record' : 'records'} deleted permanently`
-            : `${formatCount(n)} ${n === 1 ? 'record' : 'records'} moved to deleted`, 'success');
+        notify(`${formatCount(n)} ${n === 1 ? 'record' : 'records'} moved to deleted`, 'success');
         setPage(1);
         reload(); onDataChanged();
     };
     const openEditor = (record: CandidateRecord | null) => { setEditor(e => ({ record, key: (e?.key ?? 0) + 1 })); setEditorOpen(true); };
 
     const selectedRecords = records.filter(r => selected.includes(r.id));
-    const exportSelected = () => {
+    const exportSelected = async () => {
         if (!selectedRecords.length) return;
+        const audited = await api('/api/candidates/audit', { json: { orgId, action: 'export', count: selectedRecords.length, what: 'candidate records' } });
+        if (!audited.ok) { notify('Export stopped: the audit record could not be saved.', 'error'); return; }
         downloadCsv(`candidates-${new Date().toISOString().slice(0, 10)}.csv`, recordsToCsv(selectedRecords));
-        // Owner 2026-11-24: every export is kept in the audit log.
-        void api('/api/candidates/audit', { json: { orgId, action: 'export', count: selectedRecords.length, what: 'candidate records' } });
         notify(`${formatCount(selectedRecords.length)} ${selectedRecords.length === 1 ? 'candidate' : 'candidates'} exported`, 'success');
     };
     // Owner 2026-11-15: "Others" needs a remark; one remark covers every ticked record.
@@ -250,9 +247,6 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         <>
             <button type="button" onClick={() => void doRestore(r)} disabled={busyId === r.id} className={BTN_GHOST}>
                 <RotateCcw className="h-4 w-4" />Restore
-            </button>
-            <button type="button" onClick={() => openBulk('purge', [r.id], 1)} disabled={busyId === r.id} className={BTN_DANGER_GHOST} aria-label={`Delete ${r.fullName} permanently`}>
-                <Trash2 className="h-4 w-4" />{compact ? 'Delete' : <span className="sr-only">Delete permanently</span>}
             </button>
         </>
     ) : (
@@ -325,7 +319,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                 </div>
             </div>
 
-            {deleted && <p className="text-sm text-text-secondary">Showing deleted records. Restore a record to bring it back into search, or delete it permanently.</p>}
+            {deleted && <p className="text-sm text-text-secondary">Showing deleted records. Restore a record to bring it back into search. Records are retained for recruitment history.</p>}
 
             {selected.length > 0 && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-primary/30 bg-primary/[.05] px-3 py-2" aria-live="polite">
@@ -348,11 +342,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                             <button type="button" onClick={exportSelected} className={`${BTN_SECONDARY} h-8 px-3`}><Download className="h-4 w-4" aria-hidden />Export to Excel</button>
                         </>
                     )}
-                    {deleted ? (
-                        <button type="button" onClick={() => openBulk('purge', selected, selected.length)} className={BTN_DANGER_GHOST}>
-                            <Trash2 className="h-4 w-4" />Delete permanently
-                        </button>
-                    ) : (
+                    {!deleted && (
                         <button type="button" onClick={() => openBulk('selected', selected, selected.length)} className={BTN_DANGER_GHOST}>
                             <Trash2 className="h-4 w-4" />Delete selected
                         </button>
@@ -400,7 +390,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                                         <div><dt className={LABEL}>Expects</dt><dd className={`${NUM_SM} text-text-primary`}>{formatInr(r.expectedInhand)}</dd></div>
                                     </dl>
                                     <div className="flex items-center gap-x-1 gap-y-1">
-                                        <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary"><SourceCell r={r} />{r.hasResume ? ' · Resume' : ''} · {formatDate(r.updatedAt)}</p>
+                                        <p className="min-w-0 flex-1 truncate text-xs text-text-tertiary"><SourceCell r={r} />{r.hasResume ? ' · Resume' : ''} · {formatDate(r.updatedAt)} · {r.updatedByName??'System'}</p>
                                         {rowActions(r, true)}
                                     </div>
                                 </li>
@@ -459,7 +449,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                                                     </p>
                                                 )}
                                             </td>
-                                            <td className="whitespace-nowrap px-3 py-2 tabular-nums text-text-secondary" title={formatDate(deleted ? r.deletedAt : r.updatedAt)}>{formatDateShort(deleted ? r.deletedAt : r.updatedAt)}</td>
+                                            <td className="whitespace-nowrap px-3 py-2 tabular-nums text-text-secondary" title={formatDate(deleted ? r.deletedAt : r.updatedAt)}>{formatDateShort(deleted ? r.deletedAt : r.updatedAt)} · {r.updatedByName??'System'}</td>
                                             <td className="sticky right-0 whitespace-nowrap bg-surface px-3 py-2 shadow-[-1px_0_0_var(--border-subtle)] group-hover:bg-surface-elevated">
                                                 <div className="flex justify-end gap-x-0.5">{rowActions(r)}</div>
                                             </td>
@@ -531,14 +521,14 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                     confirmText="Delete"
                 />
                 <ConfirmModal
-                    isOpen={!!bulk?.open && bulk.kind !== 'purge'}
+                    isOpen={!!bulk?.open}
                     onClose={() => { if (!bulkBusy) setBulk(b => (b ? { ...b, open: false } : b)); }}
                     onConfirm={() => void doBulk()}
                     isLoading={bulkBusy}
                     title={bulk?.kind === 'matching'
                         ? `Delete all ${formatCount(bulk.count)}${filtering ? ' matching' : ''} records?`
                         : `Delete ${formatCount(bulk?.count ?? 0)} selected ${bulk?.count === 1 ? 'record' : 'records'}?`}
-                    message="They are hidden from search and the table. You can restore them from Show deleted, or delete them permanently there."
+                    message="They are hidden from search and the table. You can restore them from Show deleted."
                     confirmText="Move to deleted"
                 />
             </ModalPortal>
@@ -553,19 +543,6 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                 onClose={() => setBulkRemark(null)}
                 onSubmit={remark => { if (bulkRemark) void setStatusOfSelected(bulkRemark, remark); }}
             />
-            <TypedConfirmDialog
-                key={bulk?.key ?? 0}
-                open={!!bulk?.open && bulk.kind === 'purge'}
-                labelId="purge-records-title"
-                title={`Delete ${formatCount(bulk?.count ?? 0)} ${bulk?.count === 1 ? 'record' : 'records'} permanently?`}
-                phrase={PERMANENT_PHRASE}
-                confirmText="Delete permanently"
-                busy={bulkBusy}
-                onClose={() => setBulk(b => (b ? { ...b, open: false } : b))}
-                onConfirm={() => void doBulk()}
-            >
-                The {bulk?.count === 1 ? 'record is' : 'records are'} erased for good. A candidate with no other record left is erased too. This cannot be undone.
-            </TypedConfirmDialog>
         </div>
     );
 }

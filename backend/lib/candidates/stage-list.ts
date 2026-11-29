@@ -193,7 +193,7 @@ export function reasonNeeded(stages: readonly StageDef[], from: Stage, to: Stage
   if (from === to) return null;
   const target = findStage(stages, to);
   if (!target) return null;
-  if (target.kind === "rejected") return "reject";
+  if (target.kind === "rejected" || target.kind === "out") return "reject";
   const a = columnIndexOf(stages, from);
   const b = columnIndexOf(stages, to);
   return a >= 0 && b >= 0 && b < a ? "back" : null;

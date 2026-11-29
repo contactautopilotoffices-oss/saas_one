@@ -60,13 +60,14 @@ describe("assignment, documents and the letter of intent", () => {
   before(async () => {
     db = await freshDb();
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
-    for (const [id, name, email, role] of [[HR, "Shweta", "shweta@example.com", "hr"], [HR_HEAD, "Anita", "anita@example.com", "hr_head"], [DIRECTOR, "Sunil", "sunil@example.com", "org_super_admin"], [MANAGER, "Rakesh", "rakesh@example.com", "manager"], [HOD, "Maya", "maya@example.com", "manager"]] as const) {
+    for (const [id, name, email, role] of [[HR, "Shweta", "shweta@example.com", "hr"], [HR_HEAD, "Anita", "anita@example.com", "hr_head"], [DIRECTOR, "Sunil", "sunil@example.com", "director"], [MANAGER, "Rakesh", "rakesh@example.com", "manager"], [HOD, "Maya", "maya@example.com", "manager"]] as const) {
       await db.query("insert into auth.users (id) values ($1)", [id]);
       await db.query("insert into public.users (id, full_name, email) values ($1, $2, $3) on conflict do nothing", [id, name, email]);
       await db.query("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, $3)", [id, ORG, role]);
     }
     client = pgliteSupabase(db);
     await saveRecruitmentConfig(client, ORG, { hrHead: { userId: HR_HEAD }, director: { userId: DIRECTOR } });
+    await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, offer: { ...DEFAULT_OUTREACH.offer, hiringManagerApproves: true, directorAlways: true } });
     positionId = (await createPosition(client, ORG, ME, { title: "Marketing Executive", department: "Marketing", location: "Mumbai", openings: 1 })).id;
     await db.query("update public.candidate_positions set jd_text = 'Plan and run social media campaigns; write copy; report on results.' where id = $1", [positionId]);
     // The position came from Rakesh's hiring request (band 4 to 6 LPA): he is the hiring manager.
@@ -179,7 +180,7 @@ describe("assignment, documents and the letter of intent", () => {
     await submitScorecard(client, cards.get(MANAGER)!, { ratings: { "Technical skill": 4, Communication: 4, Attitude: 4, "Relevant experience": 4 }, overall: 4, recommendation: "proceed" });
     emails.length = 0;
     const offer = await createOffer(client, ORG, ME, { applicationId: person.id, positionId, proposedCtc: 540_000, joiningDate: "2027-01-04" }, deps);
-    assert.deepEqual([offer.currentLevel, offer.needsDirector], ["hiring_manager", true], "the manager first; the Director approves every offer by default");
+    assert.deepEqual([offer.currentLevel, offer.needsDirector], ["hiring_manager", true], "explicit settings retain manager and Director approval");
     assert.ok(emails.some((e) => e.to === "rakesh@example.com" && e.html.includes(`https://app.test/act/${offer.id}/${MANAGER}/hiring_manager`)), "the manager approves from the email, without a login");
     await assert.rejects(decideOffer(client, ORG, by(HR_HEAD, "Anita"), offer.id, { decision: "approve" }, deps), /hiring manager who raised/);
     const decisions = await Promise.allSettled([1, 2].map(() =>

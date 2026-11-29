@@ -8,11 +8,11 @@ import { allRows } from "./paged-rows";
 import { getPosition } from "./positions";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
-import { POSTING_CHANNELS, type JobPosting, type PositionSourcing } from "./sourcing-types";
-import { addWorkingDays, DAY, indiaDayStart, indiaWeekday } from "./workdays";
+import { type JobPosting, type PositionSourcing } from "./sourcing-types";
+import { addWorkingDays, DAY, indiaDayStart, isWorkingDay } from "./workdays";
 
 const POSTINGS = "recruitment_job_postings";
-const channel = z.enum(["careers", "job_portal", "referral", "consultant", "other"]);
+const channel = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
 const details = { channel, channelDetail: z.string().trim().max(150).optional().default("") };
 const action = z.discriminatedUnion("action", [
   z.object({ action: z.literal("search") }),
@@ -25,13 +25,14 @@ const action = z.discriminatedUnion("action", [
   }),
 ]);
 
-function postingDeadline(approvedAt: string, days: number) {
-  const approval = new Date(approvedAt);
-  return addWorkingDays(indiaWeekday(approval) === 0 ? new Date(indiaDayStart(approval) + DAY) : approval, days);
+function postingDeadline(approvedAt: string, days: number, holidays: readonly string[] = []) {
+  let approval = new Date(approvedAt);
+  while (!isWorkingDay(approval, holidays)) approval = new Date(indiaDayStart(approval) + DAY);
+  return addWorkingDays(approval, days, holidays);
 }
 
-export function postingDeadlineReached(approvedAt: string, at: Date, days: number) {
-  return at >= postingDeadline(approvedAt, days);
+export function postingDeadlineReached(approvedAt: string, at: Date, days: number, holidays: readonly string[] = []) {
+  return at >= postingDeadline(approvedAt, days, holidays);
 }
 
 export async function hasJobPosting(client: SupabaseClient, orgId: string, positionId: string, approvedAt: string) {
@@ -42,13 +43,13 @@ export async function hasJobPosting(client: SupabaseClient, orgId: string, posit
   return !!query.data;
 }
 
-type PostingRow = { id: string; channel: JobPosting["channel"]; channel_detail: string | null; posted_at: string; post_url: string | null; post_text: string; jd_version: number | null };
+type PostingRow = { channel_label: string | null; id: string; channel: JobPosting["channel"]; channel_detail: string | null; posted_at: string; post_url: string | null; post_text: string; jd_version: number | null };
 
 export async function positionSourcing(client: SupabaseClient, orgId: string, positionId: string, now = new Date()): Promise<PositionSourcing> {
   const [pos, posts, req, config] = await Promise.all([
     client.from("candidate_positions").select("database_searched_at, database_match_count, sourcing_completed_at")
       .eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle(),
-    allRows<PostingRow>((from, to) => client.from(POSTINGS).select("id, channel, channel_detail, posted_at, post_url, post_text, jd_version")
+    allRows<PostingRow>((from, to) => client.from(POSTINGS).select("id, channel, channel_label, channel_detail, posted_at, post_url, post_text, jd_version")
       .eq("organization_id", orgId).eq("position_id", positionId).order("posted_at", { ascending: false }).order("id").range(from, to)),
     client.from("recruitment_requisitions").select("decided_at").eq("organization_id", orgId).eq("position_id", positionId)
       .eq("status", "approved").is("deleted_at", null).order("decided_at", { ascending: false }).limit(1).maybeSingle(),
@@ -59,15 +60,16 @@ export async function positionSourcing(client: SupabaseClient, orgId: string, po
   if (!pos.data) throw new CandidateActionError(404, "That position no longer exists.");
   const approvedAt = req.data?.decided_at;
   const postingDays = config.outreach.deadlines.jdPosting;
-  const due = approvedAt ? postingDeadline(approvedAt, postingDays) : null;
+  const due = approvedAt ? postingDeadline(approvedAt, postingDays, config.outreach.holidays) : null;
   const first = approvedAt && posts.filter(post => Date.parse(post.posted_at) >= Date.parse(approvedAt))
     .sort((a, b) => Date.parse(a.posted_at) - Date.parse(b.posted_at))[0];
   const postingStatus = !due ? "no_approval" : first
     ? new Date(first.posted_at) > due ? "posted_late" : "on_time"
     : now >= due ? "overdue" : "due";
   return {
+    channels: config.outreach.postingChannels,
     searchedAt: pos.data.database_searched_at, matchCount: pos.data.database_match_count, completedAt: pos.data.sourcing_completed_at,
-    postings: posts.map(p => ({ id: p.id, channel: p.channel, channelDetail: p.channel_detail, postedAt: p.posted_at, postUrl: p.post_url, postText: p.post_text, jdVersion: p.jd_version })),
+    postings: posts.map(p => ({ id: p.id, channel: p.channel, channelLabel: p.channel_label, channelDetail: p.channel_detail, postedAt: p.posted_at, postUrl: p.post_url, postText: p.post_text, jdVersion: p.jd_version })),
     postingDays, postingDueAt: due?.toISOString() ?? null, postingStatus,
   };
 }
@@ -78,6 +80,9 @@ export async function updatePositionSourcing(client: SupabaseClient, orgId: stri
   const fields = input.data;
   const position = await getPosition(client, orgId, positionId);
   if (position.status !== "open") throw new CandidateActionError(409, "Reopen the position before changing sourcing.");
+  if (fields.action !== "search" && !(await positionSourcing(client, orgId, positionId, now)).searchedAt) {
+    throw new CandidateActionError(409, "Search the candidate database for this position first.");
+  }
   if (fields.action === "complete") {
     const { error } = await client.from("candidate_positions").update({ sourcing_completed_at: now.toISOString(), sourcing_completed_by: by.id })
       .eq("organization_id", orgId).eq("id", positionId).eq("status", "open").is("deleted_at", null)
@@ -102,8 +107,10 @@ export async function updatePositionSourcing(client: SupabaseClient, orgId: stri
     if (error) throw error;
     return { sourcing: await positionSourcing(client, orgId, positionId, now), matches };
   }
+  const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
+  if (!Object.hasOwn(settings.postingChannels, fields.channel)) throw new CandidateActionError(400, "Choose a configured posting channel.");
   if (fields.action === "draft") {
-    const source = [POSTING_CHANNELS[fields.channel], fields.channelDetail].filter(Boolean).join(" · ");
+    const source = [settings.postingChannels[fields.channel], fields.channelDetail].filter(Boolean).join(" · ");
     const req = await client.from("recruitment_requisitions").select("required_skills, min_experience_years")
       .eq("organization_id", orgId).eq("position_id", positionId).eq("status", "approved").is("deleted_at", null)
       .order("decided_at", { ascending: false }).limit(1).maybeSingle();
@@ -122,7 +129,7 @@ export async function updatePositionSourcing(client: SupabaseClient, orgId: stri
   const posted = new Date(fields.postedAt);
   if (!Number.isFinite(+posted) || posted > now) throw new CandidateActionError(400, "Enter the actual posting date and time, up to now.");
   const { error } = await client.from(POSTINGS).insert({
-    organization_id: orgId, position_id: positionId, channel: fields.channel, channel_detail: fields.channelDetail || null,
+    organization_id: orgId, position_id: positionId, channel: fields.channel, channel_label: settings.postingChannels[fields.channel], channel_detail: fields.channelDetail || null,
     posted_at: posted.toISOString(), post_url: fields.postUrl || null, post_text: fields.postText,
     jd_id: position.jd?.id ?? null, jd_version: position.jd?.version ?? null, recorded_by: by.id,
   });

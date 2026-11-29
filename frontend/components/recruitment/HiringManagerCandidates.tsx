@@ -80,7 +80,7 @@ function ManagerReview({ orgId, positionId, candidate, onClose, onSaved }: {
     const [amount, setAmount] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
-    const propose = decision === 'select' && candidate.stage === 'final_select';
+    const propose = decision === 'select' && (candidate.reviewStage ?? candidate.stage) === 'final_select';
     const save = async () => {
         setBusy(true); setError('');
         const res = await api<{ ok: true }>('/api/recruitment/hiring-manager', { json: {
@@ -91,18 +91,18 @@ function ManagerReview({ orgId, positionId, candidate, onClose, onSaved }: {
         if (res.ok) onSaved(); else setError(res.error);
     };
     return <Dialog open onClose={() => { if (!busy) onClose(); }} title={`Review ${candidate.name}`} labelId="hiring-manager-review"
-        footer={<button type="button" className={BTN_PRIMARY} disabled={busy || decision !== 'select' && !note.trim()} onClick={() => void save()}>Save review</button>}>
+        footer={<button type="button" className={BTN_PRIMARY} disabled={busy || decision !== 'select' && !note.trim() || propose && (!amount || Number(amount) <= 0)} onClick={() => void save()}>{propose ? 'Select and start offer approval' : 'Save review'}</button>}>
         <div className="space-y-3">
             <label className="block"><span className={LABEL}>Decision</span>
                 <select value={decision} onChange={e => setDecision(e.target.value)} className={`${INPUT} mt-1 w-full`}>
                     <option value="feedback">Record feedback</option>
-                    {candidate.canDecide && <><option value="select">Select</option><option value="reject">Reject</option></>}
+                    {candidate.canDecide && <><option value="select">Select</option><option value="hold">Hold</option><option value="reject">Reject</option></>}
                 </select>
             </label>
             <label className="block"><span className={LABEL}>{decision === 'reject' ? 'Reason' : 'Feedback'}</span>
                 <textarea value={note} maxLength={500} onChange={e => setNote(e.target.value)} className={`${INPUT} mt-1 w-full`} rows={3} />
             </label>
-            {propose && <label className="block"><span className={LABEL}>Proposed annual CTC (₹, optional)</span>
+            {propose && <label className="block"><span className={LABEL}>Proposed annual CTC (₹, required)</span>
                 <input type="number" min={1} value={amount} onChange={e => setAmount(e.target.value)} className={`${INPUT} mt-1 w-full`} />
             </label>}
             {error && <p role="alert" className="text-sm text-error">{error}</p>}

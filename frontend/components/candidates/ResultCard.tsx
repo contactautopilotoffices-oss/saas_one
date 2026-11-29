@@ -291,6 +291,7 @@ export default function ResultCard({
                         </p>
                     )}
 
+                    <p className="text-xs text-text-secondary">Last changed by {r.updatedByName??'System'} · {new Date(r.updatedAt).toLocaleString('en-IN')} · Last contacted: {r.lastContactedAt ? new Date(r.lastContactedAt).toLocaleDateString('en-IN') : 'Never'}{r.incomplete ? ' · Incomplete profile' : ''}</p>
                     {/* Status, contact, and the card's actions, under a hairline */}
                     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border-subtle pt-3">
                         <span className={`inline-flex ${STATUS_PILL}`}>

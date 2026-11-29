@@ -156,6 +156,7 @@ describe("outreach on WhatsApp", () => {
     await addMembers(client, ORG, ME, positionId, [record.id]);
     const member = (await listMembers(client, ORG, positionId)).find((m) => m.candidateId === record.candidateId)!;
     await assert.rejects(previewOutreach(client, ORG, { applicationId: record.id, kind: "stage_update" }), /Choose the position/);
+    await completeScreeningReview(client, ORG, ME, member.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, member.id, "l1_pending", null);
 
     const p = await previewOutreach(client, ORG, { applicationId: record.id, positionId, kind: "stage_update" }, WORKING_HOURS());
@@ -189,3 +190,4 @@ describe("outreach on WhatsApp", () => {
     await assert.rejects(previewOutreach(client, ORG, { applicationId: noPhone.id, positionId, kind: "stage_update" }), /no longer in that position/);
   });
 });
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

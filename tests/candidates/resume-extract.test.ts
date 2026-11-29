@@ -15,7 +15,7 @@ import { EMPTY_FILTERS, type SearchFilters } from "../../backend/lib/candidates/
 import type { JsonCaller, JsonRequest } from "../../backend/lib/candidates/models";
 import { createRecord } from "../../backend/lib/candidates/records";
 import {
-  EXTRACT_JSON_SCHEMA, extractResume, maskContacts, nameFromFileName, parseExtractReply, processResumeExtraction, processResumeExtractionAll,
+  EXTRACT_JSON_SCHEMA, extractResume, maskContacts, nameFromFileName, parseExtractReply, confirmExtraction, processResumeExtraction, processResumeExtractionAll,
   type ExtractedResume,
 } from "../../backend/lib/candidates/resume-extract";
 import { processResumeText } from "../../backend/lib/candidates/resume-text";
@@ -173,8 +173,12 @@ describe("details read into candidates", () => {
     assert.equal((await resumeSummary(client, ORG)).extractPending, 3);
 
     const result = await processResumeExtraction(client, ORG, { caller, budgetMs: 30_000 });
-    assert.deepEqual({ done: result.done, created: result.created, failed: result.failed, paused: result.paused, remaining: result.remaining }, { done: 2, created: 1, failed: 0, paused: false, remaining: 1 });
+    assert.deepEqual({ done: result.done, created: result.created, failed: result.failed, paused: result.paused, remaining: result.remaining }, { done: 2, created: 0, failed: 0, paused: false, remaining: 1 });
 
+    assert.equal((await fileRow('zed.pdf')).candidate_id,null,'Parsing alone does not create a candidate');
+    assert.equal((await person(asha)).current_organization,null,'Parsing alone does not update a candidate');
+    await confirmExtraction(client,ORG,files['asha.pdf'],USER);
+    await confirmExtraction(client,ORG,files['zed.pdf'],USER);
     const a = await person(asha);
     assert.equal(a.location, "Mumbai", "what HR typed stays");
     assert.equal(a.current_organization, "Harbour Realty Ltd", "an empty field is filled");

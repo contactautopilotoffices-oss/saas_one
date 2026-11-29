@@ -1,5 +1,6 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
 import { Info, X } from 'lucide-react';
 import { EDUCATION_TYPES, NO_QUALIFICATION } from '@/backend/lib/candidates/filters';
@@ -23,6 +24,7 @@ import { BTN_PRIMARY, BTN_SECONDARY, Drawer, INPUT, LABEL, Spinner, useUi, WELL 
 type EducationType = NonNullable<CandidateExtras['educationType']> | '';
 
 interface FormState {
+    alternatePhone: string; state: string; willingToRelocate: string; certifications: string; dateOfBirth: string; lastWorkingDay: string; currentAnnualCtc: string; expectedAnnualCtc: string; legacyNotes: string;
     fullName: string; email: string; phone: string; currentOrganization: string; currentDesignation: string; location: string;
     totalYears: string; totalMonths: string; role: string; candidateSource: string; sourcingDate: string;
     relevantYears: string; relevantMonths: string; noticePeriodDays: string; currentInhand: string; expectedInhand: string;
@@ -40,6 +42,7 @@ function toForm(r: CandidateRecord | null): FormState {
     const relevant = monthsToParts(r?.relevantExpMonths);
     const x = r?.extras;
     return {
+        alternatePhone: str(r?.alternatePhone), state: str(r?.state), willingToRelocate: r?.willingToRelocate == null ? '' : r.willingToRelocate ? 'yes' : 'no', certifications: (r?.certifications ?? []).join(', '), dateOfBirth: str(r?.dateOfBirth), lastWorkingDay: str(r?.lastWorkingDay), currentAnnualCtc: str(r?.currentAnnualCtc), expectedAnnualCtc: str(r?.expectedAnnualCtc), legacyNotes: str(r?.legacyNotes),
         fullName: r?.fullName ?? '', email: str(r?.email), phone: str(r?.phone),
         currentOrganization: str(r?.currentOrganization), currentDesignation: str(r?.currentDesignation), location: str(r?.location),
         totalYears: total.years, totalMonths: total.months, role: str(r?.role), candidateSource: str(r?.candidateSource),
@@ -62,7 +65,7 @@ function wholeNumber(v: string, max: number): number | null | 'invalid' {
     return Number.isInteger(n) && n >= 0 && n <= max ? n : 'invalid';
 }
 
-type Errors = Partial<Record<'fullName' | 'email' | 'totalExp' | 'relevantExp' | 'noticePeriodDays' | 'currentInhand' | 'expectedInhand' | 'degreeYear', string>>;
+type Errors = Partial<Record<'fullName' | 'email' | 'totalExp' | 'relevantExp' | 'noticePeriodDays' | 'currentInhand' | 'expectedInhand' | 'degreeYear' | 'currentAnnualCtc', string>>;
 
 /** `withResumeFields`: the record carries the fields a resume fills, so they are part of what is saved. */
 function validate(f: FormState, withResumeFields: boolean): { input: CandidateInput; errors: Errors } {
@@ -82,7 +85,11 @@ function validate(f: FormState, withResumeFields: boolean): { input: CandidateIn
     const year = wholeNumber(f.degreeYear, 2100);
     if (withResumeFields && (year === 'invalid' || (year !== null && year < 1950))) errors.degreeYear = 'A year from 1950 to 2100.';
 
+    const annualCurrent = wholeNumber(f.currentAnnualCtc, 1_000_000_000);
+    const annualExpected = wholeNumber(f.expectedAnnualCtc, 1_000_000_000);
+    if (annualCurrent === 'invalid' || annualExpected === 'invalid') errors.currentAnnualCtc = 'Annual CTC must be a non-negative whole number in rupees.';
     const input: CandidateInput = {
+        alternatePhone: text(f.alternatePhone), state: text(f.state), willingToRelocate: f.willingToRelocate === '' ? null : f.willingToRelocate === 'yes', certifications: f.certifications.split(',').map(s => s.trim()).filter(Boolean), dateOfBirth: text(f.dateOfBirth), lastWorkingDay: text(f.lastWorkingDay), currentAnnualCtc: annualCurrent === 'invalid' ? null : annualCurrent, expectedAnnualCtc: annualExpected === 'invalid' ? null : annualExpected, legacyNotes: text(f.legacyNotes),
         fullName: f.fullName.trim(),
         email: text(f.email), phone: text(f.phone),
         currentOrganization: text(f.currentOrganization), currentDesignation: text(f.currentDesignation), location: text(f.location),
@@ -249,7 +256,7 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
     const { notify, reportError } = useUi();
     // A new candidate may be given the resume fields too; an existing record only when it carries them.
     const withResumeFields = record === null || record.extras !== undefined;
-    const [form, setForm] = useState<FormState>(() => toForm(record));
+    const [form,setForm,clearDraft]=useDraftState<FormState>(`${orgId}:candidate:${record?.id??'new'}`,()=>toForm(record));
     const [initial] = useState<CandidateInput>(() => validate(toForm(record), withResumeFields).input);
     const [errors, setErrors] = useState<Errors>({});
     const [saving, setSaving] = useState(false);
@@ -274,6 +281,7 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
             const res = await api<{ record: CandidateRecord }>(`/api/candidates/${encodeURIComponent(record.id)}`, { method: 'PATCH', json: { orgId, ...patch } });
             setSaving(false);
             if (!res.ok) { setServerError(res.error); if (res.noAccess) reportError(res); return; }
+            clearDraft();
             notify('Candidate saved', 'success');
             onSaved(res.data.record, false);
         } else {
@@ -281,6 +289,7 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
             const res = await api<{ record: CandidateRecord }>('/api/candidates', { method: 'POST', json: { orgId, ...withoutEmpty(input) } });
             setSaving(false);
             if (!res.ok) { setServerError(res.error); if (res.noAccess) reportError(res); return; }
+            clearDraft();
             notify('Candidate added', 'success');
             onSaved(res.data.record, true);
         }
@@ -339,6 +348,15 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved }: FormProps) {
                         <ExpField id="cf-total" label="Total experience" years={form.totalYears} months={form.totalMonths}
                             onYears={set('totalYears')} onMonths={set('totalMonths')} error={errors.totalExp} />
                     </div>
+                </Section>
+
+                <Section title="Additional profile details">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                        {([['alternatePhone','Alternate phone','tel'],['state','State','text'],['dateOfBirth','Date of birth','date'],['lastWorkingDay','Last working day','date'],['currentAnnualCtc','Current annual CTC (₹ / year)','number'],['expectedAnnualCtc','Expected annual CTC (₹ / year)','number'],['certifications','Certifications (comma-separated)','text']] as const).map(([key,label,type]) => <Field key={key} label={label} htmlFor={`cf-${key}`}><input id={`cf-${key}`} type={type} min={type==='number'?0:undefined} {...bind(key)} className={INPUT}/></Field>)}
+                        <Field label="Willing to relocate" htmlFor="cf-relocate"><select id="cf-relocate" value={form.willingToRelocate} onChange={e=>set('willingToRelocate')(e.target.value)} className={INPUT}><option value="">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></Field>
+                    </div>
+                    {errors.currentAnnualCtc && <p role="alert" className="text-sm text-error">{errors.currentAnnualCtc}</p>}
+                    <Field label="Legacy notes" htmlFor="cf-legacy"><textarea id="cf-legacy" {...bind('legacyNotes')} maxLength={20000} className={INPUT}/></Field>
                 </Section>
 
                 <Section title="This application">

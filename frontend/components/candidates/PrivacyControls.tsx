@@ -94,7 +94,7 @@ const ACTION_LABELS: Record<string, string> = {
     export: 'Export', ctc_edit: 'Salary changed', offer_edit: 'Offer CTC changed', breakup_edit: 'Breakup changed', merge: 'Merge', removal: 'Data removed',
     delete: 'Record deleted', hard_delete: 'Deleted permanently', document_view: 'Document opened', assignment_view: 'Assignment file opened', handover_taken: 'Handover taken',
     privacy_review: 'Privacy review', search: 'Candidate search', resume_download: 'Résumé download',
-    stage_change: 'Stage changed', approval: 'Approval action', offer_event: 'Offer event', permission_change: 'Permission changed',
+    stage_change: 'Stage changed', approval: 'Approval action', offer_event: 'Offer event', permission_change: 'Permission changed', record_change: 'Record changed',
 };
 
 /** The audit log: who exported, changed a salary or an offer, removed data, opened a document. */
@@ -159,7 +159,7 @@ export function MessageLog({ orgId, record }: { orgId: string; record: Candidate
                     <li key={m.id} className="flex flex-wrap items-baseline gap-x-2">
                         <span className="tabular-nums text-xs text-text-tertiary">{formatDate(m.at)}</span>
                         <span className="text-xs font-semibold text-text-secondary">{m.channel === 'whatsapp' ? 'WhatsApp' : 'Email'} {m.direction === 'in' ? '←' : '→'}</span>
-                        <span className="text-text-primary">{m.what}</span>
+                        <span className="text-text-primary">{m.what}</span>{m.content&&<details className="text-xs"><summary>Message{m.templateId?` · ${m.templateId}`:''}</summary><p className="whitespace-pre-wrap break-words">{m.content}</p></details>}
                         {m.status === 'failed' && <span className="text-xs text-error">not sent{m.error ? `: ${m.error}` : ''}</span>}
                         {m.by && <span className="text-xs text-text-tertiary">by {m.by}</span>}
                     </li>

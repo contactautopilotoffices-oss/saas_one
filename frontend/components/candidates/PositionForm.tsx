@@ -1,5 +1,7 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
+import LastChanged from './LastChanged';
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, FileUp, Plus, Search, Sparkles, X } from 'lucide-react';
 import type { SearchFilters } from '@/backend/lib/candidates/filters';
@@ -120,7 +122,8 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
 }) {
     const { notify, reportError } = useUi();
     const initial = () => (position ? toForm(draftFromPosition(position)) : draft ? toForm(draft) : fromSeed(seed));
-    const [f, setF] = useState<FormState>(initial);
+    const [f,setF,clearDraft]=useDraftState<FormState>(`${orgId}:position:${position?.id??'new'}`,initial);
+    const [roundPlan,setRoundPlan,clearRounds]=useDraftState(`${orgId}:position:${position?.id??'new'}:rounds`,(position?.interviewRounds ?? []).join('\n'));
     const [busy, setBusy] = useState(false);
     const [reading, setReading] = useState(false);
     const [jdOpen, setJdOpen] = useState(false);
@@ -137,7 +140,10 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
     if (open !== seenOpen) {
         setSeenOpen(open);
         if (open) {
-            setF(initial()); setNotice(draft ? 'Filled in from the JD. Check every field before saving.' : ''); setJdOpen(!position && !draft && !seed?.jdText);
+            try{if(!sessionStorage.getItem(`recruitment-draft:${orgId}:position:${position?.id??'new'}`))setF(initial());}catch{}
+
+
+            setNotice(draft ? 'Filled in from the JD. Check every field before saving.' : ''); setJdOpen(!position && !draft && !seed?.jdText);
             setLink(initialLink()); setSaveToLibrary(false); setPicking(false);
         }
     }
@@ -179,6 +185,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
         if (d.expMinYears !== null && d.expMaxYears !== null && d.expMinYears > d.expMaxYears) { notify('The experience minimum is above its maximum.', 'error'); return; }
         setBusy(true);
         const body = {
+            interviewRounds: roundPlan.split('\n').map(s => s.trim()).filter(Boolean),
             orgId, title: d.title, department: d.department, location: d.location, designation: d.designation, employmentType: d.employmentType,
             openings: d.openings ?? 1, hiringManager: d.hiringManager, priority: d.priority, targetDays: d.targetDays ?? 21,
             education: d.education, budgetMinInhand: d.budgetMinInhand, budgetMaxInhand: d.budgetMaxInhand, summary: d.summary,
@@ -197,8 +204,14 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
         notify(editing ? `Position updated: ${res.data.position.title}` : `Position saved: ${res.data.position.title}`, 'success');
         if (res.data.notice) notify(res.data.notice, 'info');
         else if (res.data.position.jd && (saveToLibrary || textChanged)) notify(`JD saved in the library: ${res.data.position.jd.title} v${res.data.position.jd.version}`, 'success');
+        clearDraft();clearRounds();
         onSaved(res.data.position);
     };
+
+    if (!editing) return <Dialog open={open} onClose={onClose} title="An approved hiring request is required" labelId="position-approval-title"
+        footer={<a href={`/${orgId}/hiring-requests`} className={BTN_PRIMARY}>Open hiring requests</a>}>
+        <p className="text-sm text-text-secondary">Positions are opened automatically after a hiring request is approved. Ask the hiring manager to raise the request, then edit the approved position here to add its JD and search filters.</p>
+    </Dialog>;
 
     const mustCount = f.mustHaves.filter(l => l.trim()).length;
     return (
@@ -212,6 +225,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
             </>}
         >
             <div className="space-y-5">
+                {position && <LastChanged orgId={orgId} table="candidate_positions" id={position.id}/>}
                 {/* 1. The job description */}
                 <section className={`${WELL} px-4 py-3`} aria-label="Job description">
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -258,7 +272,8 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                             Save this JD to the library{f.title.trim() ? ` as "${f.title.trim()}"` : ''}, so it can be picked for the next opening
                         </label>
                     ) : null}
-                    {notice && <p role="status" className="mt-2 text-xs text-text-secondary">{notice}</p>}
+                    {position && <LastChanged orgId={orgId} table="candidate_positions" id={position.id}/>}
+            {notice && <p role="status" className="mt-2 text-xs text-text-secondary">{notice}</p>}
                 </section>
 
                 {/* 2. Basics */}
@@ -324,6 +339,8 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
 
                 {/* 4. Summary */}
                 <section aria-label="Summary">
+                    {field('Required interview rounds (one per line, in order)', 'pos-rounds', <textarea id="pos-rounds" rows={3} value={roundPlan} onChange={e => setRoundPlan(e.target.value)} placeholder={'Manager\nFunctional\nHR\nDirector'} className={`${INPUT} h-auto`} />)}
+                    <p className="mb-3 text-xs text-text-secondary">Every configured round and its panel feedback must finish before selection. With no plan, all recorded interviews must finish with feedback.</p>
                     {field('Summary', 'pos-summary', <textarea id="pos-summary" rows={3} value={f.summary} onChange={e => set('summary', e.target.value)} maxLength={2000} placeholder="The role in two or three sentences, for the recruiter and the hiring manager" className={`${INPUT} h-auto min-h-[80px] resize-y py-2.5 leading-relaxed`} />, 'shown on the position')}
                 </section>
             </div>

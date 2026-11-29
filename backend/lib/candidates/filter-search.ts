@@ -24,10 +24,14 @@ const word = z.string().trim().min(1).max(60);
 const name = z.string().trim().max(80);
 const number = z.number().min(0).max(1000).nullable();
 const year = z.number().int().min(1950).max(2100).nullable();
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>!Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v).nullable();
 const educationLevel = z.object({ mode: z.enum(["any", "specific", "none"]), picks: z.array(word).max(20) });
 
 const FiltersSchema = z.object({
+  roles: z.array(word).max(20).optional(), designations: z.array(word).max(20).optional(), sources: z.array(word).max(20).optional(),
+  statuses: z.array(z.enum(RECORD_STATUSES)).max(RECORD_STATUSES.length).optional(),
+  contactedAfter: isoDate.optional(), contactedBefore: isoDate.optional(), appliedPositionId: z.string().uuid().nullable().optional(),
+  includeIncomplete: z.boolean().optional(), salaryType: z.enum(["inhand", "ctc"]).optional(),
   keywords: z.array(z.object({ text: word, required: z.boolean(), alts: z.array(word).max(10).optional() })).max(20),
   excludes: z.array(word).max(20),
   locations: z.array(word).max(20),
@@ -62,22 +66,9 @@ const FiltersSchema = z.object({
   hasResume: z.enum(["", "yes", "no"]),
   includeBlank: z.boolean(),
   showBlacklisted: z.boolean(),
-  notContactedDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.null()]).optional(),
+  notContactedDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(180), z.null()]).optional(),
   sort: z.enum(SORTS),
 });
-
-/**
- * Owner 2026-11-24: "not contacted in N days" leaves out the people the app messaged in that time (candidates.
- * last_contacted_at, migration 20261124000004). Read first, as a list of people to skip (the most recent 1,000).
- */
-async function contactedRecently(client: SupabaseClient, orgId: string, f: SearchFilters): Promise<string[]> {
-  if (!f.notContactedDays) return [];
-  const since = new Date(Date.now() - f.notContactedDays * 86_400_000).toISOString();
-  const { data, error } = await client.from("candidates").select("id").eq("organization_id", orgId).gte("last_contacted_at", since).order("last_contacted_at", { ascending: false }).limit(1000);
-  if (error) return [];
-  return ((data ?? []) as { id: string }[]).map((r) => r.id);
-}
-const skipping = <Q extends { not: (column: string, op: string, value: string) => Q }>(q: Q, ids: string[]): Q => (ids.length ? q.not("candidate_id", "in", `(${ids.join(",")})`) : q);
 
 export function parseFilters(value: unknown): SearchFilters {
   const given = (value ?? {}) as Partial<SearchFilters>;
@@ -87,6 +78,7 @@ export function parseFilters(value: unknown): SearchFilters {
     education: { ...EMPTY_FILTERS.education, ...(given.education ?? {}) },
   });
   if (!parsed.success) throw new CandidateActionError(400, "Those filters are not valid. Please check them and try again.");
+  if(parsed.data.contactedAfter && parsed.data.contactedBefore && parsed.data.contactedAfter>parsed.data.contactedBefore) throw new CandidateActionError(400,'The contact start date must be before the end date.');
   return parsed.data as SearchFilters;
 }
 
@@ -113,6 +105,7 @@ interface Filterable<T> {
   ilike(column: string, pattern: string): T;
   eq(column: string, value: string): T;
   not(column: string, operator: string, value: string): T;
+  contains(column: string, value: string[]): T;
 }
 
 /**
@@ -125,6 +118,16 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   const either = (column: string, terms: string[], blankOk = allowBlank) => {
     q = q.or((blankOk ? [`${column}.is.null`, ...terms] : terms).join(","));
   };
+
+  if (!f.includeIncomplete) q = q.eq("incomplete", "false");
+  if (f.roles?.length) q = q.or(f.roles.map(value => ilike("role", value)).join(","));
+  if (f.designations?.length) q = q.or(f.designations.map(value => ilike("current_designation", value)).join(","));
+  if (f.sources?.length) q = q.or(f.sources.map(value => ilike("candidate_source", value)).join(","));
+  if (f.statuses?.length) q = q.or(f.statuses.map(value => `status.eq.${value}`).join(","));
+  if (f.contactedAfter) q = q.or(`last_contacted_at.gte.${quoted(f.contactedAfter + 'T00:00:00+05:30')}`);
+  if (f.contactedBefore) q = q.or(`last_contacted_at.lte.${quoted(f.contactedBefore + 'T23:59:59.999+05:30')}`);
+  if (f.notContactedDays) q = q.or(`last_contacted_at.is.null,last_contacted_at.lt.${quoted(new Date(Date.now()-f.notContactedDays*86400000).toISOString())}`);
+  if (f.appliedPositionId) q = q.contains("applied_position_ids", [f.appliedPositionId]);
 
   // Keywords are checked on the text HR can see on a record, so a match is always explainable; with phase 4's view
   // (resumeText) a word that is only in the resume's text counts too. Owner 2026-11-15: in the resume a keyword of
@@ -144,7 +147,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   // Location: where they are, or (ticked) where they would move to. "Change preferred location" names other places.
   const moveTo = f.preferredLocations.length ? f.preferredLocations : f.locations;
   const moving = f.relocate ? moveTo.map((l) => ilike("preferred_text", l)) : [];
-  if (f.locations.length) either("location", [...f.locations.map((l) => ilike("location", l)), ...moving]);
+  if (f.locations.length) either("location", [...f.locations.flatMap(l => [ilike("location", l), ilike("state", l)]), ...moving, ...(f.relocate ? ["willing_to_relocate.is.true"] : [])]);
   else if (moving.length) q = q.or(moving.join(","));
 
   if (f.expMin !== null || f.expMax !== null) {
@@ -258,8 +261,7 @@ export function resetResumeColumnsCheck(): void {
 }
 
 async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string): Promise<number> {
-  const skip = await contactedRecently(client, orgId, f);
-  const run = () => skipping(applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW), skip);
+  const run = () => applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW);
   let { count, error } = await run();
   if (noteBlacklistMissing(error)) ({ count, error } = await run());
   if (error) failed(error);
@@ -278,11 +280,10 @@ export async function filterRecords(
   // "Show more" walks a page at a time, so this is far past real use; it stops a very deep, slow offset.
   const current = Math.min(1000, Math.max(1, Math.floor(page) || 1));
   const from = (current - 1) * size;
-  const sort = SORT_COLUMNS[given.sort];
+  const sort = given.sort==='salary' && given.salaryType==='ctc' ? {column:given.salaryBasis==='current'?'current_ctc':'expected_ctc',ascending:true} : SORT_COLUMNS[given.sort];
 
-  const skip = await contactedRecently(client, orgId, given);
   const run = (f: SearchFilters, columns: string, view: string) =>
-    skipping(applyFilters(visible(client, orgId, columns, { count: "exact" }, view, f.showBlacklisted), f, f.includeBlank, today, view === FILTER_VIEW), skip)
+    applyFilters(visible(client, orgId, columns, { count: "exact" }, view, f.showBlacklisted), f, f.includeBlank, today, view === FILTER_VIEW)
       .order(sort.column, { ascending: sort.ascending, nullsFirst: false })
       .order("id")
       .range(from, from + size - 1);
@@ -450,6 +451,7 @@ export async function resumeFieldAvailability(client: SupabaseClient, orgId: str
 
 // The typing dropdown --------------------------------------------------------------------------------------------------
 const OPTION_COLUMNS: Record<Exclude<OptionField, "keyword">, { column: string; kind: string; view?: string }> = {
+  source: { column: "candidate_source", kind: "Source" },
   role: { column: "role", kind: "Role" },
   designation: { column: "current_designation", kind: "Designation" },
   company: { column: "current_organization", kind: "Company" },

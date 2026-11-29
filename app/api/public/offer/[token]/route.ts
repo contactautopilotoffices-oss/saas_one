@@ -43,7 +43,9 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { token } = await params;
   const body = await request.json().catch(() => ({})) as { response?: unknown; reason?: unknown };
   try {
-    const result = await respondOnPage(getCandidatesAdmin(), token, { response: body.response, reason: body.reason }, defaultFlowDeps());
+    const mailScope=await getCandidatesAdmin().from("recruitment_offers").select("organization_id").eq("public_token",token).maybeSingle();
+    if(mailScope.error)throw new CandidateActionError(503,"Could not load the recruitment mail settings.");
+    const result = await respondOnPage(getCandidatesAdmin(), token, { response: body.response, reason: body.reason }, defaultFlowDeps(mailScope.data?.organization_id));
     return NextResponse.json(result, { headers: noStore });
   } catch (error) {
     if (error instanceof CandidateActionError) return NextResponse.json({ error: error.status >= 500 ? "Your answer could not be saved. Please try again." : error.message }, { status: error.status });
