@@ -409,6 +409,17 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
   return { email };
 }
 
+/** A dashboard shortcut to the same assigned-reviewer form; no notification or submission happens here. */
+export async function openOwnScorecard(client:SupabaseClient,orgId:string,userId:string,id:string,deps:FlowDeps){
+  const card=await getScorecard(client,id);
+  if(card.organizationId!==orgId)throw new CandidateActionError(404,'Scorecard not found.');
+  if(card.panelUserId!==userId)throw new CandidateActionError(403,'Only the assigned interviewer can fill this scorecard.');
+  if(!await scorecardContext(client,{organizationId:orgId,userId,entityId:id}))throw new CandidateActionError(409,'This scorecard is no longer available. Refresh your dashboard.');
+  const row=await loadInterview(client,orgId,card.interviewId);
+  if(row.application_id){const active=await client.from('candidate_records').select('id').eq('organization_id',orgId).eq('id',row.application_id).is('deleted_at',null).eq('sheet_live',true).maybeSingle();if(active.error)throw active.error;if(!active.data)throw new CandidateActionError(409,'This candidate entry was archived.');}
+  return shareScorecard(client,orgId,id,'copy',deps);
+}
+
 const ScoreInput = z.object({
   ratings: z.record(z.string(), z.number().int().min(1).max(5)),
   overall: z.number().int().min(1, "Give the overall rating.").max(5),

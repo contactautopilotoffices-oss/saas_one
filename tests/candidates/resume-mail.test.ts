@@ -7,6 +7,8 @@ import { encryptToken } from '../../backend/lib/mail/token-crypto';
 import { configureInbox, connection, disconnectResumeMail, dueResumeMail, grant, importResumeMail, listResumeMail, listResumeMailItems, pauseResumeMail, previewResumeMail, saveResumeMailSettings, syncResumeMail, type MailStorage } from '../../backend/lib/candidates/resume-mail';
 import { finishResumeMailOAuth, recruitmentAccountsServer, resumeMailOAuthState, startResumeMailOAuth } from '../../backend/lib/candidates/resume-mail-oauth';
 import { ZohoMailService, type ZohoMailListItem } from '../../backend/services/zohoMailService';
+import {processResumeExtraction} from '../../backend/lib/candidates/resume-extract';
+import {linkUnmatched} from '../../backend/lib/candidates/resume-text';
 import { freshDb } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
 
@@ -53,7 +55,7 @@ describe('Recruitment Zoho resume imports', () => {
   before(async () => {
     process.env.MAIL_TOKEN_KEY = 'test-mail-key';
     process.env.ZOHO_MAIL_APP_CLIENT_ID = 'test-client'; process.env.ZOHO_MAIL_APP_CLIENT_SECRET = 'test-secret'; process.env.ZOHO_MAIL_APP_DC = 'in';
-    db = await freshDb(); client = pgliteSupabase(db); await db.exec(migration);
+    db = await freshDb(); client = pgliteSupabase(db); await db.exec(migration); await db.exec(readFileSync('supabase/migrations/20261122000003_recruitment_email.sql','utf8')); await db.exec('create role service_role'); await db.exec(readFileSync('supabase/migrations/20261129000014_recruitment_inbox.sql','utf8'));
     await db.exec(readFileSync("supabase/migrations/20261126000003_shared_zoho_mail.sql","utf8"));
     await db.query('insert into public.organizations(id) values ($1),($2)', [ORG, OTHER]);
     await db.query('insert into auth.users(id) values ($1)', [USER.id]);
@@ -124,6 +126,19 @@ describe('Recruitment Zoho resume imports', () => {
     assert.equal((await importResumeMail(client, ORG, CONN, USER, { ids: [item.id], sourcedRole: 'Wrong' }, mail, storage)).duplicates, 1);
     assert.equal((await db.query('select * from candidate_resume_files')).rows.length, 1);
     assert.equal((await db.query<{ sourced_role: string }>('select sourced_role from candidate_resume_files')).rows[0].sourced_role, 'Engineer');
+  });
+  it('holds email resumes for editable HR review instead of publishing parsed candidates',async()=>{
+    const file=(await db.query<{id:string;mail_review_required:boolean}>('select id,mail_review_required from candidate_resume_files')).rows[0];assert.equal(file.mail_review_required,true);
+    await db.query(`update candidate_resume_files set resume_text='REVIEW CANDIDATE\nreview@example.test\nExperience in facility management',text_status='ready',emails=array['review@example.test'],phones='{}' where id=$1`,[file.id]);
+    assert.equal(await linkUnmatched(client,ORG),0);
+    const before=(await db.query('select id from candidates')).rows.length;
+    const parsed={fullName:'Review Candidate',currentCompany:'Company',currentDesignation:'Supervisor',location:'Mumbai',totalExperienceMonths:24,industry:'Facilities',skills:['Operations'],education:{ug:null,pg:null,ppg:null,institute:null,educationType:null,degreeYear:null},pastCompanies:[],preferredLocations:[],careerBreak:null,defenceBackground:null,summary:'Facility management experience.'};
+    const result=await processResumeExtraction(client,ORG,{caller:async()=>({model:'test',text:JSON.stringify(parsed)})});
+    assert.equal(result.done,1);assert.equal(result.created,0);
+    assert.equal((await db.query('select id from candidates')).rows.length,before);
+    assert.equal((await db.query<{candidate_id:string|null}>('select candidate_id from candidate_resume_files where id=$1',[file.id])).rows[0].candidate_id,null);
+    const drafts=(await db.query<{state:string;fields:{email:string}}>('select state,fields from recruitment_mail_profiles where file_id=$1',[file.id])).rows;
+    assert.ok(drafts.length>=1);assert.equal(drafts[0].state,'review');assert.equal(drafts[0].fields.email,'review@example.test');
   });
   it('continues pagination, supports explicit skips and runs automatic imports only after opt-in', async () => {
     messages = Array.from({ length: 10 }, (_, i) => message(String(200 + i), { hasAttachment: false }));

@@ -146,9 +146,9 @@ describe("details read into candidates", () => {
     (await db.query<Record<string, unknown>>("select * from public.candidates where id = $1", [id])).rows[0];
 
   before(async () => {
-    db = await freshDb();
+    db = await freshDb({identity:false});
     await db.exec('create role service_role');
-    for (const migration of ['20261128000004_recruitment_followups', '20261128000005_recruitment_sourcing_reports', '20261128000006_recruitment_privacy', '20261129000011_remove_candidate_consent_review']) {
+    for (const migration of ['20261128000004_recruitment_followups', '20261128000005_recruitment_sourcing_reports', '20261128000006_recruitment_privacy', '20261129000011_remove_candidate_consent_review', '20261129000012_candidate_identity']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);

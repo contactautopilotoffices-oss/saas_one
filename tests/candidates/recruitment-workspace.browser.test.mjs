@@ -23,7 +23,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   }}]
  });
- const css=(await postcss([tailwind()]).process(await readFile('app/globals.css','utf8'),{from:resolve('app/globals.css')})).css;
+ const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components";'),{from:resolve('app/globals.css')})).css;
  const manrope=await readFile('public/fonts/manrope/Manrope-Variable.ttf');
  const server=createServer((req,res)=>{
   if(req.url==='/fonts/manrope/Manrope-Variable.ttf') { res.setHeader('content-type','font/ttf');res.end(manrope);return; }
@@ -85,6 +85,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
     else if(url.includes('/sheets?')) body={sheets:[]};
     else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
+    if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
+    if(body?.today){body.myWork=body.today;body.myInterviewWeek=body.interviewWeek;body.myRoleIds=[position.id];}
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body || {error:'Could not load this section. Try again.'})});
    });
    await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment`);
@@ -139,8 +141,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.keyboard.press('Escape');
    await page.getByRole('dialog').waitFor({state:'hidden'});
    await page.getByRole('tab',{name:'Overview',exact:true}).click();
-   await page.getByRole('region',{name:'Your morning brief',exact:true}).waitFor();
-   assert.equal(await page.getByRole('region',{name:'Your morning brief',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+   await page.getByRole('region',{name:'Daily briefing',exact:true}).waitFor();
+   assert.equal(await page.getByRole('region',{name:'Daily briefing',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`home fits ${width}px`);
    if (screenshots) await page.screenshot({path:`${screenshots}/home-${width}.png`,fullPage:true});
    await page.locator('#recruitment-nav-positions').click();

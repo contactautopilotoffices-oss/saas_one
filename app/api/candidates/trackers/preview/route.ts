@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { UPLOAD_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import {trackerFetch} from '@/backend/lib/candidates/source-resumes';
+import {mapIngestionColumns} from '@/backend/lib/candidates/ingestion-ai';
 import { previewTracker } from "@/backend/lib/candidates/trackers";
 
 import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
@@ -21,7 +23,9 @@ export async function POST(request: Request) {
   const limited = rateLimited("upload", auth.user.id, UPLOAD_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ preview: await previewTracker({ url: body.url, tab: body.tab, headerRow: body.headerRow }) });
+    const preview=await previewTracker({url:body.url,tab:body.tab,headerRow:body.headerRow},await trackerFetch(auth.admin,auth.orgId));
+    try{const ai=await mapIngestionColumns(preview.headers.filter(h=>!preview.guess[h]),preview.examples);Object.assign(preview.guess,ai);}catch{/* Existing matching and original custom fields stay available. */}
+    return NextResponse.json({preview});
   } catch (error) {
     return errorResponse(error, "Couldn't read the sheet");
   }

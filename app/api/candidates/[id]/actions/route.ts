@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { addPositionNote, addRemark, listActions } from "@/backend/lib/candidates/actions";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { formatCandidateRemark, parseRemarkBullets } from "@/backend/lib/candidates/remark-format";
+import { cachedCandidateRemark,formatCandidateRemark, parseRemarkBullets } from "@/backend/lib/candidates/remark-format";
 import { getRecord } from "@/backend/lib/candidates/records";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../../_lib/auth";
@@ -47,7 +47,7 @@ export async function POST(request: Request, { params }: Params) {
         .find(item => item.id === body.formatRemarkId && item.action === "remark" && !item.toValue && !item.meta.kind && item.remark);
       if (!action?.remark) return notFound();
       const stored = parseRemarkBullets(action.meta.bullets);
-      return NextResponse.json({ bullets: stored.length ? stored : await formatCandidateRemark(action.remark) });
+      return NextResponse.json({ bullets: stored.length ? stored : await cachedCandidateRemark(auth.admin,auth.orgId,action.remark) });
     }
     const by = await actorFor(auth.admin, auth.user);
     if (body.note !== undefined) await addPositionNote(auth.admin, auth.orgId, by, id, body.note);

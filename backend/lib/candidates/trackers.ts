@@ -15,6 +15,10 @@
  * candidate sheet per connection (Recruitment -> Sheets), so people are matched by email, then phone, and nothing is
  * deleted when a row leaves the sheet. Only the rows that changed are imported each time.
  */
+import {trackerFetch} from './source-resumes';
+import {applyIngestionCorrections} from './ingestion-review';
+import {cleanIngestionRows} from './ingestion-ai';
+import {preserveSourceFields,collectMappedCells,uniqueHeaders} from './ingestion-fields';
 import { createHash, randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -23,9 +27,10 @@ import { z } from "zod";
 
 import type { Actor } from "./actions";
 import { findLiveSheetByName, groupPeople, importSheet, loadPeopleByContact, loadSheetRecords, personValues, recordKey } from "./import";
-import { cleanRow, fieldForHeader, isHeaderLine, type CleanRow, type ParsedSheet, type SheetField, type SheetRow } from "./parse-sheet";
+import { cleanRow, fieldForHeader, isHeaderLine, needsReview, type CleanRow, type ParsedSheet, type SheetField, type SheetRow } from "./parse-sheet";
 import { addMembers, listPositions, moveMember } from "./positions";
 import { CandidateActionError } from "./records";
+import { queueIdentityReview } from "./identity";
 import { findStage } from "./stage-list";
 import { loadStages } from "./stages";
 import { TRACKER_FIELD_LABELS, TRACKER_FIELDS, TRACKER_SYNC_EVERY, type TrackerColumnTarget, type TrackerConnection, type TrackerField, type TrackerImportPreview, type TrackerImportRow, type TrackerPreview, type TrackerSyncSummary } from "./types";
@@ -144,7 +149,7 @@ function gridOf(workbook: XLSX.WorkBook, tab: string): unknown[][] {
 }
 
 /** The header texts of a row, blanks named by position (as the sheet upload does). */
-const headersOf = (grid: unknown[][], headerRow: number) => (grid[headerRow - 1] ?? []).map((h, i) => cellText(h) || `Column ${i + 1}`);
+const headersOf = (grid: unknown[][], headerRow: number) => uniqueHeaders(grid[headerRow - 1]??[]);
 
 /** The first of the top 15 rows that names a candidate column and two more known columns (1-based); 1 when none does. */
 function guessHeaderRow(grid: unknown[][]): number {
@@ -167,7 +172,7 @@ function blocksOf(grid: unknown[][], headerRow: number): Block[] {
   for (let r = headerRow; r < grid.length; r += 1) {
     const line = grid[r] ?? [];
     if (line.every((cell) => cellText(cell) === "")) continue;
-    if (isHeaderLine(line)) { blocks.push({ headers: line.map((h, i) => cellText(h) || `Column ${i + 1}`), rows: [] }); continue; }
+    if (isHeaderLine(line)) { blocks.push({ headers: uniqueHeaders(line), rows: [] }); continue; }
     blocks[blocks.length - 1].rows.push({ line, rowNumber: r + 1 });
   }
   for (const block of blocks) {
@@ -179,11 +184,9 @@ function blocksOf(grid: unknown[][], headerRow: number): Block[] {
 
 /** Each column's field in a block: HR's matching for the header, else the app's guess; a field once per block. */
 function fieldsOf(headers: string[], columnMap: Record<string, TrackerColumnTarget> | null): (TrackerField | null)[] {
-  const used = new Set<TrackerField>();
   return headers.map((h) => {
     const f = columnMap && h in columnMap ? columnMap[h] : (fieldForHeader(h) as TrackerField | null);
-    if (!f || f === "extra" || used.has(f)) return null;
-    used.add(f);
+    if (!f || f === "extra") return null;
     return f;
   });
 }
@@ -368,7 +371,8 @@ export function readTrackerRows(grid: unknown[][], headerRow: number, columnMap:
       const raw: Record<string, string> = Object.create(null);
       const kept: Record<string, string> = Object.create(null);
       const extra: Record<string, string> = Object.create(null);
-      const fieldCells: Partial<Record<SheetField, unknown>> = {};
+      const mapped=collectMappedCells(fieldAt,line);
+      const fieldCells=mapped.cells;
       const cells: Record<string, string> = {};
       line.forEach((cell, c) => {
         const text = cellText(cell);
@@ -376,12 +380,13 @@ export function readTrackerRows(grid: unknown[][], headerRow: number, columnMap:
         if (columnMap[headers[c]] || headers[c] === statusColumn) kept[headers[c]] = text;
         if (columnMap[headers[c]] === "extra") extra[headers[c]] = text;
         const field = fieldAt[c];
-        if (field && !(field in fieldCells)) { fieldCells[field] = cell; cells[field] = text; }
+        if (field && !cells[field] && text) cells[field] = text;
       });
       const status = statusAt >= 0 ? cellText(line[statusAt]) || null : null;
       cells.__status = status ?? "";
       cells.__extra = JSON.stringify(extra);
-      const { clean, issues } = cleanRow(fieldCells);
+      const { clean, issues } = cleanRow(fieldCells);issues.push(...mapped.issues);
+      if(clean){preserveSourceFields(clean,raw);clean.customFields={...clean.customFields,'Imported source remarks':clean.remark};}
       out.push({ row: { rowNumber, raw: kept, clean, issues }, raw, cells, status, key: clean ? rowKey(clean) : null });
     }
   }
@@ -423,6 +428,7 @@ function keepAppValues(clean: CleanRow, changed: Set<string>, record: Record<str
     for (const f of RECORD_FIELDS) {
       if (!changed.has(f.field)) (out as unknown as Record<string, unknown>)[f.clean] = (record[f.column] ?? null) as never;
     }
+    out.remark=(record.remark??null) as string|null;
     if (!changed.has("remark") && typeof record.status === "string") out.status = record.status as CleanRow["status"];
   }
   return out;
@@ -435,17 +441,20 @@ const profileLabels: Record<string, string> = {
   current_designation: "Current designation", location: "Location", total_exp_months: "Total experience (months)",
 };
 
-/** Read-only plan shared by preview and sync; its fingerprint also covers the current app values. */
-async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn: TrackerConnection, fetchImpl?: FetchLike) {
+/** Plan shared by preview and sync; conflicting identities are retained for HR review. */
+async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn: TrackerConnection, fetchImpl?: FetchLike, corrections?:unknown,newAi=true) {
   const source = trackerSource(conn.sourceUrl);
-  const workbook = readWorkbook(await downloadTracker(source.downloadUrl, fetchImpl));
+  const workbook = readWorkbook(await downloadTracker(source.downloadUrl, fetchImpl??await trackerFetch(client,orgId)));
   const grid = gridOf(workbook, conn.tabName);
   const blocks = blocksOf(grid, conn.headerRow);
   const headers = [...new Set(blocks.flatMap(b => b.headers))];
   if (blocks.some(b => new Set(b.headers).size !== b.headers.length)) throw new CandidateActionError(422, "Two columns have the same name. Give each column its own name in the sheet, then read it again.");
   const unknown = headers.filter(h => !Object.hasOwn(conn.columnMap, h));
-  if (unknown.length) throw new CandidateActionError(409, `New or unmatched columns need review: ${unknown.join(", ")}. Edit the connection and choose a field, Keep as extra column, or Don't import for each.`);
+  for(const header of unknown)conn.columnMap[header]=fieldForHeader(header)??"extra";
   const rows = readTrackerRows(grid, conn.headerRow, conn.columnMap, conn.statusColumn);
+  await cleanIngestionRows(client,orgId,rows.map(r=>r.row),undefined,newAi);
+  applyIngestionCorrections(rows.map(r=>r.row),corrections);
+  for(const r of rows)if(r.row.clean)r.key=rowKey(r.row.clean);
   const config = digest([conn.sourceUrl, conn.name, conn.tabName, conn.headerRow, conn.columnMap, conn.statusColumn, conn.statusMap]);
   for (const r of rows) r.cells.__config = config;
   const snapshots = new Map<string, { id: string; row_key: string; cells: Record<string, string> }>();
@@ -466,12 +475,13 @@ async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn:
   for (const p of people) {
     if (p.email_key) byEmail.set(p.email_key, [...(byEmail.get(p.email_key) ?? []), p]);
     if (p.phone_key) byPhone.set(p.phone_key, [...(byPhone.get(p.phone_key) ?? []), p]);
+    for(const key of p.contact_keys??[]) {const map=key.kind==='email'?byEmail:byPhone;map.set(key.value,[...(map.get(key.value)??[]),p]);}
   }
   const groups = groupPeople(valid.map(r => ({ clean: r.row.clean })));
   const groupMatch = new Map<number, string | null>();
   const matches = new Map<number, (typeof people)[number]>();
   const blocked = new Set<number>();
-  valid.forEach((r, i) => {
+  for (const [i,r] of valid.entries()) {
     const c = r.row.clean;
     const found = [...new Map([...(byEmail.get(c.emailKey ?? "") ?? []), ...(byPhone.get(c.phoneKey ?? "") ?? [])].map(p => [p.id, p])).values()];
     const matchId = found[0]?.id ?? null;
@@ -482,9 +492,10 @@ async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn:
       blocked.add(r.row.rowNumber);
     } else if (found.length > 1 || inconsistent) {
       blocked.add(r.row.rowNumber);
-      r.row.issues.push("These contact details match different people. Correct them in the sheet before importing.");
+      r.row.issues.push("These contact details match different people. Saved in Candidates → Duplicate review.");
     } else if (found[0]) matches.set(groups[i], found[0]);
-  });
+    if(blocked.has(r.row.rowNumber))await queueIdentityReview(client,orgId,'tracker',`${conn.id}:${r.key??r.row.rowNumber}`,{...personValues(c),_input:c,_raw:r.raw},found.map(p=>p.id),found.length?'Tracker contacts match different profiles':'Tracker row has no reliable contact');
+  }
   // Ambiguous contacts cannot influence another row in the same person group.
   const blockedGroups = new Set(valid.flatMap((r, i) => blocked.has(r.row.rowNumber) ? [groups[i]] : []));
   const byIdentity = new Map<string, TrackerRow[]>();
@@ -497,15 +508,17 @@ async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn:
     byIdentity.set(identity, [...(byIdentity.get(identity) ?? []), r]);
   });
   const byKey = new Map<string, TrackerRow>();
+  const duplicateSources=new Map<number,SheetRow[]>();
   const duplicates: string[] = [];
   let duplicateRows = 0;
   for (const group of byIdentity.values()) {
     const kept = group[group.length - 1];
+    duplicateSources.set(kept.row.rowNumber,group.map(r=>r.row));
     byKey.set(kept.key!, kept);
     if (group.length > 1) {
       const others = group.slice(0, -1).map(r => r.row.rowNumber);
       duplicateRows += others.length;
-      kept.row.issues.push(`Duplicate in the tracker: the same person and role is also in row${others.length === 1 ? "" : "s"} ${others.join(", ")}. This row's values were used.`);
+      kept.row.issues.push(`Fixed: Duplicate in the tracker: the same person and role is also in row${others.length === 1 ? "" : "s"} ${others.join(", ")}. This row's values were used.`);
       if (duplicates.length < 10) duplicates.push(`${kept.row.clean?.fullName ?? "Someone"}${kept.row.clean?.role ? ` (${kept.row.clean.role})` : ""}: rows ${group.map(r => r.row.rowNumber).join(", ")}`);
     }
   }
@@ -543,7 +556,8 @@ async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn:
     const statusChanged = !beforeCells(r) || beforeCells(r)?.__status !== r.cells.__status || beforeCells(r)?.__pendingStage === "true";
     return {
       rowNumber: r.row.rowNumber, key: r.key, name: c?.fullName ?? "Missing name", role: c?.role ?? null, raw: r.raw,
-      outcome, issues: r.row.issues, changes, selected: (outcome === "new" || outcome === "existing") && !conn.skippedKeys.includes(r.key!),
+      outcome, issues: r.row.issues, changes, selected: (outcome === "new" || outcome === "existing") && !needsReview(r.row.issues) && !conn.skippedKeys.includes(r.key!),
+      cleaned:r.row.clean,
       stage: clean && statusChanged && r.status ? conn.statusMap[norm(r.status)] ?? null : null,
     };
   });
@@ -555,13 +569,13 @@ async function prepareTrackerImport(client: SupabaseClient, orgId: string, conn:
     existingCandidates: new Set(reviewRows.filter(r => r.outcome === "existing" || r.outcome === "unchanged").map(r => personFor.get(r.rowNumber)?.id).filter(Boolean)).size,
     changedRows: changed.length, duplicateRows, invalidRows: reviewRows.filter(r => r.outcome === "invalid").length,
   };
-  return { rows, snapshots, beforeCells, byKey, changed, parsedRows, duplicates, duplicateRows, live, preview };
+  return { rows, duplicateSources,snapshots, beforeCells, byKey, changed, parsedRows, duplicates, duplicateRows, live, preview, previousStatuses:new Map(rows.map(r=>{const person=personFor.get(r.row.rowNumber);return [r.row.rowNumber,person&&r.row.clean?existing.get(recordKey(person.id,r.row.clean.role))?.status:null];})) };
 }
 
-export async function previewTrackerImport(client: SupabaseClient, orgId: string, id: string, fetchImpl?: FetchLike): Promise<TrackerImportPreview> {
+export async function previewTrackerImport(client: SupabaseClient, orgId: string, id: string, fetchImpl?: FetchLike, corrections?:unknown): Promise<TrackerImportPreview> {
   const conn = toConnection(await loadRow(client, orgId, id));
   if (conn.syncing) throw new CandidateActionError(409, "This tracker is syncing. Try again in a minute.");
-  return (await prepareTrackerImport(client, orgId, conn, fetchImpl)).preview;
+  return (await prepareTrackerImport(client, orgId, conn, fetchImpl,corrections)).preview;
 }
 
 export async function savedTrackerValues(client: SupabaseClient, orgId: string, recordId: string, sheetId: string | null): Promise<Record<string, string> | null> {
@@ -574,7 +588,7 @@ export async function savedTrackerValues(client: SupabaseClient, orgId: string, 
   return (rows?.[0]?.raw as Record<string, string>) ?? null;
 }
 
-export interface SyncOptions { trigger: "schedule" | "manual"; by?: Actor; fetchImpl?: FetchLike; now?: () => Date; reviewToken?: unknown; selectedRows?: unknown }
+export interface SyncOptions { trigger: "schedule" | "manual"; by?: Actor; fetchImpl?: FetchLike; now?: () => Date; reviewToken?: unknown; selectedRows?: unknown;corrections?:unknown }
 
 /** Pulls one connection: the changed rows into its candidate sheet, the changed statuses onto the pipeline. */
 export async function syncTracker(client: SupabaseClient, orgId: string, id: string, options: SyncOptions): Promise<TrackerSyncSummary> {
@@ -601,7 +615,7 @@ export async function syncTracker(client: SupabaseClient, orgId: string, id: str
   };
 
   try {
-    const plan = await prepareTrackerImport(client, orgId, conn, options.fetchImpl);
+    const plan = await prepareTrackerImport(client, orgId, conn, options.fetchImpl,options.trigger==='manual'?options.corrections:undefined,false);
     const { rows, snapshots, beforeCells, byKey, duplicates, duplicateRows, live, preview } = plan;
     let selected: Set<number>;
     if (options.trigger === "manual") {
@@ -618,12 +632,14 @@ export async function syncTracker(client: SupabaseClient, orgId: string, id: str
       const { error } = await client.from(CONNECTIONS).update({ skipped_keys: [...skipped] }).eq("id", conn.id);
       if (error) fail("save the rows to skip", error);
     } else {
-      selected = new Set(preview.rows.filter(r => r.selected && r.outcome === "new").map(r => r.rowNumber));
+      selected = new Set(preview.rows.filter(r => r.selected && (r.outcome === "new"||r.outcome==='existing')).map(r => r.rowNumber));
     }
     const changed = plan.changed.filter(r => selected.has(r.row.rowNumber));
     const parsedRows = plan.parsedRows.filter(r => selected.has(r.rowNumber));
+    for(const r of changed)for(const source of plan.duplicateSources.get(r.row.rowNumber)??[])if(source.rowNumber!==r.row.rowNumber&&source.clean)parsedRows.push({...source,clean:source.clean});
+    parsedRows.sort((a,b)=>a.rowNumber-b.rowNumber);
     // Automated intake cannot shortlist, reject or mark a new candidate joined from spreadsheet text.
-    if (options.trigger === "schedule") for (const row of parsedRows) if (row.clean) row.clean.status = "new";
+    if (options.trigger === "schedule") for (const row of parsedRows) if (row.clean) row.clean.status = (plan.previousStatuses.get(row.rowNumber)??"new") as typeof row.clean.status;
 
     const summary: TrackerSyncSummary = {
       rowsRead: rows.length, rowsChanged: changed.length, rowsUnchanged: byKey.size - plan.changed.length, rowsSkipped: preview.invalidRows + plan.changed.length - changed.length,

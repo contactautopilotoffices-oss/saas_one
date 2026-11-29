@@ -263,6 +263,13 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
         return () => ctrl.abort();
     }, [orgId, path, nonce]);
 
+    useEffect(()=>{
+      if(state?.id!==path)return;
+      const ctrl=new AbortController();
+      const notes=state.remarks.filter(n=>typeof n.meta.source==='string'&&n.remark&&!Array.isArray(n.meta.bullets)).slice(0,4);
+      void Promise.allSettled(notes.map(async note=>{const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});if(!ctrl.signal.aborted&&r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));}));
+      return()=>ctrl.abort();
+    },[state,path,orgId]);
     const format = async (id: string) => {
         setBusy(id);
         const res = await api<{ bullets: RemarkBullet[] }>(path, { json: { orgId, formatRemarkId: id } });
@@ -290,7 +297,7 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
                         const rating = typeof note.meta.rating === 'number' ? `${note.meta.rating}/5` : null;
                         const recommendation = typeof note.meta.recommendation === 'string' ? note.meta.recommendation.replace(/_/g, ' ') : null;
                         return <div key={note.id} className="rounded-lg bg-surface-elevated px-3 py-2">
-                            <p className="mb-1 text-xs text-text-secondary">{[note.byName, formatDate(note.at)].filter(Boolean).join(' · ')}</p>
+                            <p className="mb-1 text-xs text-text-secondary">{[note.byName,typeof note.meta.source==='string'?note.meta.source:null,typeof note.meta.sourceRow==='number'?`row ${note.meta.sourceRow}`:null, formatDate(note.at)].filter(Boolean).join(' · ')}</p>
                             {feedback && <p className="mb-1 break-words text-xs font-semibold text-text-primary">
                                 {round ? [note.meta.kind === 'scorecard' ? 'Scorecard' : 'Feedback', round, rating, recommendation].filter(Boolean).join(' · ') : note.toValue || 'Interview feedback'}
                             </p>}

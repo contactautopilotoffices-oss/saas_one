@@ -226,6 +226,14 @@
     {
       "path": "/api/cron/resume-mail",
       "schedule": "50 * * * *"
+    },
+    {
+      "path": "/api/cron/recruitment-email",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/candidate-source-resumes",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

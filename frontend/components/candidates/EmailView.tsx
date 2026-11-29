@@ -3,6 +3,9 @@
 import { useDraftState } from './useDraftState';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronLeft, ClipboardList, ClipboardPlus, ListFilter, Mail, Plug, Plus, RefreshCw, Reply, Search, Send, Settings, UserRound, X } from 'lucide-react';
+import EmailBody from './EmailBody';
+import EmailWorkPanel from './EmailWorkPanel';
+import type {EmailProfile,EmailWork} from '@/backend/lib/candidates/email-work';
 import type { RecruitmentEmail } from '@/backend/lib/candidates/email';
 import type { CandidateRecord } from '@/backend/lib/candidates/types';
 import CandidatePicker from './CandidatePicker';
@@ -13,9 +16,10 @@ import { api, qs } from './api';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, EmptyState, FIELD, LABEL, Spinner, Tag } from './ui';
 import { formatDate, formatDateShort } from './format';
 
-interface Mailbox { id: string; address: string; connected: boolean; active: boolean; can_send: boolean; folder_name: string | null; folder_id: string | null; email_scan_start: number }
+interface Mailbox { id: string; address: string; connected: boolean; active: boolean; can_send: boolean; folder_name: string | null; folder_id: string | null; email_scan_start: number; email_auto_sync?:boolean; email_last_synced_at?:string|null; email_last_error?:string|null }
 interface Draft { id: string; candidateId?: string; replyToId?: string; subject: string; body: string }
 const ENDPOINT = '/api/candidates/email';
+type Detail={message:RecruitmentEmail;thread:RecruitmentEmail[];requisitionId:string|null;work:EmailWork|null;profiles:EmailProfile[]};
 
 /*
  * Owner 2026-11-25: the Recruitment Email screen as a three-pane inbox — emails | the conversation | the candidate —
@@ -126,6 +130,9 @@ function DirectionMenu({ value, disabled, onChange }: { value: string; disabled:
 
 export default function EmailView({ orgId, onRequisitions }: { orgId: string; onSettings: () => void; onRequisitions: () => void }) {
   const [settingsOpen,setSettingsOpen]=useState(false);
+  const [userId,setUserId]=useState('');
+  const [query,setQuery]=useState(''),[scope,setScope]=useState('team'),[workState,setWorkState]=useState('');
+  const [from,setFrom]=useState(''),[to,setTo]=useState(''),[pageSize,setPageSize]=useState(30);
   const [boxes, setBoxes] = useState<Mailbox[]>([]);
   const [boxId, setBoxId] = useState('');
   const [canRaise, setCanRaise] = useState(false);
@@ -137,25 +144,25 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   const [direction, setDirection] = useState('');
   const [page, setPage] = useState(1);
   const [loaded, setLoaded] = useState<{ key: string; messages: RecruitmentEmail[]; total: number } | null>(null);
-  const [detail, setDetail] = useState<{ message: RecruitmentEmail; thread: RecruitmentEmail[]; requisitionId: string | null } | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
   const [draft,setDraft]=useDraftState<Draft|null>(`${orgId}:email`,null);
   const [review, setReview] = useState<RecruitmentEmail | null>(null);
   const [request, setRequest] = useState<{ id: string; roleTitle: string; department: string; location: string; positions: string; budgetMaxCtc: string; justification: string } | null>(null);
-  // A filter over the emails already loaded on this page (nothing is fetched for it).
+  // Search all synced emails, rather than filtering only the current page.
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const box = boxes.find(b => b.id === boxId);
-  const key = JSON.stringify([orgId, boxId, candidate?.candidateId, direction, page, nonce]);
+  const key = JSON.stringify([orgId, boxId, candidate?.candidateId, direction, page, pageSize, query, scope, workState, from, to, nonce]);
   const messages = loaded?.key === key ? loaded.messages : [];
   const total = loaded?.key === key ? loaded.total : 0;
   useEffect(() => {
     const ctrl = new AbortController();
-    void api<{ connections: Mailbox[]; canRaise: boolean }>(`${ENDPOINT}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ connections: Mailbox[]; canRaise: boolean;userId:string }>(`${ENDPOINT}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (!res.ok) { setError(res.error); return; }
-      setBoxes(res.data.connections); setCanRaise(res.data.canRaise);
+      setBoxes(res.data.connections); setCanRaise(res.data.canRaise);setUserId(res.data.userId);
       setBoxId(id => res.data.connections.some(c => c.id === id) ? id : res.data.connections[0]?.id ?? '');
     });
     return () => ctrl.abort();
@@ -163,12 +170,24 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   useEffect(() => {
     if (!boxId) return;
     const ctrl = new AbortController();
-    void api<{ messages: RecruitmentEmail[]; total: number }>(`${ENDPOINT}${qs({ orgId, view: 'messages', connectionId: boxId, candidateId: candidate?.candidateId, direction, page })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ messages: RecruitmentEmail[]; total: number }>(`${ENDPOINT}${qs({ orgId, view: 'messages', connectionId: boxId, candidateId: candidate?.candidateId, direction, page,pageSize,q:query,scope,state:workState,from,to })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (res.ok) setLoaded({ key, ...res.data }); else setError(res.error);
     });
     return () => ctrl.abort();
-  }, [orgId, boxId, candidate?.candidateId, direction, page, key]);
+  }, [orgId, boxId, candidate?.candidateId, direction, page, pageSize, query, scope, workState, from, to, key]);
+  useEffect(()=>{const timer=setTimeout(()=>setQuery(search.trim()),350);return()=>clearTimeout(timer);},[search]);
+  useEffect(()=>{
+    const refresh=()=>setNonce(n=>n+1),timer=setInterval(refresh,30_000);
+    window.addEventListener('focus',refresh);
+    return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);};
+  },[]);
+  useEffect(()=>{
+    const id=new URLSearchParams(window.location.search).get('mailId');if(!id)return;
+    const ctrl=new AbortController();
+    void api<Detail>(`${ENDPOINT}${qs({orgId,view:'message',id})}`,{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted&&r.ok){setDetail(r.data);setBoxId(r.data.message.connection_id);}});
+    return()=>ctrl.abort();
+  },[orgId]);
   // On a narrow screen the conversation replaces the list: bring it into view when an email is opened.
   const openedId = detail?.message.id;
   useEffect(() => { if (openedId) threadRef.current?.scrollIntoView({ block: 'nearest' }); }, [openedId]);
@@ -178,7 +197,10 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
     const res = await api<T>(ENDPOINT, { json: { orgId, connectionId: boxId, action, ...extra } });
     setBusy(false);
     if (!res.ok) { setError(res.error); return null; }
-    setNonce(n => n + 1); return res.data;
+    setNonce(n => n + 1);
+    if(action==='extract-profile')setNotice(`${(res.data as {count:number}).count} candidate profile(s) prepared for HR review.`);
+    if(action==='import-attachments')setNotice('Resume import checked. Supported resumes are parsed in the background; review profiles here once ready.');
+    return res.data;
   };
   const enableSend = async () => {
     const tab = window.open('', '_blank');
@@ -190,10 +212,16 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   };
   const openMessage = async (id: string) => {
     setBusy(true); setError('');
-    const res = await api<{ message: RecruitmentEmail; thread: RecruitmentEmail[]; requisitionId: string | null }>(`${ENDPOINT}${qs({ orgId, view: 'message', id })}`);
+    const res = await api<Detail>(`${ENDPOINT}${qs({ orgId, view: 'message', id })}`);
     setBusy(false);
-    if (res.ok) setDetail(res.data); else setError(res.error);
+    if (res.ok) {setBoxId(res.data.message.connection_id);setDetail(res.data);} else setError(res.error);
   };
+  useEffect(()=>{
+    if(!openedId)return;
+    const ctrl=new AbortController();
+    void api<Detail>(`${ENDPOINT}${qs({orgId,view:'message',id:openedId})}`,{signal:ctrl.signal}).then(r=>{if(!ctrl.signal.aborted&&r.ok)setDetail(r.data);});
+    return()=>ctrl.abort();
+  },[orgId,openedId,nonce]);
   // The conversation stays open beside the compose and hiring-request dialogs, so they do not close it.
   const compose = (incoming?: RecruitmentEmail) => {
     setError(''); setReview(null);
@@ -243,13 +271,23 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   const openedParty = opened ? otherParty(opened) : null;
   const canReply = Boolean(box?.can_send && box.active && box.connected);
   const canWrite = Boolean(canReply && candidate?.email);
-  const needle = search.trim().toLowerCase();
-  const shown = needle ? messages.filter(m => [m.sender, m.recipient, m.subject, m.body].some(s => s.toLowerCase().includes(needle))) : messages;
+  const needle = query;
+  const shown = messages;
   const hiringLabel = detail?.requisitionId ? 'Hiring draft already created' : !canRaise ? 'Creating a hiring request requires the existing permission set by the Tech team' : 'Create hiring request draft';
 
   return <section className="min-w-0 space-y-3">
     <div className="recruitment-hero flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-xl font-semibold">Recruitment inbox</h2><p className="mt-1 text-sm text-text-secondary">Conversations, candidate context and next steps in one place.</p></div><span className="rounded-full bg-surface px-4 py-2 text-sm">{box?.address ?? 'Connect a mailbox to get started'}</span></div>
     <div role="group" aria-label="Mailbox views" className="flex flex-wrap gap-2">{DIRECTIONS.map(item => <button key={item.value} type="button" aria-pressed={direction === item.value} disabled={busy} onClick={() => { setDirection(item.value); setPage(1); }} className={direction === item.value ? BTN_PRIMARY : BTN_SECONDARY}>{item.label}</button>)}</div>
+    <div className="flex flex-wrap items-end gap-2 text-sm">
+      <label>Inbox<select aria-label="Inbox ownership" className={FIELD} value={scope} onChange={e=>{setScope(e.target.value);setPage(1);}}><option value="team">Team mailbox</option><option value="mine">My inbox</option><option value="unassigned">Unassigned</option></select></label>
+      <label>Filter<select aria-label="Email work filter" className={FIELD} value={workState} onChange={e=>{setWorkState(e.target.value);setPage(1);}}>{[['','All emails'],['important','Important'],['starred','Starred'],['unread','Unread'],['open','Needs reply'],['waiting','Waiting for candidate'],['done','Done'],['snoozed','Snoozed']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+      <label>From<input aria-label="Emails from date" type="date" className={FIELD} value={from} onChange={e=>{setFrom(e.target.value);setPage(1);}}/></label>
+      <label>Through<input aria-label="Emails through date" type="date" className={FIELD} value={to} onChange={e=>{setTo(e.target.value);setPage(1);}}/></label>
+      <label>Per page<select aria-label="Emails per page" className={FIELD} value={pageSize} onChange={e=>{setPageSize(Number(e.target.value));setPage(1);}}>{[30,50,100].map(n=><option key={n}>{n}</option>)}</select></label>
+      {box&&<button className={BTN_SECONDARY} disabled={busy} onClick={()=>void call('auto-sync',{enabled:!box.email_auto_sync})}>Automatic sync: {box.email_auto_sync?'on':'off'}</button>}
+      {box?.email_last_synced_at&&<span className="text-xs text-text-secondary">Last synced {new Date(box.email_last_synced_at).toLocaleString('en-IN')}</span>}
+      {box?.email_last_error&&<p className="text-error">{box.email_last_error}</p>}
+    </div>
     {/* Slim toolbar: mailbox, candidate filter, check emails, and the mailbox's connection controls. */}
     <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
       <label className="min-w-0 basis-60 grow sm:grow-0">
@@ -266,7 +304,7 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
           <button type="button" className={`shrink-0 rounded text-xs font-semibold text-primary underline ${FOCUS}`} onClick={() => { setCandidate(null); setPage(1); }}>Clear candidate</button>
         </div>}
       </div>
-      <button type="button" disabled={busy || !box?.connected || !box.active} className={BTN_SECONDARY} onClick={async () => { const r = await call<{ added: number; complete: boolean }>('sync'); if (r) setNotice(`${r.added} new emails loaded. ${r.complete ? 'This pass is complete.' : 'Click Continue checking for older emails.'}`); }}><RefreshCw className="h-4 w-4" aria-hidden />{box && box.email_scan_start > 1 ? 'Continue checking' : 'Check emails'}</button>
+      <button type="button" disabled={busy || !box?.connected || !box.active} className={BTN_SECONDARY} onClick={async () => { const r = await call<{ added: number; complete: boolean }>('sync'); if (r) setNotice(`${r.added} new emails loaded. ${r.complete ? 'This pass is complete.' : 'Older emails will continue loading during automatic sync.'}`); }}><RefreshCw className="h-4 w-4" aria-hidden />{box && box.email_scan_start > 1 ? 'Continue checking' : 'Check emails'}</button>
       <button type="button" className={BTN_SECONDARY} disabled={busy||!canReply} onClick={async()=>{setBusy(true);const r=await api('/api/candidates/providers',{json:{orgId,action:'company-mailbox',connectionId:boxId}});setBusy(false);if(r.ok)setNotice('This mailbox is now the sender for recruitment workflow emails.');else setError(r.error);}}>Use for recruitment emails</button>
       <div className="ml-auto flex flex-wrap items-center gap-x-1 gap-y-1">
         {!box?.can_send || !box.connected ? <button type="button" className={ICON_BTN} disabled={busy} aria-label="Connect Zoho for sending" title="Connect Zoho for sending" onClick={() => void enableSend()}><Plug className="h-4 w-4" aria-hidden /></button> : null}
@@ -275,8 +313,8 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
         <button type="button" className={BTN_GHOST} onClick={onRequisitions}><ClipboardList className="h-4 w-4" aria-hidden />Open Requisitions</button>
       </div>
       <p className="basis-full text-xs text-text-secondary">
-        {box && <>Reading folder: {box.folder_name || 'Not configured — open mailbox settings and choose Inbox'}. Email checks read 30 emails at a time. </>}
-        Nothing is sent or submitted automatically. Emails loaded here are visible to people with Recruitment access.
+        {box && <>Reading folder: {box.folder_name || 'Not configured — open mailbox settings and choose Inbox'}. Sync runs every five minutes when enabled. Older emails load in batches; search covers synced mail. </>}
+        Replies and candidate profiles require your review. Emails loaded here are visible to people with Recruitment access.
       </p>
     </div>
 
@@ -294,8 +332,8 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
         <div className={`${detail ? 'hidden @3xl:flex' : 'flex'} min-h-0 min-w-0 flex-col @3xl:border-r @3xl:border-border`}>
           <div className="flex items-center gap-x-1.5 px-4 pb-2 pt-4">
             <h3 className="min-w-0 flex-1 truncate text-base font-semibold text-text-primary">Emails</h3>
-            <button type="button" className={`${ICON_BTN} ${searchOpen ? 'bg-surface-elevated text-text-primary' : ''}`} aria-label="Search loaded emails" aria-expanded={searchOpen} aria-controls="email-search"
-              title="Search the emails on this page" onClick={() => { if (searchOpen) searchRef.current?.focus(); else setSearchOpen(true); }}>
+            <button type="button" className={`${ICON_BTN} ${searchOpen ? 'bg-surface-elevated text-text-primary' : ''}`} aria-label="Search synced mailbox" aria-expanded={searchOpen} aria-controls="email-search"
+              title="Search all synced emails" onClick={() => { if (searchOpen) searchRef.current?.focus(); else setSearchOpen(true); }}>
               <Search className="h-4 w-4" aria-hidden />
             </button>
             <DirectionMenu value={direction} disabled={busy} onChange={v => { setDirection(v); setPage(1); }} />
@@ -308,17 +346,17 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
           {searchOpen && <div className="px-4 pb-2">
             <div className="flex h-9 items-center gap-x-2 rounded-lg bg-surface-elevated px-2.5 ring-1 ring-inset ring-border focus-within:ring-2 focus-within:ring-primary">
               <Search className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden />
-              <input id="email-search" ref={searchRef} type="search" aria-label="Search the loaded emails by name, address, subject or text" placeholder="Search these emails"
+              <input id="email-search" ref={searchRef} type="search" aria-label="Search synced emails by name, address, subject or text" placeholder="Search synced mailbox"
                 className="h-full min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary" value={search}
-                onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); setSearchOpen(false); } }} />
+                onChange={e => {setSearch(e.target.value);setPage(1);}} onKeyDown={e => { if (e.key === 'Escape') { setSearch(''); setSearchOpen(false); } }} />
               <button type="button" className={`rounded p-0.5 text-text-tertiary hover:text-text-primary ${FOCUS}`} aria-label="Close search" onClick={() => { setSearch(''); setSearchOpen(false); }}><X className="h-3.5 w-3.5" aria-hidden /></button>
             </div>
           </div>}
-          <p className={`${CAPS} px-4 pb-1.5 pt-2`}>{candidate ? 'Candidate inbox' : 'Recruitment inbox'}{loaded?.key === key && <span className="tabular-nums"> · {needle ? `${shown.length} of ${messages.length}` : total}</span>}</p>
+          <p className={`${CAPS} px-4 pb-1.5 pt-2`}>{candidate ? 'Candidate inbox' : 'Recruitment inbox'}{loaded?.key === key && <span className="tabular-nums"> · {total}</span>}</p>
           <div className="min-h-0 flex-1 px-2 pb-2 @3xl:overflow-y-auto">
             {!boxId && <p className="px-2 py-6 text-center text-sm text-text-secondary">Choose a mailbox to see its emails.</p>}
             {boxId && loaded?.key === key && !messages.length && <p className="px-2 py-6 text-center text-sm text-text-secondary">No emails in this view. Check emails to load the selected folder.</p>}
-            {needle && messages.length > 0 && !shown.length && <p className="px-2 py-6 text-center text-sm text-text-secondary">No email on this page matches “{search.trim()}”.</p>}
+            {needle && messages.length > 0 && !shown.length && <p className="px-2 py-6 text-center text-sm text-text-secondary">No synced email matches “{search.trim()}”.</p>}
             <ul className="space-y-0.5" aria-label="Emails">{shown.map(m => {
               const who = otherParty(m);
               const selected = m.id === opened?.id;
@@ -342,16 +380,17 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
                       {m.candidate_id && <span className={`truncate text-xs ${selected ? 'text-white/75' : 'text-text-tertiary'}`}>Linked to a candidate</span>}
                       <StatusTag status={m.status} />
                     </span>}
+                    {m.work&&<span className="mt-1 block text-xs">{m.work.unread?'● ':''}{m.work.starred?'★ ':''}{m.work.priority} · {m.work.state} · {m.work.owner_name??'Unassigned'}</span>}
                     {m.last_error && <span className={`mt-1 block break-words text-xs ${selected ? 'text-red-200' : 'text-red-700 dark:text-red-300'}`}>{m.last_error}</span>}
                   </span>
                 </button>
               </li>;
             })}</ul>
           </div>
-          {total > 30 && <div className="flex items-center justify-between gap-x-2 border-t border-border px-2 py-2 text-sm">
+          {total > pageSize && <div className="flex items-center justify-between gap-x-2 border-t border-border px-2 py-2 text-sm">
             <button type="button" className={BTN_GHOST} disabled={busy || page === 1} onClick={() => setPage(p => p - 1)}>Previous emails</button>
             <span className="text-text-secondary tabular-nums">Page {page}</span>
-            <button type="button" className={BTN_GHOST} disabled={busy || page * 30 >= total} onClick={() => setPage(p => p + 1)}>Next emails</button>
+            <button type="button" className={BTN_GHOST} disabled={busy || page * pageSize >= total} onClick={() => setPage(p => p + 1)}>Next emails</button>
           </div>}
         </div>
 
@@ -372,6 +411,7 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
                 <button type="button" className={ICON_BTN} disabled={busy || !canReply} aria-label={`Reply to ${openedParty.label}`} title={canReply ? `Reply to ${openedParty.label}` : 'Replying needs a connected mailbox that can send'} onClick={() => compose(opened)}><Reply className="h-4 w-4" aria-hidden /></button>
               </>}
             </div>
+            <div className="max-h-[45vh] overflow-y-auto"><EmailWorkPanel orgId={orgId} messageId={opened.id} work={detail.work??null} profiles={detail.profiles??[]} userId={userId} busy={busy} onAction={call} onRefresh={()=>void openMessage(opened.id)} onReply={body=>{compose(opened);setDraft({id:crypto.randomUUID(),replyToId:opened.id,subject:`Re: ${opened.subject.replace(/^re:\s*/i,'')}`.slice(0,250),body});}}/></div>
             <ol className="min-h-0 flex-1 space-y-4 bg-surface-elevated px-4 py-4 @3xl:overflow-y-auto" aria-label="Emails in this conversation">
               {thread.map((m, i) => {
                 const who = party(m.sender);
@@ -390,7 +430,7 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
                         <StatusTag status={m.status} />
                       </p>
                       {isOpen
-                        ? <pre className="mt-1 whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-text-primary">{m.body || '(No text)'}</pre>
+                        ? <EmailBody text={m.body}/>
                         : <>
                           {m.body && <p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-secondary">{m.body}</p>}
                           <button type="button" className={`mt-1 rounded text-xs font-semibold text-primary underline ${FOCUS}`} disabled={busy} onClick={() => void openMessage(m.id)}>Open this email</button>
@@ -437,7 +477,7 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
       {errorMessage}
       {draft && <div className="space-y-3">
         {review ? <>
-          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><p className="font-medium break-words">{review.subject}</p><pre className="whitespace-pre-wrap break-words font-sans text-sm">{review.body}</pre>
+          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><p className="font-medium break-words">{review.subject}</p><EmailBody text={review.body}/>
           {review.last_error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{review.last_error} Close this preview and open the outgoing email to resolve its status.</p>}
           <div className="flex flex-wrap gap-x-2 gap-y-2"><button type="button" className={BTN_SECONDARY} disabled={busy || review.status !== 'draft'} onClick={() => setReview(null)}>Edit email</button><button type="button" className={BTN_PRIMARY} disabled={busy || review.status !== 'draft'} onClick={() => void send()}>Send email</button></div>
         </> : <>

@@ -1,3 +1,4 @@
+import { candidateIdentityIds } from "./identity";
 /**
  * A candidate's history and blacklist (owner 2026-11-15, migration 20261115000002).
  *
@@ -257,7 +258,7 @@ export async function listActions(client: SupabaseClient, orgId: string, candida
     .from("candidate_actions")
     .select("id, candidate_id, application_id, position_id, action, from_value, to_value, remark, meta, created_by_name, created_at")
     .eq("organization_id", orgId)
-    .eq("candidate_id", candidateId)
+    .in("candidate_id", await candidateIdentityIds(client,orgId,candidateId))
     .order("created_at", { ascending: false })
     .order("id")
     .limit(Math.min(500, Math.max(1, limit)));

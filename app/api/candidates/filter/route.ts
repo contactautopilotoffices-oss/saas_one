@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   const limited = rateLimited("filter", auth.user.id, FILTER_RATE_LIMIT);
   if (limited) return limited;
   try {
-    const result = await filterRecords(auth.admin, auth.orgId, parseFilters(body.filters), Number(body.page) || 1, Number(body.pageSize) || 20);
+    const result = await filterRecords(auth.admin, auth.orgId, parseFilters(body.filters), Number(body.page) || 1, Number(body.pageSize) || 20, undefined, true);
     if (result.page === 1 && result.total > 0 && result.pageSize > 1) {
       await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "search", entityType: "candidate_search", after: { count: result.total } });
     }

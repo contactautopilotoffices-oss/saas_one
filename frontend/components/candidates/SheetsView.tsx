@@ -1,11 +1,13 @@
 'use client';
 
+import RecordForm from './RecordForm';
+import type {CandidateInput} from '@/backend/lib/candidates/types';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CircleAlert, CircleCheck, FileSpreadsheet, ListChecks, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { SHEET_FIELDS, type SheetMapping } from '@/backend/lib/candidates/sheet-fields';
 import type { reviewSheet } from '@/backend/lib/candidates/import-review';
-import { sourceLabel } from '@/backend/lib/candidates/known';
+import { sourceLabel } from '@/backend/lib/candidates/types';
 import {
     type CandidateSheet, type ImportSummary, type ReindexResponse, type SheetsResponse, type SourceKind, type UploadConflict, type UploadMode,
 } from '@/backend/lib/candidates/types';
@@ -124,6 +126,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [review, setReview] = useState<{file:File;mode?:UploadMode;preview:ImportPreview}|null>(null);
     const [mapping,setMapping]=useState<SheetMapping>({});
     const [headerRow,setHeaderRow]=useState(0);
+    const [corrections,setCorrections]=useState<Record<number,CandidateInput>>({}),[editRow,setEditRow]=useState<ImportPreview['rows'][number]|null>(null);
     const [reviewDirty,setReviewDirty]=useState(false);
     const [summary, setSummary] = useState<ImportSummary | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
@@ -202,6 +205,8 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         form.set('orgId', orgId);
         form.set('file', file);
         form.set('mapping',JSON.stringify(approve || refresh ? mapping : {}));
+        form.set('corrections',JSON.stringify(approve || refresh ? corrections : {}));
+        if(!approve&&!refresh)setCorrections({});
         form.set('headerRow',String(approve || refresh ? headerRow : 0));
         if(approve && review) form.set('reviewId',review.preview.reviewId);
         if (mode) form.set('mode', mode);
@@ -368,16 +373,17 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 )}
             </div>
 
+            {editRow&&<RecordForm key={editRow.rowNumber} orgId={orgId} record={null} open title={`Review source row ${editRow.rowNumber}`} initialInput={editRow.cleaned??{fullName:editRow.name??''}} draftKey={`excel-review:${editRow.rowNumber}`} onClose={()=>setEditRow(null)} onSaved={()=>{}} onReview={async input=>{setCorrections(c=>({...c,[editRow.rowNumber]:input}));setReviewDirty(true);return null;}}/>}
             {review && <section className={K_CARD} aria-label="Review spreadsheet import">
                 <h3 className="font-semibold">Review {review.file.name} before importing</h3>
-                <p className="text-sm text-text-secondary">Confirm the column mappings. Unmapped columns are saved as legacy notes. Nothing is live until you approve.</p>
+                <p className="text-sm text-text-secondary">Confirm the column mappings. All columns are preserved as searchable profile fields. Nothing is live until you approve.</p>
                 <label className={K_LABEL}>Header row (0 = automatic)
                     <input className={K_FIELD} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
                 </label>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {review.preview.columns.map(column=><label className={K_LABEL} key={column.header}>{column.header}
                         <select aria-label={column.header} className={K_FIELD} value={Object.hasOwn(mapping,column.header)?mapping[column.header]??'':column.field??''} onChange={e=>{setMapping(m=>({...m,[column.header]:e.target.value as keyof typeof SHEET_FIELDS || null}));setReviewDirty(true);}}>
-                            <option value="">Keep as legacy note</option>
+                            <option value="">Keep as profile field</option>
                             {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{label}</option>)}
                         </select>
                     </label>)}
@@ -385,7 +391,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 <p className="my-3 text-sm">New: {review.preview.report.imported} · Merged: {review.preview.report.merged} · Rejected: {review.preview.report.rejected} · Flagged: {review.preview.report.flagged}</p>
                 {review.preview.warnings.map((w,i)=><p className="text-sm" key={i}>{w}</p>)}
                 <div className="max-h-48 overflow-auto text-sm">
-                    {review.preview.rows.map(row=><p key={row.rowNumber}>Row {row.rowNumber}: {row.name??'Rejected'}{row.issues.length?` — ${row.issues.join('; ')}`:''}</p>)}
+                    {review.preview.rows.map(row=><div key={row.rowNumber} className="mb-2"><p>Row {row.rowNumber}: {row.name??'Rejected'}{row.issues.length?` — ${row.issues.join('; ')}`:''}</p><button className="text-xs text-primary underline" disabled={uploading} onClick={()=>setEditRow(row)}>Review / correct details</button></div>)}
                 </div>
                 <div className="mt-3 flex flex-wrap gap-2">
                     <button className={K_BTN} disabled={uploading} onClick={()=>void upload(review.file,review.mode,false,true)}>Refresh preview</button>

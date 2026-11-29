@@ -21,6 +21,7 @@ import { findStage, unlistedStage } from '@/backend/lib/candidates/stage-list';
 import { PipelineStrip, PositionFitCard, type PipelineContext } from './PipelineContext';
 import { ActivityTimeline, BlacklistedTag, CandidateRemarks, BTN_DANGER_FILLED, REMARK_MAX, statusNeedsRemark } from './Remarks';
 import { WorkedOut } from './ResultCard';
+import SourceProfile from './SourceProfile';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
@@ -447,7 +448,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 <Row label="Legacy notes" value={r.legacyNotes} />
                                 <Row label="Relevant experience" value={r.relevantExpMonths !== null && formatMonths(r.relevantExpMonths)} />
                                 <Row label="Current in-hand" value={r.currentInhand !== null && `${formatInr(r.currentInhand)} / month`} />
-                                <Row label="Expected in-hand" value={r.expectedInhand !== null && `${formatInr(r.expectedInhand)} / month`} />
+                                <Row label="Expected in-hand" value={r.expectedInhand !== null ? `${formatInr(r.expectedInhand)} / month` : typeof r.customFields?.expectedInhandMin==='number'&&typeof r.customFields?.expectedInhandMax==='number' ? `${formatInr(r.customFields.expectedInhandMin)}–${formatInr(r.customFields.expectedInhandMax)} / month` : typeof r.customFields?.expectedInhandMax==='number' ? `Up to ${formatInr(r.customFields.expectedInhandMax)} / month` : null} />
                                 <Row label="Notice period" value={r.noticePeriodDays !== null && `${formatNotice(r.noticePeriodDays)}${x?.servingNotice ? ' · serving' : ''}`} />
                                 <Row label="Would relocate to" value={x?.preferredLocations?.length ? x.preferredLocations.join(', ') : r.location ? `${r.location} only` : null} />
                                 <Row label="Source" value={r.candidateSource} />
@@ -497,6 +498,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             {/* The person, on every tab (owner 2026-11-25, the reference layout's right panel). */}
             <aside aria-label={`About ${r.fullName}`} className="min-w-0 divide-y divide-border-subtle rounded-2xl bg-surface px-4 ring-1 ring-inset ring-border @3xl:sticky @3xl:top-0">
                 {open && <CandidateRemarks key={r.id} orgId={orgId} record={r} nonce={historyNonce} onAdd={addRemark} />}
+                {open&&<SourceProfile orgId={orgId} id={r.id}/>}
                 <section aria-labelledby="cand-personal-title" className="py-4">
                     <h3 id="cand-personal-title" className="text-sm font-semibold text-text-primary">Personal Information</h3>
                     {r.email || r.phone || r.location ? (

@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { canContactCandidate } from './candidate-consent';
 import { z } from 'zod';
 import { ZohoMailService, ZohoMailSendError } from '@/backend/services/zohoMailService';
-import { htmlToText } from '@/backend/lib/mail/text';
+import { htmlToText, structuredEmailText } from '@/backend/lib/mail/text';
+import type { EmailWork } from './email-work';
 import type { Actor } from './actions';
 import { CandidateActionError } from './records';
 import { connection, grant, locked, MAIL_CONNECTIONS, mailId } from './resume-mail';
@@ -12,6 +13,7 @@ const TABLE = 'recruitment_mail_messages';
 const COLUMNS = 'id, connection_id, candidate_id, message_id, thread_id, folder_id, direction, status, sender, recipient, subject, body, body_loaded, reply_to_id, created_by, received_at, attempted_at, last_error, updated_at';
 type Mail = Pick<typeof ZohoMailService, 'listFolders' | 'listPage' | 'getMessageContentWithGrant' | 'sendMessageWithGrant'>;
 export interface RecruitmentEmail {
+  work?: EmailWork | null;
   id: string; connection_id: string; candidate_id: string | null; message_id: string | null; thread_id: string | null; folder_id: string | null;
   direction: 'incoming' | 'outgoing'; status: 'received' | 'draft' | 'sending' | 'sent' | 'failed' | 'unknown';
   sender: string; recipient: string; subject: string; body: string; body_loaded: boolean; reply_to_id: string | null;
@@ -20,15 +22,15 @@ export interface RecruitmentEmail {
 export function emailDb(error: { code?: string; message: string } | null) {
   if (!error) return;
   if (['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code ?? '')) {
-    throw new CandidateActionError(503, 'Recruitment Email needs a database update: run 20261122000003_recruitment_email.sql after Stage 2.');
+    throw new CandidateActionError(503, 'Recruitment Email needs the inbox database update: run 20261129000014_recruitment_inbox.sql after the earlier recruitment migrations.');
   }
   throw new CandidateActionError(500, 'Could not save or load the email. Refresh before retrying.');
 }
 export async function emailConnections(db: SupabaseClient, orgId: string, userId: string) {
-  const result = await db.from(MAIL_CONNECTIONS).select('id, address, folder_id, folder_name, since_date, active, can_send, email_scan_start, refresh_token_enc').eq('organization_id', orgId).order('created_at');
+  const result = await db.from(MAIL_CONNECTIONS).select('id, address, folder_id, folder_name, since_date, active, can_send, email_scan_start, email_auto_sync, email_last_synced_at, email_last_error, refresh_token_enc').eq('organization_id', orgId).order('created_at');
   emailDb(result.error);
   const access = await requisitionAccess(db, userId, orgId);
-  return { connections: (result.data ?? []).map(({ refresh_token_enc, ...c }) => ({ ...c, connected: Boolean(refresh_token_enc) })), canRaise: access.canRaise };
+  return { connections: (result.data ?? []).map(({ refresh_token_enc, ...c }) => ({ ...c, connected: Boolean(refresh_token_enc) })), canRaise: access.canRaise, userId };
 }
 async function row(db: SupabaseClient, orgId: string, id: unknown): Promise<RecruitmentEmail> {
   const result = await db.from(TABLE).select(COLUMNS).eq('organization_id', orgId).eq('id', mailId(id)).maybeSingle();
@@ -36,51 +38,64 @@ async function row(db: SupabaseClient, orgId: string, id: unknown): Promise<Recr
   if (!result.data) throw new CandidateActionError(404, 'That email is no longer here.');
   return result.data as RecruitmentEmail;
 }
-export async function listEmails(db: SupabaseClient, orgId: string, connectionId: unknown, input: { page?: string | null; candidateId?: string | null; direction?: string | null }) {
+export async function listEmails(db: SupabaseClient, orgId: string, connectionId: unknown, input: { page?: string | null; pageSize?: string | null; candidateId?: string | null; direction?: string | null; q?: string | null; from?: string | null; to?: string | null; scope?: string | null; state?: string | null; userId?: string }) {
   await connection(db, orgId, connectionId);
   const page = Number(input.page || 1);
   if (!Number.isInteger(page) || page < 1 || page > 100_000) throw new CandidateActionError(400, 'Choose a valid page.');
-  let query = db.from(TABLE).select(COLUMNS, { count: 'exact' }).eq('organization_id', orgId).eq('connection_id', connectionId);
+  const size = Number(input.pageSize || 30);
+  if (![30,50,100].includes(size)) throw new CandidateActionError(400,'Choose 30, 50 or 100 emails per page.');
+  let query = db.from('recruitment_mail_inbox').select(`${COLUMNS},work`, { count: 'exact' }).eq('organization_id', orgId).eq('connection_id', connectionId);
+  if(input.q?.trim()) {
+    const q=input.q.trim();if(q.length>200)throw new CandidateActionError(400,'Use a shorter search.');
+    const pattern='"%'+q.replace(/[\\%_"]/g,'\\$&')+'%"';
+    query=query.or(`sender.ilike.${pattern},recipient.ilike.${pattern},subject.ilike.${pattern},body.ilike.${pattern}`);
+  }
+  for(const [name,value] of [['from',input.from],['to',input.to]] as const) if(value) {
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value)))throw new CandidateActionError(400,'Choose a valid date.');
+    query=name==='from'?query.gte('received_at',`${value}T00:00:00+05:30`):query.lt('received_at',new Date(Date.parse(`${value}T00:00:00+05:30`)+86_400_000).toISOString());
+  }
+  if(input.scope==='mine')query=query.eq('owner_id',mailId(input.userId));
+  else if(input.scope==='unassigned')query=query.is('owner_id',null);
+  else if(input.scope&&input.scope!=='team')throw new CandidateActionError(400,'Choose an inbox.');
+  if(input.state==='starred')query=query.eq('starred',true);
+  else if(input.state==='unread')query=query.eq('unread',true);
+  else if(input.state==='important')query=query.in('priority',['urgent','important']);
+  else if(input.state) {
+    if(!['open','waiting','done','snoozed'].includes(input.state))throw new CandidateActionError(400,'Choose an email status.');
+    query=query.eq('work_state',input.state);
+  }
   if (input.candidateId) query = query.eq('candidate_id', mailId(input.candidateId));
   if (input.direction) {
     if (!['incoming', 'outgoing'].includes(input.direction)) throw new CandidateActionError(400, 'Choose incoming or outgoing mail.');
     query = query.eq('direction', input.direction);
   }
-  const result = await query.order('received_at', { ascending: false }).order('id').range((page - 1) * 30, page * 30 - 1);
+  const result = await query.order('received_at', { ascending: false }).order('id').range((page - 1) * size, page * size - 1);
   emailDb(result.error);
   return { messages: (result.data ?? []) as RecruitmentEmail[], total: result.count ?? 0 };
 }
-async function matchingCandidate(db: SupabaseClient, orgId: string, email: string): Promise<string | null> {
-  // Exact address only; shared addresses must be reviewed rather than assigned to an arbitrary person.
-  const result = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', email.replace(/[\\%_]/g, '\\$&')).limit(2);
-  emailDb(result.error);
-  return result.data?.length === 1 ? result.data[0].id : null;
-}
 export async function syncEmails(db: SupabaseClient, orgId: string, id: unknown, mail: Mail = ZohoMailService) {
   return locked(db, orgId, id, async c => {
-    if (!c.active || !c.folder_id || !c.since_date) throw new CandidateActionError(409, 'Choose a folder and starting date in Resumes → Zoho Mail, and resume the connection.');
-    if (c.email_scan_start === undefined) throw new CandidateActionError(503, 'Apply the Stage 3 recruitment email migration first.');
-    const g = grant(c, db);
-    const folders = await mail.listFolders({ grant: g }, c.address);
-    if (!folders.some(f => f.folderId === c.folder_id)) throw new CandidateActionError(409, 'The selected folder is no longer available. Choose it again.');
-    const page = await mail.listPage({ grant: g }, { address: c.address, folderId: c.folder_id, start: c.email_scan_start, limit: 30 });
-    let added = 0;
-    for (const m of page.items) {
-      if (m.folderId !== c.folder_id || new Date(m.sentAt) < new Date(c.since_date) || !z.string().email().safeParse(m.fromAddress).success) continue;
-      const own = c.addresses.map(a => a.toLowerCase()).includes(m.fromAddress.toLowerCase());
-      if (own) continue;
-      const result = await db.from(TABLE).insert({ organization_id: orgId, connection_id: c.id,
-        candidate_id: await matchingCandidate(db, orgId, m.fromAddress), message_id: m.messageId, thread_id: m.threadId,
-        folder_id: m.folderId, direction: 'incoming', status: 'received', sender: m.fromAddress, recipient: c.address,
-        subject: m.subject.slice(0, 500), body: htmlToText(m.summary, 2000), received_at: m.sentAt });
-      if (result.error?.code === '23505') continue;
-      emailDb(result.error); added++;
+    try {
+      if (!c.active || !c.folder_id || !c.since_date) throw new CandidateActionError(409, 'Choose a folder and starting date in mailbox settings.');
+      const g = grant(c, db);
+      const folders = await mail.listFolders({ grant: g }, c.address);
+      if (!folders.some(f => f.folderId === c.folder_id)) throw new CandidateActionError(409, 'The selected folder is no longer available. Choose it again.');
+      let added=0, complete=false, next=1;
+      // shortcut: Zoho offset pages can shift; always read newest mail before continuing the historical pass.
+      for(const offset of [...new Set([1,c.email_scan_start||1])]) {
+        const page=await mail.listPage({grant:g},{address:c.address,folderId:c.folder_id,start:offset,limit:30});
+        const items=page.items.filter(m=>m.folderId===c.folder_id&&new Date(m.sentAt)>=new Date(c.since_date!)&&z.string().email().safeParse(m.fromAddress).success&&!c.addresses.some(a=>a.toLowerCase()===m.fromAddress.toLowerCase()))
+          .map(m=>({message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:c.address,subject:m.subject.slice(0,500),body:htmlToText(m.summary,2000),received_at:m.sentAt}));
+        const saved=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:items});emailDb(saved.error);added+=Number(saved.data)||0;
+        complete=page.fetched<30||page.items.some(m=>new Date(m.sentAt)<new Date(c.since_date!));
+        next=complete?1:offset+page.fetched;
+      }
+      const saved=await db.from(MAIL_CONNECTIONS).update({email_scan_start:next,email_last_synced_at:new Date().toISOString(),email_last_error:null}).eq('organization_id',orgId).eq('id',c.id);emailDb(saved.error);
+      return {added,complete};
+    } catch(error) {
+      await db.from(MAIL_CONNECTIONS).update({email_last_synced_at:new Date().toISOString(),email_last_error:error instanceof CandidateActionError?error.message:'Could not sync Zoho Mail. Check the connection and retry.'}).eq('organization_id',orgId).eq('id',c.id);
+      throw error;
     }
-    const complete = page.fetched < 30 || page.items.some(m => new Date(m.sentAt) < new Date(c.since_date!));
-    // shortcut: Zoho offers offset pages; a completed pass restarts from the newest mail to catch folder changes.
-    const saved = await db.from(MAIL_CONNECTIONS).update({ email_scan_start: complete ? 1 : c.email_scan_start + page.fetched }).eq('organization_id', orgId).eq('id', c.id);
-    emailDb(saved.error);
-    return { added, complete };
   });
 }
 export async function readEmail(db: SupabaseClient, orgId: string, id: unknown, mail: Mail = ZohoMailService) {
@@ -89,7 +104,7 @@ export async function readEmail(db: SupabaseClient, orgId: string, id: unknown, 
     const c = await connection(db, orgId, m.connection_id);
     if (!c.active) throw new CandidateActionError(409, 'Resume the mail connection before reading new content.');
     const body = await mail.getMessageContentWithGrant(m.message_id!, m.folder_id, grant(c, db), c.address);
-    const updated = await db.from(TABLE).update({ body: htmlToText(body.content, 50_000), body_loaded: true, updated_at: new Date().toISOString() })
+    const updated = await db.from(TABLE).update({ body: structuredEmailText(body.content), body_loaded: true, updated_at: new Date().toISOString() })
       .eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();
     emailDb(updated.error);
     Object.assign(m, updated.data);
@@ -155,10 +170,10 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
     const blocked = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', m.recipient.replace(/[\\%_]/g, '\\$&')).not('blacklisted_at', 'is', null).limit(1);
     emailDb(blocked.error);
     if (blocked.data?.length) throw new CandidateActionError(409, 'This email address belongs to a blacklisted candidate. No email will be sent.');
-    const matches = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', m.recipient.replace(/[\\%_]/g, '\\$&'));
+    const matches = await db.rpc('candidate_identity_matches',{p_org:orgId,p_profile:{email:m.recipient}});
     emailDb(matches.error);
-    for (const person of matches.data ?? []) {
-      if (!await canContactCandidate(db, orgId, person.id)) throw new CandidateActionError(409, 'This candidate cannot be contacted.');
+    for (const personId of matches.data ?? []) {
+      if (!await canContactCandidate(db, orgId, personId)) throw new CandidateActionError(409, 'This candidate cannot be contacted.');
     }
     const reply = m.reply_to_id ? await row(db, orgId, m.reply_to_id) : null;
     if (reply && (reply.connection_id !== c.id || reply.direction !== 'incoming' || reply.sender !== m.recipient)) throw new CandidateActionError(409, 'The reply destination changed. Create a fresh draft.');

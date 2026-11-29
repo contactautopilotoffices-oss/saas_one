@@ -98,15 +98,7 @@ export function knownNote(first: FirstSourcing | undefined): string {
   return `${KNOWN_NOTE}: ${parts.join(" ")}`;
 }
 
-/** "from vendor Talent Hub", "from Naukri", "from a job portal (LinkedIn)", "from our own search", or "" (a sheet card's own source line). */
-export function sourceLabel(source: UploadSource | { kind: SourceKind | null; name: string | null } | null | undefined): string {
-  if (!source?.kind) return "";
-  if (source.kind === "vendor") return source.name ? `from vendor ${source.name}` : "from a vendor";
-  if (source.kind === "portal") return source.name ? `from a job portal (${source.name})` : "from a job portal";
-  if (source.kind === "naukri") return source.name ? `from ${source.name}` : "from Naukri";
-  if (source.kind === "own") return source.name ? `from ${source.name}` : "from our own search";
-  return `from ${source.name || source.kind}`;
-}
+export {sourceLabel} from './types';
 
 /** The two columns an upload row carries, when the upload said where it came from. */
 export function sourceColumns(source: UploadSource | null | undefined): { source_kind: SourceKind | null; source_name: string | null } | Record<string, never> {

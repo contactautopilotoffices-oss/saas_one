@@ -1,3 +1,4 @@
+import {SHEET_FIELDS} from './sheet-fields';
 /**
  * Candidate Search: the shapes shared by the API routes (app/api/candidates) and the Tech console tab
  * (frontend/components/candidates). Type-only, plus a few constant lists, so client components can import it.
@@ -244,6 +245,7 @@ export const TOP_N_MAX = 30;
 export const TOP_N_DEFAULT = 10;
 
 export interface CandidateProfileFields {
+  customFields?: import("./ingestion-fields").AdditionalFields;
   alternatePhone?: string | null; state?: string | null; willingToRelocate?: boolean | null;
   certifications?: string[]; dateOfBirth?: string | null; lastWorkingDay?: string | null;
   currentAnnualCtc?: number | null; expectedAnnualCtc?: number | null; legacyNotes?: string | null;
@@ -1306,18 +1308,10 @@ export interface RequisitionResponse {
 // by its share link, synced one way into the app: rows into the candidate database, statuses onto pipeline stages. ---
 
 /** The candidate fields a tracker column can fill (the sheet upload's fields). */
-export const TRACKER_FIELDS = [
-  "fullName", "email", "phone", "location", "currentOrganization", "currentDesignation", "role", "totalExp", "relevantExp",
-  "notice", "currentInhand", "expectedInhand", "candidateSource", "sourcingDate", "remark",
-] as const satisfies readonly import("./parse-sheet").SheetField[];
+export const TRACKER_FIELDS = Object.keys(SHEET_FIELDS) as [keyof typeof SHEET_FIELDS,...(keyof typeof SHEET_FIELDS)[]];
 export type TrackerField = (typeof TRACKER_FIELDS)[number];
 export type TrackerColumnTarget = TrackerField | "extra" | null;
-export const TRACKER_FIELD_LABELS: Record<TrackerField, string> = {
-  fullName: "Candidate name", email: "Email", phone: "Phone", location: "Location", currentOrganization: "Current organisation",
-  currentDesignation: "Current designation", role: "Role (matches an open position)", totalExp: "Total experience",
-  relevantExp: "Relevant experience", notice: "Notice period", currentInhand: "Current in-hand (₹/month)",
-  expectedInhand: "Expected in-hand (₹/month)", candidateSource: "Source / vendor", sourcingDate: "Sourcing date", remark: "Remark",
-};
+export const TRACKER_FIELD_LABELS: Record<TrackerField,string> = {...SHEET_FIELDS};
 export const TRACKER_SYNC_EVERY = ["hourly", "daily", "manual"] as const;
 export type TrackerSyncEvery = (typeof TRACKER_SYNC_EVERY)[number];
 export const TRACKER_SYNC_LABELS: Record<TrackerSyncEvery, string> = { hourly: "Every hour", daily: "Once a day", manual: "Manual (preview before import)" };
@@ -1388,6 +1382,7 @@ export interface TrackerPreview {
 }
 
 export interface TrackerImportRow {
+  cleaned?: import("./parse-sheet").CleanRow|null;
   rowNumber: number;
   key: string | null;
   name: string;
@@ -1498,6 +1493,9 @@ export interface OfferHandover {
 
 /** The dashboard (spec: Today, Roles, Funnel). */
 export interface RecruitmentDashboard {
+  myWork?: RecruitmentDashboard["today"];
+  myInterviewWeek?: RecruitmentDashboard["interviewWeek"];
+  myRoleIds?: string[];
   database?:{total:number;addedThisMonth:number};
   activeCandidates: number;
   interviewWeek: { date: string; count: number }[];
@@ -1505,8 +1503,9 @@ export interface RecruitmentDashboard {
   offersInPlay?: (RecruitmentDashboard["today"]["offersAwaiting"][number] & { joiningDate: string | null })[];
   spotlight?: { record: CandidateRecord; position: Position; member: PositionMember; column: string }[];
   today: {
-    interviews: { id: string; candidateName: string; round: string | null; positionTitle: string | null; at: string; mode: string | null; status: InterviewStatus }[];
-    scorecardsPending: { interviewId: string; candidateName: string; panelName: string | null; round: string | null; at: string }[];
+    emails?: import("./email-alerts").MailAlert[];
+    interviews: { panel?: string[]; id: string; candidateName: string; round: string | null; positionTitle: string | null; at: string; mode: string | null; status: InterviewStatus }[];
+    scorecardsPending: { id?: string; canOpen?: boolean; interviewId: string; candidateName: string; panelName: string | null; round: string | null; at: string }[];
     waiting: { candidateName: string; positionTitle: string; stageName: string; days: number }[];
     offersAwaiting: { id: string; candidateName: string; positionTitle: string | null; status: OfferStatus; days: number }[];
   };
@@ -1583,4 +1582,14 @@ export interface MonthlyRecruitmentPack {
   generatedAt: string;
   reviewedAt: string | null;
   report: RecruitmentReport;
+}
+
+/** "from vendor Talent Hub", "from Naukri", "from a job portal (LinkedIn)", "from our own search", or "" (a sheet card's own source line). */
+export function sourceLabel(source: UploadSource | { kind: SourceKind | null; name: string | null } | null | undefined): string {
+  if (!source?.kind) return "";
+  if (source.kind === "vendor") return source.name ? `from vendor ${source.name}` : "from a vendor";
+  if (source.kind === "portal") return source.name ? `from a job portal (${source.name})` : "from a job portal";
+  if (source.kind === "naukri") return source.name ? `from ${source.name}` : "from Naukri";
+  if (source.kind === "own") return source.name ? `from ${source.name}` : "from our own search";
+  return `from ${source.name || source.kind}`;
 }

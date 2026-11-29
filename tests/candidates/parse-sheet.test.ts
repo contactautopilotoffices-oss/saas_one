@@ -53,9 +53,8 @@ describe("parseSheet", () => {
 
     assert.equal(amit.rowNumber, 2);
     assert.deepEqual(
-      { ...amit.clean, status: amit.clean?.status },
+      { ...Object.fromEntries(Object.entries(amit.clean!).filter(([key])=>key!=='customFields')), status: amit.clean?.status },
       {
-        legacyNotes: "Sr No.: 1",
         fullName: "Amit Babu",
         email: "er.babu.amit@gmail.com",
         emailKey: "er.babu.amit@gmail.com",

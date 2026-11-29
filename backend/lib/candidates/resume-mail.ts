@@ -21,7 +21,7 @@ export interface ResumeMailConnection {
 export interface Connection extends ResumeMailConnection {
   organization_id: string; refresh_token_enc: string | null; dc: string;
   connected_by: string | null; connected_email: string | null;
-  oauth_client_id?: string | null; can_send?: boolean; email_scan_start?: number;
+  oauth_client_id?: string | null; can_send?: boolean; email_scan_start?: number; email_auto_sync?: boolean; email_last_synced_at?: string | null;
 }
 export interface ResumeMailItem {
   id: string; connection_id: string; message_id: string; attachment_id: string; folder_id: string;
@@ -241,6 +241,7 @@ async function importItems(db: SupabaseClient, c: Connection, user: { id: string
       const slot = prepared.files[0];
       if (slot.outcome === 'rejected' || !slot.id) throw new CandidateActionError(400, slot.reason ?? 'This attachment cannot be imported.');
       if (slot.outcome === 'upload') {
+        const hold=await db.from('candidate_resume_files').update({mail_review_required:true}).eq('organization_id',c.organization_id).eq('id',slot.id).eq('status','uploading');mailDb(hold.error);
         const file = await db.from('candidate_resume_files').select('storage_path').eq('organization_id', c.organization_id).eq('id', slot.id).single();
         mailDb(file.error);
         const result = await storage.upload(file.data!.storage_path, bytes, { contentType: slot.contentType!, upsert: true });
@@ -251,6 +252,8 @@ async function importItems(db: SupabaseClient, c: Connection, user: { id: string
       const saved = await db.from(MAIL_ITEMS).update({ status: slot.outcome === 'duplicate' ? 'duplicate' : 'imported', file_id: slot.id, last_error: null })
         .eq('organization_id', c.organization_id).eq('id', item.id);
       mailDb(saved.error);
+      const {saveResumeProfileDraft}=await import('./email-work');
+      await saveResumeProfileDraft(db,c.organization_id,slot.id);
       if (slot.outcome === 'duplicate') totals.duplicates++; else totals.imported++;
     } catch (error) {
       totals.failed++;

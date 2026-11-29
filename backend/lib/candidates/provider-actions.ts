@@ -17,7 +17,7 @@ async function claim(db:SupabaseClient,orgId:string,p:ProviderName,id:string){
 }
 async function save(db:SupabaseClient,orgId:string,p:ProviderName,id:string,values:Record<string,unknown>){const r=await db.from(LINKS).update({...values,updated_at:new Date().toISOString()}).eq('organization_id',orgId).eq('provider',p).eq('entity_id',id);if(r.error)throw r.error;}
 export async function syncCalendar(db:SupabaseClient,orgId:string,p:ProviderName,id:string){
- if(p==='zoho_sign')throw new CandidateActionError(400,'Choose a calendar provider.');
+ if(p==='zoho_sign'||p==='google_drive')throw new CandidateActionError(400,'Choose a calendar provider.');
  const r=await db.from('recruitment_interviews').select('id,round,at,venue,status,position_id,candidate_id').eq('organization_id',orgId).eq('id',id).single();if(r.error||!r.data)throw new CandidateActionError(404,'Interview not found.');
  const person=await db.from('candidates').select('id').eq('organization_id',orgId).eq('id',r.data.candidate_id).is('removed_at',null).maybeSingle();if(person.error||!person.data)throw new CandidateActionError(404,'Candidate is no longer available.');
  const i=r.data,g=await providerGrant(db,orgId,p);if(!g.calendarId)throw new CandidateActionError(409,'Choose a calendar under Email → Integrations.');

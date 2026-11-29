@@ -153,7 +153,7 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
     const [columnMap, setColumnMap] = useState<Record<string, TrackerColumnTarget>>({});
     const [statusColumn, setStatusColumn] = useState('');
     const [statusMap, setStatusMap] = useState<Record<string, string>>({});
-    const [syncEvery, setSyncEvery] = useState<TrackerSyncEvery>('manual');
+    const [syncEvery, setSyncEvery] = useState<TrackerSyncEvery>('hourly');
     const [saving, setSaving] = useState(false);
     const [seenOpen, setSeenOpen] = useState(false);
 
@@ -167,11 +167,16 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
         setPreview(p);
         // Editing: keep the saved matching where the columns still exist; else the app's guesses.
         const saved = keep && keep.tabName === p.tab ? keep : null;
-        setColumnMap(Object.fromEntries(p.headers.flatMap(h => saved && Object.hasOwn(saved.columnMap, h) ? [[h, saved.columnMap[h]]] : p.guess[h] ? [[h, p.guess[h]]] : [])));
+        setColumnMap(Object.fromEntries(p.headers.flatMap(h => saved && Object.hasOwn(saved.columnMap, h) ? [[h, saved.columnMap[h]]] : [[h, p.guess[h]??'extra']])));
         const col = saved ? saved.statusColumn ?? '' : '';
         setStatusColumn(col);
         setStatusMap(saved ? { ...saved.statusMap } : guessStatuses(p.distinct[col] ?? []));
         setName(n => n || (keep ? keep.name : p.tab));
+    };
+    const connectDrive=async()=>{
+      const tab=window.open('','_blank');if(!tab){setReadError('Allow pop-ups to connect Google Drive.');return;}tab.opener=null;
+      const res=await api<{url:string}>('/api/candidates/providers',{json:{orgId,provider:'google_drive',action:'connect'}});
+      if(res.ok){tab.location.href=res.data.url;setReadError('Finish Google Drive authorisation, then read the sheet again.');}else{tab.close();setReadError(res.error);}
     };
     // A value matching a stage's name (ignoring case) is matched to it; the rest are left for HR.
     const guessStatuses = (values: string[]) => {
@@ -187,7 +192,7 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
         setSeenOpen(open);
         if (open) {
             setPreview(null); setReadError(''); setSaving(false);
-            setUrl(tracker?.sourceUrl ?? ''); setName(tracker?.name ?? ''); setSyncEvery(tracker?.syncEvery ?? 'manual');
+            setUrl(tracker?.sourceUrl ?? ''); setName(tracker?.name ?? ''); setSyncEvery(tracker?.syncEvery ?? 'hourly');
             setColumnMap(tracker?.columnMap ?? {}); setStatusColumn(tracker?.statusColumn ?? ''); setStatusMap(tracker?.statusMap ?? {});
             if (tracker) void read(tracker.sourceUrl, tracker.tabName, tracker.headerRow, tracker);
         }
@@ -213,7 +218,7 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
     return (
         <Dialog open={open} onClose={() => { if (!saving) onClose(); }} labelId="tracker-form-title" size="xl"
             title={tracker ? `Edit ${tracker.name}` : 'Connect a tracker'}
-            description={<>Paste the share link of a Google Sheet or an Excel file (OneDrive or SharePoint). Share it as <span className="font-semibold">“Anyone with the link can view”</span> first. Nothing is ever written to your sheet.</>}
+            description={<>Paste the share link of a Google Sheet or an Excel file (OneDrive or SharePoint). Use a viewable link, or connect Google Drive in Recruitment Email → Integrations for a private Google Sheet. Nothing is ever written to your sheet.</>}
             footer={<>
                 <button type="button" onClick={onClose} disabled={saving} className={BTN_GHOST}>Cancel</button>
                 <button type="button" onClick={() => void save()} disabled={!canSave} className={BTN_PRIMARY} title={!fields.includes('fullName') ? 'Match a column to Candidate name' : undefined}>{saving && <Spinner />}{tracker ? 'Save and preview' : 'Connect and preview'}</button>
@@ -225,6 +230,7 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
                         <input id="tracker-url" value={url} onChange={e => { setUrl(e.target.value); setPreview(null); }} placeholder="https://docs.google.com/spreadsheets/d/…" className={`${INPUT} min-w-[240px] flex-1`} />
                         <button type="button" onClick={() => void read(url.trim(), undefined, undefined, null)} disabled={!url.trim() || reading} className={BTN_SECONDARY}>{reading ? <Spinner /> : <RefreshCw className="h-4 w-4" />}{preview ? 'Read again' : 'Read the sheet'}</button>
                     </div>
+                    <button type="button" className={`${BTN_SECONDARY} mt-2`} disabled={reading} onClick={()=>void connectDrive()}>Connect Google Drive for private files</button>
                     {readError && <p role="alert" className="mt-1.5 text-sm text-error">{readError}</p>}
                 </div>
 
@@ -252,10 +258,10 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
                         <p className="text-xs text-text-secondary">{preview.rowCount.toLocaleString('en-IN')} rows in this tab.{preview.blocks > 1 ? ` The column names start again ${preview.blocks - 1} more time${preview.blocks > 2 ? 's' : ''} lower down; each part is read with its own columns, and every column name is listed below.` : ''}</p>
 
                         <p className="text-xs text-text-secondary">Connecting saves the settings and opens a candidate preview. No candidates are imported until you press Import selected. Automatic sync starts only after that first reviewed import.</p>
-                        {(!tracker || tracker.active) && syncEvery !== 'manual' && <p role="status" className="text-sm text-amber-800">Automatic sync is enabled: after your first import, only new candidates are added automatically. Changes to existing candidates require a reviewed import; automatic imports never move pipeline stages. Skipped candidates stay excluded. New columns stop the sync for review.</p>}
+                        {(!tracker || tracker.active) && syncEvery !== 'manual' && <p role="status" className="text-sm text-amber-800">Automatic sync is enabled: after your first reviewed import, new and changed rows enrich candidate profiles. Existing values are protected; conflicts and unclear data need HR review. Automatic imports never move pipeline stages. New columns are preserved as profile fields.</p>}
                         <section aria-label="Match the columns">
                             <p className="text-sm font-semibold text-text-primary">Match the columns</p>
-                            <p className="text-xs text-text-secondary">Check the suggested matches. For every other column, choose Keep as extra column or Don&apos;t import. Extra columns stay on the tracker record; they do not change candidate profiles or pipeline stages.</p>
+                            <p className="text-xs text-text-secondary">Check the suggested matches. For every other column, choose Keep as profile field or Keep original only. All columns are preserved in the candidate profile. Extra fields are searchable; unclear mappings can be adjusted here.</p>
                             {unmatched.length > 0 && <p role="status" className="mt-1 text-sm text-amber-800">{unmatched.length} columns need a decision before you continue.</p>}
                             <div className="mt-2 max-h-[340px] overflow-y-auto rounded-xl ring-1 ring-inset ring-border-subtle">
                                 <table className="w-full text-sm">
@@ -271,8 +277,8 @@ function TrackerForm({ orgId, open, tracker, onClose, onSaved }: { orgId: string
                                                     <label className="sr-only" htmlFor={`tracker-col-${c}`}>Field for {h}</label>
                                                     <select id={`tracker-col-${c}`} value={Object.hasOwn(columnMap, h) ? columnMap[h] ?? 'ignore' : ''} onChange={e => setColumnMap(m => ({ ...m, [h]: e.target.value === 'ignore' ? null : e.target.value as TrackerColumnTarget }))} className={`${INPUT} h-8 px-2 text-sm`}>
                                                         <option value="" disabled>Choose what to do</option>
-                                                        <option value="extra">Keep as extra column</option>
-                                                        <option value="ignore">Don&apos;t import</option>
+                                                        <option value="extra">Keep as profile field</option>
+                                                        <option value="ignore">Keep original only</option>
                                                         {TRACKER_FIELDS.map(f => <option key={f} value={f}>{TRACKER_FIELD_LABELS[f]}</option>)}
                                                     </select>
                                                 </td>

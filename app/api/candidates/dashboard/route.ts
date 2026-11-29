@@ -23,10 +23,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ funnel });
     }
     const hr = resolveCandidateAccess(auth.roles, "hr");
-    const dashboard = await recruitmentDashboard(auth.admin, auth.orgId, now, hr && params.get("hub") === "1");
+    const dashboard = await recruitmentDashboard(auth.admin, auth.orgId, now, hr && params.get("hub") === "1",{userId:auth.user.id,roles:auth.roles});
     dashboard.canViewAudit = resolveCandidateAccess(auth.roles, "audit");
-    if (!hr) dashboard.today = { interviews: [], scorecardsPending: [], waiting: [], offersAwaiting: [] };
-    return NextResponse.json(dashboard);
+    if (!hr) { dashboard.today = { interviews: [], scorecardsPending: [], waiting: [], offersAwaiting: [] }; dashboard.myWork=dashboard.today; dashboard.myInterviewWeek=[]; }
+    return NextResponse.json(dashboard,{headers:{"Cache-Control":"private, no-store"}});
   } catch (error) {
     return errorResponse(error, "Couldn't load the dashboard");
   }

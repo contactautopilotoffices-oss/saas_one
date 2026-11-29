@@ -358,7 +358,7 @@ export async function submitApplication(
   }
   const { record } = await createRecord(client, orgId, null, {
     ...fields, candidateSource: link.posting_source ?? APPLICATION_SOURCE, sourcingDate: new Date().toISOString().slice(0, 10), ...(role ? { role } : {}),
-  });
+  }, {kind:'application',reference:`${link.id}:${fields.email??fields.phone??fields.fullName}`});
 
   // The answers and the resume, kept as given.
   const { data: saved, error } = await client.from(APPLICATIONS).insert({
