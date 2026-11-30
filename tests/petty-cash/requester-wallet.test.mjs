@@ -58,6 +58,8 @@ function createDb(tables) {
                 select() { return query; },
                 eq(k, v) { rows = rows.filter(r => r[k] === v); return query; },
                 in(k, vals) { rows = rows.filter(r => vals.includes(r[k])); return query; },
+                or() { return query; },
+                limit() { return query; },
                 order() { return query; },
                 maybeSingle: async () => ({ data: rows[0] || null, error: null }),
                 then: resolve => Promise.resolve({ data: rows, error: null }).then(resolve),
@@ -150,4 +152,41 @@ test('GET /api/petty-cash attaches requester_wallet to each request row for allo
 
     assert.equal(body.requests.length, 1);
     assert.equal(body.requests[0].requester_wallet.balance, 2489);
+});
+
+test('GET /api/petty-cash search includes requester_id and property_id matched by name', async () => {
+    let capturedOr = '';
+    const tables = {
+        users: [{ id: requesterA, full_name: 'Irfan Mulla', email: 'irfan@example.test' }],
+        properties: [{ id: 'prop-1', organization_id: org, name: 'RUPA SOLITAIRE', code: 'PROP-007' }],
+        pc_requests: [{ id: reqNew, organization_id: org, requester_id: requesterA, assigned_allocator_id: 'allocator-1', status: 'submitted', amount_requested: 5000 }],
+        petty_cash_wallet_entries: [],
+    };
+    const db = createDb(tables);
+    const origRpc = db.rpc.bind(db);
+    db.rpc = (fn) => {
+        const q = origRpc(fn);
+        const origOr = q.or.bind(q);
+        q.or = (expr) => { capturedOr = expr; return origOr(expr); };
+        return q;
+    };
+    const exports = {};
+    const source = readFileSync(new URL('../../app/api/petty-cash/route.ts', import.meta.url), 'utf8');
+    const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    vm.runInNewContext(compiled, {
+        exports, console, Response,
+        require: name => {
+            if (name === 'next/server') return { NextResponse: { json: Response.json } };
+            if (name.endsWith('/supabase/admin')) return { supabaseAdmin: db };
+            if (name.endsWith('/pettyCash/access')) return { resolvePettyCashAccess: async () => ({ user: { id: 'allocator-1' }, organizationId: org, canDisburse: true }), isPettyCashAccessError: () => false, readOrgId: () => org };
+            if (name.endsWith('/pettyCash/api')) return { PC_SELECT: '*', pcError: err => Response.json({ error: err.message }, { status: 500 }), isUuid: () => true };
+            if (name.endsWith('/pettyCash/wallet')) return { requestWalletTotals, walletTotalsByRequester };
+            throw new Error(`Unexpected import: ${name}`);
+        },
+    });
+
+    const res = await exports.GET({ nextUrl: new URL(`https://app.test/api/petty-cash?tab=all&search=Irfan&org_id=${org}`) });
+    assert.equal(res.status, 200);
+    assert.match(capturedOr, new RegExp(`requester_id\\.in\\.\\(${requesterA}\\)`));
+    assert.match(capturedOr, /property_id\.in\.\(prop-1\)/);
 });

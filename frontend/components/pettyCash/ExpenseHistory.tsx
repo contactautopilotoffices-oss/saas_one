@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, ReceiptText, Building2, Users, Download, FileSpreadsheet, Pencil, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, ReceiptText, Building2, Users, Download, FileSpreadsheet, Pencil, Search, X } from 'lucide-react';
 import { Button } from '@/frontend/components/ui/button';
 import ExpenseTable from './ExpenseTable';
 import { pcFetch, pcJson, type Expense } from './workflowTypes';
@@ -15,6 +15,14 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
     const [pages, setPages] = useState(1);
     const [retry, setRetry] = useState(0);
     const [modeFilter, setModeFilter] = useState<'all' | 'Operation' | 'Client'>('all');
+    const [searchQuery, setSearchQuery] = useState('');
+    const filteredRows = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        if (!q) return rows;
+        return rows.filter(e =>
+            `${e.description || ''} ${e.vendor || ''} ${e.category || ''} ${e.request?.request_no || ''} ${e.property?.name || ''} ${e.payment_mode || ''} ${e.payment_ref || ''}`.toLowerCase().includes(q)
+        );
+    }, [rows, searchQuery]);
     const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
     const [editCategory, setEditCategory] = useState('');
     const [editCustomCategory, setEditCustomCategory] = useState('');
@@ -108,6 +116,27 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative min-w-[200px] sm:w-64">
+                            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                            <input
+                                type="search"
+                                value={searchQuery}
+                                onChange={e => setSearchQuery(e.target.value)}
+                                placeholder="Search vendor, item, property, PC-#..."
+                                aria-label="Search expenses"
+                                className="pc-input !pl-8 !pr-7 !py-1.5 text-xs"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    aria-label="Clear expense search"
+                                    onClick={() => setSearchQuery('')}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                                >
+                                    <X size={13} />
+                                </button>
+                            )}
+                        </div>
                         {/* Spend Mode Filter Pills */}
                         <div className="flex items-center p-1 bg-slate-100 dark:bg-[#21262d] rounded-xl text-xs font-bold">
                             <button
@@ -181,17 +210,17 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
                         <Loader2 size={24} className="animate-spin mx-auto mb-2 text-primary" />
                         Loading expenses…
                     </p>
-                ) : !rows.length ? (
+                ) : !filteredRows.length ? (
                     <div className="pc-empty p-12 text-center">
                         <ReceiptText size={28} className="mx-auto text-slate-400 mb-2" />
                         <h3 className="font-bold text-slate-800 dark:text-slate-200">No expenses found</h3>
                         <p className="text-xs text-text-secondary mt-1">
-                            {modeFilter !== 'all' ? `No ${modeFilter.toLowerCase()} expenses match your filter.` : 'Open a paid request to record a spend.'}
+                            {searchQuery ? 'Try clearing or changing your search query.' : modeFilter !== 'all' ? `No ${modeFilter.toLowerCase()} expenses match your filter.` : 'Open a paid request to record a spend.'}
                         </p>
                     </div>
                 ) : (
                     <ExpenseTable
-                        expenses={rows}
+                        expenses={filteredRows}
                         org={org}
                         onOpen={onOpen}
                         busy={busy}
