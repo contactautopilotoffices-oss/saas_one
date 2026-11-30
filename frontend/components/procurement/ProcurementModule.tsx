@@ -306,16 +306,15 @@ export default function ProcurementModule({
                 )}
 
                 {activeTab === 'catalog' && canManageCatalogAndPricing && (
-                    <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
-                        <ProcurementCatalogModal 
-                            isOpen={true}
-                            onClose={() => setActiveTab('orders')}
-                            ticketId="dashboard_catalog_management"
-                            propertyId={propertyId || ''}
-                            organizationId={orgId || ''}
-                            isProcurementUser={true}
-                        />
-                    </div>
+                    <ProcurementCatalogModal 
+                        isOpen={true}
+                        inline={true}
+                        onClose={() => setActiveTab('orders')}
+                        ticketId="dashboard_catalog_management"
+                        propertyId={propertyId || ''}
+                        organizationId={orgId || ''}
+                        isProcurementUser={true}
+                    />
                 )}
 
                 {activeTab === 'po-generator' && (canManageCatalogAndPricing || userRole === 'org_admin') && (

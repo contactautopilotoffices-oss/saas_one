@@ -1195,33 +1195,17 @@ function ActivityRow({ log }: any) {
 }
 
 function ManageItemsTab({ organizationId, propertyId, isProcurementUser }: any) {
-    const [showModal, setShowModal] = useState(true);
-
     return (
-        <div className="relative min-h-[80vh]">
+        <div className="w-full min-w-0">
             <ProcurementCatalogModal 
-                isOpen={showModal}
-                onClose={() => setShowModal(false)}
+                isOpen={true}
+                inline={true}
+                onClose={() => {}}
                 ticketId="dashboard_catalog_management"
                 propertyId={propertyId}
                 organizationId={organizationId}
                 isProcurementUser={isProcurementUser}
             />
-            {!showModal && (
-                <div className="flex flex-col items-center justify-center py-32 text-center">
-                    <div className="w-20 h-20 bg-slate-100 rounded-[2.5rem] flex items-center justify-center mb-6">
-                        <ShoppingCart className="w-10 h-10 text-slate-300" />
-                    </div>
-                    <h3 className="text-xl font-black text-slate-900">Catalog Closed</h3>
-                    <p className="text-slate-400 font-bold uppercase tracking-widest text-[10px] mt-2">Click below to reopen the catalog manager</p>
-                    <button 
-                        onClick={() => setShowModal(true)}
-                        className="mt-8 px-8 py-4 bg-primary text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-xl shadow-primary/20 hover:-translate-y-1 transition-all"
-                    >
-                        Open Catalog
-                    </button>
-                </div>
-            )}
         </div>
     );
 }
