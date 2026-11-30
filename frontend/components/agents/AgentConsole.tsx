@@ -118,6 +118,7 @@ import AgentReinforcement from './AgentReinforcement';
 import AgentCouncil from './AgentCouncil';
 import AgentCredentials from './AgentCredentials';
 import PratikshaTickets from './PratikshaTickets';
+import PratikshaSettings from './PratikshaSettings';
 
 /* ==========================================================================
  * Shapes
@@ -285,6 +286,7 @@ export default function AgentConsole({ orgId }: AgentConsoleProps) {
 
     const [selectedKey, setSelectedKey] = useState<string | null>(null);
     const [tab, setTab] = useState<DetailTab>('configure');
+    const [pratikshaConfigVersion, setPratikshaConfigVersion] = useState(0);
     const [rosterOpen, setRosterOpen] = useState(true);
     const [query, setQuery] = useState('');
     const [statusFilter, setStatusFilter] = useState<AgentLifecycleStatus | 'all'>('all');
@@ -853,7 +855,8 @@ export default function AgentConsole({ orgId }: AgentConsoleProps) {
                                   <TabBoundary name={tab} resetKey={`${selected.agent_key}:${tab}`}>
                                     {tab === 'configure' && (
                                         <div className="flex flex-col gap-4">
-                                            <AgentPreflight orgId={orgId} agentKey={selected.agent_key} />
+                                            {selected.agent_key === 'pratiksha' && <PratikshaSettings orgId={orgId} onSaved={() => setPratikshaConfigVersion(version => version + 1)} />}
+                                            <AgentPreflight key={pratikshaConfigVersion} orgId={orgId} agentKey={selected.agent_key} />
                                             <SavedWorkflow agent={selected} />
                                             {/* The first-run preview renders Ira's procurement digest and nothing
                                                 else (/api/ira/procurement-digest). Every other agent's Configure

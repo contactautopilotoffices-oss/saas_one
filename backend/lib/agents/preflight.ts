@@ -81,7 +81,7 @@ export async function preflight(orgId: string, agentKey: string): Promise<Prefli
             detail: propertyResult.error ? `Property controls unreadable: ${propertyResult.error.message}`
                 : properties.length ? `${properties.length} propert${properties.length === 1 ? 'y' : 'ies'} enabled for Review or Live.` : 'All properties are Off.',
             fix: propertyResult.error ? 'Apply the Pratiksha property migration.'
-                : properties.length ? undefined : 'Tickets tab → Property controls → set a property to Review and Save.',
+                : properties.length ? undefined : 'Configure → Property controls → set a property to Review and Save.',
         });
         const storageError = reviews.error || notes.error || outbox.error;
         push({ key: 'storage', label: 'Ticket review storage', state: storageError ? 'blocking' : 'ok',

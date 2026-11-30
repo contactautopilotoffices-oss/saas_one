@@ -39,7 +39,7 @@ export default function PratikshaSettings({ orgId, onSaved }: { orgId: string; o
     };
     return (
         <details className="rounded-xl border border-slate-100 bg-white p-4 dark:border-[#30363d] dark:bg-[#161b22]">
-            <summary className="cursor-pointer font-semibold text-slate-900 dark:text-white">Property controls · Pratiksha</summary>
+            <summary className="cursor-pointer font-semibold text-slate-900 dark:text-white">Select properties for Pratiksha</summary>
             <p className="mt-2 text-sm text-text-secondary">Off stops monitoring. Review saves notes and drafts. Live can send push follow-ups when the agent is live. Email and WhatsApp are not enabled here.</p>
             {error && <p role="alert" className="mt-2 text-sm text-rose-600">{error}</p>}
             {saved && <p role="status" className="mt-2 text-sm text-emerald-600">Saved {saved}.</p>}

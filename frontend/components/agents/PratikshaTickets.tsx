@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { PratikshaTicketReview } from '@/backend/lib/agents/pratikshaTickets';
-import PratikshaSettings from './PratikshaSettings';
 
 interface ReviewPage {
     properties: { id: string; name: string }[];
@@ -117,8 +116,6 @@ export default function PratikshaTickets({ orgId }: { orgId: string }) {
                     <button type="button" className={control} disabled={loading} onClick={() => setRefresh(value => value + 1)}>Refresh</button>
                 </div>
             </header>
-            <PratikshaSettings orgId={orgId} onSaved={() => setRefresh(value => value + 1)} />
-
             {loading && !current && <p role="status" className="text-sm text-text-secondary">Reading current ticket records…</p>}
             {error && <p role="alert" className="rounded-lg bg-rose-500/10 p-3 text-sm text-rose-700 dark:text-rose-300">{error}</p>}
             {current && (
