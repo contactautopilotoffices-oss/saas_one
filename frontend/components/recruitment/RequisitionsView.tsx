@@ -106,7 +106,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const access = state?.access;
     const all = state?.requisitions ?? [];
     // Owner 2026-11-24: a department head's requests are the ones waiting on them by name.
-    const waitingOnMe = (r: Requisition) => (r.status === 'submitted' || r.status === 'on_hold') && !!access && r.currentLevel !== null
+    const waitingOnMe = (r: Requisition) => (r.status === 'submitted' || r.status === 'on_hold') && !!access && r.raisedBy !== access.userId && r.currentLevel !== null
         && (r.currentLevel === 'hod' ? r.currentApproverId === access.userId : access.approverLevels.includes(r.currentLevel));
     const norm = (v: string | null) => (v ?? '').trim().toLowerCase();
     const shown = all

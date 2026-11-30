@@ -303,10 +303,12 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
     .contains("meta", { kind: "interview", interviewId: id }).limit(1).maybeSingle();
   if (original.error) throw original.error;
   await requireInterviewSlot(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
-  const { error } = await client.from(INTERVIEWS).update({ updated_by: by.id,
+  const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id,
     at: when.toISOString(), at_local: parsed.data.at, status: "scheduled", status_reason: null, reminded_24_at: null, reminded_2_at: null, nudged_at: null, escalated_at: null, updated_at: now.toISOString(),
-  }).eq("organization_id", orgId).eq("id", row.id);
+  }).eq("organization_id", orgId).eq("id", row.id).eq("at", row.at).eq("status", row.status)
+    .eq("interviewer_ids", `{${row.interviewer_ids.join(",")}}`).select("id").maybeSingle();
   if (error) fail("move the interview", error);
+  if (!data) throw new CandidateActionError(409, "The interview changed. Refresh and try again.");
   await recordAction(client, orgId, by, {
     candidateId: row.candidate_id, applicationId: row.application_id, positionId: row.position_id, action: "remark",
     toValue: `Interview ${row.round ?? ""} moved to ${istText(when)}`.replace(/\s+/g, " "), remark: parsed.data.reason || null, meta: { kind: "interview_rescheduled", interviewId: row.id, at: parsed.data.at, from: row.at_local },
@@ -325,21 +327,29 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
 }
 
 /** Each interview's status and scorecards, for the Interviews tab (HR sees every scorecard). */
-export async function interviewExtras(client: SupabaseClient, orgId: string, ids: string[]): Promise<Map<string, { status: InterviewStatus; statusReason: string | null; scorecards: Scorecard[]; rsvp: "yes" | "no" | null; rsvpNote: string | null }>> {
-  const out = new Map<string, { status: InterviewStatus; statusReason: string | null; scorecards: Scorecard[]; rsvp: "yes" | "no" | null; rsvpNote: string | null }>();
+export async function interviewExtras(client: SupabaseClient, orgId: string, ids: string[]) {
+  const out = new Map<string, { status: InterviewStatus; statusReason: string | null; scorecards: Scorecard[]; rsvp: "yes" | "no" | null; rsvpNote: string | null; interviewerIds: string[]; interviewers: string | null }>();
   if (!ids.length) return out;
   const read = (columns: string) => client.from(INTERVIEWS).select(columns).eq("organization_id", orgId).in("id", ids);
   const [first, cards] = await Promise.all([
-    read("id, status, status_reason, rsvp, rsvp_note"),
-    client.from(CARDS).select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("organization_id", orgId).in("interview_id", ids),
+    read("id, status, status_reason, interviewer_ids, rsvp, rsvp_note"),
+    client.from(CARDS).select("id, interview_id, panel_user_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("organization_id", orgId).in("interview_id", ids),
   ]);
   // Before migration 20261124000003 there is no RSVP: read without it.
-  const rows = first.error && /rsvp/.test(first.error.message ?? "") ? await read("id, status, status_reason") : first;
+  const rows = first.error && /rsvp/.test(first.error.message ?? "") ? await read("id, status, status_reason, interviewer_ids") : first;
   if (rows.error) return out;
-  for (const r of (rows.data ?? []) as unknown as { id: string; status: InterviewStatus; status_reason: string | null; rsvp?: "yes" | "no" | null; rsvp_note?: string | null }[]) {
-    out.set(r.id, { status: r.status, statusReason: r.status_reason, scorecards: [], rsvp: r.rsvp ?? null, rsvpNote: r.rsvp_note ?? null });
+  for (const r of (rows.data ?? []) as unknown as { id: string; status: InterviewStatus; status_reason: string | null; interviewer_ids: string[]; rsvp?: "yes" | "no" | null; rsvp_note?: string | null }[]) {
+    out.set(r.id, { status: r.status, statusReason: r.status_reason, scorecards: [], rsvp: r.rsvp ?? null, rsvpNote: r.rsvp_note ?? null, interviewerIds: r.interviewer_ids, interviewers: null });
   }
-  for (const c of ((cards.error ? [] : cards.data) ?? []) as Record<string, unknown>[]) out.get(c.interview_id as string)?.scorecards.push(toScorecard(c));
+  const panelNames = new Map<string, string>();
+  for (const c of cards.error ? [] : cards.data ?? []) {
+    out.get(c.interview_id)?.scorecards.push(toScorecard(c));
+    if (c.panel_name) panelNames.set(`${c.interview_id}:${c.panel_user_id}`, c.panel_name);
+  }
+  for (const [id, entry] of out) {
+    const names = entry.interviewerIds.map(person => panelNames.get(`${id}:${person}`));
+    if (names.length && names.every(Boolean)) entry.interviewers = names.join(", ");
+  }
   return out;
 }
 

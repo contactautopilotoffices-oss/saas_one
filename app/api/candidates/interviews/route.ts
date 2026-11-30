@@ -3,7 +3,7 @@ import { after, NextResponse } from "next/server";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/candidates/interview-analysis";
-import { defaultInterviewDeps, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
+import { defaultInterviewDeps, interviewPanelPeople, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
 import { interviewsBetween } from "@/backend/lib/candidates/recruitment-dashboard";
 import { suggestInterviewSlots } from "@/backend/lib/candidates/interview-availability";
 import { getRecord } from "@/backend/lib/candidates/records";
@@ -38,6 +38,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ slots: await suggestInterviewSlots(auth.admin, auth.orgId, panel, record.candidateId, from) });
     }
     if (params.get("people") === "1") return NextResponse.json({ people: await defaultInterviewDeps(url.origin, auth.orgId).people() });
+    if (params.get("people") === "organization") return NextResponse.json({ people: await interviewPanelPeople(auth.admin, auth.orgId, defaultInterviewDeps(url.origin, auth.orgId)) });
     const from = params.get("from");
     const to = params.get("to");
     if (from || to) {

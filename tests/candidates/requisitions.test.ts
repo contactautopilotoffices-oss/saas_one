@@ -16,7 +16,7 @@ import { requisitionNotifier, runRequisitionReminders, type NotifyDeps } from ".
 const runJob = runRequisitionReminders;
 import {
   aboveCtcLevel, canDecide, createRequisition, decideRequisition, firstLevelFor, getRequisition, listRequisitions, loadRecruitmentConfig,
-  approverPools, canRaiseRequisitions, mayConfigureApprovals, mayConfigureRaisers, requisitionAccess, roleChoices, saveRaisers, saveRecruitmentConfig, submitRequisition, updateRequisition, withdrawRequisition, workingDaysBetween, type RequisitionEvent,
+  activeRoles, approverPools, canRaiseRequisitions, loadHiringRequestConfig, mayConfigureApprovals, mayConfigureRaisers, requisitionAccess, roleChoices, saveRaisers, saveRecruitmentConfig, submitRequisition, updateRequisition, withdrawRequisition, workingDaysBetween, type RequisitionEvent,
   canEndorse, confirmStillNeeded, endorseRequisition, hasEndorsed, saveDepartmentHeads, saveRejectionReasons, unassignedRoles,
   checkAgainstHierarchy, hierarchyFromEmployees, requisitionJdPdf, resolveHierarchy, saveHierarchy,
 } from "../../backend/lib/candidates/requisitions";
@@ -33,6 +33,7 @@ const MANAGER = "00000000-0000-0000-0000-000000000011";
 const HR_HEAD = "00000000-0000-0000-0000-000000000012";
 const DIRECTOR = "00000000-0000-0000-0000-000000000013";
 const HR_BACKUP = "00000000-0000-0000-0000-000000000014";
+const TECH = "00000000-0000-0000-0000-000000000016";
 const by = (id: string, name: string) => ({ id, name });
 const afterWorkingHours = (start: number, hours: number) => {
   const from = new Date(start);
@@ -118,7 +119,6 @@ describe("manpower requisitions", () => {
 
   it("lets only the Tech team and admins change the approvers, and records each change", async () => {
     const ADMIN = "00000000-0000-0000-0000-000000000015";
-    const TECH = "00000000-0000-0000-0000-000000000016";
     for (const [id, name, role] of [[ADMIN, "Org Admin", "org_super_admin"], [TECH, "Tech Person", "tech"]] as const) {
       await db.query("insert into auth.users (id) values ($1)", [id]);
       await db.query("insert into public.users (id, full_name, email) values ($1, $2, null)", [id, name]);
@@ -135,23 +135,59 @@ describe("manpower requisitions", () => {
       [{ userId: HR_HEAD, role: "hr_head" }, { userId: HR_BACKUP, role: "hr_manager" }, { userId: DIRECTOR, role: "director" }, { userId: ADMIN, role: "org_super_admin" }, { userId: MANAGER, role: "manager" }, { userId: TECH, role: "tech" }],
       new Map([[HR_HEAD, "Anita Verma"], [DIRECTOR, "Sunil Mehta"], [ADMIN, "Org Admin"], [TECH, "Tech Person"]]),
     );
-    assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao"]);
-    assert.deepEqual(pools.directors.map((p) => p.name), ["Sunil Mehta"]);
-    const strict = { hr: pools.hr, directors: pools.directors };
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), strict), /Director must be an active Director/);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), strict), /HR Head must be an active HR Head or HR Manager/);
+    assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Tech Person"]);
+    assert.deepEqual(pools.directors.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Sunil Mehta", "Tech Person"]);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /Director must be an active Director, HR or Tech user/);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /HR Head must be an active HR or Tech user/);
 
     const previous = await saveRecruitmentConfig(client, ORG, { directorCtcLevel: 1_500_000, targetDays: 21 }, by(ADMIN, "Org Admin"));
     const [change] = await q<{ summary: string; changed_by_name: string }>("select summary, changed_by_name from public.recruitment_stage_changes where organization_id = $1 order by created_at desc limit 1", [ORG]);
     assert.deepEqual(change, { summary: "Hiring approvals: Director above: 15 LPA (was 10 LPA) · target days: 21 (was 30)", changed_by_name: "Org Admin" });
     assert.deepEqual((await requisitionAccess(client, TECH, ORG)).approverLevels, []);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { backupUserId: TECH } }, by(ADMIN, "Org Admin"), strict), /active HR Head or HR Manager/);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: TECH } }, by(ADMIN, "Org Admin"), strict), /active Director/);
     const techAccess = await requisitionAccess(client, TECH, ORG);
     assert.deepEqual(techAccess.approverLevels, []);
     assert.equal(techAccess.seesAll, false);
     // Back as the tests below expect.
     await saveRecruitmentConfig(client, ORG, { hrHead: previous.hrHead, director: previous.director, directorCtcLevel: 1_000_000, targetDays: 30 });
+  });
+
+  it("lets selected HR and Tech users decide at either requisition step and keeps the shared approvers", async () => {
+    const staff = "00000000-0000-0000-0000-000000000017";
+    await db.exec("begin");
+    try {
+      await q("insert into auth.users (id) values ($1)", [staff]);
+      await q("insert into public.users (id, full_name) values ($1, 'HR Staff')", [staff]);
+      await q("insert into public.organization_memberships (user_id, organization_id, role) values ($1, $2, 'hr_ops')", [staff, ORG]);
+      const { roles, names } = await activeRoles(client, ORG);
+      const pools = approverPools([], roles, names);
+      for (const list of [pools.hr, pools.directors]) assert.ok([staff, TECH].every(id => list.some(p => p.id === id)));
+
+      const request = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true });
+      assert.equal(request.currentApproverId, HR_HEAD);
+      const shared = await loadRecruitmentConfig(client, ORG);
+      const tech = by(TECH, "Tech Person");
+      assert.equal(canDecide(request, TECH, await requisitionAccess(client, TECH, ORG)), false);
+      const slots = { hrHead: { userId: staff, backupUserId: TECH }, director: { userId: staff, backupUserId: TECH } };
+      await saveRecruitmentConfig(client, ORG, slots, tech, pools);
+      const configured = await loadHiringRequestConfig(client, ORG);
+      assert.deepEqual([configured.hrHead, configured.director], [slots.hrHead, slots.director]);
+      const after = await loadRecruitmentConfig(client, ORG);
+      assert.deepEqual([after.hrHead, after.director], [shared.hrHead, shared.director]);
+
+      const access = await requisitionAccess(client, TECH, ORG);
+      assert.equal(access.seesAll, false);
+      assert.deepEqual(access.approverLevels, ["hr_head", "director"]);
+      assert.ok((await listRequisitions(client, ORG, { ...access, userId: TECH })).some(r => r.id === request.id));
+      assert.equal(canDecide(request, TECH, access), true);
+      await q("update organization_memberships set is_active=false where user_id=$1 and organization_id=$2", [TECH, ORG]);
+      assert.ok(!(await activeRoles(client, ORG)).roles.some(r => r.userId === TECH));
+      await assert.rejects(decideRequisition(client, ORG, tech, request.id, { decision: "approve", inPlan: false }), /active organisation role/);
+      await q("update organization_memberships set is_active=true where user_id=$1 and organization_id=$2", [TECH, ORG]);
+      const passed = await decideRequisition(client, ORG, tech, request.id, { decision: "approve", inPlan: false });
+      assert.deepEqual([passed.currentLevel, passed.currentApproverId], ["director", staff]);
+      assert.equal(canDecide(passed, staff, await requisitionAccess(client, staff, ORG)), true);
+      assert.equal((await decideRequisition(client, ORG, by(staff, "HR Staff"), request.id, { decision: "approve" }, { via: "link" })).status, "approved");
+    } finally { await db.exec("rollback"); }
   });
 
   it("lets the explicitly assigned Tech department head approve only that department's pending HOD step", async () => {

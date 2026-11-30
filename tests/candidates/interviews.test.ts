@@ -17,7 +17,7 @@ import { listActions, resetHistoryCheck, setBlacklist } from "../../backend/lib/
 import type { PipelineDeps } from "../../backend/lib/callInsights/pipeline";
 import { listCalls } from "../../backend/lib/candidates/calls";
 import { ensureInterviewAnalysis, mapInterviewRoundToCallRound, resetInterviewAnalysisChecks, segmentsFromMeetingTranscript } from "../../backend/lib/candidates/interview-analysis";
-import { istLabel, listInterviews, scheduleInterview, startInterviewRecording, type InterviewDeps } from "../../backend/lib/candidates/interviews";
+import { inviteInterviewInterviewer, istLabel, listInterviews, scheduleInterview, startInterviewRecording, type InterviewDeps } from "../../backend/lib/candidates/interviews";
 import { addMembers, createPosition, listMembers } from "../../backend/lib/candidates/positions";
 import { createRecord } from "../../backend/lib/candidates/records";
 import type { CallInsights } from "../../backend/lib/candidates/types";
@@ -63,8 +63,10 @@ describe("schedule interview", () => {
     for (const id of [USER, PRIYA, NOMAIL]) await db.query("insert into auth.users (id) values ($1)", [id]);
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Priya Shah', 'priya@example.com'), ($2, 'Kunal Rao', null)", [PRIYA, NOMAIL]);
     // The Meeting Assistant's table, as far as the interviews list and automatic analysis read it.
-    await db.exec("create table public.meeting_notes (id uuid primary key, purpose text, status text, transcript jsonb, summary jsonb, duration_seconds integer, stt jsonb, meeting_date text)");
+    await db.exec("create table public.meeting_notes (id uuid primary key, purpose text, status text, transcript jsonb, summary jsonb, duration_seconds integer, stt jsonb, meeting_date text, workspace text, kind text, attendee_ids uuid[] not null default '{}', scheduled_for timestamptz, created_by uuid, updated_at timestamptz, lease_until timestamptz)");
     await db.exec(readFileSync('supabase/migrations/20261126000004_interview_analysis_consent.sql', 'utf8'));
+    await db.exec("create role service_role");
+    await db.exec(readFileSync('supabase/migrations/20261130000002_recruitment_add_interviewer.sql', 'utf8'));
     client = pgliteSupabase(db);
     positionId = (await createPosition(client, ORG, ME, { title: "Assistant Manager – Accounts", location: "Vadodara" })).id;
     const { record } = await createRecord(client, ORG, USER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accountant" });
@@ -129,6 +131,77 @@ describe("schedule interview", () => {
     }, deps);
     assert.deepEqual([log.meetings.length, log.whatsapp.length, log.emails.length, sent.length], [0, 0, 0, 0]);
     assert.deepEqual([interview.meetingId, interview.joinUrl, interview.venue], [null, null, "3rd floor, Alkapuri, Vadodara"]);
+  });
+
+  it("adds a panel member to the original booking and can retry their personal invite", async () => {
+    const { deps, log } = fakes();
+    const { record } = await createRecord(client, ORG, USER, { fullName: "Anu Rao", phone: "9876500011", role: "Accountant" });
+    await addMembers(client, ORG, ME, positionId, [record.id]);
+    const member = (await listMembers(client, ORG, positionId)).find(m => m.applicationId === record.id)!;
+    await completeScreeningReview(client, ORG, ME, member.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
+    const meetingId = "00000000-0000-0000-0000-0000000000ab";
+    deps.createMeeting = async () => ({ id: meetingId, joinPath: "/guest/original-link" });
+    const { interview } = await scheduleInterview(client, ORG, ME, {
+      applicationId: record.id, positionId, round: "L1", at: "2026-12-01T11:00", mode: "online", interviewerIds: [NOMAIL],
+    }, deps);
+    const id = interview.followUpId!;
+    const at = "2026-12-01T05:30:00.000Z";
+    await db.query(`insert into meeting_notes (id, purpose, status, workspace, kind, attendee_ids, scheduled_for, lease_until)
+      values ($1, 'interview', 'scheduled', 'hr', 'online', array[$2::uuid], $3, now() + interval '1 minute')`, [meetingId, NOMAIL, at]);
+    const add = () => inviteInterviewInterviewer(client, ORG, ME, id, { interviewerId: PRIYA }, deps);
+
+    await assert.rejects(add(), /active interviewer in this organization/);
+    await db.query("insert into organization_memberships (organization_id, user_id, role) values ($1, $2, 'member')", [ORG, PRIYA]);
+    deps.scorecardLink = async () => null;
+    const conflictingMeeting = "00000000-0000-0000-0000-0000000000ac";
+    await db.query("insert into meeting_notes (id, status, attendee_ids, scheduled_for) values ($1, 'scheduled', array[$2::uuid], $3)", [conflictingMeeting, PRIYA, at]);
+    await assert.rejects(add(), /interviewer already has a booking/);
+    await db.query("update meeting_notes set status = 'ready' where id = $1", [conflictingMeeting]);
+    await assert.rejects(add(), /video call is unavailable or busy/);
+    const refresh = async () => (await listInterviews(client, ORG, record.candidateId, deps.appUrl)).find(i => i.followUpId === id)!;
+    assert.deepEqual((await refresh()).interviewerIds, [NOMAIL]);
+    await db.query("update meeting_notes set lease_until = null where id = $1", [meetingId]);
+
+    assert.equal((await add()).ok, false);
+    const saved = await refresh();
+    assert.deepEqual([saved.at, saved.status, saved.meetingId, saved.joinUrl, saved.interviewerIds, saved.interviewers],
+      [interview.at, "scheduled", meetingId, interview.joinUrl, [NOMAIL, PRIYA], "Kunal Rao, Priya Shah"]);
+    assert.equal(saved.scorecards?.length, 2);
+    const card = saved.scorecards?.find(c => c.panelName === "Priya Shah");
+    assert.ok(card);
+    const [meeting] = (await db.query<{ attendee_ids: string[]; scheduled_for: Date }>("select attendee_ids, scheduled_for from meeting_notes where id = $1", [meetingId])).rows;
+    assert.deepEqual([meeting.attendee_ids, meeting.scheduled_for.toISOString()], [[NOMAIL, PRIYA], at]);
+    assert.equal(log.emails.length, 0);
+    await assert.rejects(add(), /already assigned/);
+
+    deps.scorecardLink = async (org, target) => {
+      assert.deepEqual([org, target.id, target.userId, target.interviewId], [ORG, card.id, PRIYA, id]);
+      return "https://app.example.com/api/candidates/scorecards/personal-token";
+    };
+    let calendar = "";
+    const sendEmail = deps.sendEmail;
+    deps.sendEmail = async (to, subject, html, attachments) => {
+      calendar = attachments?.[0]?.content.toString() ?? "";
+      await sendEmail(to, subject, html);
+    };
+    assert.equal((await inviteInterviewInterviewer(client, ORG, ME, id, { scorecardId: card.id }, deps)).ok, true);
+    assert.deepEqual(log.emails.map(e => e.to), ["priya@example.com"]);
+    assert.match(log.emails[0].html, /guest\/original-link/);
+    assert.match(log.emails[0].html, /scorecards\/personal-token/);
+    assert.ok(calendar.includes(`UID:${id}@autopilot.local`));
+    assert.ok(calendar.includes("DTSTART:20261201T053000Z"));
+
+    const room = fakes();
+    room.deps.scorecardLink = async () => "https://app.example.com/api/candidates/scorecards/room-token";
+    const inPerson = (await scheduleInterview(client, ORG, ME, {
+      applicationId: record.id, positionId, round: "L2", at: "2026-12-02T11:00", mode: "in_person", venue: "Meeting room 3",
+    }, room.deps)).interview;
+    assert.equal((await inviteInterviewInterviewer(client, ORG, ME, inPerson.followUpId!, { interviewerId: PRIYA }, room.deps)).ok, true);
+    assert.deepEqual(room.log.emails.map(e => e.to), ["priya@example.com"]);
+    assert.match(room.log.emails[0].html, /Meeting room 3/);
+    assert.match(room.log.emails[0].html, /scorecards\/room-token/);
+    await startInterviewRecording(client, ORG, ME, { interviewId: inPerson.id, candidateId: record.candidateId }, room.deps);
+    assert.deepEqual(room.log.meetings, [{ userId: USER, title: "Interview: Anu Rao · L2 · Assistant Manager – Accounts", attendeeIds: [PRIYA], extraNames: ["Anu Rao"], kind: "room" }]);
   });
 
   it("refuses a bad form, a past time, someone not in the position, and makes nothing when the call cannot be made", async () => {

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
+import { canActAtApprovalLevel, resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { linkPositionJd } from "@/backend/lib/candidates/jd-library";
 import { deletePosition, getPosition, memberScores, updatePosition } from "@/backend/lib/candidates/positions";
 import { notifyRecruiterAssigned } from "@/backend/lib/candidates/requisition-notify";
@@ -59,7 +59,7 @@ export async function PATCH(request: Request, { params }: Params) {
     }
     let assigned: string | null = null;
     if (typeof fields.recruiterId === "string") {
-      const [before, { hr }] = await Promise.all([getPosition(auth.admin, auth.orgId, id), loadApproverPools(auth.admin, auth.orgId)]);
+      const [before, { hr }] = await Promise.all([getPosition(auth.admin, auth.orgId, id), loadApproverPools(auth.admin, auth.orgId, canActAtApprovalLevel)]);
       if (before.recruiterId !== fields.recruiterId) {
         if (!hr.some((p) => p.id === fields.recruiterId)) return NextResponse.json({ error: "The recruiter must be someone in the HR team." }, { status: 400 });
         assigned = fields.recruiterId;

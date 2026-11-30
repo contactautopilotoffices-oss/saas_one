@@ -1078,6 +1078,7 @@ export interface Interview {
   mode: string | null;
   venue: string | null;
   interviewers: string | null;
+  interviewerIds?: string[];
   note: string | null;
   /** The meeting: an online interview's video call (with its one link for everyone), or an in-person interview's recording. */
   meetingId: string | null;
@@ -1151,6 +1152,7 @@ export type RequisitionDecision = (typeof REQUISITION_DECISIONS)[number];
 export interface RecruitmentConfig {
   hrHead: { userId: string | null; backupUserId: string | null };
   director: { userId: string | null; backupUserId: string | null };
+  requisitionApprovers?: Pick<RecruitmentConfig, "hrHead" | "director">;
   /** Rupees per year (CTC). A request whose top budget is above this also needs the Director. null = never on pay alone. */
   directorCtcLevel: number | null;
   /** Days to fill a role opened from an approved request. */
