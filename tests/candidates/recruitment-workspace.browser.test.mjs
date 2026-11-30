@@ -12,15 +12,28 @@ import tailwind from '@tailwindcss/postcss';
 test('recruitment navigation, layouts, theme and responsive error states', { timeout: 180000 }, async () => {
  const root = process.cwd();
  const bundle = await build({
-  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import {ThemeProvider} from './frontend/context/ThemeContext'; import LegacyRequests from './app/(dashboard)/[orgId]/hiring-requests/page'; createRoot(document.getElementById('root')).render(<ThemeProvider>{location.pathname.endsWith("/hiring-requests")?<LegacyRequests/>:<Workspace orgId="test-org"/>}</ThemeProvider>);`, loader:'tsx', resolveDir:root },
+  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {usePathname} from 'next/navigation';
+   import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace';
+   import {ThemeProvider} from './frontend/context/ThemeContext';
+   import LegacyRequests from './app/(dashboard)/[orgId]/hiring-requests/page';
+   import HrTickets from './app/(dashboard)/[orgId]/hr-tickets/page';
+   const params=Promise.resolve({orgId:'test-org'});
+   function App() {
+    const path=usePathname();
+    if(path.endsWith('/hiring-requests')) return <LegacyRequests/>;
+    if(path.endsWith('/hr-tickets')) return <HrTickets params={params}/>;
+    return <Workspace orgId="test-org"/>;
+   }
+   createRoot(document.getElementById('root')).render(<ThemeProvider><App/></ThemeProvider>);`, loader:'tsx', resolveDir:root },
   bundle:true, write:false, format:'iife', platform:'browser', tsconfig:resolve('tsconfig.json'), define:{'process.env.NODE_ENV':'"development"','process.env':'{}'},
   plugins:[{name:'test-host', setup(b){
-   b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar)$/}, args=>({path:args.path,namespace:'host'}));
+   b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent)$/}, args=>({path:args.path,namespace:'host'}));
    b.onLoad({filter:/.*/,namespace:'host'}, args=>({loader:'jsx',resolveDir:root,contents:
     args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},membership:{},loading:false});` :
     args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr'];` :
+    args.path.includes('HRTicketsContent') ? `import React from 'react'; export default function Tickets(){return <h1>HR Helpdesk</h1>;}` :
     args.path==='next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
-    `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
+    `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>useSyncExternalStore(sub,()=>location.pathname); export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   }}]
  });
  const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components";'),{from:resolve('app/globals.css')})).css;
@@ -286,7 +299,21 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:'Switch to dark theme'}).click();
    assert.ok(await page.locator('html').evaluate(el=>el.classList.contains('dark')));
    assert.equal(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 23, 23)');
+   assert.deepEqual(await page.evaluate(()=>[localStorage.getItem('theme'),localStorage.getItem('recruitment-theme')]),[null,'dark']);
+   if(width===1440){
+    await page.evaluate(()=>history.replaceState(null,'','/test-org/hr-tickets?tab=tasks'));
+    await page.getByRole('heading',{name:'HR Helpdesk'}).waitFor();
+    assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false);
+    await page.evaluate(()=>localStorage.setItem('theme','dark'));
+    await page.reload();
+    await page.getByRole('heading',{name:'HR Helpdesk'}).waitFor();
+    assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false,'HR stays light with an old app-wide dark setting');
+    await page.evaluate(()=>history.replaceState(null,'','/test-org/recruitment'));
+    await page.getByRole('button',{name:'Switch to dark theme',pressed:true}).waitFor();
+    assert.ok(await page.locator('html').evaluate(el=>el.classList.contains('dark')));
+   }
    await page.getByRole('button',{name:'Switch to light theme'}).click();
+   assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false);
    assert.equal(await page.getByRole('link',{name:'Autopilot',exact:true}).getAttribute('href'),'/test-org/hr-tickets');
    assert.deepEqual(errors,[]);
    if(width===1440){await page.goto(`http://127.0.0.1:${server.address().port}/test-org/hiring-requests`);await page.waitForURL('**/test-org/recruitment?view=requisitions');}
