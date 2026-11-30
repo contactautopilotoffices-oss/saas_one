@@ -2,9 +2,10 @@
 
 import React from 'react';
 import Papa from 'papaparse';
-import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText, Sparkles } from 'lucide-react';
+import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText, Sparkles, Play, ChevronDown } from 'lucide-react';
 import AbmCsvGuide from '@/frontend/components/crm/AbmCsvGuide';
 import PlaceAutocompleteInput from '@/frontend/components/crm/PlaceAutocompleteInput';
+import AbmRequestDetail, { type RequestDetail } from '@/frontend/components/crm/AbmRequestDetail';
 import {
     OUTREACH_BANDS,
     estimateCredits,
@@ -38,6 +39,13 @@ interface CampaignRequest {
     requested_at: string;
     lead_source?: string;
     csv_row_count?: number | null;
+    csv_filename?: string | null;
+    intent?: string | null;
+    status_detail?: string | null;
+    started_at?: string | null;
+    completed_at?: string | null;
+    outreach_max?: number;
+    result?: { make_execution_id?: string | null; leads_sent?: number } | null;
 }
 
 // Starting points for the name field. Free text, so anywhere else is fine too.
@@ -77,6 +85,9 @@ export default function LaunchAbmCampaign() {
 
     const [showHelp, setShowHelp] = React.useState(false);
     const [showCsvGuide, setShowCsvGuide] = React.useState(false);
+    const [openDetail, setOpenDetail] = React.useState<string | null>(null);
+    const [running, setRunning] = React.useState<string | null>(null);
+    const [runMsg, setRunMsg] = React.useState<{ id: string; text: string; ok: boolean } | null>(null);
     const [drafting, setDrafting] = React.useState(false);
     const [draftError, setDraftError] = React.useState<string | null>(null);
     const [confirming, setConfirming] = React.useState(false);
@@ -153,6 +164,29 @@ export default function LaunchAbmCampaign() {
             },
             error: (err) => setCsvError(err.message || 'Could not read that file.'),
         });
+    }
+
+    async function runRequest(r: CampaignRequest) {
+        setRunning(r.id);
+        setRunMsg(null);
+        try {
+            const res = await fetch(`/api/crm/abm/campaigns/${r.id}/run`, { method: 'POST' });
+            const body = await res.json();
+            if (!res.ok) {
+                setRunMsg({ id: r.id, ok: false, text: body?.detail ? `${body.error}: ${body.detail}` : body?.error || `Failed (${res.status})` });
+                return;
+            }
+            setRunMsg({
+                id: r.id,
+                ok: true,
+                text: `Sent ${body.leads_sent} lead${body.leads_sent === 1 ? '' : 's'} to the Make intake scenario${body.execution_id ? ` (execution ${body.execution_id})` : ''}.`,
+            });
+            load();
+        } catch (e) {
+            setRunMsg({ id: r.id, ok: false, text: e instanceof Error ? e.message : 'Could not start the run' });
+        } finally {
+            setRunning(null);
+        }
     }
 
     async function draftBrief() {
@@ -722,11 +756,13 @@ export default function LaunchAbmCampaign() {
                                     <th className="text-right font-bold py-2.5 px-4">Est. credits</th>
                                     <th className="text-left font-bold py-2.5 px-4">Status</th>
                                     <th className="text-left font-bold py-2.5 px-4">Requested</th>
+                                    <th className="text-right font-bold py-2.5 px-4">Action</th>
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {requests.map((r) => (
-                                    <tr key={r.id} className="hover:bg-surface-elevated transition-colors">
+                                  <React.Fragment key={r.id}>
+                                    <tr className="hover:bg-surface-elevated transition-colors">
                                         <td className="py-2.5 px-4 font-bold text-text-primary">{r.campaign_name}</td>
                                         <td className="py-2.5 px-4 text-text-primary">{r.target_property_name || '—'}</td>
                                         <td className="py-2.5 px-4 text-text-primary">{r.target_area || '—'}</td>
@@ -740,14 +776,61 @@ export default function LaunchAbmCampaign() {
                                             {r.estimated_credits ?? '—'}
                                         </td>
                                         <td className="py-2.5 px-4">
-                                            <span className={`text-[11px] font-black px-2 py-0.5 rounded ${STATUS_STYLES[r.status] || STATUS_STYLES.cancelled}`}>
+                                            <button
+                                                type="button"
+                                                onClick={() => setOpenDetail(openDetail === r.id ? null : r.id)}
+                                                aria-expanded={openDetail === r.id}
+                                                title="What does this status mean, and where has it reached?"
+                                                className={`text-[11px] font-black px-2 py-0.5 rounded inline-flex items-center gap-1 hover:ring-2 hover:ring-primary/30 transition-all cursor-pointer ${STATUS_STYLES[r.status] || STATUS_STYLES.cancelled}`}
+                                            >
                                                 {r.status}
-                                            </span>
+                                                <ChevronDown className={`w-2.5 h-2.5 transition-transform ${openDetail === r.id ? 'rotate-180' : ''}`} />
+                                            </button>
                                         </td>
                                         <td className="py-2.5 px-4 text-text-secondary text-xs">
                                             {new Date(r.requested_at).toLocaleDateString()}
                                         </td>
+                                        <td className="py-2.5 px-4 text-right">
+                                            {r.status === 'queued' && r.lead_source === 'csv' ? (
+                                                <button
+                                                    type="button"
+                                                    disabled={running === r.id}
+                                                    onClick={() => runRequest(r)}
+                                                    title="Hand these leads to the Make intake scenario"
+                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50 transition-all"
+                                                >
+                                                    {running === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                                                    {running === r.id ? 'Sending…' : 'Run intake'}
+                                                </button>
+                                            ) : r.status === 'queued' ? (
+                                                <span
+                                                    title="Oppora requests have no leads attached yet, so there is nothing to import."
+                                                    className="text-xs text-text-secondary"
+                                                >
+                                                    needs leads
+                                                </span>
+                                            ) : (
+                                                <span className="text-xs text-text-secondary">—</span>
+                                            )}
+                                        </td>
                                     </tr>
+                                    {openDetail === r.id && (
+                                        <tr>
+                                            <td colSpan={9} className="px-4 pb-3">
+                                                <AbmRequestDetail request={r as RequestDetail} />
+                                            </td>
+                                        </tr>
+                                    )}
+                                    {runMsg?.id === r.id && (
+                                        <tr>
+                                            <td colSpan={9} className="px-4 pb-2.5">
+                                                <p className={`text-xs ${runMsg.ok ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                                    {runMsg.text}
+                                                </p>
+                                            </td>
+                                        </tr>
+                                    )}
+                                  </React.Fragment>
                                 ))}
                             </tbody>
                         </table>

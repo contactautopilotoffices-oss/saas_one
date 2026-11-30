@@ -52,7 +52,8 @@ export async function GET(request: NextRequest) {
             .select(
                 'id, campaign_name, target_property_name, target_area, outreach_band, ' +
                 'outreach_min, outreach_max, estimated_credits, status, status_detail, ' +
-                'requested_at, lead_source, csv_filename, csv_row_count, intent'
+                'requested_at, started_at, completed_at, result, lead_source, ' +
+                'csv_filename, csv_row_count, intent'
             )
             .eq('organization_id', access.organizationId)
             .order('requested_at', { ascending: false })
