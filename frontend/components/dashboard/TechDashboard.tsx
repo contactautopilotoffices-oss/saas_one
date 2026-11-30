@@ -5,14 +5,15 @@ import dynamic from 'next/dynamic';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
 import {
-    BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, LogOut,
-    Menu, Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, X, Zap,
+    BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, Briefcase, MessageSquarePlus,
+    Menu, Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, Zap,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
-import PanelToggle from '@/frontend/components/ui/PanelToggle';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
 import TabLoading from './TabLoading';
 import { isRequestsView, RequestsNewButton, RequestsViewSwitcher, type RequestsView } from '@/frontend/components/tickets/RequestsWorkspace';
@@ -66,59 +67,40 @@ type TechTab =
     | 'org_progress' | 'org_efficiency' | 'visitors' | 'escalation'
     | 'profile' | 'settings' | 'grievance';
 
-interface NavItem { id: TechTab; label: string; icon: React.ComponentType<{ className?: string }> }
+interface NavItem { id: TechTab; label: string; icon: React.ComponentType<{ className?: string }>; group: ShellGroupId }
 
-const NAV: Array<{ section: string; items: NavItem[] }> = [
-    {
-        section: 'Core Operations',
-        items: [{ id: 'requests', label: 'Requests', icon: Ticket }],
-    },
-    {
-        section: 'Tech',
-        items: [
-            { id: 'tasks', label: 'Task Manager', icon: ClipboardList },
-            { id: 'control_centre', label: 'Control Centre', icon: FlaskConical },
-            { id: 'brain', label: 'Brain', icon: BrainCircuit },
-            // Owner 2026-10-29: Meeting Assistant (record a meeting, review the task list, send the tasks)
-            { id: 'meetings', label: 'Meeting Assistant', icon: Mic },
-            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen },
-            { id: 'vms_face', label: 'VMS Face (Testing)', icon: ScanFace },
-            { id: 'files', label: 'Files', icon: FolderOpen },
-            { id: 'candidates', label: 'Recruitment', icon: UserSearch },
-            // Owner 2026-11-20: HR settings the Tech team owns (who can raise hiring requests)
-            { id: 'hr_configs', label: 'HR Configs', icon: SlidersHorizontal },
-        ],
-    },
-    {
-        section: 'Utilities & Maintenance',
-        items: [
-            { id: 'water_logger', label: 'Water Logger', icon: Droplets },
-            { id: 'water', label: 'Water Analytics', icon: Droplets },
-            { id: 'diesel_logger', label: 'Diesel Logger', icon: Fuel },
-            { id: 'diesel', label: 'Diesel Analytics', icon: Fuel },
-            { id: 'electricity_logger', label: 'Electricity Logger', icon: Zap },
-            { id: 'ppm', label: 'PPM', icon: Wrench },
-        ],
-    },
-    {
-        section: 'Organisation',
-        items: [
-            { id: 'org_progress', label: 'Org Progress', icon: TrendingUp },
-            { id: 'org_efficiency', label: 'Org Efficiency', icon: Gauge },
-            { id: 'visitors', label: 'Visitors', icon: Users },
-            { id: 'escalation', label: 'Escalation', icon: GitBranch },
-        ],
-    },
-    {
-        section: 'Personal',
-        items: [
-            { id: 'grievance', label: 'My Grievances', icon: ShieldCheck },
-            { id: 'profile', label: 'Profile', icon: UserCircle },
-            { id: 'settings', label: 'Settings', icon: Settings },
-        ],
-    },
+// Owner 2026-11-30: sorted into the unified app shell's module groups (same place as in every other console).
+// Profile and Settings are the shell's pinned account rows, not part of this list's groups.
+const NAV: NavItem[] = [
+    { id: 'requests', label: 'Requests', icon: Ticket, group: 'work' },
+    { id: 'tasks', label: 'Task Manager', icon: ClipboardList, group: 'work' },
+    // Owner 2026-10-29: Meeting Assistant (record a meeting, review the task list, send the tasks)
+    { id: 'meetings', label: 'Meeting Assistant', icon: Mic, group: 'work' },
+    { id: 'files', label: 'Files', icon: FolderOpen, group: 'work' },
+    { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen, group: 'ops' },
+    { id: 'visitors', label: 'Visitors', icon: Users, group: 'ops' },
+    { id: 'vms_face', label: 'VMS Face (Testing)', icon: ScanFace, group: 'ops' },
+    { id: 'ppm', label: 'PPM', icon: Wrench, group: 'ops' },
+    { id: 'water_logger', label: 'Water Logger', icon: Droplets, group: 'util' },
+    { id: 'water', label: 'Water Analytics', icon: Droplets, group: 'util' },
+    { id: 'diesel_logger', label: 'Diesel Logger', icon: Fuel, group: 'util' },
+    { id: 'diesel', label: 'Diesel Analytics', icon: Fuel, group: 'util' },
+    { id: 'electricity_logger', label: 'Electricity Logger', icon: Zap, group: 'util' },
+    { id: 'candidates', label: 'Recruitment', icon: UserSearch, group: 'people' },
+    { id: 'escalation', label: 'Escalation', icon: GitBranch, group: 'people' },
+    { id: 'grievance', label: 'My Grievances', icon: ShieldCheck, group: 'people' },
+    { id: 'org_progress', label: 'Org Progress', icon: TrendingUp, group: 'insights' },
+    { id: 'org_efficiency', label: 'Org Efficiency', icon: Gauge, group: 'insights' },
+    { id: 'brain', label: 'Brain', icon: BrainCircuit, group: 'insights' },
+    { id: 'control_centre', label: 'Control Centre', icon: FlaskConical, group: 'admin' },
+    // Owner 2026-11-20: HR settings the Tech team owns (who can raise hiring requests)
+    { id: 'hr_configs', label: 'HR Configs', icon: SlidersHorizontal, group: 'admin' },
 ];
-const ALL_TABS = NAV.flatMap(s => s.items);
+const ACCOUNT_NAV: Array<{ id: TechTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'profile', label: 'Profile', icon: UserCircle },
+];
+const ALL_TABS: Array<{ id: TechTab; label: string }> = [...NAV, ...ACCOUNT_NAV];
 const SIDEBAR_STORE = 'tech-console-sidebar-collapsed';
 let sidebarNow: boolean | null = null;
 const sidebarWatchers = new Set<() => void>();
@@ -175,13 +157,12 @@ export default function TechDashboard() {
     const sidebarCollapsed = useSyncExternalStore(watchSidebar, readSidebar, () => false);
     const [selectorOpen, setSelectorOpen] = useState(false);
     const [showSignOut, setShowSignOut] = useState(false);
+    const [showFeedback, setShowFeedback] = useState(false);
     const [showTicketCreate, setShowTicketCreate] = useState(false);
     // Bumped when "New" creates a ticket, so the Requests list reloads.
     const [ticketsVersion, setTicketsVersion] = useState(0);
 
     const toggleSidebar = () => writeSidebar(!sidebarCollapsed);
-    /** Hidden while the desktop sidebar is collapsed. */
-    const hideCollapsed = sidebarCollapsed ? 'lg:hidden' : '';
 
     useEffect(() => {
         if (!orgId) return;
@@ -261,77 +242,30 @@ export default function TechDashboard() {
         // Owner 2026-11-07: the console scrolls inside <main> (h-dvh + overflow-hidden here), not the page. <body> has
         // overflow-x: hidden app-wide, which stops position: sticky working against the page; inside <main> it works.
         <div className="flex h-dvh overflow-hidden bg-background font-inter text-foreground">
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setSidebarOpen(false)} />
-                )}
-            </AnimatePresence>
-
-            {/* Sidebar */}
-            <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-hidden border-r border-border bg-white transition-all duration-300 ${sidebarCollapsed ? 'lg:w-20' : ''} ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}`}>
-                <button type="button" onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="absolute right-4 top-4 rounded-lg p-2 hover:bg-surface-elevated lg:hidden">
-                    <X className="h-5 w-5 text-text-secondary" />
-                </button>
-                <div className="flex shrink-0 flex-col items-center gap-1 p-5 pb-3">
-                    <img src="/autopilot-logo-new.png" alt="Autopilot" className={`h-10 w-auto object-contain ${hideCollapsed}`} />
-                    <p className={`text-[10px] font-black uppercase tracking-[0.2em] text-text-tertiary ${hideCollapsed}`}>Tech Console</p>
-                    <PanelToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                        className={`hidden lg:flex ${sidebarCollapsed ? '' : 'lg:absolute lg:right-3 lg:top-3'}`} />
-                </div>
-                <nav className={`custom-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 ${sidebarCollapsed ? 'lg:px-3' : ''}`} aria-label="Tech console">
-                    {/* Quick Actions: the Super Admin console's "New" ticket button (OrgAdminDashboard), same look */}
-                    <div className="mb-6">
-                        <p className={`mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500 ${hideCollapsed}`}>
-                            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />Quick Actions
-                        </p>
-                        <div className={`grid grid-cols-3 gap-2.5 px-4 ${sidebarCollapsed ? 'lg:grid-cols-1 lg:px-0' : ''}`}>
-                            <button type="button" onClick={() => { setSidebarOpen(false); setShowTicketCreate(true); }} title="Create New Ticket"
-                                className="group flex min-h-[64px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-primary bg-primary p-2.5 text-text-inverse shadow-sm transition-all hover:brightness-110">
-                                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-white transition-transform group-hover:scale-110">
-                                    <Plus className="h-4 w-4" />
-                                </div>
-                                <span className="text-center text-[10px] font-black uppercase tracking-tight">New</span>
-                            </button>
-                        </div>
-                    </div>
-                    {NAV.map(group => (
-                        <div key={group.section} className="mb-6">
-                            <p className={`mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500 ${hideCollapsed}`}>
-                                <span className="h-3 w-0.5 rounded-full bg-primary" />{group.section}
-                            </p>
-                            <div className="space-y-1">
-                                {group.items.map(item => {
-                                    const Icon = item.icon;
-                                    const on = activeTab === item.id;
-                                    return (
-                                        <button key={item.id} type="button" onClick={() => openTab(item.id)} aria-current={on ? 'page' : undefined} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined}
-                                            className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition-all duration-200 ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${on ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}>
-                                            <Icon className="h-4 w-4 shrink-0" /><span className={hideCollapsed}>{item.label}</span>
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    ))}
-                    {/* Owner 2026-11-21: shown only to the people HR Configs picks */}
-                    <div className="mb-6"><HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} rail={sidebarCollapsed} /></div>
-                </nav>
-                <div className="shrink-0 border-t border-border p-4">
-                    <div className={`mb-3 flex items-center gap-3 px-2 ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''}`}>
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-black text-slate-700" title={sidebarCollapsed ? fullName : undefined}>{fullName[0]?.toUpperCase()}</span>
-                        <span className={`min-w-0 ${hideCollapsed}`}>
-                            <span className="block truncate text-sm font-bold text-text-primary">{fullName}</span>
-                            <span className="block text-[10px] font-black uppercase tracking-widest text-text-tertiary">Access: Tech</span>
-                        </span>
-                    </div>
-                    <button type="button" onClick={() => setShowSignOut(true)} aria-label="Sign out" title={sidebarCollapsed ? 'Sign out' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold text-rose-600 hover:bg-rose-50 ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''}`}>
-                        <LogOut className="h-4 w-4 shrink-0" /><span className={hideCollapsed}>Sign out</span>
-                    </button>
-                </div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Tech Console"
+                ariaLabel="Tech console"
+                quickActions={[{ id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreate(true) }]}
+                items={[
+                    ...NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
+                    // Owner 2026-11-21: shown only to the people HR Configs picks
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                ]}
+                accountItems={[
+                    ...ACCOUNT_NAV.map(item => ({ id: item.id, label: item.label, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedback(true) },
+                ]}
+                user={{ name: fullName, detail: 'Access: Tech', photoUrl: photo }}
+                onSignOut={() => setShowSignOut(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={toggleSidebar}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             <SignOutModal isOpen={showSignOut} onClose={() => setShowSignOut(false)} onConfirm={signOut} />
+            <FeedbackModal isOpen={showFeedback} onClose={() => setShowFeedback(false)} />
             {org && (
                 <TicketCreateModal
                     isOpen={showTicketCreate}

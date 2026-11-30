@@ -7,12 +7,15 @@ import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-    Boxes, Building2, Bug, ChevronDown, ClipboardList, DoorOpen, FolderOpen, LayoutDashboard, LogOut, Menu, Mic, Plus, Settings, ShieldCheck,
-    Ticket, UserCircle, X,
+    Boxes, Briefcase, Building2, Bug, ChevronDown, ClipboardList, DoorOpen, FolderOpen, LayoutDashboard, Menu, Mic, Plus, Settings, ShieldCheck,
+    Ticket, UserCircle,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import TabLoading from './TabLoading';
 
@@ -42,7 +45,8 @@ export type ConsoleDepartment = 'it' | 'design';
 
 type ConsoleTab = 'tasks' | 'assets' | 'requests' | 'meeting_room' | 'meeting_assistant' | 'grievance' | 'files' | 'settings' | 'profile';
 
-interface NavItem { id: ConsoleTab | 'feedback'; label: string; icon: React.ComponentType<{ className?: string }> }
+// Owner 2026-11-30: each tab sits in a module group of the unified app shell (the same place as in every console).
+interface NavItem { id: ConsoleTab | 'feedback'; label: string; icon: React.ComponentType<{ className?: string }>; group?: ShellGroupId }
 
 // canRaiseTickets: shows the Super Admin console's "New" quick action (raise a ticket at any property of the org).
 const DEPARTMENTS: Record<ConsoleDepartment, { name: string; work: NavItem[]; canRaiseTickets: boolean }> = {
@@ -50,22 +54,22 @@ const DEPARTMENTS: Record<ConsoleDepartment, { name: string; work: NavItem[]; ca
         name: 'IT',
         canRaiseTickets: false,
         work: [
-            { id: 'assets', label: 'Assets', icon: Boxes },
-            { id: 'requests', label: 'Requests', icon: Ticket },
-            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen },
-            { id: 'grievance', label: 'Grievances', icon: ShieldCheck },
-            { id: 'tasks', label: 'Task Manager', icon: ClipboardList },
+            { id: 'assets', label: 'Assets', icon: Boxes, group: 'ops' },
+            { id: 'requests', label: 'Requests', icon: Ticket, group: 'work' },
+            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen, group: 'ops' },
+            { id: 'grievance', label: 'Grievances', icon: ShieldCheck, group: 'people' },
+            { id: 'tasks', label: 'Task Manager', icon: ClipboardList, group: 'work' },
         ],
     },
     design: {
         name: 'Design',
         canRaiseTickets: true,
         work: [
-            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen },
-            { id: 'grievance', label: 'Grievances', icon: ShieldCheck },
-            { id: 'tasks', label: 'Task Manager', icon: ClipboardList },
-            { id: 'meeting_assistant', label: 'Meeting Assistant', icon: Mic },
-            { id: 'files', label: 'Files', icon: FolderOpen },
+            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen, group: 'ops' },
+            { id: 'grievance', label: 'Grievances', icon: ShieldCheck, group: 'people' },
+            { id: 'tasks', label: 'Task Manager', icon: ClipboardList, group: 'work' },
+            { id: 'meeting_assistant', label: 'Meeting Assistant', icon: Mic, group: 'work' },
+            { id: 'files', label: 'Files', icon: FolderOpen, group: 'work' },
         ],
     },
 };
@@ -107,6 +111,10 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
     const [properties, setProperties] = useState<Property[]>([]);
     const [errorMsg, setErrorMsg] = useState('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Owner 2026-11-30: the desktop sidebar can shrink to icons, like every console's (remembered per browser).
+    const [collapsedFlag, writeCollapsed] = useStoredValue('department-console-sidebar-collapsed', '0');
+    const sidebarCollapsed = collapsedFlag === '1';
+    const toggleSidebar = () => writeCollapsed(sidebarCollapsed ? '0' : '1');
     const [selectorOpen, setSelectorOpen] = useState(false);
     const [showSignOut, setShowSignOut] = useState(false);
     const [showFeedback, setShowFeedback] = useState(false);
@@ -212,75 +220,28 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
 
     return (
         <div className="flex min-h-screen bg-background font-inter text-foreground">
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                        className="fixed inset-0 z-40 bg-black/50 lg:hidden" onClick={() => setSidebarOpen(false)} />
-                )}
-            </AnimatePresence>
-
-            {/* Sidebar */}
-            <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-hidden border-r border-border bg-white transition-all duration-300 ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}`}>
-                <button type="button" onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="absolute right-4 top-4 rounded-lg p-2 hover:bg-surface-elevated lg:hidden">
-                    <X className="h-5 w-5 text-text-secondary" />
-                </button>
-                <div className="flex shrink-0 flex-col items-center gap-1 p-5 pb-3">
-                    <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-10 w-auto object-contain" />
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-tertiary">{dept.name} Console</p>
-                </div>
-                <nav className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label={`${dept.name} console`}>
-                    {/* Quick Actions: the Super Admin console's "New" ticket button (OrgAdminDashboard), same look */}
-                    {dept.canRaiseTickets && (
-                        <div className="mb-6">
-                            <p className="mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />Quick Actions
-                            </p>
-                            <div className="grid grid-cols-3 gap-2.5 px-4">
-                                <button type="button" onClick={() => { setSidebarOpen(false); setShowTicketCreate(true); }} title="Create New Ticket"
-                                    className="group flex min-h-[64px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-primary bg-primary p-2.5 text-text-inverse shadow-sm transition-all hover:brightness-110">
-                                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-white transition-transform group-hover:scale-110">
-                                        <Plus className="h-4 w-4" />
-                                    </div>
-                                    <span className="text-center text-[10px] font-black uppercase tracking-tight">New</span>
-                                </button>
-                            </div>
-                        </div>
-                    )}
-                    {nav.map(group => (
-                        <div key={group.section} className="mb-6">
-                            <p className="mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
-                                <span className="h-3 w-0.5 rounded-full bg-primary" />{group.section}
-                            </p>
-                            <div className="space-y-1">
-                                {group.items.map(item => {
-                                    const Icon = item.icon;
-                                    const on = activeTab === item.id;
-                                    return (
-                                        <button key={item.id} type="button" onClick={() => openItem(item.id)} aria-current={on ? 'page' : undefined}
-                                            className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition-all duration-200 ${on ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}>
-                                            <Icon className="h-4 w-4" />{item.label}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                        </div>
-                    ))}
-                    {/* Owner 2026-11-21: shown only to the people HR Configs picks */}
-                    <div className="mb-6"><HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} /></div>
-                </nav>
-                <div className="shrink-0 border-t border-border p-4">
-                    <div className="mb-3 flex items-center gap-3 px-2">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-black text-slate-700">{fullName[0]?.toUpperCase()}</span>
-                        <span className="min-w-0">
-                            <span className="block truncate text-sm font-bold text-text-primary">{fullName}</span>
-                            <span className="block text-[10px] font-black uppercase tracking-widest text-text-tertiary">Access: {dept.name}</span>
-                        </span>
-                    </div>
-                    <button type="button" onClick={() => setShowSignOut(true)} className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold text-rose-600 hover:bg-rose-50">
-                        <LogOut className="h-4 w-4" /> Sign out
-                    </button>
-                </div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption={`${dept.name} Console`}
+                ariaLabel={`${dept.name} console`}
+                quickActions={dept.canRaiseTickets ? [{ id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreate(true) }] : []}
+                items={[
+                    ...dept.work.map(item => ({ id: item.id, label: item.label, group: item.group || 'work', icon: item.icon, active: activeTab === item.id, onSelect: () => openItem(item.id) })),
+                    // Owner 2026-11-21: shown only to the people HR Configs picks
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => openItem('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => openItem('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: Bug, onSelect: () => openItem('feedback') },
+                ]}
+                user={{ name: fullName, detail: `Access: ${dept.name}`, photoUrl: photo }}
+                onSignOut={() => setShowSignOut(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={toggleSidebar}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             <SignOutModal isOpen={showSignOut} onClose={() => setShowSignOut(false)} onConfirm={signOut} />
             <FeedbackModal isOpen={showFeedback} onClose={() => setShowFeedback(false)} />
@@ -296,7 +257,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
             )}
 
             {/* Main */}
-            <main className="w-full min-w-0 flex-1 bg-white lg:ml-72">
+            <main className={`w-full min-w-0 flex-1 bg-white transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border/10 bg-white px-4 md:px-8">
                     <div className="flex min-w-0 items-center gap-3">
                         <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="-ml-2 p-2 text-text-tertiary lg:hidden">
