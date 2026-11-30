@@ -88,6 +88,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/pratiksha-ticket-review",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/whatsapp-reminders",
       "schedule": "*/5 * * * *"
     },

@@ -63,6 +63,7 @@ import ProcurementCatalogModal from "@/frontend/components/procurement/Procureme
 import ConfirmModal from "@/frontend/components/ui/ConfirmModal";
 import { Toast } from "@/frontend/components/ui/Toast";
 import ProcurementComparativeFlow from "@/frontend/components/dashboard/ProcurementComparativeFlow";
+import PratikshaNotes from "@/frontend/components/tickets/PratikshaNotes";
 import LogAssetWorkModal from "@/frontend/components/assets/LogAssetWorkModal";
 import { SLABreachDetailsCard } from "@/frontend/components/tickets/SLABreachDetailsCard";
 import TicketAttachments from "@/frontend/components/tickets/TicketAttachments";
@@ -103,6 +104,7 @@ interface Ticket {
   raised_by: string;
   created_by?: string; // Support both for safety
   assigned_to?: string;
+  organization_id?: string | null;
   property_id: string;
   property?: { name: string };
   category_id?: string;
@@ -1849,6 +1851,7 @@ export default function TicketDetailPage() {
                   </h1>
                 </div>
                 <div className="flex items-center gap-1.5 flex-shrink-0">
+                  {canManage && typeof ticketId === 'string' && (ticketOrgId || ticket.organization_id) && <PratikshaNotes ticketId={ticketId} orgId={String(ticketOrgId || ticket.organization_id)} initiallyOpen={searchParams.get('pratiksha') === '1'} />}
                   <button
                     onClick={() => setShareOpen(true)}
                     className={`p-2 rounded-lg transition-all ${isDark ? "hover:bg-[#21262d] text-slate-500 hover:text-blue-400" : "hover:bg-blue-50 text-slate-400 hover:text-blue-600"}`}

@@ -226,6 +226,7 @@ export interface TicketCardProps {
     // Validation actions (shown when status is PENDING_VALIDATION)
     onValidate?: (e: React.MouseEvent) => void;
     onReject?: (e: React.MouseEvent) => void;
+    footerAction?: React.ReactNode;
 }
 
 /** The 5 fixed steps of the strip on top of the card (owner 2026-11-20). */
@@ -306,6 +307,7 @@ export default function TicketCard({
     onDelete,
     onValidate,
     onReject,
+    footerAction,
     hasMaterialRequest,
     isVendorTagged,
 }: TicketCardProps) {
@@ -647,6 +649,8 @@ export default function TicketCard({
                     <ChevronRight className="h-[18px] w-[18px]" strokeWidth={2.5} aria-hidden="true" />
                 </button>
             </div>
+
+            {footerAction && <div className="pb-2" onClick={(e) => e.stopPropagation()}>{footerAction}</div>}
 
             {/* Validation Actions — shown only when pending client approval */}
             {normalizedStatus === 'PENDING_VALIDATION' && (onValidate || onReject) && (
