@@ -9,8 +9,7 @@ import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 
-// ECHO in the real workspace (same host as recruitment-workspace.browser.test.mjs): the briefing strip, the drawer, both
-// mutes, a spoken turn with a fake microphone, a blocked microphone, and the phone layout. The API is stubbed.
+// The real HR sign-in page and Recruitment workspace with stubbed API responses and browser speech recognition.
 
 /** Two seconds of silence, so "Speaking" is on screen long enough to assert. */
 function silentWav(seconds = 2, rate = 8000) {
@@ -21,16 +20,17 @@ function silentWav(seconds = 2, rate = 8000) {
  return Buffer.concat([head, data]);
 }
 
-test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and phone layout', { timeout: 180000 }, async () => {
+test('ECHO: sign-in briefing, wake word, voice controls, manual recording and phone layout', { timeout: 180000 }, async () => {
  const root = process.cwd();
  const bundle = await build({
-  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import {ThemeProvider} from './frontend/context/ThemeContext'; createRoot(document.getElementById('root')).render(<ThemeProvider><Workspace orgId="test-org"/></ThemeProvider>);`, loader: 'tsx', resolveDir: root },
+  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import Landing from './app/(dashboard)/[orgId]/hr-tickets/page'; import {ThemeProvider} from './frontend/context/ThemeContext'; const params=Promise.resolve({orgId:'test-org'}); createRoot(document.getElementById('root')).render(<ThemeProvider>{location.pathname.endsWith('hr-tickets') ? <Landing params={params}/> : <Workspace orgId="test-org"/>}</ThemeProvider>);`, loader: 'tsx', resolveDir: root },
   bundle: true, write: false, format: 'iife', platform: 'browser', tsconfig: resolve('tsconfig.json'), define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' },
   plugins: [{ name: 'test-host', setup(b) {
-   b.onResolve({ filter: /^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar)$/ }, args => ({ path: args.path, namespace: 'host' }));
+   b.onResolve({ filter: /^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent)$/ }, args => ({ path: args.path, namespace: 'host' }));
    b.onLoad({ filter: /.*/, namespace: 'host' }, args => ({ loader: 'jsx', resolveDir: root, contents:
-    args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},membership:{},loading:false});` :
+    args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},session:{access_token:'test.'+btoa(JSON.stringify({session_id:sessionStorage.getItem('test-login')||'login-one'}))+'.test'},membership:{all_org_memberships:[{org_id:'test-org',role:'hr'}]},loading:false});` :
     args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr'];` :
+    args.path.includes('HRTicketsContent') ? `import React from 'react'; export default function Tickets(){return <h1>HR Console</h1>}` :
     args.path === 'next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
     `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   } }],
@@ -46,7 +46,7 @@ test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and ph
  const shots = process.env.ECHO_SCREENSHOTS;
  if (shots) await mkdir(shots, { recursive: true });
 
- const BRIEF = 'Good morning. Your next interview is with Rahul Mehta in 25 minutes. 2 scorecards are still pending.';
+ const BRIEF = 'Good morning, Aditi. Your next interview is with Rahul Mehta in 25 minutes. 2 scorecards are still pending.';
  const route0 = { view: null, kind: null, name: null, useSelected: false, query: null };
  /** Stubs the API on a page and records what ECHO asked for. */
  async function stub(page) {
@@ -59,7 +59,7 @@ test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and ph
    if (path === '/api/candidates/assistant') {
     const turn = req.postDataJSON(); seen.turns.push(turn);
     const reply = more => json({ sources: [], spokenSig: 'sig', ...more });
-    if (turn.resume?.tool === 'brief') return reply({ tool: 'brief', display: BRIEF, spoken: 'Good morning. Your next interview starts in 25 minutes.', links: [{ label: '1 to go today', nav: { view: 'interviews' } }, { label: '2 scorecards pending', nav: { view: 'scorecards' } }] });
+    if (turn.resume?.tool === 'brief') return reply({ tool: 'brief', display: BRIEF, spoken: 'Good morning, Aditi. Your next interview starts in 25 minutes.', links: [{ label: '1 to go today', nav: { view: 'interviews' } }, { label: '2 scorecards pending', nav: { view: 'scorecards' } }] });
     if (turn.resume?.useSelected) return reply({ tool: 'open_record', display: 'Opened the offers for Rahul Mehta.', spoken: 'Opened.', navigate: { view: 'offers' }, selection: turn.context });
     if (/rahul/i.test(turn.text)) return reply({ tool: 'open_record', display: '2 candidates match "Rahul". Which one?', spoken: '2 candidates match that name.', choices: ['Rahul Mehta', 'Rahul Verma'].map((label, i) => ({ label, detail: 'Facilities Manager', resume: { ...route0, tool: 'open_record', kind: 'candidate', useSelected: true }, context: { candidate: { applicationId: `1000000${i}-0000-4000-8000-000000000001`, name: label } } })) });
     return reply({ tool: 'open_view', display: '2 scorecards are pending.', spoken: '2 scorecards are pending.', sources: [{ kind: 'candidate', title: 'Rahul Mehta', detail: 'Round 1', open: { view: 'candidates', applicationId: 'app-1' } }] });
@@ -89,7 +89,7 @@ test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and ph
   const strip = page.getByRole('region', { name: 'ECHO briefing' });
   await strip.getByText(BRIEF).waitFor();
 
-  // The greeting is spoken once; Stop and Mute ECHO both end it.
+  // The greeting is spoken once per sign-in and remembered across workspaces.
   await strip.getByText('Speaking').waitFor();
   assert.equal(seen.speak, 1);
   assert.deepEqual(seen.turns[seen.turns.length - 1].resume.tool, 'brief', 'the greeting names its tool, so no model call is needed');
@@ -97,7 +97,7 @@ test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and ph
   await strip.getByText('Ready').waitFor();
   if (shots) await page.screenshot({ path: resolve(shots, 'echo-strip-1440.png') });
 
-  // Same day, same person: the text comes back, the voice does not.
+  // Same sign-in: reload preserves the speech state while loading fresh facts.
   await page.reload();
   await strip.getByText(BRIEF).waitFor();
   await strip.getByRole('button', { name: 'Play briefing' }).waitFor();
@@ -182,6 +182,108 @@ test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and ph
   assert.deepEqual(errors, []);
   await context.close();
 
+  // ---- Hands-free on the HR sign-in destination and Recruitment ----
+  const voiceContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  const voice = await voiceContext.newPage();
+  voice.setDefaultTimeout(10_000);
+  const voiceErrors = []; voice.on('pageerror', e => voiceErrors.push(e.message));
+  await voice.addInitScript(() => {
+   let active = null;
+   class LocalSpeech {
+    processLocally = false;
+    static async install(options) {
+     window.installedSpeech = options;
+     return true;
+    }
+    start() {
+     if (!this.processLocally || !this.continuous || active) throw new Error('Expected a single on-device listener');
+     active = this;
+     this.onstart?.();
+    }
+    abort() { if (active === this) active = null; }
+   }
+   window.SpeechRecognition = LocalSpeech;
+   window.sayToEcho = (words, isFinal = true) => active?.onresult?.({ resultIndex: 0, results: [{ isFinal, 0: { transcript: words } }] });
+   window.echoListening = () => !!active;
+   window.endRecognition = () => {
+    const listener = active;
+    active = null;
+    listener?.onend?.();
+   };
+   window.setEchoVisibility = hidden => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+   };
+   if (location.pathname.endsWith('hr-tickets')) {
+    const play = HTMLMediaElement.prototype.play;
+    let blocked = true;
+    HTMLMediaElement.prototype.play = function () {
+     if (blocked) { blocked = false; return Promise.reject(new DOMException('Autoplay blocked', 'NotAllowedError')); }
+     return play.call(this);
+    };
+   }
+  });
+  const voiceSeen = await stub(voice);
+  await voice.goto(url.replace('/recruitment', '/hr-tickets'));
+  const voiceStrip = voice.getByRole('region', { name: 'ECHO briefing' });
+  await voiceStrip.getByText(BRIEF).waitFor();
+  await voiceStrip.getByText(/browser paused the greeting/).waitFor();
+  assert.equal(await voice.evaluate(() => window.echoListening()), false, 'the microphone opens only after opt-in');
+  await voice.getByRole('heading', { name: 'HR Console' }).click();
+  await voiceStrip.getByText('Speaking').waitFor();
+  await voiceStrip.getByRole('button', { name: 'Stop' }).click();
+  assert.equal(voiceSeen.speak, 1, 'the browser retries the prepared greeting on a trusted interaction');
+
+  await voice.goto(url);
+  await voiceStrip.getByText(BRIEF).waitFor();
+  assert.equal(voiceSeen.speak, 1, 'opening Recruitment after HR sign-in does not replay the greeting');
+  await voice.evaluate(() => sessionStorage.setItem('test-login', 'login-two'));
+  await voice.reload();
+  await voiceStrip.getByText('Speaking').waitFor();
+  assert.equal(voiceSeen.speak, 2, 'a fresh sign-in gets a new greeting on the same day');
+  const handsFree = voiceStrip.getByRole('button', { name: 'Hands-free voice' });
+  await handsFree.click();
+  await voice.waitForFunction(() => window.echoListening());
+  assert.equal(await voice.evaluate(() => window.installedSpeech.processLocally), true);
+  await voice.evaluate(() => window.sayToEcho('stop'));
+  await voiceStrip.getByText('Say “Hey Echo”').waitFor();
+  const before = voiceSeen.turns.length;
+  await voice.evaluate(() => {
+   window.sayToEcho('ordinary background conversation');
+   window.sayToEcho('Hey Echo show scorecards', false);
+  });
+  assert.equal(voiceSeen.turns.length, before);
+  assert.equal(await voice.getByRole('complementary', { name: 'ECHO conversation' }).count(), 0);
+
+  await voice.evaluate(() => window.sayToEcho('Hey Echo'));
+  const voiceDrawer = voice.getByRole('complementary', { name: 'ECHO conversation' });
+  await voiceDrawer.getByText('Listening for your request').waitFor();
+  await voice.evaluate(() => window.sayToEcho('Show pending scorecards'));
+  await voiceDrawer.getByText('2 scorecards are pending.').waitFor();
+  await voiceDrawer.getByText('Speaking').waitFor();
+  assert.equal(voiceSeen.turns.at(-1).text, 'Show pending scorecards');
+  assert.equal(voiceSeen.speech, 0, 'on-device recognition sends no audio to the speech endpoint');
+  await voice.evaluate(() => window.sayToEcho('please stay quiet'));
+  await voiceDrawer.getByText('ECHO muted').first().waitFor();
+  assert.equal(await voiceDrawer.getByRole('button', { name: 'Mute ECHO' }).getAttribute('aria-pressed'), 'true');
+  await voice.evaluate(() => window.sayToEcho('Hey Echo, open Rahul'));
+  await voiceDrawer.getByText('2 candidates match "Rahul". Which one?').waitFor();
+  assert.equal(voiceSeen.speak, 3, 'quiet mode suppresses the next spoken reply');
+
+  await voice.evaluate(() => window.endRecognition());
+  await voice.waitForFunction(() => window.echoListening());
+  await voice.evaluate(() => window.setEchoVisibility(true));
+  await voice.waitForFunction(() => !window.echoListening());
+  await voice.evaluate(() => window.setEchoVisibility(false));
+  await voice.waitForFunction(() => window.echoListening());
+  await voice.evaluate(() => window.sayToEcho('Hey Echo, go to sleep'));
+  await voice.waitForFunction(() => !window.echoListening());
+  assert.equal(await handsFree.getAttribute('aria-pressed'), 'false');
+  assert.equal(voiceSeen.turns.at(-1).text, 'open Rahul', 'voice controls were handled locally');
+  assert.deepEqual(voiceErrors, []);
+  await voiceContext.close();
+
   // ---- Phone, with the microphone refused ----
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
   const small = await phone.newPage();
@@ -197,6 +299,9 @@ test('ECHO: briefing, drawer, both mutes, spoken turn, blocked microphone and ph
   await sheet.waitFor();
   assert.equal(await sheet.evaluate(el => getComputedStyle(el).position), 'fixed', 'a bottom sheet on a phone');
   assert.ok(await sheet.evaluate(el => el.getBoundingClientRect().width <= 390 && el.scrollWidth <= el.clientWidth + 1), 'the sheet fits the phone without sideways scrolling');
+  await small.evaluate(() => { window.SpeechRecognition = window.webkitSpeechRecognition = undefined; });
+  await sheet.getByRole('button', { name: 'Hands-free voice' }).click();
+  await sheet.getByText('On-device hands-free voice is unavailable in this browser. You can still tap to talk or type.').waitFor();
   await sheet.getByRole('button', { name: 'Talk to ECHO' }).click();
   await sheet.getByText('The microphone is blocked. You can type instead.').waitFor();
   await sheet.getByLabel('Type to ECHO').fill('show pending scorecards');

@@ -43,21 +43,21 @@ async function liveEntries<T extends {candidate_id:string;application_id?:string
   return rows.filter(r=>(r.application_id?records.has(r.application_id):people.has(r.candidate_id)) && (!r.position_id||positions.has(r.position_id)));
 }
 
-export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false, viewer?:{userId:string;roles:CandidateRoleFacts}): Promise<RecruitmentDashboard> {
+export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false, viewer?:{userId:string;roles:CandidateRoleFacts}, workOnly = false): Promise<RecruitmentDashboard> {
   const month=indiaDay(now).slice(0,7);
   const [{ stages }, positions, config, approved, total, added] = await Promise.all([
     loadStages(client, orgId), listPositions(client, orgId, "open", true, undefined, includeSpotlight), loadRecruitmentConfig(client, orgId),
-    allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b)),
-    client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null),
-    client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString()),
+    workOnly ? [] : allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b)),
+    workOnly ? null : client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null),
+    workOnly ? null : client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString()),
   ]);
   const approvedAt=new Map(approved.map(r=>[r.position_id,r.decided_at]));
-  if(total.error || added.error)throw total.error??added.error;
+  if(total?.error || added?.error)throw total?.error??added?.error;
   const columns = boardColumns(stages, () => true);
   const columnOf = new Map(columns.flatMap((c, i) => c.stages.map((s) => [s.key, i] as const)));
   const byId = new Map(positions.map(p => [p.id, p]));
   const titleOf = new Map(positions.map((p) => [p.id, p.title]));
-  const positionIds = positions.map((p) => p.id);
+  const positionIds = positions.filter(p => !workOnly || !viewer || p.recruiterId === viewer.userId).map(p => p.id);
 
   // Today in India: midnight to midnight IST.
   const ist = new Date(now.getTime() + 5.5 * 3_600_000);
@@ -172,29 +172,30 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     return { id: p.id, title: p.title, location: p.location, recruiterName: p.recruiterName, daysOpen, targetDays: p.targetDays, ageing, inPipeline: n, nextAction, byColumn: inColumn(false), rejectedByColumn: inColumn(true) };
   }).sort((a, b) => Number(b.ageing) - Number(a.ageing) || b.daysOpen - a.daysOpen);
 
-  const funnel = columns.map((c) => ({
+  const funnel = workOnly ? [] : columns.map((c) => ({
     column: c.name,
     count: memberRows.filter((m) => c.stages.some((s) => s.key === m.stage && s.kind !== "rejected")).length,
     rejected: memberRows.filter((m) => c.stages.some((s) => s.key === m.stage && s.kind === "rejected")).length,
   }));
 
   const [sources, report, mail] = await Promise.all([
-    pipelineSources(client, orgId, [...new Set(memberRows.map(m => m.candidate_id))]).catch(error => {
+    workOnly ? [] : pipelineSources(client, orgId, [...new Set(memberRows.map(m => m.candidate_id))]).catch(error => {
       console.error("[candidates] dashboard sources failed", error);
       return [];
     }),
-    recruitmentReport(client, orgId, new Date(+now - 90 * DAY), now).catch(error => {
+    workOnly ? undefined : recruitmentReport(client, orgId, new Date(+now - 90 * DAY), now).catch(error => {
       console.error("[candidates] dashboard metrics failed", error);
       return undefined;
     }),
     emailAlerts(client, orgId, now).catch(error => {
+      if (workOnly) throw error;
       console.error("[candidates] dashboard email alerts failed", error);
       return [];
     }),
   ]);
 
   const dashboard:RecruitmentDashboard = {
-    database:{total:total.count??0,addedThisMonth:added.count??0},
+    database:workOnly?undefined:{total:total?.count??0,addedThisMonth:added?.count??0},
     activeCandidates: new Set(active.map(m => m.candidate_id)).size,
     interviewWeek,
     activity: includeSpotlight ? {

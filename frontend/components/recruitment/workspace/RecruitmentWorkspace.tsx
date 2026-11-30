@@ -12,7 +12,7 @@ import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
 import type { HubTab } from './RecruitmentHub';
-import EchoAssistant from './EchoAssistant';
+import EchoAssistant, { echoLoginId } from './EchoAssistant';
 import type { EchoNav } from '@/backend/lib/candidates/assistant-types';
 import { useTheme } from '@/frontend/context/ThemeContext';
 import { api, qs } from '@/frontend/components/candidates/api';
@@ -109,8 +109,9 @@ const RAIL_ROW_ON = 'font-semibold text-primary-dark dark:text-primary';
 
 export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const searchParams = useSearchParams();
-    const { user, membership } = useAuth();
-    const [tab, setTab] = useState<HubTab>('overview');
+    const { user, session, membership } = useAuth();
+    const loginId = echoLoginId(session?.access_token);
+    const [tab, setTab] = useState<HubTab>(() => searchParams?.get('tab') === 'interviews' ? 'interviews' : 'overview');
     const { theme, toggleTheme } = useTheme();
     const [accessAttempt, setAccessAttempt] = useState(0);
     const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
@@ -162,6 +163,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     // ECHO (owner 2026-11-30): its drawer sits in this row beside the page, and it opens screens through `go`.
     const [echoSlot, setEchoSlot] = useState<HTMLDivElement | null>(null);
+    const [echoHeader, setEchoHeader] = useState<HTMLDivElement | null>(null);
     const [echoPosition, setEchoPosition] = useState<string | undefined>();
     const openFromEcho = useCallback((nav: EchoNav) => {
         if (nav.view === 'interviews' || nav.view === 'scorecards') { setTab(nav.view === 'interviews' ? 'interviews' : 'overview'); go('home'); }
@@ -309,6 +311,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                     {!restricted && view === 'home' && <Suspense fallback={<Spinner />}><HubTabs tab={tab} setTab={setTab} /></Suspense>}
                     <div className="grow" />
                     {refreshButton}
+                    {!restricted && view !== 'home' && <div ref={setEchoHeader} className="flex items-center gap-2" />}
                     <div role="group" aria-label="Color theme" className="flex rounded-xl border border-border bg-surface p-1">
                         <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary hover:text-text-primary'}`}><Sun className="h-[18px] w-[18px]" aria-hidden /></button>
                         <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary'}`}><Moon className="h-[18px] w-[18px]" aria-hidden /></button>
@@ -334,7 +337,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         </Suspense>
                     </Activity>
                 ) : (<>
-                {user?.id && <EchoAssistant key={`${orgId}:${user.id}`} orgId={orgId} userId={user.id} showStrip={view === 'home'} drawerSlot={echoSlot} onNavigate={openFromEcho} />}
+                {user?.id && <EchoAssistant key={`${orgId}:${user.id}:${loginId}`} orgId={orgId} userId={user.id} loginId={loginId} showStrip={view === 'home'} drawerSlot={echoSlot} headerSlot={echoHeader} onNavigate={openFromEcho} />}
 
                 {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><Suspense fallback={<Spinner />}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Suspense></Activity>}
 
