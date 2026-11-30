@@ -20,7 +20,7 @@ export async function pauseTicketSLA(
 ): Promise<PauseSLAResult> {
     const { data: ticket, error } = await supabase
         .from('tickets')
-        .select('id, ticket_number, status, sla_paused, sla_paused_at, sla_pause_reason, total_paused_minutes, sla_deadline')
+        .select('id, ticket_number, status, sla_enabled, sla_paused, sla_paused_at, sla_pause_reason, total_paused_minutes, sla_deadline')
         .eq('id', ticketId)
         .single();
 
@@ -30,7 +30,7 @@ export async function pauseTicketSLA(
     }
 
     // Do not pause already closed or resolved tickets
-    if (['resolved', 'closed'].includes(ticket.status)) {
+    if (ticket.sla_enabled === false || ['resolved', 'closed'].includes(ticket.status)) {
         return { success: true, ticketId, action: 'no_change' };
     }
 

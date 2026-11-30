@@ -876,7 +876,7 @@ export const WhatsAppEventProcessor = {
                 raised_by_phone: raiser.phone || 'N/A',
                 requester: raiser.name,
                 requester_phone: raiser.phone || 'N/A',
-                target_sla: (ticket?.sla_deadline || payload.sla_deadline) ? formatWhatsAppDateTime(ticket?.sla_deadline || payload.sla_deadline) : 'Standard SLA',
+                target_sla: ticket?.sla_enabled === false ? '—' : (ticket?.sla_deadline || payload.sla_deadline) ? formatWhatsAppDateTime(ticket?.sla_deadline || payload.sla_deadline) : 'Standard SLA',
                 ticket_id: ticketId || ''
             },
             summaryMessage: `Ticket #${ticket?.ticket_number || payload.ticket_number || 'N/A'} (${ticket?.title || payload.title}) assigned to ${assignee.name}`,

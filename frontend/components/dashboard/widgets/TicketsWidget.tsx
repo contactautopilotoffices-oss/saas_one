@@ -46,6 +46,7 @@ interface Payload {
     resolved: number;
     pending_validation: number;
     sla_breached: number;
+    sla_tracked: number;
     urgent_open: number;
     properties: PropertyRow[];
     trends: { total: number[]; resolved: number[]; active: number[]; pending: number[] };
@@ -62,13 +63,14 @@ export default function TicketsWidget({ orgId, size, onSeverity, onHeadline, onF
     // owes it a decision.
     const active = data ? data.open_tickets + data.in_progress + data.pending_validation : 0;
     const breached = data?.sla_breached ?? 0;
+    const tracked = data?.sla_tracked ?? 0;
 
 
     useEffect(() => { onFetchedAt?.(fetchedAt); }, [fetchedAt, onFetchedAt]);
     useEffect(() => {
         if (!data) { onSeverity('ok'); onHeadline?.(null); return; }
 
-        const share = active > 0 ? breached / active : 0;
+        const share = tracked > 0 ? breached / tracked : 0;
         onSeverity(
             breached >= 20 || share >= 0.25 ? 'critical'
                 : breached > 0 || data.urgent_open >= 5 ? 'warn'
@@ -79,10 +81,10 @@ export default function TicketsWidget({ orgId, size, onSeverity, onHeadline, onF
             active === 0
                 ? 'No open tickets anywhere in the estate.'
                 : breached > 0
-                    ? `${breached} of ${active} open tickets are past their SLA deadline.`
-                    : `${active} tickets open, none past SLA.`,
+                    ? `${breached} of ${tracked} open tickets with SLA tracking are past their deadline.`
+                    : `${active} tickets open${tracked > 0 ? ', none past SLA' : ''}.`,
         );
-    }, [data, active, breached, onSeverity, onHeadline]);
+    }, [data, active, breached, tracked, onSeverity, onHeadline]);
 
     if (loading) return <WidgetSkeleton lines={3} />;
     if (error === 'forbidden') return null;
@@ -93,7 +95,7 @@ export default function TicketsWidget({ orgId, size, onSeverity, onHeadline, onF
     // Positive = closing faster than tickets arrive. Higher is better, so the chip is
     // told as much — otherwise "+18%" would render red for good news.
     const clearance = raised30 > 0 ? ((closed30 - raised30) / raised30) * 100 : null;
-    const breachShare = active > 0 ? (breached / active) * 100 : 0;
+    const breachShare = tracked > 0 ? (breached / tracked) * 100 : 0;
 
     // sm — one question: how big is the backlog?
     if (size === 'sm') {
@@ -157,7 +159,7 @@ export default function TicketsWidget({ orgId, size, onSeverity, onHeadline, onF
                 <div className="mt-2.5">
                     <ProgressBar pct={breachShare} tone={breachShare >= 25 ? 'danger' : 'warn'} />
                     <p className="text-[10px] font-bold text-text-tertiary mt-1 tabular-nums">
-                        {breachShare.toFixed(0)}% of the open backlog has already breached SLA
+                        {breachShare.toFixed(0)}% of open tickets with SLA tracking have breached their deadline
                     </p>
                 </div>
             )}

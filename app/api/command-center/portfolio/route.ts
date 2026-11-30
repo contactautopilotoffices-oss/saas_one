@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
     const [ticketsRes, ppmRes, anomalyRes] = await Promise.all([
         supabaseAdmin
             .from('tickets')
-            .select('id, property_id, status, sla_deadline, sla_breached, created_at')
+            .select('id, property_id, status, sla_enabled, sla_deadline, sla_breached, created_at')
             .in('property_id', propertyIds)
             .in('status', ACTIVE_TICKET_STATUSES)
             .range(0, ROW_CEILING - 1),
@@ -90,11 +90,12 @@ export async function GET(request: NextRequest) {
 
     type Ticket = {
         id: string; property_id: string | null; status: string;
-        sla_deadline: string | null; sla_breached: boolean | null; created_at: string | null;
+        sla_enabled: boolean; sla_deadline: string | null; sla_breached: boolean | null; created_at: string | null;
     };
     const tickets = (ticketsRes.data || []) as Ticket[];
 
     const openByProp = new Map<string, number>();
+    const trackedByProp = new Map<string, number>();
     const breachedByProp = new Map<string, number>();
     const bump = (m: Map<string, number>, k: string | null) => {
         if (k) m.set(k, (m.get(k) || 0) + 1);
@@ -102,6 +103,8 @@ export async function GET(request: NextRequest) {
 
     for (const t of tickets) {
         bump(openByProp, t.property_id);
+        if (!t.sla_enabled) continue;
+        bump(trackedByProp, t.property_id);
         const breached = t.sla_breached === true
             || (t.sla_deadline !== null && t.sla_deadline < nowIso);
         if (breached) bump(breachedByProp, t.property_id);
@@ -195,6 +198,7 @@ export async function GET(request: NextRequest) {
     const result: PropertyHealth[] = active.map(p => {
         const components = buildComponents({
             activeTickets: ticketsAvailable ? (openByProp.get(p.id) || 0) : null,
+            slaTrackedTickets: trackedByProp.get(p.id) || 0,
             slaBreached: ticketsAvailable ? (breachedByProp.get(p.id) || 0) : null,
             ppmTotal: ppmAvailable ? (ppmTotalByProp.get(p.id) || 0) : null,
             ppmOverdue: ppmAvailable ? (ppmOverdueByProp.get(p.id) || 0) : null,

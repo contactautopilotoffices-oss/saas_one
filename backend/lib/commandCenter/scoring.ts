@@ -80,6 +80,7 @@ function ramp(value: number, worst: number, max: number): number {
 export interface RawSignals {
     /** Active tickets at this property. Null when tickets are unreadable. */
     activeTickets: number | null;
+    slaTrackedTickets: number;
     /** Of those, how many are past SLA. */
     slaBreached: number | null;
     /** Total PPM tasks for this property — the denominator. */
@@ -104,11 +105,9 @@ export function buildComponents(s: RawSignals): ScoreComponent[] {
         available: value !== null,
     });
 
-    // SLA breach RATE. Needs at least one active ticket to be a meaningful proportion —
-    // "0 of 0 breached" is not a clean bill of health, it is no information.
     const hasTickets = s.activeTickets !== null && s.activeTickets > 0;
-    const breachRate = hasTickets && s.slaBreached !== null
-        ? (s.slaBreached / (s.activeTickets as number)) * 100
+    const breachRate = s.slaTrackedTickets > 0 && s.slaBreached !== null
+        ? (s.slaBreached / s.slaTrackedTickets) * 100
         : null;
 
     // Backlog stays absolute, but only counts for a property that is on the ticketing
