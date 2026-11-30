@@ -211,15 +211,26 @@ export default function LaunchAbmCampaign() {
     return (
         <div className="space-y-4">
             <div className="bg-surface rounded-2xl border border-border overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-border flex items-center gap-2">
-                    <Rocket className="w-4 h-4 text-violet-500" />
-                    <h2 className="text-sm font-black text-text-primary">Launch an ABM campaign</h2>
+                <div className="px-5 py-4 border-b border-border bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-violet-950/20 dark:to-indigo-950/20 flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-violet-400 to-indigo-500 flex items-center justify-center shrink-0 shadow-md shadow-violet-500/25">
+                        <Rocket className="w-4 h-4 text-white" />
+                    </div>
+                    <div className="min-w-0 mr-auto">
+                        <h2 className="text-sm font-black text-text-primary">Launch an ABM campaign</h2>
+                        <p className="text-[11px] text-text-tertiary">
+                            Pick who to reach, review the cost, then queue it
+                        </p>
+                    </div>
                     <button
                         type="button"
                         onClick={() => setShowHelp((v) => !v)}
                         aria-expanded={showHelp}
-                        aria-label="What is ABM?"
-                        className="ml-auto w-5 h-5 rounded-full border border-border text-text-tertiary hover:text-text-primary hover:border-text-tertiary transition-colors inline-flex items-center justify-center text-[11px] font-black"
+                        aria-label="What does the ABM Tracker do?"
+                        className={`w-7 h-7 rounded-full border transition-colors inline-flex items-center justify-center text-xs font-black shrink-0 ${
+                            showHelp
+                                ? 'bg-violet-500 border-violet-500 text-white'
+                                : 'border-border bg-surface text-text-tertiary hover:text-violet-600 hover:border-violet-400'
+                        }`}
                     >
                         i
                     </button>
@@ -285,14 +296,18 @@ export default function LaunchAbmCampaign() {
                             <button
                                 type="button"
                                 onClick={() => { setLeadSource('oppora'); setConfirming(false); }}
-                                className={`text-left p-3 rounded-xl border transition-colors ${
+                                className={`text-left p-4 rounded-xl border-2 transition-all duration-150 ${
                                     !usingCsv
-                                        ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                                        ? 'border-violet-400 bg-gradient-to-br from-violet-50 to-indigo-50 dark:from-violet-950/30 dark:to-indigo-950/20 shadow-sm'
                                         : 'border-border bg-surface-elevated hover:border-text-tertiary'
                                 }`}
                             >
                                 <span className="flex items-center gap-2">
-                                    <Search className={`w-4 h-4 ${!usingCsv ? 'text-primary' : 'text-text-tertiary'}`} />
+                                    <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                        !usingCsv ? 'bg-gradient-to-br from-violet-400 to-indigo-500 shadow-sm shadow-violet-500/25' : 'bg-surface border border-border'
+                                    }`}>
+                                        <Search className={`w-3.5 h-3.5 ${!usingCsv ? 'text-white' : 'text-text-tertiary'}`} />
+                                    </span>
                                     <span className="text-sm font-bold text-text-primary">Find them with Oppora</span>
                                 </span>
                                 <span className="block text-[11px] text-text-secondary mt-1">
@@ -302,14 +317,18 @@ export default function LaunchAbmCampaign() {
                             <button
                                 type="button"
                                 onClick={() => { setLeadSource('csv'); setConfirming(false); }}
-                                className={`text-left p-3 rounded-xl border transition-colors ${
+                                className={`text-left p-4 rounded-xl border-2 transition-all duration-150 ${
                                     usingCsv
-                                        ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                                        ? 'border-emerald-400 bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 shadow-sm'
                                         : 'border-border bg-surface-elevated hover:border-text-tertiary'
                                 }`}
                             >
                                 <span className="flex items-center gap-2">
-                                    <Upload className={`w-4 h-4 ${usingCsv ? 'text-primary' : 'text-text-tertiary'}`} />
+                                    <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                                        usingCsv ? 'bg-gradient-to-br from-emerald-400 to-teal-500 shadow-sm shadow-emerald-500/25' : 'bg-surface border border-border'
+                                    }`}>
+                                        <Upload className={`w-3.5 h-3.5 ${usingCsv ? 'text-white' : 'text-text-tertiary'}`} />
+                                    </span>
                                     <span className="text-sm font-bold text-text-primary">Upload a CSV</span>
                                 </span>
                                 <span className="block text-[11px] text-text-secondary mt-1">
@@ -573,7 +592,7 @@ export default function LaunchAbmCampaign() {
                                 type="button"
                                 disabled={!canSubmit}
                                 onClick={() => setConfirming(true)}
-                                className="px-4 py-2 rounded-xl bg-primary text-text-inverse text-sm font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:opacity-90 transition-opacity"
+                                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-600 text-white text-sm font-bold shadow-md shadow-violet-500/25 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none hover:from-violet-600 hover:to-indigo-700 transition-all"
                             >
                                 Queue campaign
                             </button>
@@ -583,7 +602,7 @@ export default function LaunchAbmCampaign() {
                                     type="button"
                                     disabled={submitting}
                                     onClick={submit}
-                                    className="px-4 py-2 rounded-xl bg-amber-500 text-white text-sm font-bold disabled:opacity-40 hover:opacity-90 transition-opacity inline-flex items-center gap-2"
+                                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-sm font-bold shadow-md shadow-amber-500/25 disabled:opacity-40 hover:from-amber-600 hover:to-orange-600 transition-all inline-flex items-center gap-2"
                                 >
                                     {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                                     {submitting
