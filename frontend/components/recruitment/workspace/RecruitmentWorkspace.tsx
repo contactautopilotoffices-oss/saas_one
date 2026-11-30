@@ -11,6 +11,8 @@ import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
 import RecruitmentHub, { HubTabs, type HubTab } from './RecruitmentHub';
+import EchoAssistant from './EchoAssistant';
+import type { EchoNav } from '@/backend/lib/candidates/assistant-types';
 import { useTheme } from '@/frontend/context/ThemeContext';
 import { api, qs } from '@/frontend/components/candidates/api';
 import { BTN_SECONDARY, Spinner } from '@/frontend/components/candidates/ui';
@@ -108,12 +110,20 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         if (url.href !== window.location.href) window.history.replaceState(null, '', url);
     }, []);
 
+    // ECHO (owner 2026-11-30): its drawer sits in this row beside the page, and it opens screens through `go`.
+    const [echoSlot, setEchoSlot] = useState<HTMLDivElement | null>(null);
+    const [echoPosition, setEchoPosition] = useState<string | undefined>();
+    const openFromEcho = useCallback((nav: EchoNav) => {
+        if (nav.view === 'interviews' || nav.view === 'scorecards') { setTab(nav.view === 'interviews' ? 'interviews' : 'overview'); go('home'); }
+        else go(nav.view);
+        if (nav.positionId) setEchoPosition(nav.positionId);
+    }, [go]);
+
     // Back to the app: the HR logins' home is the HR console, everyone else's (Tech, admins) the dashboard.
     // Same role source as the shared sidebar.
     const role = (user?.user_metadata?.role || membership?.org_role || membership?.properties?.[0]?.role || 'employee').toLowerCase();
     const appHref = `/${orgId}${HR_SIDEBAR_ROLES.includes(role) ? '/hr-tickets' : '/dashboard'}`;
 
-    const firstName = ((user?.user_metadata?.full_name as string | undefined) || user?.email?.split('@')[0] || '').split(' ')[0];
     const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
 
     if (accessState?.orgId !== orgId) return <div className="p-5"><Spinner /></div>;
@@ -216,7 +226,9 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                     )}
                 </header>
 
-                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} firstName={firstName} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
+                {user?.id && <EchoAssistant key={`${orgId}:${user.id}`} orgId={orgId} userId={user.id} showStrip={view === 'home'} drawerSlot={echoSlot} onNavigate={openFromEcho} />}
+
+                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
 
                 {/* Every other rail item is the existing Recruitment view. Kept mounted once opened, so going Home and
                     back never loses a search or an upload in progress. */}
@@ -227,13 +239,14 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         collapseStyle="chevron"
                         view={view === 'home' ? null : view}
                         onViewChange={go}
-                        initialPositionId={searchParams?.get('position') ?? undefined}
+                        initialPositionId={echoPosition ?? searchParams?.get('position') ?? undefined}
                         refreshingView={isView(refreshingView) ? refreshingView : null}
                         importRefreshes={importRefreshes}
                         hideTabs
                     />
                 </div>
             </main>
+            <div ref={setEchoSlot} className="contents" />
         </div>
     );
 }

@@ -141,8 +141,10 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.keyboard.press('Escape');
    await page.getByRole('dialog').waitFor({state:'hidden'});
    await page.getByRole('tab',{name:'Overview',exact:true}).click();
-   await page.getByRole('region',{name:'Daily briefing',exact:true}).waitFor();
-   assert.equal(await page.getByRole('region',{name:'Daily briefing',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+   // Owner 2026-11-30: ECHO's strip is the briefing on Home; the Hub's own card is gone.
+   await page.getByRole('region',{name:'ECHO briefing',exact:true}).waitFor();
+   assert.equal(await page.getByRole('region',{name:'ECHO briefing',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+   assert.equal(await page.getByRole('region',{name:'Daily briefing',exact:true}).count(),0);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`home fits ${width}px`);
    if (screenshots) await page.screenshot({path:`${screenshots}/home-${width}.png`,fullPage:true});
    await page.locator('#recruitment-nav-positions').click();

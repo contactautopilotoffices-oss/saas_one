@@ -4173,14 +4173,6 @@ body:has([data-recruitment-workspace]) .recruitment-primary.recruitment-ai {
 }
 [data-recruitment-workspace] .halo-top { display: grid; gap: 12px; }
 @media(min-width:900px) { [data-recruitment-workspace] .halo-top { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); } }
-[data-recruitment-workspace] .halo-brief { min-height: 275px; border-radius: 32px; border-color: rgba(255,255,255,.95); }
-[data-recruitment-workspace] .halo-brief::before,
-[data-recruitment-workspace] .halo-brief::after { content: ''; position: absolute; pointer-events: none; width: 300px; height: 300px; border: 36px solid rgba(255,255,255,.2); border-radius: 50%; }
-[data-recruitment-workspace] .halo-brief::before { right: -100px; top: -130px; }
-[data-recruitment-workspace] .halo-brief::after { right: 20%; bottom: -270px; }
-[data-recruitment-workspace] .halo-brief > * { position: relative; z-index: 1; }
-[data-recruitment-workspace] .halo-brief-copy { font-size: clamp(1.5rem,1.875vw,2.65rem); line-height: 1.35; }
-[data-recruitment-workspace] .halo-brief-copy > span[class*="rounded"] { box-decoration-break: clone; }
 [data-recruitment-workspace] .halo-person { border-radius: 30px; }
 
 

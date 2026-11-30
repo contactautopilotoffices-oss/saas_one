@@ -124,7 +124,8 @@ async function run() {
     // 2026-11-16: the Recruitment calls' two jobs (call_transcribe, call_analyse) make the newest list this one
     // 2026-11-19: ticket_rules_draft, then ticket_photo, then ticket_category_suggest make the newest list this one
     // 2026-11-24: candidate_assignment_score (scoring a candidate's assignment) makes the newest list this one
-    const sqlJobs = read('supabase/migrations/20261129000015_recruitment_inbox_models.sql');
+    // 2026-11-30: ECHO's two jobs (candidate_assistant_route, candidate_assistant_answer) make the newest list this one
+    const sqlJobs = read('supabase/migrations/20261130000001_ai_models_echo_assistant.sql');
     check('every job in the catalog is allowed by the newest job list (which replaces the earlier ones)', C.AI_JOBS.every(j => sqlJobs.includes(`'${j.key}'`)));
     const earlier = [...read('supabase/migrations/20261114000001_unified_brain_ai_model_job.sql').matchAll(/'([a-z_]+)'/g)].map(m => m[1]).filter(j => /^(wa_|voice_|import_|superuser_|learning_|duplicate_|candidate_|brain_)/.test(j));
     check('and every job that could be saved before can still be saved', earlier.length >= 16 && earlier.every(j => sqlJobs.includes(`'${j}'`)), earlier.filter(j => !sqlJobs.includes(`'${j}'`)));
@@ -276,6 +277,8 @@ async function run() {
     ['backend/lib/candidates/email-work.ts', /jobCaller\('candidate_mail_triage'\)/],
     ['backend/lib/candidates/email-work.ts', /jobCaller\('candidate_mail_profile'\)/],
     ['backend/lib/candidates/dashboard-brief.ts', /jobCaller\('candidate_dashboard_brief'\)/],
+    ['backend/lib/candidates/assistant.ts', /jobCaller\("candidate_assistant_route"\)/],
+    ['backend/lib/candidates/assistant.ts', /jobCaller\("candidate_assistant_answer"\)/],
     ['backend/lib/candidates/assignment-score.ts', /jobCaller\("candidate_assignment_score"\)/],
     ['backend/lib/candidates/screening-questions.ts', /jobCaller\("candidate_screening_questions"\)/],
         ['backend/lib/callInsights/transcribe.ts', /chainFor\("call_transcribe"\)[\s\S]*return CALL_TRANSCRIBE_MODELS/],

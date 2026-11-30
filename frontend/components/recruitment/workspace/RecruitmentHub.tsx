@@ -1,10 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Check, ClipboardList, Lock, RefreshCw, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, ClipboardList, Lock, RefreshCw } from 'lucide-react';
 import { RequisitionDrawer } from '@/frontend/components/recruitment/RequisitionsView';
 import HubBars from './HubBars';
-import {briefSnapshot} from '@/backend/lib/candidates/dashboard-facts';
 import DashboardScorecards from './DashboardScorecards';
 import HubCandidates from './HubCandidates';
 import { INTERVIEW_STATUS_LABELS, OFFER_STATUS_LABELS, STATUS_LABELS, type CandidateRecord, type CandidateListResponse, type RecruitmentDashboard, type RequisitionListResponse } from '@/backend/lib/candidates/types';
@@ -20,7 +19,7 @@ import HubInsights from './HubInsights';
 import HubInterviews from './HubInterviews';
 import { onInterviewUpdate } from '@/frontend/components/candidates/interview-updates';
 
-// The Halo brief uses recorded facts; candidate actions reuse the existing profile and edit workflows.
+// Owner 2026-11-30: the daily briefing moved to ECHO's strip above this (EchoAssistant.tsx). Candidate actions reuse the existing profile and edit workflows.
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 
@@ -69,24 +68,17 @@ function ago(iso: string | null): string {
     const d = Math.floor(h / 24);
     return d === 1 ? 'yesterday' : `${d} days ago`;
 }
-function greeting(): string {
-    const hour = Number(new Date().toLocaleString('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }));
-    return hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-}
-
 const EMPTY_WORK:RecruitmentDashboard['today']={interviews:[],scorecardsPending:[],waiting:[],offersAwaiting:[]};
 
 interface DeckCard { key: string; tag: string; tone: Tone; title: string; text: string; cta: string; view: RecruitmentView }
 
-export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }: {
+export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     orgId: string;
-    firstName: string;
     tab: HubTab;
     setTab: (tab: HubTab) => void;
     onOpen: (view: RecruitmentView) => void;
 }) {
     const [scope,setScope]=useState<'mine'|'team'>('mine');
-    const [briefing,setBriefing]=useState<{key:string;text?:string;error?:string}|null>(null);
     const [data, setData] = useState<RecruitmentDashboard | null>(null);
     const [reqs, setReqs] = useState<RequisitionListResponse | null>(null);
     const [error, setError] = useState('');
@@ -161,19 +153,6 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
         window.addEventListener('focus',refresh);window.addEventListener('pageshow',refresh);document.addEventListener('visibilitychange',refresh);
         return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('pageshow',refresh);document.removeEventListener('visibilitychange',refresh);};
     },[]);
-    const ready=data!==null;
-    const snapshot=data?briefSnapshot(data,scope,new Date(asOf)):'';
-    const briefKey=`${orgId}:${scope}:${asOf}:${snapshot}`;
-    useEffect(()=>{
-        if(!ready)return;
-        const ctrl=new AbortController();
-        void api<{text:string;snapshot?:string}>('/api/candidates/dashboard/briefing',{method:'POST',json:{orgId,scope},signal:ctrl.signal,timeoutMs:20_000}).then(r=>{
-            if(ctrl.signal.aborted)return;
-            if(r.ok&&r.data.snapshot&&r.data.snapshot!==snapshot){setNonce(n=>n+1);return;}
-            setBriefing(r.ok?{key:briefKey,text:r.data.text}:{key:briefKey,error:r.error});
-        });
-        return()=>ctrl.abort();
-    },[orgId,scope,briefKey,ready,snapshot]);
     const work=data?(scope==='mine'?data.myWork??EMPTY_WORK:data.today):EMPTY_WORK;
 
     const waitingOnMe = useMemo(
@@ -222,14 +201,9 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
     const m = data.metrics;
 
     const remaining=t.interviews.filter(iv=>iv.status==='scheduled'&&Date.parse(iv.at)>=asOf).length;
-    const unmarked=t.interviews.filter(iv=>iv.status==='scheduled'&&Date.parse(iv.at)<asOf).length;
     const completed=t.interviews.filter(iv=>iv.status==='done').length;
-    const briefActs: Array<{ label: string; view: RecruitmentView }> = [
-        ...(waitingOnMe.length ? [{ label: `Review ${plural(waitingOnMe.length, 'request', 'requests')}`, view: 'requisitions' as const }] : []),
-        ...(t.waiting.length ? [{ label: `Move on ${plural(t.waiting.length, 'person', 'people')} waiting`, view: 'pipeline' as const }] : []),
-        ...(t.offersAwaiting.length ? [{ label: `Follow up ${plural(t.offersAwaiting.length, 'offer', 'offers')}`, view: 'offers' as const }] : []),
-        ...(scope==='team'?[{ label: 'Review new resumes', view: 'resumes' as const }]:[]),
-    ];
+    const emails=t.emails??[];
+    const hasEmails=emails.length>0;
 
     const kpis: Array<{ value: number; label: string; note: string; view: RecruitmentView }> = [
         { value: data.roles.length, label: 'Open roles', note: late.length ? `Team · ${late.length} past target` : 'Team · All on target', view: 'positions' },
@@ -294,30 +268,10 @@ export default function RecruitmentHub({ orgId, firstName, onOpen, tab, setTab }
             {tab === 'insights' && <div role="tabpanel" id="hub-panel-insights" aria-labelledby="hub-tab-insights"><HubInsights data={data} /></div>}
 
             {tab === 'overview' && <div role="tabpanel" id="hub-panel-overview" aria-labelledby="hub-tab-overview" className="flex flex-col gap-4">
-            <div className="halo-top">
-                <section aria-label="Daily briefing" className="halo-brief relative min-w-0 flex-[1.45_1_460px] overflow-hidden rounded-[28px] border border-border bg-surface px-7 py-[26px] shadow-[0_14px_38px_rgba(45,45,40,.1)]">
-                    <div className="flex items-center gap-2.5 font-extrabold">
-                        <span className="flex h-[34px] w-[34px] items-center justify-center rounded-full bg-[#087f9c] text-white"><Sparkles className="h-[17px] w-[17px]" aria-hidden /></span>
-                        {scope==='mine'?'Your briefing':'Team briefing'}
-                        <span className="grow" />
-                    </div>
-                    <p className="halo-brief-copy m-0 mt-5 font-bold leading-[1.38] tracking-[-0.02em]">
-                        <span>{greeting()}{scope==='mine'&&firstName?`, ${firstName}`:''}. </span>
-                        {briefing?.key===briefKey?(briefing.text??<span className="text-base font-medium">AI briefing unavailable. Current work is shown below.</span>):<span className="text-base font-medium">Generating your briefing…</span>}
-                    </p>
-                    {!!t.emails?.length&&<section aria-label="Important recruitment emails" className="mt-4 space-y-2 border-t border-border pt-3"><h3 className="text-sm font-semibold">Emails needing attention · {t.emails.length}</h3>{t.emails.slice(0,5).map(m=><a key={m.id} href={`?view=email&mailId=${encodeURIComponent(m.id)}`} className="block rounded-xl border border-border p-3 text-sm hover:bg-surface-elevated"><strong>{m.priority} · {m.subject}</strong><span className="mt-1 block text-text-secondary">{m.summary}</span><span className="mt-1 block text-xs">{scope==='team'?`Owner: ${m.ownerName??'Unassigned'} · `:''}{m.profiles?`${m.profiles} profile(s) to review · `:''}Open email →</span></a>)}</section>}
-                    <p className={`mt-3 text-sm ${INK2}`}>{scope==='mine'?'Your work':'Team activity'}: {remaining} remaining today · {completed} completed · {t.scorecardsPending.length} scorecards pending{unmarked>0?` · ${unmarked} awaiting attendance update`:''}</p>
-                    <div className="mt-5 flex flex-wrap gap-2.5">
-                        {briefActs.map(a => (
-                            <button key={a.label} type="button" onClick={() => onOpen(a.view)} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-[#e8e8e5] bg-white/70 pl-3 pr-4 text-sm font-bold transition-transform hover:-translate-y-0.5 dark:border-[rgba(180,170,150,.25)] dark:bg-white/[.08]">
-                                <span aria-hidden className="h-[22px] w-[22px] shrink-0 rounded-full border-2 border-primary" />
-                                {a.label}
-                            </button>
-                        ))}
-                    </div>
-                </section>
+            <div className={hasEmails?'halo-top':undefined}>
+                {hasEmails&&<section aria-label="Important recruitment emails" className={`${GLASS} min-w-0 space-y-2 p-[22px]`}><h2 className={H2}>Emails needing attention · {emails.length}</h2>{emails.slice(0,5).map(m=><a key={m.id} href={`?view=email&mailId=${encodeURIComponent(m.id)}`} className="block rounded-xl border border-border p-3 text-sm hover:bg-surface-elevated"><strong>{m.priority} · {m.subject}</strong><span className="mt-1 block text-text-secondary">{m.summary}</span><span className="mt-1 block text-xs">{scope==='team'?`Owner: ${m.ownerName??'Unassigned'} · `:''}{m.profiles?`${m.profiles} profile(s) to review · `:''}Open email →</span></a>)}</section>}
 
-                <div role="group" aria-label="Team totals" className="grid min-w-0 grid-cols-2 gap-3">
+                <div role="group" aria-label="Team totals" className={`grid min-w-0 grid-cols-2 gap-3 ${hasEmails?'':'lg:grid-cols-4'}`}>
                     {kpis.map((k, i) => <button key={k.label} type="button" onClick={() => {
                         if (k.label === 'Interviews this week') setTab('interviews');
                         else if (k.view === 'candidates') setTab('candidates');
