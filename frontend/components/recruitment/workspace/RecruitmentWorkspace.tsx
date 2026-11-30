@@ -337,7 +337,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         </Suspense>
                     </Activity>
                 ) : (<>
-                {user?.id && <EchoAssistant key={`${orgId}:${user.id}:${loginId}`} orgId={orgId} userId={user.id} loginId={loginId} showStrip={view === 'home'} drawerSlot={echoSlot} headerSlot={echoHeader} onNavigate={openFromEcho} />}
+                {user?.id && <EchoAssistant key={`${orgId}:${user.id}:${loginId}`} orgId={orgId} userId={user.id} loginId={loginId} showStrip={view === 'home'} drawerSlot={echoSlot} headerSlot={echoHeader} floatingVoice onNavigate={openFromEcho} />}
 
                 {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><Suspense fallback={<Spinner />}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Suspense></Activity>}
 

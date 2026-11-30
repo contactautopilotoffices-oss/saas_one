@@ -61,6 +61,7 @@ interface Props {
     /** Where the drawer is placed: an element in the workspace's row, beside the page. */
     drawerSlot: HTMLElement | null;
     headerSlot?: HTMLElement | null;
+    floatingVoice?: boolean;
     /** Opens a workspace screen (and a position, when the reply names one). Candidates open in their own panel here. */
     onNavigate: (nav: EchoNav) => void;
 }
@@ -74,7 +75,7 @@ export default function EchoAssistant(props: Props) {
     return <UiProvider value={ui}><Echo {...props} notice={notice} clearNotice={() => setNotice('')} /></UiProvider>;
 }
 
-function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNavigate, notice, clearNotice }: Props & { notice: string; clearNotice: () => void }) {
+function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, floatingVoice, onNavigate, notice, clearNotice }: Props & { notice: string; clearNotice: () => void }) {
     const prefsKey = `echo:${orgId}:${userId}`;
     const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(prefsKey));
     const prefsRef = useRef(prefs);
@@ -97,6 +98,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
     const [awaitingCommand, setAwaitingCommand] = useState(false);
     const [enablingWake, setEnablingWake] = useState(false);
     const [manualMic, setManualMic] = useState(false);
+    const [voiceTurn, setVoiceTurn] = useState<{ text?: string; reply?: EchoReply } | null>(null);
 
     const messagesRef = useRef<Msg[]>([]);
     const contextRef = useRef<EchoContext>({});
@@ -113,6 +115,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
     const wakeUntil = useRef(0);
     const wakeSetup = useRef<AbortController | null>(null);
     const askRef = useRef<HTMLButtonElement>(null);
+    const voiceButtonRef = useRef<HTMLButtonElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const endRef = useRef<HTMLDivElement>(null);
 
@@ -212,8 +215,9 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
     });
     const navigate = useCallback((nav: EchoNav) => openRef.current(nav), []);
 
-    const send = useCallback(async (input: { text?: string; label?: string; spoken?: boolean; resume?: EchoRoute; context?: EchoContext }) => {
+    const send = useCallback(async (input: { text?: string; label?: string; spoken?: boolean; widget?: boolean; resume?: EchoRoute; context?: EchoContext }) => {
         greetingInterrupted.current = true;
+        if (input.widget) setVoiceTurn({});
         turnCtrl.current?.abort();
         stopSpeaking();
         const ctrl = new AbortController();
@@ -229,10 +233,12 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
         setMode('idle');
         if (!res.ok) {
             push({ role: 'echo', text: res.error });
+            if (input.widget) setVoiceTurn({ text: res.error });
             return null;
         }
         const reply = res.data;
         push({ role: 'echo', text: reply.display, reply });
+        if (input.widget) setVoiceTurn({ text: reply.display, reply });
         contextRef.current = reply.selection ?? context;
         if (reply.navigate) navigate(reply.navigate);
         return reply;
@@ -266,6 +272,16 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
         greetingInterrupted.current = true;
         stopAwaiting();
         stopSpeaking();
+    };
+    const listenForRequest = () => {
+        stopVoice();
+        turnCtrl.current?.abort();
+        setMode('idle');
+        setHint('');
+        if (floatingVoice) setVoiceTurn({});
+        wakeUntil.current = Date.now() + WAKE_WINDOW_MS;
+        setAwaitingCommand(true);
+        wakeTimer.current = setTimeout(stopAwaiting, WAKE_WINDOW_MS);
     };
     const muteMic = (muted: boolean) => {
         if (muted) {
@@ -336,15 +352,13 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
             return;
         }
         if (act(action)) return;
-        stopVoice();
-        setHint('');
-        setOpen(true);
+        if (!floatingVoice) setOpen(true);
         if (words) {
-            void ask({ text: words.slice(0, ECHO_MAX_TEXT), spoken: true });
+            stopAwaiting();
+            setHint('');
+            void ask({ text: words.slice(0, ECHO_MAX_TEXT), spoken: true, widget: floatingVoice });
         } else {
-            wakeUntil.current = Date.now() + WAKE_WINDOW_MS;
-            setAwaitingCommand(true);
-            wakeTimer.current = setTimeout(stopAwaiting, WAKE_WINDOW_MS);
+            listenForRequest();
         }
     }, (message) => {
         stopAwaiting();
@@ -367,7 +381,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
         else savePrefs({ handsFree: true });
     };
 
-    const talk = async () => {
+    const talk = async (widget = false) => {
         if (prefsRef.current.micMuted || micRequest.current) return;
         if (recRef.current) { if (recRef.current.state !== 'inactive') recRef.current.stop(); return; }
         greetingInterrupted.current = true;
@@ -375,6 +389,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
         turnCtrl.current?.abort();
         stopSpeaking();
         setHint('');
+        if (widget) setVoiceTurn({});
         if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') { setHint('This browser cannot record. You can type instead.'); return; }
         wake.stop();
         const pending = new AbortController();
@@ -408,7 +423,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
                 setMode('idle');
                 if (!res.ok) { setHint(res.error); return; }
                 const words = res.data.text.trim().replace(WAKE_WORD, '');
-                if (words && !act(command(words))) void ask({ text: words, spoken: true });
+                if (words && !act(command(words))) void ask({ text: words, spoken: true, widget });
             };
             rec.start();
             setMode('listening');
@@ -529,7 +544,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
         </button>
     );
 
-    const body = (reply: EchoReply) => (
+    const body = (reply: EchoReply, widget = false) => (
         <>
             {reply.sources.map((source, i) => (
                 <button key={i} type="button" disabled={!source.open} onClick={() => source.open && navigate(source.open)}
@@ -549,7 +564,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
             {reply.choices && (
                 <div className="flex flex-col gap-1.5">
                     {reply.choices.map((choice, i) => (
-                        <button key={i} type="button" onClick={() => { stopAwaiting(); cancelListening(); void ask({ label: choice.label, resume: choice.resume, context: choice.context }); }}
+                        <button key={i} type="button" onClick={() => { stopAwaiting(); cancelListening(); void ask({ label: choice.label, resume: choice.resume, context: choice.context, widget }); }}
                             className="flex min-h-11 w-full flex-col justify-center rounded-xl border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-surface-elevated">
                             <span className="text-sm font-semibold">{choice.label}</span>
                             {choice.detail && <span className="text-xs text-text-secondary">{choice.detail}</span>}
@@ -565,6 +580,50 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
                 </div>
             )}
         </>
+    );
+
+    const widgetListening = awaitingCommand || listening;
+    const widgetLabel = listening ? 'Send ECHO voice request' : awaitingCommand ? 'Cancel ECHO listening'
+        : busy || mode === 'speaking' ? 'Stop ECHO voice' : 'Talk to ECHO';
+    const widget = floatingVoice && !open && (
+        <div data-echo-controls aria-label="ECHO voice assistant" role="group" className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 z-30">
+            {voiceTurn && (widgetListening || manualMic || busy || mode === 'speaking' || voiceTurn.text || hint) && (
+                <div className="absolute bottom-full right-0 mb-3 w-80 max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-xl">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2">
+                        <span role="status" className="text-sm font-semibold">{manualMic && !listening ? 'Opening microphone…' : status[0]}</span>
+                        <button type="button" aria-label="Dismiss ECHO voice response" onClick={() => { act('stop'); setVoiceTurn(null); voiceButtonRef.current?.focus(); }}
+                            className="inline-flex size-9 items-center justify-center rounded-full text-text-secondary hover:bg-muted">
+                            <X className="size-4" aria-hidden />
+                        </button>
+                    </div>
+                    {(voiceTurn.text || note || listening) && (
+                        <div className="flex max-h-[45dvh] flex-col gap-2 overflow-y-auto px-3 pb-3 text-sm">
+                            {listening && <p className="m-0 text-text-secondary">Tap ECHO when you finish speaking.</p>}
+                            {voiceTurn.text && <p aria-live="polite" className="m-0">{voiceTurn.text}</p>}
+                            {voiceTurn.reply && body(voiceTurn.reply, true)}
+                            {note && <p role="status" className="m-0 text-text-secondary">{note}</p>}
+                        </div>
+                    )}
+                </div>
+            )}
+            <button ref={voiceButtonRef} type="button" aria-label={widgetLabel} title={wake.ready ? 'Say “Hey Echo” or tap to talk' : 'Tap to talk to ECHO'}
+                disabled={(prefs.micMuted && mode !== 'speaking' && !busy) || (manualMic && !listening)}
+                onClick={() => {
+                    if (listening) void talk(true);
+                    else if (awaitingCommand) stopAwaiting();
+                    else if (busy || mode === 'speaking') act('stop');
+                    else if (wake.ready) listenForRequest();
+                    else void talk(true);
+                }}
+                className="flex min-h-14 items-center gap-2 rounded-full border border-border bg-surface py-1.5 pl-1.5 pr-4 text-sm font-bold text-text-primary shadow-lg transition-colors hover:bg-surface-elevated disabled:opacity-60">
+                <span className="relative flex items-center justify-center">
+                    <Orb size={42} active={widgetListening || mode === 'speaking'} />
+                    {busy || mode === 'speaking' ? <Square className="absolute size-4 fill-current text-white" aria-hidden />
+                        : <Mic className="absolute size-5 text-white" aria-hidden />}
+                </span>
+                ECHO
+            </button>
+        </div>
     );
 
     const drawer = open && drawerSlot && createPortal(
@@ -677,6 +736,7 @@ function Echo({ orgId, userId, loginId, showStrip, drawerSlot, headerSlot, onNav
                 )}
                 {!open && note && <p role="status" className="m-0 text-sm font-semibold text-text-secondary">{note}</p>}
             </section> : headerSlot && createPortal(<>{!open && stopButton}{wake.ready && statusChip}{askButton}</>, headerSlot)}
+            {widget}
             {drawer}
             {profile.drawer}
         </>

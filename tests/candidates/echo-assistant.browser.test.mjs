@@ -23,14 +23,15 @@ function silentWav(seconds = 2, rate = 8000) {
 test('ECHO: sign-in briefing, wake word, voice controls, manual recording and phone layout', { timeout: 180000 }, async () => {
  const root = process.cwd();
  const bundle = await build({
-  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import Landing from './app/(dashboard)/[orgId]/hr-tickets/page'; import {ThemeProvider} from './frontend/context/ThemeContext'; const params=Promise.resolve({orgId:'test-org'}); createRoot(document.getElementById('root')).render(<ThemeProvider>{location.pathname.endsWith('hr-tickets') ? <Landing params={params}/> : <Workspace orgId="test-org"/>}</ThemeProvider>);`, loader: 'tsx', resolveDir: root },
+  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import Landing from './app/(dashboard)/[orgId]/hr-tickets/page'; import Otto from './frontend/components/hr-assistant/HrAssistantBot'; import {ThemeProvider} from './frontend/context/ThemeContext'; const params=Promise.resolve({orgId:'test-org'}); createRoot(document.getElementById('root')).render(<ThemeProvider>{location.pathname.endsWith('hr-tickets') ? <Landing params={params}/> : <Workspace orgId="test-org"/>}<Otto/></ThemeProvider>);`, loader: 'tsx', resolveDir: root },
   bundle: true, write: false, format: 'iife', platform: 'browser', tsconfig: resolve('tsconfig.json'), define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' },
   plugins: [{ name: 'test-host', setup(b) {
-   b.onResolve({ filter: /^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent)$/ }, args => ({ path: args.path, namespace: 'host' }));
+   b.onResolve({ filter: /^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent|\.\/HrAssistantChat)$/ }, args => ({ path: args.path, namespace: 'host' }));
    b.onLoad({ filter: /.*/, namespace: 'host' }, args => ({ loader: 'jsx', resolveDir: root, contents:
     args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},session:{access_token:'test.'+btoa(JSON.stringify({session_id:sessionStorage.getItem('test-login')||'login-one'}))+'.test'},membership:{all_org_memberships:[{org_id:'test-org',role:'hr'}]},loading:false});` :
     args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr'];` :
     args.path.includes('HRTicketsContent') ? `import React from 'react'; export default function Tickets(){return <h1>HR Console</h1>}` :
+    args.path.includes('HrAssistantChat') ? `export const claimHrChat=()=>{}; export const useHrChatPending=()=>false; export const HrAssistantChat=()=>null;` :
     args.path === 'next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
     `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   } }],
@@ -42,7 +43,7 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
   res.setHeader('content-type', 'text/html'); res.end(`<style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
  });
  await new Promise(done => server.listen(0, '127.0.0.1', done));
- const url = `http://127.0.0.1:${server.address().port}/test-org/recruitment`;
+ const url = `http://127.0.0.1:${server.address().port}/11111111-1111-1111-1111-111111111111/recruitment`;
  const shots = process.env.ECHO_SCREENSHOTS;
  if (shots) await mkdir(shots, { recursive: true });
 
@@ -50,10 +51,11 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
  const route0 = { view: null, kind: null, name: null, useSelected: false, query: null };
  /** Stubs the API on a page and records what ECHO asked for. */
  async function stub(page) {
-  const seen = { turns: [], speak: 0, speech: 0, records: 0 };
+  const seen = { turns: [], speak: 0, speech: 0, records: 0, otto: 0 };
   await page.route('**/api/**', async route => {
    const req = route.request(), path = new URL(req.url()).pathname;
    const json = body => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+   if (path === '/api/hr-assistant') { seen.otto++; return json({ canUse: true }); }
    if (path === '/api/candidates/assistant/speak') { seen.speak++; return route.fulfill({ status: 200, contentType: 'audio/wav', body: silentWav() }); }
    if (path === '/api/candidates/assistant/speech') { seen.speech++; return json({ text: 'Show me the pending scorecards' }); }
    if (path === '/api/candidates/assistant') {
@@ -228,6 +230,8 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
   await voice.goto(url.replace('/recruitment', '/hr-tickets'));
   const voiceStrip = voice.getByRole('region', { name: 'ECHO briefing' });
   await voiceStrip.getByText(BRIEF).waitFor();
+  const otto = voice.getByRole('button', { name: 'Open Otto, the HR assistant' });
+  await otto.waitFor();
   await voiceStrip.getByText(/browser paused the greeting/).waitFor();
   assert.equal(await voice.evaluate(() => window.echoListening()), false, 'the microphone opens only after opt-in');
   await voice.getByRole('heading', { name: 'HR Console' }).click();
@@ -238,6 +242,8 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
   await voice.goto(url);
   await voiceStrip.getByText(BRIEF).waitFor();
   assert.equal(voiceSeen.speak, 1, 'opening Recruitment after HR sign-in does not replay the greeting');
+  assert.equal(voiceSeen.otto, 1, 'Recruitment never asks the Otto service for access');
+  assert.equal(await otto.count(), 0);
   await voice.evaluate(() => sessionStorage.setItem('test-login', 'login-two'));
   await voice.reload();
   await voiceStrip.getByText('Speaking').waitFor();
@@ -254,22 +260,35 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
    window.sayToEcho('Hey Echo show scorecards', false);
   });
   assert.equal(voiceSeen.turns.length, before);
-  assert.equal(await voice.getByRole('complementary', { name: 'ECHO conversation' }).count(), 0);
+  const voiceDrawer = voice.getByRole('complementary', { name: 'ECHO conversation' });
+  assert.equal(await voiceDrawer.count(), 0);
+  const widget = voice.getByRole('group', { name: 'ECHO voice assistant' });
+  await voice.locator('#recruitment-nav-search').click();
+  const widgetPosition = await widget.boundingBox();
+  await widget.getByRole('button', { name: 'Talk to ECHO' }).click();
+  await widget.getByText('Listening for your request').waitFor();
+  assert.deepEqual(await widget.boundingBox(), widgetPosition, 'voice feedback stays anchored above the launcher');
+  assert.equal(await voiceDrawer.count(), 0, 'tapping the widget starts voice without opening chat');
+  await widget.getByRole('button', { name: 'Cancel ECHO listening' }).click();
 
   await voice.evaluate(() => window.sayToEcho('Hey Echo'));
-  const voiceDrawer = voice.getByRole('complementary', { name: 'ECHO conversation' });
-  await voiceDrawer.getByText('Listening for your request').waitFor();
+  await widget.getByText('Listening for your request').waitFor();
+  assert.equal(await voiceDrawer.count(), 0, 'a wake phrase starts listening without opening chat');
+  assert.equal(voiceSeen.turns.length, before, 'the wake phrase alone does not send a turn');
   await voice.evaluate(() => window.sayToEcho('Show pending scorecards'));
-  await voiceDrawer.getByText('2 scorecards are pending.').waitFor();
-  await voiceDrawer.getByText('Speaking').waitFor();
+  await widget.getByText('2 scorecards are pending.').waitFor();
+  await widget.getByText('Speaking').waitFor();
   assert.equal(voiceSeen.turns.at(-1).text, 'Show pending scorecards');
   assert.equal(voiceSeen.speech, 0, 'on-device recognition sends no audio to the speech endpoint');
   await voice.evaluate(() => window.sayToEcho('please stay quiet'));
-  await voiceDrawer.getByText('ECHO muted').first().waitFor();
-  assert.equal(await voiceDrawer.getByRole('button', { name: 'Mute ECHO' }).getAttribute('aria-pressed'), 'true');
+  await widget.getByText('ECHO muted').waitFor();
   await voice.evaluate(() => window.sayToEcho('Hey Echo, open Rahul'));
-  await voiceDrawer.getByText('2 candidates match "Rahul". Which one?').waitFor();
+  await widget.getByText('2 candidates match "Rahul". Which one?').waitFor();
   assert.equal(voiceSeen.speak, 3, 'quiet mode suppresses the next spoken reply');
+  await widget.getByRole('button', { name: /Rahul Mehta/ }).click();
+  await widget.getByText('Opened the offers for Rahul Mehta.').waitFor();
+  assert.match(new URL(voice.url()).search, /view=offers/);
+  assert.equal(await voiceDrawer.count(), 0);
 
   await voice.evaluate(() => window.endRecognition());
   await voice.waitForFunction(() => window.echoListening());
@@ -279,8 +298,9 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
   await voice.waitForFunction(() => window.echoListening());
   await voice.evaluate(() => window.sayToEcho('Hey Echo, go to sleep'));
   await voice.waitForFunction(() => !window.echoListening());
+  await voice.locator('#recruitment-nav-home').click();
   assert.equal(await handsFree.getAttribute('aria-pressed'), 'false');
-  assert.equal(voiceSeen.turns.at(-1).text, 'open Rahul', 'voice controls were handled locally');
+  assert.equal(voiceSeen.turns.at(-1).resume.tool, 'open_record', 'voice controls were handled locally');
   assert.deepEqual(voiceErrors, []);
   await voiceContext.close();
 
@@ -294,6 +314,12 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
   await small.goto(url);
   const smallStrip = small.getByRole('region', { name: 'ECHO briefing' });
   await smallStrip.getByText(BRIEF).waitFor();
+  const smallWidget = small.getByRole('group', { name: 'ECHO voice assistant' });
+  await smallWidget.waitFor();
+  assert.ok(await smallWidget.evaluate(el => {
+   const box = el.getBoundingClientRect();
+   return getComputedStyle(el).position === 'fixed' && box.right > innerWidth - 40 && box.bottom > innerHeight - 40;
+  }), 'the floating launcher stays in the bottom-right corner on phones');
   await smallStrip.getByRole('button', { name: 'Ask ECHO' }).click();
   const sheet = small.getByRole('complementary', { name: 'ECHO conversation' });
   await sheet.waitFor();

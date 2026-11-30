@@ -75,23 +75,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await refreshed;
             assert.equal(requestReads,beforeRefresh+1);
             const otto = page.getByRole('button', { name: 'Open Otto, the HR assistant' });
-            await otto.waitFor();
-            const start = await otto.boundingBox();
-            assert.ok(start.x > width / 2);
-            await page.mouse.move(start.x + 32, start.y + 32);
-            await page.mouse.down();
-            await page.mouse.move(30, 250, { steps: 5 });
-            await page.mouse.up();
-            const docked = await otto.boundingBox();
-            assert.ok(docked.x < 50 && docked.y < 300, `Otto docks at the left edge at ${width}px`);
-            assert.equal(await otto.getAttribute('aria-expanded'), 'false');
-            await page.waitForFunction(() => localStorage.getItem('hr-assistant-dock:tester'));
-            await page.reload();
-            await otto.waitFor();
-            await page.waitForFunction(({ y }) => {
-                const box = document.querySelector('button[aria-label="Open Otto, the HR assistant"]')?.getBoundingClientRect();
-                return box && box.x < 50 && Math.abs(box.y - y) < 16;
-            }, docked, { timeout: 6000 });
+            assert.equal(await otto.count(), 0);
 
             const priorities = page.getByRole('group', { name: 'Request priorities' });
             assert.equal(await priorities.getByRole('button').count(), 3);
@@ -120,6 +104,24 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await page.getByRole('heading', { name: 'Requisitions', exact: true }).waitFor();
             assert.equal(await page.getByRole('button', { name: 'Raise a request' }).count(), 0);
             assert.ok(await page.getByRole('group', { name: 'Request priorities' }).evaluate(el => el.scrollWidth <= el.clientWidth));
+            await page.goto(`http://127.0.0.1:${server.address().port}/hr-tickets`);
+            await otto.waitFor();
+            const start = await otto.boundingBox();
+            assert.ok(start.x > width / 2);
+            await page.mouse.move(start.x + 32, start.y + 32);
+            await page.mouse.down();
+            await page.mouse.move(30, 250, { steps: 5 });
+            await page.mouse.up();
+            const docked = await otto.boundingBox();
+            assert.ok(docked.x < 50 && docked.y < 300, `Otto docks at the left edge at ${width}px`);
+            assert.equal(await otto.getAttribute('aria-expanded'), 'false');
+            await page.waitForFunction(() => localStorage.getItem('hr-assistant-dock:tester'));
+            await page.reload();
+            await otto.waitFor();
+            await page.waitForFunction(({ y }) => {
+                const box = document.querySelector('button[aria-label="Open Otto, the HR assistant"]')?.getBoundingClientRect();
+                return box && box.x < 50 && Math.abs(box.y - y) < 16;
+            }, docked, { timeout: 6000 });
             await page.close();
         }
     } finally {
