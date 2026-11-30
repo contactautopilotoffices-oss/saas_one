@@ -43,7 +43,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
             <div role="group" aria-label="Key measures" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {tiles.map(t => (
                     <div key={t.label} className={`${GLASS} flex flex-col p-4`}>
-                        <span className="mb-2 block text-sm font-extrabold">{t.label}</span>
+                        <span className="mb-2 block text-sm font-bold">{t.label}</span>
                         <span className="flex items-end justify-between gap-2"><strong className="font-display text-4xl leading-tight tracking-tight tabular-nums">{t.value}</strong>{'activityLabel' in t && t.activityLabel && <HubBars values={t.activity} label={t.activityLabel} />}</span>
                         <span className={`block text-[13px] ${INK2}`}>{t.note}</span>
                     </div>
@@ -51,7 +51,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
             </div>
 
             <div className="grid gap-3 lg:grid-cols-3">
-                <section aria-label="Where candidates come from" className={`${GLASS} min-w-0 flex-[1_1_340px] p-[22px]`}>
+                <section aria-label="Where candidates come from" className={`${GLASS} min-w-0 flex-[1_1_340px] p-5`}>
                     <div className="mb-3 flex flex-wrap items-baseline gap-2.5">
                         <h2 className={`${H2} grow`}>Where candidates come from</h2>
                         <span className={`text-[13px] ${INK3}`}>{plural(sourceTotal, 'person', 'people')} in the open roles</span>
@@ -66,7 +66,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                                     <li key={s.source} className="flex items-center gap-2.5">
                                         <span aria-hidden className="h-3 w-3 shrink-0 rounded" style={{ background: stageFill(i)[0] }} />
                                         <span className="grow truncate font-semibold" title={s.source}>{s.source}</span>
-                                        <span className="font-extrabold tabular-nums">{s.count}</span>
+                                        <span className="font-bold tabular-nums">{s.count}</span>
                                         <span className={`w-10 text-right text-xs tabular-nums ${INK3}`}>{Math.round((s.count / sourceTotal) * 100)}%</span>
                                     </li>
                                 ))}
@@ -75,14 +75,14 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                     )}
                 </section>
 
-                <section aria-label="Stage to stage" className={`${GLASS} min-w-0 flex-[1.2_1_380px] p-[22px]`}>
+                <section aria-label="Stage to stage" className={`${GLASS} min-w-0 flex-[1.2_1_380px] p-5`}>
                     <div className="mb-1 flex flex-wrap items-baseline gap-2.5"><h2 className={`${H2} grow`}>Stage to stage</h2></div>
                     <p className={`mb-3 mt-0 text-[13px] ${INK3}`}>Share of people who move on, all open roles</p>
                     {conv.length === 0 ? <p className={`m-0 text-sm ${INK3}`}>The board needs at least two stages.</p> : (
                         <div className="flex flex-col gap-3">
                             {conv.map((c, i) => (
                                 <div key={`${c.from}-${c.to}`}>
-                                    <div className="mb-1 flex gap-2 text-sm"><span className="grow truncate font-semibold">{c.from} <span className={INK3}>to</span> {c.to}</span><span className="font-extrabold tabular-nums">{c.pct === null ? '—' : `${c.pct}%`}</span></div>
+                                    <div className="mb-1 flex gap-2 text-sm"><span className="grow truncate font-semibold">{c.from} <span className={INK3}>to</span> {c.to}</span><span className="font-bold tabular-nums">{c.pct === null ? '—' : `${c.pct}%`}</span></div>
                                     <div className={`h-2 rounded ${TRACK}`}><div className="h-2 rounded" style={{ width: `${c.pct ?? 0}%`, background: stageFill(i + 1)[0] }} /></div>
                                 </div>
                             ))}
@@ -96,7 +96,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                     {data.roles.slice(0, 5).map(role => <div key={role.id} className="mb-3">
                         <div className="mb-1 flex justify-between gap-1 text-xs font-bold"><span>{role.title}</span><span className={`shrink-0 ${role.ageing ? 'text-error' : 'text-primary'}`}>{role.daysOpen}d / {role.targetDays}d</span></div>
                         <div className={`relative h-2 rounded-full ${TRACK}`}>
-                            <div className={`h-full rounded-full ${role.ageing ? 'bg-red-500' : 'bg-[#087f9c]'}`} style={{ width: `${role.daysOpen / maxAge * 100}%` }} />
+                            <div className={`h-full rounded-full ${role.ageing ? 'bg-red-500' : 'bg-primary'}`} style={{ width: `${role.daysOpen / maxAge * 100}%` }} />
                             <span aria-hidden className="absolute -top-0.5 h-3 w-px bg-current" style={{ left: `min(calc(100% - 1px), ${role.targetDays / maxAge * 100}%)` }} />
                         </div>
                     </div>)}
@@ -107,13 +107,13 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                 <summary className="cursor-pointer text-sm font-bold">More hiring metrics</summary>
                 <p className={`mt-3 text-sm ${INK2}`}>Last {m.periodDays} days · Average time to fill {m.timeToFill.days ?? '—'} days · Offer acceptance {m.offerAcceptance.ratePct == null ? '—' : `${m.offerAcceptance.ratePct}%`} · Request approval {hours(m.approvalTurnaround.requisitionHours)} · Offer approval {hours(m.approvalTurnaround.offerHours)}</p>
                 <div className="mt-3 flex flex-wrap items-stretch gap-4">
-                    <section aria-label="Rejection reasons" className={`${GLASS} min-w-0 flex-[1_1_340px] p-[22px]`}>
+                    <section aria-label="Rejection reasons" className={`${GLASS} min-w-0 flex-[1_1_340px] p-5`}>
                         <div className="mb-3 flex flex-wrap items-baseline gap-2.5"><h2 className={`${H2} grow`}>Why people were rejected</h2><span className={`text-[13px] ${INK3}`}>Last {m.periodDays} days</span></div>
                         {m.rejectionReasons.length === 0 ? <p className={`m-0 text-sm ${INK3}`}>No rejections in this time.</p> : (
                             <div className="flex flex-col gap-2.5">
                                 {m.rejectionReasons.slice(0, 6).map(r => (
                                     <div key={r.reason}>
-                                        <div className="mb-1 flex gap-2 text-sm"><span className="grow truncate font-semibold" title={r.reason}>{r.reason}</span><span className="font-extrabold tabular-nums">{r.count}</span></div>
+                                        <div className="mb-1 flex gap-2 text-sm"><span className="grow truncate font-semibold" title={r.reason}>{r.reason}</span><span className="font-bold tabular-nums">{r.count}</span></div>
                                         <div className={`h-2 rounded ${TRACK}`}><div className="h-2 rounded bg-[#b91c1c]" style={{ width: `${(r.count / reasonMax) * 100}%` }} /></div>
                                     </div>
                                 ))}
@@ -121,7 +121,7 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                         )}
                     </section>
 
-                    <section aria-label="Recruiter load" className={`${GLASS} min-w-0 flex-[1_1_340px] p-[22px]`}>
+                    <section aria-label="Recruiter load" className={`${GLASS} min-w-0 flex-[1_1_340px] p-5`}>
                         <div className="mb-3 flex flex-wrap items-baseline gap-2.5"><h2 className={`${H2} grow`}>Recruiter load</h2><span className={`text-[13px] ${INK3}`}>Open roles today</span></div>
                         {m.recruiterLoad.length === 0 ? <p className={`m-0 text-sm ${INK3}`}>No open roles.</p> : (
                             <div className="flex flex-col gap-2.5">
@@ -130,9 +130,9 @@ export default function HubInsights({ data }: { data: RecruitmentDashboard }) {
                                         <div className="mb-1 flex gap-2 text-sm">
                                             <span className="grow truncate font-semibold">{r.recruiter}</span>
                                             <span className={`text-xs ${INK3}`}>{plural(r.openRoles, 'role', 'roles')}{r.ageing ? ` · ${r.ageing} late` : ''}</span>
-                                            <span className="font-extrabold tabular-nums">{r.inPipeline}</span>
+                                            <span className="font-bold tabular-nums">{r.inPipeline}</span>
                                         </div>
-                                        <div className={`h-2 rounded ${TRACK}`}><div className="h-2 rounded bg-[#353535]" style={{ width: `${(r.inPipeline / loadMax) * 100}%` }} /></div>
+                                        <div className={`h-2 rounded ${TRACK}`}><div className="h-2 rounded bg-primary" style={{ width: `${(r.inPipeline / loadMax) * 100}%` }} /></div>
                                     </div>
                                 ))}
                             </div>

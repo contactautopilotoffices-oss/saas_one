@@ -11,8 +11,9 @@ import { api, qs } from '@/frontend/components/candidates/api';
 import { MAX_REQUISITION_JD_BYTES } from '@/backend/lib/candidates/config';
 import { formatDate } from '@/frontend/components/candidates/format';
 import { Dialog, Drawer, Spinner, useUi } from '@/frontend/components/candidates/ui';
+import { DetailTile, DrawerHead, IconTile, Timeline, TimelineItem, type TimelineTone } from '@/frontend/components/candidates/drawer-kit';
 import {
-    EmptyBlock, K_AREA, K_BTN, K_BTN_DANGER, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_CARD_BASE, K_FIELD, K_LABEL, K_TABLE, K_TABLE_WRAP, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
+    EmptyBlock, FormGroup, K_AREA, K_BTN, K_BTN_DANGER, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_CARD_BASE, K_FIELD, K_FORM_LABEL, K_LABEL, K_SECTION_TITLE, K_TABLE, K_TABLE_WRAP, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
     Loading, PageHeader, type PillTone, SearchBox, Segmented, SelectPill, StatusPill,
 } from '@/frontend/components/candidates/page-kit';
 
@@ -303,8 +304,14 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
     // A role saved before the list existed (or not in it) shows as "Others", with its title kept.
     const roleIsOther = f.roleIsNew || (!!f.roleTitle.trim() && designations.length > 0 && !designations.some(d => sameText(d, f.roleTitle)));
     const pickRole = (value: string) => setF(s => (value === OTHER_ROLE ? { ...s, roleIsNew: true, roleTitle: s.roleIsNew ? s.roleTitle : '' } : { ...s, roleIsNew: false, roleTitle: value }));
-    const canSubmit = !!department && !!f.roleTitle.trim() && fromLakhs(f.budgetMax) !== null && !!f.justification.trim() && (planAutomatic || !!f.requestedInPlan) && !!f.internalMobility
-        && (f.requestType !== 'replacement' || !!f.replacingName.trim());
+    // Phase 4 (owner 2026-11-30): what still stops "Submit for approval", said in words beside the button. The same
+    // conditions as before; a disabled button with no reason was the complaint.
+    const missing = [
+        !department && 'a department on your profile', !f.roleTitle.trim() && 'the role', fromLakhs(f.budgetMax) === null && 'the maximum budget',
+        !f.justification.trim() && 'the justification', !planAutomatic && !f.requestedInPlan && 'the headcount plan status', !f.internalMobility && 'internal mobility',
+        f.requestType === 'replacement' && !f.replacingName.trim() && 'who is being replaced',
+    ].filter((m): m is string => typeof m === 'string');
+    const canSubmit = missing.length === 0;
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
@@ -325,31 +332,34 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
         onSaved(res.data.requisition);
     };
 
+    // Revamp (owner 2026-11-30): small uppercase labels over 10 px fields, the requirement block on a light well.
     const field = (label: string, id: string, input: React.ReactNode, hint?: string) => (
         <div className="min-w-0">
-            <label htmlFor={id} className={K_LABEL}>{label}{hint ? <span className="text-text-tertiary"> · {hint}</span> : null}</label>
+            <label htmlFor={id} className={K_FORM_LABEL}>{label}{hint ? <span className="font-medium normal-case tracking-normal text-text-tertiary"> · {hint}</span> : null}</label>
             <div className="mt-1.5">{input}</div>
         </div>
     );
     return (
         <Dialog open={open} onClose={() => { if (!busy) onClose(); }} labelId="req-form-title" size="xl"
             title={editing ? `Edit request${requisition.requisitionNo ? ` · ${requisition.requisitionNo}` : ''}` : 'Raise a hiring request'}
-            description="Stage 1 of the hiring flow. The department head reviews it first, then the HR Head; an out-of-plan role, or one above the CTC level, also goes to the Director."
+            description="Reviewed by the department head, then the HR Head. Out-of-plan roles, or ones above the CTC level, also go to the Director."
             footer={<>
+                {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
                 <button type="button" onClick={cancel} disabled={!!busy} className={K_BTN_GHOST}>Cancel</button>
                 <button type="button" onClick={() => void save(false)} disabled={!!busy || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>
-                <button type="button" onClick={() => void save(true)} disabled={!!busy || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : 'Complete the role, maximum budget, justification, headcount plan and internal mobility fields'}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}Submit for approval</button>
+                <button type="button" onClick={() => void save(true)} disabled={!!busy || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}Submit for approval</button>
             </>}
         >
             <div className="space-y-5">
                 {!department && <p role="alert" className="rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">Your employee profile needs an assigned department. Ask the Tech team or HR to update it.</p>}
                 {restored && (
-                    <p role="status" className="flex flex-wrap items-center gap-x-2 rounded-lg bg-stone-50 px-3 py-2 text-sm text-stone-900 ring-1 ring-inset ring-stone-200 dark:bg-stone-500/15 dark:text-stone-200 dark:ring-stone-500/30">
+                    <p role="status" className="flex flex-wrap items-center gap-x-2 rounded-xl bg-primary/[.06] px-3 py-2 text-sm text-text-primary ring-1 ring-inset ring-primary/20">
                         Brought back what you typed before. Nothing is sent until you save or submit.
                         <button type="button" onClick={discardTyped} className="rounded font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Start over</button>
                     </p>
                 )}
-                <section className="grid gap-4 sm:grid-cols-2">
+                {/* Phase 4 (owner 2026-11-30): four named groups (Role · Requirements · Job description · Why this role), so a manager sees how far along they are. */}
+                <FormGroup step={1} title="Role" hint="who, where and how many"><div className="grid gap-4 sm:grid-cols-2">
                     {field('Department', 'req-dept', <input id="req-dept" value={department ?? ''} placeholder="No department assigned" readOnly className={`${INPUT} bg-surface-elevated`} />, 'from your employee profile')}
                     {field('Role title', 'req-role', designations.length ? (
                         <select id="req-role" value={roleIsOther ? OTHER_ROLE : (designations.find(d => sameText(d, f.roleTitle)) ?? '')} onChange={e => pickRole(e.target.value)} className={INPUT} autoFocus>
@@ -369,8 +379,8 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                     ))}
                     {f.requestType === 'replacement' && field('Employee being replaced', 'req-rep', <input id="req-rep" value={f.replacingName} onChange={e => set('replacingName', e.target.value)} maxLength={120} className={INPUT} />)}
                     {field('Reporting manager', 'req-rm', <input id="req-rm" value={f.reportingManager} onChange={e => set('reportingManager', e.target.value)} maxLength={120} className={INPUT} />)}
-                </section>
-                <section className={`${K_WELL} grid gap-4 px-4 py-4 sm:grid-cols-2`} aria-label="Requirements">
+                </div></FormGroup>
+                <FormGroup step={2} title="Requirements" hint="budget, skills and experience"><div className="grid gap-4 sm:grid-cols-2">
                     {field('Budget band, minimum', 'req-bmin', <input id="req-bmin" type="number" min={0} step={0.5} value={f.budgetMin} onChange={e => set('budgetMin', e.target.value)} placeholder="e.g. 4" className={INPUT} />, 'LPA, CTC')}
                     {field('Budget band, maximum', 'req-bmax', <input id="req-bmax" type="number" min={0} step={0.5} value={f.budgetMax} onChange={e => set('budgetMax', e.target.value)} placeholder="e.g. 6" className={INPUT} />, 'LPA, CTC · required')}
                     {field('Required skills', 'req-skills', <input id="req-skills" value={f.requiredSkills} onChange={e => set('requiredSkills', e.target.value)} placeholder="MEP, BMS, HVAC" className={INPUT} />, 'comma-separated')}
@@ -380,11 +390,11 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                     </fieldset>
                     {field('Qualification', 'req-qual', <input id="req-qual" value={f.qualification} onChange={e => set('qualification', e.target.value)} maxLength={200} placeholder="e.g. B.E. Electrical" className={INPUT} />)}
                     {field('Target joining date', 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />)}
-                </section>
-                <section className="rounded-xl border border-dashed border-primary/50 bg-primary/5 px-4 py-3" aria-label="Job description attachment">
+                </div></FormGroup>
+                <FormGroup step={3} title="Job description" hint="optional PDF, saved with the request"><div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
                     <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
                     <p className="mt-1 text-xs text-text-secondary">Optional, up to 4 MB. The PDF is saved with this request.</p>
-                    <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-surface-elevated file:px-3 file:py-2 file:font-medium file:text-text-primary" onChange={e => {
+                    <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
                         const selected = e.target.files?.[0];
                         e.target.value = '';
                         if (!selected) return;
@@ -393,7 +403,8 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                         set('removeJd', false);
                     }} />
                     {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
-                </section>
+                </div></FormGroup>
+                <FormGroup step={4} title="Why this role" hint="what the approvers read first"><div className="grid gap-4">
                 {field('Justification', 'req-why', <textarea id="req-why" rows={4} value={f.justification} onChange={e => set('justification', e.target.value)} maxLength={4000} placeholder="Why the role is needed now: the work, the site, what happens without it" className={`${K_AREA} min-h-[100px]`} />, 'required to submit')}
                 {planAutomatic ? <p className="text-sm text-text-secondary">Plan status is calculated automatically from the configured headcount plan when submitted and checked again on approval.</p> : field('Headcount plan', 'req-plan', <select id="req-plan" value={f.requestedInPlan} onChange={e => set('requestedInPlan', e.target.value as FormState['requestedInPlan'])} className={INPUT}><option value="">Choose plan status…</option><option value="yes">In plan</option><option value="no">Out of plan</option></select>, 'required to submit')}
                 {field('Internal mobility', 'req-mobility', (
@@ -403,6 +414,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                         <option value="no">No: hire from outside</option>
                     </select>
                 ), 'required to submit')}
+                </div></FormGroup>
             </div>
         </Dialog>
     );
@@ -459,13 +471,18 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}/decide`, { decision: chosen, reason: reason.trim() || undefined, ...(chosen === 'approve' && actingLevel === 'hr_head' ? { inPlan } : {}) }, label);
     };
 
+    // Revamp (owner 2026-11-30): the four facts everyone looks for first sit as tiles under the title; the rest list below.
+    const tiles: [string, string][] = r ? ([
+        ['Department', r.department],
+        ['Positions', `${r.positions} · ${r.requestType === 'replacement' ? `replacement for ${r.replacingName ?? '—'}` : 'new'}`],
+        ['Budget (CTC)', r.budgetMaxCtc !== null || r.budgetMinCtc !== null ? `${lpa(r.budgetMinCtc)} to ${lpa(r.budgetMaxCtc)}` : null],
+        ['Raised by', `${r.raisedByName ?? '—'}${r.submittedAt ? `, ${formatDate(r.submittedAt)}` : ''}`],
+    ] as [string, string | null][]).filter((t): t is [string, string] => !!t[1]) : [];
     const rows: [string, React.ReactNode][] = r ? [
-        ['Department', r.department], ['Location', r.location], ['Positions', `${r.positions} · ${r.requestType === 'replacement' ? `replacement for ${r.replacingName ?? '—'}` : 'new'}`],
-        ['Budget band (CTC)', r.budgetMaxCtc !== null || r.budgetMinCtc !== null ? `${lpa(r.budgetMinCtc)} to ${lpa(r.budgetMaxCtc)}` : null],
+        ['Location', r.location],
         ['Required skills', r.requiredSkills.join(', ')], ['Experience', experienceText(r.minExperienceYears, r.maxExperienceYears)],
         ['Job description PDF', r.jdFileName && <a className="break-all font-semibold text-primary underline" href={`/api/recruitment/requisitions/${r.id}${qs({ orgId, jd: true })}`}>{r.jdFileName}</a>],
         ['Qualification', r.qualification], ['Target joining', r.targetJoiningDate ? formatDate(r.targetJoiningDate) : null], ['Reporting manager', r.reportingManager],
-        ['Raised by', `${r.raisedByName ?? '—'}${r.submittedAt ? `, ${formatDate(r.submittedAt)}` : ''}`],
         ['Internal mobility', r.internalMobility === true ? 'Yes: someone internal may be eligible' : r.internalMobility === false ? 'No: hire from outside' : null],
         ...(r.roleIsNew ? [['New designation', <StatusPill key="new" tone="amber">Raised under “Others”</StatusPill>] as [string, React.ReactNode]] : []),
         ['Requester’s plan status', r.requestedInPlan == null ? null : r.requestedInPlan ? 'In plan' : 'Out of plan'],
@@ -476,7 +493,19 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
 
     return (
         <Drawer open={!!id} onClose={onClose} labelId="req-drawer-title" title={r ? `${r.roleTitle}${r.requisitionNo ? ` · ${r.requisitionNo}` : ''}` : 'Hiring request'}
-            subtitle={r ? <span className="flex flex-wrap items-center gap-x-2"><StatusPill tone={STATUS_TONE[r.status]}>{REQUISITION_STATUS_LABELS[r.status]}</StatusPill>{r.currentLevel && <span className="text-xs text-text-secondary">waiting on {r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]} ({APPROVAL_LEVEL_LABELS[r.currentLevel]}) · {r.ageDays} {r.ageDays === 1 ? 'day' : 'days'}</span>}</span> : undefined}
+            header={(
+                <DrawerHead
+                    eyebrow={`Hiring request${r?.requisitionNo ? ` · ${r.requisitionNo}` : ''}`}
+                    visual={<IconTile icon={ClipboardList} />}
+                    title={r ? r.roleTitle : 'Hiring request'}
+                    pills={r && <>
+                        <StatusPill tone={STATUS_TONE[r.status]}>{REQUISITION_STATUS_LABELS[r.status]}</StatusPill>
+                        {r.currentLevel && <span className="inline-flex min-h-7 items-center rounded-full bg-surface-elevated px-2.5 text-xs font-medium text-text-secondary">waiting on {r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]} ({APPROVAL_LEVEL_LABELS[r.currentLevel]}) · {r.ageDays} {r.ageDays === 1 ? 'day' : 'days'}</span>}
+                        {r.approvalOverdue && <span className="inline-flex min-h-7 items-center rounded-full bg-red-50 px-2.5 text-xs font-semibold text-red-700 ring-1 ring-inset ring-red-200 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-500/30">Overdue</span>}
+                    </>}
+                    tiles={tiles.length ? tiles.map(([label, value]) => <DetailTile key={label} label={label} value={value} />) : undefined}
+                />
+            )}
             footer={r && s ? <>
                 {s.canEdit && onEdit && <button type="button" onClick={() => onEdit?.(r)} disabled={busy} className={K_BTN}>Edit</button>}
                 {s.canEdit && onEdit && r.status === 'draft' && (s.access.headcountPlanEnabled || r.requestedInPlan != null) && r.department && <button type="button" onClick={() => void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}`, { action: 'submit' }, 'Submitted for approval')} disabled={busy} className={K_BTN_PRIMARY}><Send className="h-4 w-4" />Submit for approval</button>}
@@ -564,23 +593,27 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                     <LastChanged orgId={orgId} table="recruitment_requisitions" id={r.id} version={r.updatedAt}/>
                     {r.previous && <p className="text-xs text-text-secondary">Last request for this role: <span className="font-semibold text-text-primary">{r.previous.requisitionNo ?? 'draft'}</span>, {REQUISITION_STATUS_LABELS[r.previous.status].toLowerCase()}, {formatDate(r.previous.createdAt)}.</p>}
 
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                        {rows.map(([k, v]) => <div key={k} className="min-w-0"><dt className={K_LABEL}>{k}</dt><dd className="mt-0.5 break-words font-medium text-text-primary">{v || <span className="font-normal text-text-tertiary">—</span>}</dd></div>)}
-                    </dl>
-                    <div>
-                        <p className={K_LABEL}>Justification</p>
-                        <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-text-primary">{r.justification || <span className="text-text-tertiary">—</span>}</p>
-                    </div>
-                    {r.structureNote && <div>
-                        <p className={K_LABEL}>Where it sits in the current structure</p>
-                        <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-text-primary">{r.structureNote}</p>
-                    </div>}
-                    <section aria-label="History">
-                        <p className={K_LABEL}>History <span className="font-normal text-text-tertiary">· nothing here is ever edited</span></p>
+                    {/* Revamp (owner 2026-11-30): the details as one card of label/value lines; the reasoning and the history as cards of their own. */}
+                    <section className={`${K_CARD} px-4 py-3`} aria-label="Details">
+                        <h3 className={`${K_SECTION_TITLE} py-1`}>Details</h3>
+                        <dl className="divide-y divide-border-subtle text-sm">
+                            {rows.map(([k, v]) => <div key={k} className="grid min-w-0 gap-x-4 gap-y-0.5 py-2 sm:grid-cols-[10rem_minmax(0,1fr)]"><dt className={K_LABEL}>{k}</dt><dd className="break-words font-medium text-text-primary">{v || <span className="font-normal text-text-tertiary">—</span>}</dd></div>)}
+                        </dl>
+                    </section>
+                    <section className={`${K_CARD} px-4 py-4`} aria-label="Why this role">
+                        <h3 className={K_SECTION_TITLE}>Why this role</h3>
+                        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-text-primary">{r.justification || <span className="text-text-tertiary">—</span>}</p>
+                        {r.structureNote && <>
+                            <p className={`${K_LABEL} mt-3`}>Where it sits in the current structure</p>
+                            <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-text-primary">{r.structureNote}</p>
+                        </>}
+                    </section>
+                    <section className={`${K_CARD} px-4 py-4`} aria-label="History">
+                        <h3 className={K_SECTION_TITLE}>History <span className="text-xs font-normal text-text-tertiary">· nothing here is ever edited</span></h3>
                         {s.approvals.length === 0 ? <p className="mt-1 text-sm text-text-tertiary">Not submitted yet.</p> : (
-                            <ol className="mt-2 space-y-2 border-l-2 border-border pl-3.5">
-                                {s.approvals.map(a => <li key={a.id} className="text-sm"><ApprovalLine a={a} /></li>)}
-                            </ol>
+                            <Timeline className="mt-3">
+                                {s.approvals.map(a => <ApprovalLine key={a.id} a={a} />)}
+                            </Timeline>
                         )}
                     </section>
                 </div>
@@ -589,17 +622,19 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
     );
 }
 
+/** The dot colour of each history entry on the timeline. */
+const APPROVAL_TONE: Partial<Record<RequisitionApproval['action'], TimelineTone>> = {
+    submitted: 'primary', approved: 'success', rejected: 'danger', sent_back: 'amber', on_hold: 'amber', resumed: 'primary', withdrawn: 'neutral',
+    position_opened: 'success', endorsed: 'primary', still_needed: 'primary', escalated: 'amber',
+};
+
 function ApprovalLine({ a }: { a: RequisitionApproval }) {
     const what = { submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back for changes', on_hold: 'Put on hold', resumed: 'Resumed', withdrawn: 'Withdrawn', position_opened: 'Position opened', endorsed: 'Endorsed by the department head', still_needed: 'Confirmed still needed', escalated: 'Passed on (no decision in 48 hours)' }[a.action];
     return (
-        <>
-            <p className="flex flex-wrap items-baseline gap-x-2">
-                <span className="font-semibold text-text-primary">{what}{a.level && a.action !== 'submitted' ? ` · ${APPROVAL_LEVEL_LABELS[a.level]}` : ''}</span>
-                <span className="text-xs text-text-tertiary">{formatDate(a.at)}{a.byName ? ` · ${a.byName}` : ''}{a.via === 'link' ? ' · from the link' : ''}</span>
-            </p>
+        <TimelineItem tone={APPROVAL_TONE[a.action] ?? 'neutral'} title={`${what}${a.level && a.action !== 'submitted' ? ` · ${APPROVAL_LEVEL_LABELS[a.level]}` : ''}`}
+            when={`${formatDate(a.at)}${a.byName ? ` · ${a.byName}` : ''}${a.via === 'link' ? ' · from the link' : ''}`} quote={a.reason}>
             {a.action === 'approved' && a.inPlan !== null && <p className="text-xs text-text-secondary">{a.inPlan ? 'In the approved plan' : 'Out of plan'}</p>}
-            {a.reason && <p className="whitespace-pre-wrap break-words text-text-secondary">“{a.reason}”</p>}
-        </>
+        </TimelineItem>
     );
 }
 

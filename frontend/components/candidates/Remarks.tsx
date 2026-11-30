@@ -11,6 +11,7 @@ import {
 import { withReason } from '@/backend/lib/candidates/stage-list';
 import { api, qs } from './api';
 import { formatDate, formatInr } from './format';
+import { Timeline, TimelineItem, type TimelineTone } from './drawer-kit';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
 
 /*
@@ -159,6 +160,11 @@ const ACTION_LABEL: Record<CandidateAction['action'], string> = {
     resume_attached: 'Resume attached', resume_marked: 'Marked as a resume', added_to_position: 'Added to position',
     removed_from_position: 'Removed from position', call_logged: 'Call', field_edit: 'Details edited', outreach_sent: 'WhatsApp sent',
     duplicate_flagged: 'Already in the database',
+};
+/** The dot colour of each entry on the timeline (Phase 4, owner 2026-11-30). */
+const ACTION_TONE: Partial<Record<CandidateAction['action'], TimelineTone>> = {
+    status_change: 'primary', stage_change: 'primary', blacklist: 'danger', unblacklist: 'success', resume_attached: 'violet', resume_marked: 'violet',
+    added_to_position: 'success', removed_from_position: 'amber', call_logged: 'primary', outreach_sent: 'violet', duplicate_flagged: 'amber',
 };
 
 const statusLabel = (value: string | null) => (value && value in STATUS_LABELS ? STATUS_LABELS[value as RecordStatus] : value ?? '');
@@ -389,18 +395,13 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
             ) : actions.length === 0 ? (
                 <p className="mt-3 text-sm text-text-tertiary">{position && onlyPosition ? `Nothing filed under ${position.title} yet. Stage moves, interviews, feedback and remarks typed here show here; Everything shows the rest.` : 'No history yet. Status changes, remarks and blacklisting appear here from now on.'}</p>
             ) : (
-                <ol className="mt-3 space-y-3 border-l-2 border-border-subtle pl-3.5">
+                <Timeline className="mt-3">
                     {actions.map(a => (
-                        <li key={a.id} className="text-sm">
-                            <p className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="font-semibold text-text-primary">{labelOf(a)}</span>
-                                <span className="text-xs text-text-tertiary">{formatDate(a.at)}{a.byName ? ` · ${a.byName}` : ''}</span>
-                            </p>
+                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={labelOf(a)} when={`${formatDate(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
                             <p className="text-text-primary">{describe(a)}</p>
-                            {a.remark && <p className="mt-0.5 whitespace-pre-wrap break-words text-text-secondary">“{a.remark}”</p>}
-                        </li>
+                        </TimelineItem>
                     ))}
-                </ol>
+                </Timeline>
             )}
         </section>
     );

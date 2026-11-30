@@ -1,14 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, Download,ListFilter, Send, Sparkles, X } from 'lucide-react';
+import { ChevronRight, CircleAlert, Download, ListFilter, Send, Sparkles, UserSearch, X } from 'lucide-react';
 import {
     allKeywordTerms, blankFields, EMPTY_FILTERS, filterChips, hasActiveFilter, SORT_LABELS, SORTS,
     type ConflictChoice, type FieldAvailability, type FilterResponse, type FilterSort, type PreferredItem, type SearchFilters, type UnderstandResponse,
 } from '@/backend/lib/candidates/filters';
 import type { Preferences } from '@/backend/lib/candidates/query-spec';
 import { type CandidateRecord, type Position, type RecordStatus, type SearchResponse, type SearchResult } from '@/backend/lib/candidates/types';
-import Skeleton from '@/frontend/components/ui/Skeleton';
 import { downloadCsv,recordsToCsv } from './export-csv';
 import { SavedSearches } from './PrivacyControls';
 import { api, type ApiResult } from './api';
@@ -30,16 +29,35 @@ import UnderstoodCard from './UnderstoodCard';
 import { Dropdown, Spinner, useUi, type DropdownOption } from './ui';
 
 /*
- * Recruitment workspace skin (owner 2026-11-25): white cards with a hairline border on the light grey page, an 8px
- * radius on controls, teal as the one action colour and a visible teal focus ring. Tokens only, so dark mode follows.
+ * Recruitment workspace skin (owner 2026-11-25): white cards with a hairline border on the light grey page, teal as
+ * the one action colour and a visible teal focus ring. Tokens only, so dark mode follows.
+ *
+ * Revamp (owner 2026-11-30, after the reference reels): one hero card holds the title, the live count and the big
+ * keyword box; the results bar carries the count, the sort and Rank with AI, with a thin running line while the list
+ * loads; the cards rise in; the empty state is a dot grid. Every filter, button and call is the same as before.
  */
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
-const PANEL = 'rounded-xl border border-border bg-surface';
-const BTN_PRIMARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-lg bg-primary px-3.5 text-sm font-semibold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
-const BTN_SECONDARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-lg border border-border bg-surface px-3.5 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const PANEL = 'rounded-[18px] border border-border-subtle bg-surface shadow-[var(--w-shadow)]';
+const BTN_PRIMARY = `recruitment-primary inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-[10px] bg-primary px-3.5 text-sm font-semibold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const BTN_SECONDARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-[10px] border border-border bg-surface px-3.5 text-sm font-semibold text-text-primary transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 ${FOCUS}`;
 /** The smaller bordered buttons of the bulk bar. */
-const BTN_BAR = `inline-flex h-8 shrink-0 items-center gap-x-1.5 rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS}`;
+const BTN_BAR = `inline-flex h-8 shrink-0 items-center gap-x-1.5 rounded-[10px] border border-border bg-surface px-3 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS}`;
 const TEXT_LINK = `rounded font-semibold text-primary underline underline-offset-2 hover:text-primary-dark ${FOCUS}`;
+
+/** The empty state's dot grid (the reels' "all caught up" motif): a few dots glow in turn around the icon. */
+const LIT_DOTS = new Set([3, 8, 12, 14, 19, 22, 25, 30, 33, 37, 41]);
+function DotGrid({ icon: Icon }: { icon: React.ComponentType<{ className?: string }> }) {
+    return (
+        <div className="relative grid grid-cols-9 gap-[9px]" aria-hidden>
+            {Array.from({ length: 45 }, (_, i) => (
+                <span key={i} className={`h-[7px] w-[7px] rounded-full ${LIT_DOTS.has(i) ? 'recruitment-dot-lit bg-primary' : 'bg-border'}`} style={LIT_DOTS.has(i) ? { animationDelay: `${(i * 97) % 2400}ms` } : undefined} />
+            ))}
+            <span className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14px] bg-primary/10 ring-[3px] ring-surface">
+                <Icon className="h-6 w-6 text-primary-dark dark:text-primary" />
+            </span>
+        </div>
+    );
+}
 
 /**
  * The search screen (owner 2026-11-06): keywords and filters change the list at once, straight from the database. AI is
@@ -402,28 +420,29 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 onClose={() => setPositionOpen(false)}
                 onSaved={p => { setPositionOpen(false); setPositionTitle(p.title); onDataChanged(); }}
             />
-            {/* Page header (workspace skin): the screen's name, the live count under it, the actions on the right. */}
-            <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
-                <div className="min-w-0">
-                    <h2 className="text-xl font-semibold tracking-tight text-text-primary">Build your shortlist</h2>
-                    <p role="status" className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-text-secondary">
-                        <span className="tabular-nums">{total === null ? 'Loading…' : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}</span>
-                        {total !== null && starred.length > 0 && <span>· {starred.length === 1 ? 'have the starred keyword' : 'have every starred keyword'}{nearlyN ? ` · ${formatCount(nearlyN)} more have ${starred.length === 2 ? 'one of the two' : 'some of them'}` : ''}</span>}
-                        {loading && total !== null && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
-                    </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
-                    <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
-                        {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
-                    </button>
-                </div>
-            </header>
-            <KeywordBar orgId={orgId} filters={filters} update={update} reading={reading} onReadJob={readJob} jobNote={jobNote} />
-            <details className="recruitment-hero"><summary className="cursor-pointer text-sm font-semibold">Start from a role or a saved search</summary><div className="mt-4 space-y-3">
-            <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
-            <SavedSearches orgId={orgId} filters={filters} onLoad={f => { setFilters(f); setPage(1); }} />
-            </div></details>
+            {/* The hero card: the screen's name with the live count, the keyword box, and the saved starting points. */}
+            <section aria-label="Search for candidates" className={`${PANEL} space-y-4 px-5 py-5`}>
+                <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                    <div className="min-w-0">
+                        <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-text-primary">Build your shortlist</h2>
+                        <p role="status" className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-text-secondary">
+                            <span className="tabular-nums">{total === null ? 'Loading…' : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}</span>
+                            {total !== null && starred.length > 0 && <span>· {starred.length === 1 ? 'have the starred keyword' : 'have every starred keyword'}{nearlyN ? ` · ${formatCount(nearlyN)} more have ${starred.length === 2 ? 'one of the two' : 'some of them'}` : ''}</span>}
+                            {loading && total !== null && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
+                        </p>
+                    </div>
+                </header>
+                <KeywordBar bare orgId={orgId} filters={filters} update={update} reading={reading} onReadJob={readJob} jobNote={jobNote} />
+                <details className="group rounded-2xl bg-surface-elevated px-4 py-3">
+                    <summary className={`flex cursor-pointer list-none items-center gap-x-2 text-sm font-semibold text-text-primary [&::-webkit-details-marker]:hidden ${FOCUS} rounded-lg`}>
+                        <ChevronRight className="h-4 w-4 text-text-tertiary transition-transform duration-200 group-open:rotate-90" aria-hidden />Start from a role or a saved search
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                        <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
+                        <SavedSearches orgId={orgId} filters={filters} onLoad={f => { setFilters(f); setPage(1); }} />
+                    </div>
+                </details>
+            </section>
             {jobText && (
                 <JdStrip
                     filters={filters}
@@ -447,7 +466,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                         ? `fixed inset-y-0 left-0 z-[80] w-[min(360px,100vw)] transition-[transform,visibility] duration-300 ease-[var(--w-ease-patient)] motion-reduce:transition-none ${overOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'}`
                         : `sticky top-[var(--panel-sticky-top,5rem)] min-w-0 shrink-0 grow-0 ${dragging ? '' :'transition-[flex-basis] duration-300 ease-[var(--w-ease-patient)] motion-reduce:transition-none'}`}
                 >
-                    <aside aria-label="Filters" className={`${over ? 'h-full rounded-none border-y-0 border-l-0' : 'max-h-[calc(100dvh/var(--app-zoom,1)-6rem)]'} ${PANEL} overflow-y-auto overscroll-contain ${collapsed ? 'p-1.5' : 'px-4 py-4'}`}>
+                    <aside aria-label="Filters" className={`${over ? 'h-full rounded-none border-y-0 border-l-0 shadow-[var(--w-shadow-drag)]' : 'max-h-[calc(100dvh/var(--app-zoom,1)-6rem)]'} ${PANEL} overflow-y-auto overscroll-contain transition-[padding] duration-300 ${collapsed ? 'p-1.5' : 'px-4 py-4'}`}>
                         {collapsed
                             ? <FilterStrip activeCount={activeCount} onExpand={() => changeRail({ collapsed: false })} collapseStyle={collapseStyle} />
                             : (
@@ -488,8 +507,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 </div>
 
                 <section aria-label="Search results" className="min-w-0 flex-1 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
+                    {/* The results bar: the count, the sort, and Rank with AI (it acts on this list). A thin line runs
+                        along its top while a changed search is loading. */}
+                    <div className={`${PANEL} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 overflow-hidden px-3 py-2.5`}>
+                        {loading && list && <span className="recruitment-indeterminate" aria-hidden />}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                             {over && (
                                 <button type="button" onClick={() => setOverOpen(true)} aria-expanded={overOpen} aria-label={activeCount ? `Filters, ${activeCount} in use` : 'Filters'} className={BTN_SECONDARY}>
                                     <ListFilter className="h-4 w-4" aria-hidden />Filters
@@ -499,10 +521,15 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                             <p className="text-sm text-text-secondary">
                                 {total === null ? 'Loading results…' : <>Showing <span className="font-semibold tabular-nums text-text-primary">{formatCount(results.length)}</span> of <span className="tabular-nums">{formatCount(ranked?.matchingCount ?? total)}</span></>}
                             </p>
+                            {ranked && (
+                                <span className="inline-flex h-7 items-center gap-x-1.5 rounded-full bg-accent-light px-2.5 text-xs font-semibold text-accent-dark dark:bg-accent/15 dark:text-accent">
+                                    <Sparkles className="h-3.5 w-3.5" aria-hidden />Ranked by AI
+                                </span>
+                            )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
                             <span className="text-[13px] font-medium text-text-secondary">Sort by</span>
-                            <div className="w-[218px] max-w-full">
+                            <div className="w-[200px] max-w-full">
                                 <Dropdown
                                     variant="compact"
                                     label="Sort"
@@ -511,6 +538,10 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                     onChange={value => { if (value !== 'match') update({ sort: value }); }}
                                 />
                             </div>
+                            {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
+                            <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
+                                {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
+                            </button>
                         </div>
                     </div>
 
@@ -539,16 +570,10 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                         </p>
                     )}
 
-                    {ranked && (
-                        <p className="inline-flex items-center gap-x-1.5 rounded-full border border-primary/25 bg-primary/[.06] px-2.5 py-1 text-xs font-semibold text-primary-dark dark:text-primary-light">
-                            <Sparkles className="h-3.5 w-3.5" aria-hidden />Ranked by AI
-                        </p>
-                    )}
-
                     {notices.length > 0 && (
                         <ul className="space-y-2" aria-live="polite">
                             {notices.map(n => (
-                                <li key={n} className={`${PANEL} flex gap-2.5 border-l-2 border-l-warning px-4 py-3 text-sm text-text-primary`}>
+                                <li key={n} className={`${PANEL} flex gap-2.5 bg-amber-50 px-4 py-3 text-sm text-text-primary dark:bg-amber-400/10`}>
                                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />{n}
                                 </li>
                             ))}
@@ -556,31 +581,38 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     )}
 
                     {listError && (
-                        <p role="alert" className={`${PANEL} flex gap-x-3 gap-y-3 border-l-2 border-l-error px-4 py-4 text-sm text-text-primary`}>
+                        <p role="alert" className={`${PANEL} flex gap-x-3 gap-y-3 bg-red-50 px-4 py-4 text-sm text-text-primary dark:bg-red-400/10`}>
                             <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden />{listError}
                         </p>
                     )}
 
+                    {/* While the first list loads: three shimmering placeholders the shape of a card. */}
                     {!list && !listError && [0, 1, 2].map(i => (
-                        <div key={i} className={`${PANEL} space-y-3 p-4 sm:p-5`}>
-                            <div className="flex gap-x-3 gap-y-3"><Skeleton className="h-10 w-10 rounded-full" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-3 w-1/2" /></div></div>
-                            <Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-4/5" />
+                        <div key={i} aria-hidden className={`${PANEL} flex gap-x-4 px-5 py-5`}>
+                            <div className="recruitment-shimmer h-12 w-12 shrink-0 rounded-full" />
+                            <div className="flex-1 space-y-2.5">
+                                <div className="recruitment-shimmer h-3.5 w-1/3" />
+                                <div className="recruitment-shimmer h-3 w-1/2" />
+                                <div className="flex gap-x-1.5"><div className="recruitment-shimmer h-6 w-[72px]" /><div className="recruitment-shimmer h-6 w-[90px]" /><div className="recruitment-shimmer h-6 w-16" /></div>
+                                <div className="recruitment-shimmer h-3 w-4/5" />
+                            </div>
                         </div>
                     ))}
 
                     {total === 0 && !listError && (
-                        <div className={`${PANEL} flex flex-col items-center gap-x-2 gap-y-2 px-4 py-10 text-center`}>
-                            <p className="text-base font-semibold text-text-primary">{active ? 'No candidates match' : 'No candidates yet'}</p>
+                        <div className={`${PANEL} flex flex-col items-center gap-y-3 px-4 py-10 text-center`}>
+                            <DotGrid icon={UserSearch} />
+                            <p className="mt-2 font-display text-[17px] font-bold text-text-primary">{active ? 'No candidates match' : 'No candidates yet'}</p>
                             {loosen
                                 ? <button type="button" onClick={() => update(loosen.clear)} className={BTN_PRIMARY}>Remove {loosen.label} to see {formatCount(loosen.count)} {loosen.count === 1 ? 'candidate' : 'candidates'}</button>
-                                : <p className="text-sm text-text-secondary">{active ? 'Try removing a few filters or keywords.' : 'Upload a sheet from the Sheets tab to get started.'}</p>}
+                                : <p className="max-w-sm text-sm text-text-secondary">{active ? 'Try removing a few filters or keywords.' : 'Upload a sheet from the Sheets tab to get started.'}</p>}
                         </div>
                     )}
 
                     {results.length > 0 && (
-                        <div className={`flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl border px-3 py-2 transition-colors ${pickedRecords.length ? 'border-primary/30 bg-primary/[.05]' : 'border-border bg-surface'}`} aria-live="polite">
+                        <div className={`flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border px-3 py-2 transition-colors duration-200 ${pickedRecords.length ? 'border-primary/30 bg-primary/[.06]' : 'border-border-subtle bg-surface shadow-[var(--w-shadow)]'}`} aria-live="polite">
                             <label className="mr-1 inline-flex cursor-pointer items-center gap-x-2 gap-y-2 text-sm font-semibold text-text-primary">
-                                <input type="checkbox" checked={allPicked} onChange={e => pickAll(e.target.checked)} className={`h-4 w-4 rounded accent-primary ${FOCUS}`} />
+                                <input type="checkbox" checked={allPicked} onChange={e => pickAll(e.target.checked)} className={`h-4 w-4 cursor-pointer rounded accent-primary ${FOCUS}`} />
                                 {pickedRecords.length ? <span><span className="tabular-nums">{formatCount(pickedRecords.length)}</span> selected</span> : 'Select all shown'}
                             </label>
                             {/* Workspace skin (owner 2026-11-25): the bar takes a light teal tint while something is ticked. */}

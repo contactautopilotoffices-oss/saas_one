@@ -114,8 +114,15 @@ function useAiKeywords(orgId: string, keywords: string[], typed: string, enabled
     return { suggestions: ready ?? [], loading: enabled && !!key && !ready, counting: needCounts };
 }
 
+/**
+ * Revamp (owner 2026-11-30): the keyword box is the big search field of the screen (52 px, soft well, a teal glow when
+ * it has focus); the Exclude row sits in a dashed red-tinted well under it. `bare` leaves the card out, so the search
+ * screen can put the bar inside its own hero card with the title and the live count.
+ */
+const FIELD_LG = '[&>div>div:first-child]:min-h-[52px] [&>div>div:first-child]:rounded-[14px] [&>div>div:first-child]:border-border [&>div>div:first-child]:bg-surface-elevated [&>div>div:first-child]:px-3.5 [&>div>div:first-child]:transition-[background-color,box-shadow,border-color] [&>div>div:first-child]:duration-200 [&>div>div:first-child:focus-within]:border-primary [&>div>div:first-child:focus-within]:bg-surface [&>div>div:first-child:focus-within]:shadow-[0_0_0_4px_rgba(8,127,156,.14)] [&>div>div:first-child:focus-within]:ring-0 [&_input]:text-[15px]';
+
 export default function KeywordBar({
-    orgId, filters, update, reading, onReadJob, jobNote,
+    orgId, filters, update, reading, onReadJob, jobNote, bare = false,
 }: {
     orgId: string;
     filters: SearchFilters;
@@ -124,6 +131,8 @@ export default function KeywordBar({
     /** Resolves true when the filters were filled in. Owner 2026-11-15: a file (PDF, Word, text) is read on the server. */
     onReadJob: (job: string | File) => Promise<boolean>;
     jobNote: string;
+    /** Without its own card (the host draws one). */
+    bare?: boolean;
 }) {
     const [excludeOpen, setExcludeOpen] = useState(false);
     const [jobOpen, setJobOpen] = useState(false);
@@ -234,10 +243,10 @@ export default function KeywordBar({
     };
 
     return (
-        <section aria-label="Keywords" className={`${CARD} space-y-2.5 px-4 py-4`}>
-            <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
-                <label htmlFor="cand-keywords" className="w-[72px] shrink-0 pt-2.5 text-[13px] font-semibold text-text-primary">Keywords</label>
-                <div className="min-w-[240px] flex-1" onFocus={() => setKeywordFocus(true)} onBlur={() => setKeywordFocus(false)}>
+        <section aria-label="Keywords" className={bare ? 'space-y-3' : `${CARD} space-y-3 px-5 py-5`}>
+            <div>
+                <label htmlFor="cand-keywords" className="sr-only">Keywords</label>
+                <div className={`min-w-[240px] ${FIELD_LG}`} onFocus={() => setKeywordFocus(true)} onBlur={() => setKeywordFocus(false)}>
                     <TokenField
                         id="cand-keywords"
                         orgId={orgId}
@@ -251,7 +260,7 @@ export default function KeywordBar({
                         onOrDone={() => setOrFor(null)}
                         onRemoveTerm={removeTerm}
                         placeholder={filters.keywords.length ? 'Type another keyword' : 'Start typing a keyword, company or designation'}
-                        icon={<Search className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />}
+                        icon={<Search className="h-5 w-5 shrink-0 text-primary" aria-hidden />}
                         panel={aiPanel}
                         onTyping={setTyping}
                         onTyped={readTyped}
@@ -260,9 +269,9 @@ export default function KeywordBar({
             </div>
 
             <Reveal open={excludeOpen}>
-                <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5">
-                    <label htmlFor="cand-excludes" className="w-[72px] shrink-0 pt-2.5 text-[13px] font-semibold text-text-primary">Exclude</label>
-                    <div className="min-w-[240px] flex-1">
+                <div className="flex flex-wrap items-start gap-x-3 gap-y-1.5 rounded-[14px] border border-dashed border-error/30 bg-error/[.04] px-3 py-2.5 dark:bg-error/[.08]">
+                    <label htmlFor="cand-excludes" className="w-[64px] shrink-0 pt-2.5 text-[13px] font-bold text-error">Exclude</label>
+                    <div className="min-w-[240px] flex-1 [&>div>div:first-child]:bg-surface">
                         <TokenField
                             id="cand-excludes"
                             orgId={orgId}
@@ -280,19 +289,19 @@ export default function KeywordBar({
 
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                    <button type="button" onClick={() => setExcludeOpen(o => !o)} aria-expanded={excludeOpen} className="inline-flex h-7 items-center gap-x-1 gap-y-1 rounded-lg px-1.5 text-xs font-semibold text-primary-dark hover:bg-muted">
-                        <Plus className={`h-3 w-3 transition-transform duration-300 ${excludeOpen ? 'rotate-45' : ''}`} aria-hidden />
+                    <button type="button" onClick={() => setExcludeOpen(o => !o)} aria-expanded={excludeOpen} className="inline-flex h-8 items-center gap-x-1.5 rounded-lg px-2 text-[13px] font-semibold text-primary-dark transition-colors hover:bg-primary/[.08] dark:text-primary">
+                        <Plus className={`h-3.5 w-3.5 transition-transform duration-300 ${excludeOpen ? 'rotate-45' : ''}`} aria-hidden strokeWidth={2.5} />
                         {excludeOpen ? 'Close Exclude Keywords' : filters.excludes.length ? `Exclude Keywords (${filters.excludes.length})` : 'Add Exclude Keywords'}
                     </button>
                     <span className="inline-flex items-center gap-x-1 text-xs text-text-tertiary">Star a keyword to make it compulsory.<HowToSearch /></span>
                 </div>
-                <button type="button" onClick={() => setJobOpen(o => !o)} aria-expanded={jobOpen} className={`${BTN_GHOST} text-primary-dark`}>
+                <button type="button" onClick={() => setJobOpen(o => !o)} aria-expanded={jobOpen} className={`${BTN_GHOST} h-8 text-accent-dark hover:bg-accent/10 dark:text-accent`}>
                     <Sparkles className="h-4 w-4" aria-hidden />{jobOpen ? 'Close job description' : 'Paste a job description'}
                 </button>
             </div>
 
             <Reveal open={jobOpen}>
-                <div className={`${WELL} space-y-2 px-3 py-3`}>
+                <div className={`${WELL} space-y-2.5 rounded-2xl px-4 py-4`}>
                     <label htmlFor="cand-job" className="block text-[13px] font-semibold text-text-primary">Job description or plain-English request</label>
                     <textarea
                         id="cand-job"

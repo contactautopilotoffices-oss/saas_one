@@ -73,9 +73,9 @@ function StatusTag({ status }: { status: RecruitmentEmail['status'] }) {
 }
 const FOCUS = 'outline-none focus-visible:ring-2 focus-visible:ring-primary';
 /** A small square icon button (the reference's column-header icons). */
-const ICON_BTN = `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-secondary ring-1 ring-inset ring-border transition-colors hover:bg-surface-elevated hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const ICON_BTN = `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-text-secondary ring-1 ring-inset ring-border transition-colors hover:bg-surface-elevated hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
 /** The reference's selected row: near-black with white text (white on #292929 is 15:1; the grey lines on it 7:1+). */
-const ROW_SELECTED = 'bg-[#292929] text-white dark:bg-[#404040]';
+const ROW_SELECTED = 'bg-primary text-white';
 
 const DIRECTIONS = [
   { value: '', label: 'All correspondence' },

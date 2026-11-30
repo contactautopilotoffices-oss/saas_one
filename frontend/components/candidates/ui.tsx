@@ -250,7 +250,7 @@ export function Dialog({
                             role="dialog" aria-modal="true" aria-labelledby={labelId}
                             initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}
                             transition={{ duration: 0.22, ease: EASE_PATIENT }}
-                            className={`${OVERLAY} flex max-h-[calc(92dvh/var(--app-zoom,1))] w-full flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl ${width}`}
+                            className={`${OVERLAY} flex max-h-[calc(92dvh/var(--app-zoom,1))] w-full flex-col overflow-hidden rounded-t-3xl sm:rounded-[24px] ${width}`}
                         >
                             <div className="flex items-start gap-x-3 gap-y-3 px-4 pb-2 pt-4 sm:px-6 sm:pt-6">
                                 <div className="min-w-0 flex-1">

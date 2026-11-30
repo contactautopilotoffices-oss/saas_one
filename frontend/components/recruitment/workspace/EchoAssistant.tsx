@@ -6,6 +6,7 @@ import { ArrowUp, MessageCircle, Mic, MicOff, Play, RotateCcw, Square, Volume2, 
 import { ECHO_MAX_HISTORY, ECHO_MAX_TEXT, type EchoContext, type EchoNav, type EchoReply, type EchoRoute } from '@/backend/lib/candidates/assistant-types';
 import { api } from '@/frontend/components/candidates/api';
 import { UiProvider } from '@/frontend/components/candidates/ui';
+import { DrawerHead } from '@/frontend/components/candidates/drawer-kit';
 import { useCandidateProfile } from '@/frontend/components/candidates/useCandidateProfile';
 import { GLASS, TONE, type Tone } from './hub-ui';
 
@@ -25,8 +26,8 @@ const BRIEF: EchoRoute = { tool: 'brief', view: null, kind: null, name: null, us
 const MAX_RECORDING_MS = 30_000;
 const ORB = 'conic-gradient(from 210deg, #6f45e0, #3a80f6, #f87214, #6f45e0)';
 const CHIP_TONES: Tone[] = ['v', 'o', 'p'];
-const ICON_BTN = 'inline-flex shrink-0 items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed';
-const SOUND_ON = 'border-border bg-surface text-text-primary hover:bg-muted';
+const ICON_BTN = 'inline-flex shrink-0 items-center justify-center rounded-xl border transition-[background-color,transform] duration-200 disabled:cursor-not-allowed';
+const SOUND_ON = 'border-border bg-surface text-text-primary hover:-translate-y-px hover:bg-surface-elevated';
 const SOUND_OFF = 'border-[#f3b4b4] bg-[#fef2f2] text-[#b91c1c] dark:border-[rgba(239,68,68,.45)] dark:bg-[rgba(239,68,68,.2)] dark:text-[#fca5a5]';
 
 const localDay = () => new Date().toLocaleDateString('en-CA');
@@ -281,9 +282,9 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
         : ['Ready', 'bg-muted text-text-secondary'];
     const busy = mode === 'thinking' || mode === 'transcribing';
     const listening = mode === 'listening';
-    const statusChip = <span role="status" className={`inline-flex min-h-6 items-center rounded-full px-2.5 text-xs font-bold ${status[1]}`}>{status[0]}</span>;
+    const statusChip = <span role="status" className={`inline-flex min-h-6 items-center rounded-full px-2.5 text-xs font-semibold ${status[1]}`}>{status[0]}</span>;
     const stopButton = mode === 'speaking' && (
-        <button type="button" onClick={stopSpeaking} className="inline-flex h-11 items-center gap-2 rounded-full bg-[#18181b] px-4 text-sm font-bold text-white dark:bg-white dark:text-[#18181b]">
+        <button type="button" onClick={stopSpeaking} className="inline-flex h-10 items-center gap-2 rounded-xl bg-text-primary px-4 text-sm font-semibold text-background">
             <Square className="h-3.5 w-3.5 fill-current" aria-hidden />Stop
         </button>
     );
@@ -293,16 +294,16 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
         <>
             {reply.sources.map((source, i) => (
                 <button key={i} type="button" disabled={!source.open} onClick={() => source.open && navigate(source.open)}
-                    className="flex w-full flex-col gap-0.5 rounded-[14px] bg-muted px-3 py-2.5 text-left transition-colors enabled:hover:bg-border disabled:cursor-default">
-                    <span className="text-xs font-bold text-[#1d4fb8] dark:text-blue-200">{source.title}{source.detail ? ` · ${source.detail}` : ''}</span>
+                    className="flex w-full flex-col gap-0.5 rounded-xl border border-border-subtle bg-surface px-3 py-2.5 text-left transition-colors enabled:hover:bg-surface-elevated disabled:cursor-default">
+                    <span className="text-xs font-semibold text-primary-dark dark:text-primary">{source.title}{source.detail ? ` · ${source.detail}` : ''}</span>
                     {source.quote && <span className="text-[13px] leading-snug text-text-primary">“{source.quote}”</span>}
                 </button>
             ))}
             {reply.sections?.map(section => (
                 <div key={section.heading} className="flex flex-col gap-1.5">
-                    <span className="text-xs font-extrabold uppercase tracking-[0.04em] text-text-secondary">{section.heading}</span>
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.05em] text-text-secondary">{section.heading}</span>
                     {section.items.map((item, i) => (
-                        <div key={i} className={`rounded-[14px] px-3 py-2.5 text-[13px] font-semibold leading-snug ${section.heading === 'Suggested questions' ? TONE.v : 'bg-muted text-text-primary'}`}>{item}</div>
+                        <div key={i} className={`rounded-xl px-3 py-2.5 text-[13px] font-medium leading-snug ${section.heading === 'Suggested questions' ? TONE.v : 'bg-surface-elevated text-text-primary'}`}>{item}</div>
                     ))}
                 </div>
             ))}
@@ -310,8 +311,8 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
                 <div className="flex flex-col gap-1.5">
                     {reply.choices.map((choice, i) => (
                         <button key={i} type="button" onClick={() => void ask({ label: choice.label, resume: choice.resume, context: choice.context })}
-                            className="flex min-h-11 w-full flex-col justify-center rounded-[14px] border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-muted">
-                            <span className="text-sm font-bold">{choice.label}</span>
+                            className="flex min-h-11 w-full flex-col justify-center rounded-xl border border-border bg-surface px-3 py-2 text-left transition-colors hover:bg-surface-elevated">
+                            <span className="text-sm font-semibold">{choice.label}</span>
                             {choice.detail && <span className="text-xs text-text-secondary">{choice.detail}</span>}
                         </button>
                     ))}
@@ -320,7 +321,7 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
             {reply.links && (
                 <div className="flex flex-wrap gap-1.5">
                     {reply.links.map((link, i) => (
-                        <button key={i} type="button" onClick={() => navigate(link.nav)} className={`inline-flex min-h-9 items-center rounded-full px-3 text-xs font-bold ${TONE[CHIP_TONES[i % CHIP_TONES.length]]}`}>{link.label}</button>
+                        <button key={i} type="button" onClick={() => navigate(link.nav)} className={`inline-flex min-h-8 items-center rounded-full px-3 text-xs font-semibold ${TONE[CHIP_TONES[i % CHIP_TONES.length]]}`}>{link.label}</button>
                     ))}
                 </div>
             )}
@@ -329,36 +330,37 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
 
     const drawer = open && drawerSlot && createPortal(
         <aside aria-label="ECHO conversation" onKeyDown={e => { if (e.key === 'Escape') close(); }}
-            className="fixed inset-x-0 bottom-0 z-40 flex max-h-[88dvh] flex-col rounded-t-[28px] border border-border bg-surface shadow-[var(--w-shadow-drag)] lg:sticky lg:inset-auto lg:top-4 lg:z-10 lg:my-4 lg:mr-4 lg:h-[calc(100dvh/var(--app-zoom,1)-2rem)] lg:max-h-none lg:w-[400px] lg:shrink-0 lg:rounded-[28px]">
-            <div className="flex items-center gap-2.5 border-b border-border py-3 pl-4 pr-2">
-                <Orb size={34} active={mode === 'speaking'} />
-                <div className="min-w-0 flex-1">
-                    <h2 className="m-0 text-base font-extrabold tracking-[0.06em]">ECHO</h2>
-                </div>
-                {statusChip}
-                <button type="button" onClick={close} aria-label="Close ECHO" className="inline-flex h-11 w-11 items-center justify-center rounded-full text-text-secondary hover:bg-muted">
-                    <X className="h-5 w-5" aria-hidden />
-                </button>
+            className="fixed inset-x-0 bottom-0 z-40 flex max-h-[88dvh] flex-col rounded-t-3xl border border-border-subtle bg-surface shadow-[var(--w-shadow-drag)] lg:sticky lg:inset-auto lg:top-4 lg:z-10 lg:my-4 lg:mr-4 lg:h-[calc(100dvh/var(--app-zoom,1)-2rem)] lg:max-h-none lg:w-[400px] lg:shrink-0 lg:rounded-[20px]">
+            {/* Phase 4 (owner 2026-11-30): the same header block as the candidate profile and the hiring request drawer. */}
+            <div className="border-b border-border-subtle">
+                <DrawerHead size="sm" reserveClose={false} visual={<Orb size={34} active={mode === 'speaking'} />} title="ECHO" titleAs="h2"
+                    actions={<>
+                        {statusChip}
+                        <button type="button" onClick={close} aria-label="Close ECHO" className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-text-secondary transition-colors hover:bg-muted hover:text-text-primary">
+                            <X className="h-5 w-5" aria-hidden />
+                        </button>
+                    </>}
+                />
             </div>
 
             <div role="log" aria-live="polite" aria-label="Conversation with ECHO" className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
                 {messages.map(msg => msg.role === 'user' ? (
                     <div key={msg.id} className="flex max-w-[86%] flex-col items-end gap-1 self-end">
-                        <span className="text-xs font-bold text-text-secondary">{msg.spoken ? 'You · spoken' : 'You'}</span>
-                        <div className="rounded-[18px_18px_6px_18px] bg-[#18181b] px-3.5 py-2.5 text-sm leading-normal text-white dark:bg-white dark:text-[#18181b]">{msg.text}</div>
+                        <span className="text-[11px] font-semibold text-text-secondary">{msg.spoken ? 'You · spoken' : 'You'}</span>
+                        <div className="rounded-[16px_16px_6px_16px] bg-primary px-3.5 py-2.5 text-sm leading-normal text-white">{msg.text}</div>
                     </div>
                 ) : (
                     <div key={msg.id} className="flex max-w-[94%] flex-col gap-2 self-start">
-                        <span className="text-xs font-bold text-[#5b21b6] dark:text-purple-200">ECHO</span>
-                        <div className="rounded-[18px_18px_18px_6px] border border-border bg-surface px-3.5 py-2.5 text-sm leading-normal">{msg.text}</div>
+                        <span className="text-[11px] font-semibold tracking-[0.06em] text-accent-dark dark:text-accent">ECHO</span>
+                        <div className="rounded-[16px_16px_16px_6px] bg-surface-elevated px-3.5 py-2.5 text-sm leading-normal text-text-primary">{msg.text}</div>
                         {msg.reply && body(msg.reply)}
                     </div>
                 ))}
-                {busy && <span className="self-start text-xs font-bold text-text-secondary">{mode === 'transcribing' ? 'Writing down what you said…' : 'Looking that up…'}</span>}
+                {busy && <span className="self-start text-xs font-semibold text-text-secondary">{mode === 'transcribing' ? 'Writing down what you said…' : 'Looking that up…'}</span>}
                 <div ref={endRef} />
             </div>
 
-            <div className="flex flex-col gap-3 border-t border-border px-4 pb-4 pt-3.5">
+            <div className="flex flex-col gap-3 border-t border-border-subtle px-4 pb-4 pt-3.5">
                 {(note || stopButton) && (
                     <div className="flex items-center justify-between gap-3">
                         <p role="status" className="m-0 text-xs font-semibold text-text-secondary">{note}</p>
@@ -367,26 +369,26 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
                 )}
                 <div role="group" aria-label="Voice controls" className="flex items-start justify-between gap-2">
                     <div className="flex flex-1 flex-col items-center gap-1.5">
-                        <Mute muted={prefs.echoMuted} onClick={toggleEcho} label="Mute ECHO" size={56} on={Volume2} off={VolumeX} />
-                        <span className={`text-xs font-bold ${prefs.echoMuted ? 'text-[#b91c1c] dark:text-[#fca5a5]' : 'text-text-secondary'}`}>{prefs.echoMuted ? 'ECHO muted' : 'ECHO sound on'}</span>
+                        <Mute muted={prefs.echoMuted} onClick={toggleEcho} label="Mute ECHO" size={52} on={Volume2} off={VolumeX} />
+                        <span className={`text-xs font-semibold ${prefs.echoMuted ? 'text-[#b91c1c] dark:text-[#fca5a5]' : 'text-text-secondary'}`}>{prefs.echoMuted ? 'ECHO muted' : 'ECHO sound on'}</span>
                     </div>
                     <div className="flex flex-1 flex-col items-center gap-1.5">
                         <button type="button" onClick={() => void talk()} disabled={prefs.micMuted || busy} aria-label={listening ? 'Send what I said' : 'Talk to ECHO'} aria-pressed={listening}
-                            className={`${ICON_BTN} h-[76px] w-[76px] border-transparent text-white disabled:bg-border disabled:text-text-secondary ${listening ? 'bg-[#1d5fd6] motion-safe:animate-pulse' : 'bg-[#6f45e0] shadow-[0_12px_28px_rgba(111,69,224,.35)] disabled:shadow-none'}`}>
+                            className={`${ICON_BTN} h-[72px] w-[72px] rounded-full border-transparent text-white disabled:bg-border disabled:text-text-secondary ${listening ? 'bg-[#1d5fd6] motion-safe:animate-pulse' : 'bg-[#6f45e0] shadow-[0_12px_28px_rgba(111,69,224,.35)] hover:-translate-y-0.5 disabled:shadow-none'}`}>
                             <Mic className="h-[30px] w-[30px]" aria-hidden />
                         </button>
-                        <span className="text-xs font-bold">{prefs.micMuted ? 'Unmute to talk' : listening ? 'Tap to send' : 'Tap to talk'}</span>
+                        <span className="text-xs font-semibold">{prefs.micMuted ? 'Unmute to talk' : listening ? 'Tap to send' : 'Tap to talk'}</span>
                     </div>
                     <div className="flex flex-1 flex-col items-center gap-1.5">
-                        <Mute muted={prefs.micMuted} onClick={toggleMic} label="Mute my microphone" size={56} on={Mic} off={MicOff} />
-                        <span className={`text-xs font-bold ${prefs.micMuted ? 'text-[#b91c1c] dark:text-[#fca5a5]' : 'text-text-secondary'}`}>{prefs.micMuted ? 'Mic off' : 'Mic on'}</span>
+                        <Mute muted={prefs.micMuted} onClick={toggleMic} label="Mute my microphone" size={52} on={Mic} off={MicOff} />
+                        <span className={`text-xs font-semibold ${prefs.micMuted ? 'text-[#b91c1c] dark:text-[#fca5a5]' : 'text-text-secondary'}`}>{prefs.micMuted ? 'Mic off' : 'Mic on'}</span>
                     </div>
                 </div>
                 <form onSubmit={submit} className="flex items-center gap-2">
                     <label htmlFor="echo-text" className="sr-only">Type to ECHO</label>
                     <input id="echo-text" ref={inputRef} type="text" value={text} onChange={e => { setText(e.target.value); if (notice) clearNotice(); }} maxLength={ECHO_MAX_TEXT} autoComplete="off" placeholder="Type to ECHO"
-                        className="h-12 min-w-0 flex-1 rounded-full border border-border bg-surface px-4 text-base text-text-primary outline-none placeholder:text-text-tertiary focus:border-[#6f45e0] sm:text-sm" />
-                    <button type="submit" disabled={!text.trim() || busy} aria-label="Send" className={`${ICON_BTN} h-12 w-12 border-transparent bg-[#6f45e0] text-white disabled:bg-border disabled:text-text-secondary`}>
+                        className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-surface-elevated px-4 text-base text-text-primary outline-none transition-[border-color,box-shadow,background-color] placeholder:text-text-tertiary focus:border-[#6f45e0] focus:bg-surface focus:ring-[3px] focus:ring-[#6f45e0]/15 sm:text-sm" />
+                    <button type="submit" disabled={!text.trim() || busy} aria-label="Send" className={`${ICON_BTN} h-11 w-11 border-transparent bg-[#6f45e0] text-white hover:-translate-y-px disabled:bg-border disabled:text-text-secondary disabled:hover:translate-y-0`}>
                         <ArrowUp className="h-5 w-5" aria-hidden />
                     </button>
                 </form>
@@ -402,23 +404,23 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
                     <Orb size={48} active={mode === 'speaking'} />
                     <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-1.5">
                         <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-[15px] font-extrabold tracking-[0.06em]">ECHO</span>
+                            <span className="font-display text-[15px] font-bold tracking-[0.06em]">ECHO</span>
                             {statusChip}
                         </div>
-                        <p className="m-0 text-[17px] font-bold leading-snug tracking-[-0.02em]">
+                        <p className="m-0 font-display text-[17px] font-semibold leading-snug tracking-[-0.01em]">
                             {briefing ? briefing.display : briefError || 'Getting your briefing…'}
                         </p>
                     </div>
                     <div role="group" aria-label="ECHO sound controls" className="flex flex-wrap items-center gap-2">
                         {stopButton}
                         {briefing && !prefs.echoMuted && mode !== 'speaking' && (
-                            <button type="button" onClick={() => void speak(briefing)} className="inline-flex h-11 items-center gap-2 rounded-full border border-border bg-surface px-4 text-sm font-bold hover:bg-muted">
+                            <button type="button" onClick={() => void speak(briefing)} className="inline-flex h-10 items-center gap-2 rounded-xl border border-border bg-surface px-4 text-sm font-semibold transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-surface-elevated">
                                 {played ? <RotateCcw className="h-4 w-4" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}{played ? 'Replay' : 'Play briefing'}
                             </button>
                         )}
-                        <Mute muted={prefs.echoMuted} onClick={toggleEcho} label="Mute ECHO" size={46} on={Volume2} off={VolumeX} />
-                        <Mute muted={prefs.micMuted} onClick={toggleMic} label="Mute my microphone" size={46} on={Mic} off={MicOff} />
-                        <button ref={askRef} type="button" onClick={() => setOpen(true)} aria-expanded={open} className="inline-flex h-11 items-center gap-2 rounded-full bg-[#6f45e0] px-4 text-sm font-bold text-white">
+                        <Mute muted={prefs.echoMuted} onClick={toggleEcho} label="Mute ECHO" size={40} on={Volume2} off={VolumeX} />
+                        <Mute muted={prefs.micMuted} onClick={toggleMic} label="Mute my microphone" size={40} on={Mic} off={MicOff} />
+                        <button ref={askRef} type="button" onClick={() => setOpen(true)} aria-expanded={open} className="inline-flex h-10 items-center gap-2 rounded-xl bg-[#6f45e0] px-4 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(16,24,40,.1)] transition-[transform,box-shadow] duration-200 hover:-translate-y-px hover:shadow-[0_8px_18px_-6px_rgba(111,69,224,.6)]">
                             <MessageCircle className="h-4 w-4" aria-hidden />Ask ECHO
                         </button>
                     </div>
@@ -426,7 +428,7 @@ function Echo({ orgId, userId, showStrip, drawerSlot, onNavigate, notice, clearN
                 {briefing?.links && (
                     <div className="flex flex-wrap gap-2">
                         {briefing.links.map((link, i) => (
-                            <button key={i} type="button" onClick={() => navigate(link.nav)} className={`inline-flex min-h-11 items-center rounded-full px-4 text-sm font-bold ${TONE[CHIP_TONES[i % CHIP_TONES.length]]}`}>{link.label}</button>
+                            <button key={i} type="button" onClick={() => navigate(link.nav)} className={`inline-flex min-h-9 items-center rounded-full px-3.5 text-[13px] font-semibold transition-transform hover:-translate-y-px ${TONE[CHIP_TONES[i % CHIP_TONES.length]]}`}>{link.label}</button>
                         ))}
                     </div>
                 )}

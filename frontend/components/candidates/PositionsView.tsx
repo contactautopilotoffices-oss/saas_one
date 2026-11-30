@@ -39,7 +39,7 @@ export function preferLabels(prefer: Preferences): { key: keyof Preferences; lab
 
 /** Visible focus everywhere on this screen: a primary outline (owner 2026-11-25). */
 const FOCUS = 'outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
-const ICON_BTN = `inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const ICON_BTN = `inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-border bg-surface text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
 /** The joined white buttons beside "Create job" (the reference's "Import" button). */
 const GROUP_BTN = `inline-flex h-10 items-center gap-x-2 bg-surface px-3.5 text-sm font-semibold text-text-primary transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS} focus-visible:z-10`;
 
@@ -359,7 +359,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
             </header>
 
             {pasteOpen && (
-                <section id="pos-paste-panel" aria-label="Paste a job description" className="space-y-2 rounded-xl border border-border bg-surface px-4 py-4">
+                <section id="pos-paste-panel" aria-label="Paste a job description" className="space-y-2 rounded-[18px] border border-border-subtle bg-surface px-5 py-4 shadow-[var(--w-shadow)]">
                     <label htmlFor="pos-paste" className="block text-sm font-semibold text-text-primary">Job description</label>
                     <textarea id="pos-paste" rows={5} value={pasteText} onChange={e => setPasteText(e.target.value)} maxLength={20000} className={`${INPUT} h-auto min-h-[110px] resize-y py-2.5 leading-relaxed`} placeholder="Paste the job description here" />
                     <div className="flex items-center gap-x-2">
@@ -381,7 +381,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                         <span className="sr-only">Search jobs</span>
                         <Search className="pointer-events-none absolute left-3 h-4 w-4 text-text-tertiary" aria-hidden />
                         <input type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search jobs"
-                            className={`h-9 w-full rounded-lg border border-border bg-surface pl-9 pr-3 text-sm text-text-primary placeholder:text-text-tertiary ${FOCUS}`} />
+                            className={`h-9 w-full rounded-[10px] border border-border bg-surface pl-9 pr-3 text-sm text-text-primary transition-[border-color,box-shadow] placeholder:text-text-tertiary focus:border-primary focus:ring-[3px] focus:ring-primary/15 ${FOCUS}`} />
                     </label>
                     <FilterPill icon={CircleDot} label="Status" value={statusFilter} options={STATUS_FILTERS} onChange={setStatusFilter} />
                     {locations.length > 0 && (
@@ -395,9 +395,9 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                     {filtered && (
                         <button type="button" onClick={() => { setQ(''); setLocFilter(ALL); setDeptFilter(ALL); setFocus('all'); }} className={`h-9 rounded-lg px-2.5 text-sm font-semibold text-primary hover:bg-muted ${FOCUS}`}>Clear</button>
                     )}
-                    <div role="group" aria-label="Job layout" className="ml-auto inline-flex rounded-full border border-border bg-surface p-1">
-                        <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')} className={`rounded-full px-3 py-2 ${FOCUS} ${layout === 'grid' ? 'bg-primary text-white' : 'text-text-secondary'}`}><LayoutGrid className="h-4 w-4" aria-hidden /></button>
-                        <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`rounded-full px-3 py-2 ${FOCUS} ${layout === 'list' ? 'bg-primary text-white' : 'text-text-secondary'}`}><List className="h-4 w-4" aria-hidden /></button>
+                    <div role="group" aria-label="Job layout" className="ml-auto inline-flex rounded-xl bg-muted p-1">
+                        <button type="button" aria-label="Grid view" aria-pressed={layout === 'grid'} onClick={() => setLayout('grid')} className={`rounded-[9px] px-3 py-1.5 transition-colors duration-200 ${FOCUS} ${layout === 'grid' ? 'bg-surface text-primary-dark shadow-[0_1px_3px_rgba(16,24,40,.1)] dark:text-primary' : 'text-text-secondary hover:text-text-primary'}`}><LayoutGrid className="h-4 w-4" aria-hidden /></button>
+                        <button type="button" aria-label="List view" aria-pressed={layout === 'list'} onClick={() => setLayout('list')} className={`rounded-[9px] px-3 py-1.5 transition-colors duration-200 ${FOCUS} ${layout === 'list' ? 'bg-surface text-primary-dark shadow-[0_1px_3px_rgba(16,24,40,.1)] dark:text-primary' : 'text-text-secondary hover:text-text-primary'}`}><List className="h-4 w-4" aria-hidden /></button>
                     </div>
                     {busy && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
                 </div>
@@ -428,7 +428,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                         meta.push({ icon: Users, text: `${p.openings} opening${p.openings === 1 ? '' : 's'}` });
                         const bare = !p.department && !p.location && !p.employmentType && !extra;
                         return (
-                            <li key={p.id} className={`recruitment-card relative flex flex-col rounded-xl bg-surface shadow-[var(--w-shadow)] ${CARD_HOVER}`}>
+                            <li key={p.id} className={`recruitment-card relative flex flex-col overflow-hidden rounded-[18px] bg-surface shadow-[var(--w-shadow)] transition-[box-shadow,transform] duration-[360ms] ease-[var(--w-ease-patient)] hover:-translate-y-0.5 ${CARD_HOVER}`}>
                                 <div className="flex flex-1 flex-col px-5 pb-4 pt-4">
                                     {/* Status pill (a real select: Open or Closed), department chip, priority; edit and "…" on the right. */}
                                     <div className="flex items-start justify-between gap-x-2">
@@ -490,7 +490,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
 
                                     {/* The two numbers side by side, then the pipeline by round as a thin segmented bar. */}
                                     <div className="mt-auto pt-4">
-                                        <div className="rounded-lg bg-surface-elevated px-4 py-3">
+                                        <div className="rounded-xl bg-surface-elevated px-4 py-3">
                                             <div className="grid grid-cols-2 divide-x divide-border">
                                                 <div className="pr-4">
                                                     <p className="text-2xl font-semibold leading-tight tabular-nums text-text-primary">{formatCount(inPipeline(p))}</p>
@@ -537,7 +537,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                 </div>
 
                                 {/* Footer: the recruiter, and the way into the pipeline. */}
-                                <div className="flex items-center justify-between gap-x-3 border-t border-border px-5 pb-4 pt-3">
+                                <div className="flex items-center justify-between gap-x-3 border-t border-border-subtle px-5 pb-4 pt-3">
                                     <div className="flex min-w-0 flex-1 items-center gap-x-1.5 text-[13px]">
                                         <label htmlFor={`pos-recruiter-${p.id}`} className="shrink-0 text-text-tertiary">Recruiter:</label>
                                         {recruiters.length || p.recruiterId ? (
@@ -561,7 +561,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                     </button>
                                 </div>
                                 {/* The 3px status edge: green open, amber ageing, grey closed. */}
-                                <span className={`pointer-events-none absolute inset-x-0 bottom-0 h-[3px] rounded-b-xl ${look.edge}`} aria-hidden />
+                                <span className={`pointer-events-none absolute inset-x-0 bottom-0 h-[3px] ${look.edge}`} aria-hidden />
                             </li>
                         );
                     })}

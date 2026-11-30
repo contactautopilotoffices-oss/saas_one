@@ -20,17 +20,18 @@ import { StageChip, useStages } from './stage-ui';
 import { findStage, unlistedStage } from '@/backend/lib/candidates/stage-list';
 import { PipelineStrip, PositionFitCard, type PipelineContext } from './PipelineContext';
 import { ActivityTimeline, BlacklistedTag, CandidateRemarks, BTN_DANGER_FILLED, REMARK_MAX, statusNeedsRemark } from './Remarks';
-import { WorkedOut } from './ResultCard';
+import { RoundAvatar, WorkedOut } from './ResultCard';
+import { DetailTile, DrawerHead } from './drawer-kit';
 import SourceProfile from './SourceProfile';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
-import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
-/** A small grey label over a bold value; nothing at all when the value is not on record (reference layout). */
+/** A small grey label over a bold value, on a light tile; nothing at all when the value is not on record. */
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
     if (!value) return null;
     return (
-        <div className="min-w-0">
-            <dt className="text-xs text-text-tertiary">{label}</dt>
+        <div className="min-w-0 rounded-xl bg-surface-elevated px-3 py-2">
+            <dt className="text-xs text-text-secondary">{label}</dt>
             <dd className="mt-0.5 break-words text-[13px] font-semibold text-text-primary">{value}</dd>
         </div>
     );
@@ -42,10 +43,15 @@ export type CandidateTab = Tab;
 /** The inline form open under the header, if any. */
 type Panel = null | 'status' | 'positions' | 'blacklist' | 'assessment';
 /** The mockup's small header buttons (36 px, 13 px text). */
-const BTN_SM = 'h-9 rounded-xl px-3 text-[13px]';
+const BTN_SM = 'h-9 rounded-[10px] px-3.5 text-[13px]';
 /** Reference layout (owner 2026-11-25): small square outline buttons in the header, and the "‹ ›" walkers. */
-const BTN_OUTLINE = 'inline-flex h-9 shrink-0 items-center justify-center gap-x-1.5 rounded-lg border border-border bg-surface px-3 text-[13px] font-semibold text-text-primary transition-colors hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-50';
-const NAV_BTN = 'inline-flex h-7 w-7 items-center justify-center rounded-md border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-40';
+const BTN_OUTLINE = 'inline-flex h-9 shrink-0 items-center justify-center gap-x-1.5 rounded-[10px] border border-border bg-surface px-3 text-[13px] font-semibold text-text-primary transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0';
+const NAV_BTN = 'inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-40';
+/** The section tabs (owner 2026-11-30 revamp): an underline under the open one, a small count pill beside the label. */
+const TAB = 'inline-flex h-10 shrink-0 items-center gap-x-1.5 whitespace-nowrap border-b-2 px-3 text-[13px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1';
+const TAB_ON = 'border-primary font-semibold text-primary-dark dark:text-primary';
+const TAB_OFF = 'border-transparent font-medium text-text-secondary hover:text-text-primary';
+const TAB_COUNT = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary/10 px-1.5 text-[11px] font-bold tabular-nums text-primary-dark dark:text-primary';
 /** The status pill's tint: green while the person is in play, red when rejected, amber on hold, grey otherwise. */
 const statusPill = (s: RecordStatus) => (
     s === 'rejected' ? 'bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200'
@@ -247,10 +253,11 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     ] as [string, string | null | undefined][]).filter(([, value]) => !!value);
     const MENU_ITEM = 'flex h-9 w-full items-center rounded-lg px-3 text-left text-[13px] font-semibold text-text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 
+    // Phase 4 (owner 2026-11-30): the header is the shared DrawerHead, the same block the hiring request drawer and ECHO use.
     const header = (
-        <div className="px-5 pb-0 pt-4 sm:px-6 sm:pt-4">
-            {/* Previous / next among the people the panel was opened among (from the Pipeline tab): "‹ ›  1 out of 56". */}
-            {pipeline && (
+        <DrawerHead pad="px-5 pb-0 pt-4 sm:px-6" reserveClose={!pipeline}
+            /* Previous / next among the people the panel was opened among (from the Pipeline tab): "‹ ›  1 out of 56". */
+            top={pipeline && (
                 <div className="mb-3 flex min-h-8 items-center gap-x-1.5 pr-10">
                     <button type="button" onClick={() => pipeline.onPrev?.()} disabled={!pipeline.onPrev} aria-label="Previous candidate" title="Previous candidate" className={NAV_BTN}><ChevronLeft className="h-4 w-4" /></button>
                     <button type="button" onClick={() => pipeline.onNext?.()} disabled={!pipeline.onNext} aria-label="Next candidate" title="Next candidate" className={NAV_BTN}><ChevronRight className="h-4 w-4" /></button>
@@ -259,12 +266,10 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </span>
                 </div>
             )}
-            <div className={`flex flex-wrap items-start gap-x-4 gap-y-3 ${pipeline ? '' : 'pr-10'}`}>
-                {/* The shared Avatar, drawn large (72 px) and round for the profile (reference layout). */}
-                <span className="shrink-0 [&>span]:h-[72px] [&>span]:w-[72px] [&>span]:rounded-full [&>span]:text-2xl"><Avatar name={r.fullName} size="lg" /></span>
-                <div className="min-w-[14rem] flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                        <span className="font-display text-2xl font-semibold leading-tight tracking-[-0.2px] text-text-primary">{r.fullName}</span>
+            /* The avatar, drawn large (72 px) and round for the profile, tinted like the cards. */
+            visual={<span className="shrink-0 [&>span]:h-[72px] [&>span]:w-[72px] [&>span]:text-2xl"><RoundAvatar name={r.fullName} size="xl" /></span>}
+            title={r.fullName}
+            pills={<>
                         {score && (
                             <span title={`Average of ${score.scorecards} ${score.scorecards === 1 ? 'scorecard' : 'scorecards'}, out of 5`}
                                 className="inline-flex h-7 items-center gap-x-1 rounded-full bg-amber-50 px-2.5 text-xs font-semibold text-text-primary ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-50 dark:ring-amber-800/60">
@@ -279,19 +284,11 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         {r.hasResume === false && <Tag>No resume</Tag>}
                         <MembershipCount orgId={orgId} record={r} nonce={membershipNonce} />
                         {r.blacklisted && <BlacklistedTag entry={r.blacklist} />}
-                    </div>
-                    {headline && <p className="mt-1 text-sm text-text-secondary">{headline}</p>}
-                    {/* Small grey labels over bold values, side by side (reference layout). */}
-                    <dl className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
-                        {facts.map(([label, value]) => (
-                            <div key={label} className="min-w-0 max-w-[16rem]">
-                                <dt className="text-xs text-text-tertiary">{label}</dt>
-                                <dd className="mt-0.5 truncate text-[13px] font-semibold text-text-primary" title={value}>{value}</dd>
-                            </div>
-                        ))}
-                    </dl>
-                </div>
-                <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+            </>}
+            meta={headline}
+            /* Small grey labels over bold values, each on a light tile, side by side. */
+            tiles={facts.map(([label, value]) => <DetailTile key={label} label={label} value={value} />)}
+            actions={<>
                     <button type="button" onClick={() => { setRefreshNonce(n => n + 1); setNonce(n => n + 1); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); setMembershipNonce(n => n + 1); onChanged?.(); }}
                         disabled={refreshed !== refreshNonce} aria-label="Refresh profile" title="Refresh profile" className={BTN_OUTLINE}>
                         <RefreshCw className={`h-4 w-4 ${refreshed !== refreshNonce ? 'animate-spin' : ''}`} aria-hidden />
@@ -317,32 +314,33 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         )}
                     </OverflowMenu>
                     <button type="button" onClick={togglePositions} aria-expanded={positionsOpen} className={`${BTN_PRIMARY} ${BTN_SM} rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2`}>Add to position</button>
-                </div>
-            </div>
+            </>}
+        >
             {positionPicker}
-            {/* Section tabs as pills with an icon: the selected one dark (reference layout). */}
-            <div role="tablist" aria-label="Candidate sections" className="mt-4 flex flex-wrap gap-2 pb-3.5">
+            {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
+            <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
                 {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['interviews', 'Interviews', null, CalendarDays], ['calls', 'Calls', null, PhoneCall], ['work', 'Assignment & documents', null, ClipboardList]] as const).map(([id, label, n, Icon]) => (
                     <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
-                        className={`inline-flex h-8 items-center gap-x-1.5 rounded-full px-3.5 text-[13px] font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1 ${tab === id ? 'bg-[#292929] text-white dark:bg-[#f5f5f4] dark:text-[#171717]' : 'bg-surface text-text-secondary ring-1 ring-inset ring-border hover:bg-surface-elevated hover:text-text-primary'}`}>
+                        className={`${TAB} ${tab === id ? TAB_ON : TAB_OFF}`}>
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                        {label}{n ? <span className="ml-0.5 text-xs font-medium opacity-70">{n}</span> : null}
+                        {label}{n ? <span className={TAB_COUNT}>{n}</span> : null}
                         {id === 'activity' && <ActivityCount orgId={orgId} record={r} nonce={historyNonce} />}
                         {id === 'calls' && <CallsCount orgId={orgId} record={r} nonce={callsNonce} />}
                     </button>
                 ))}
             </div>
-        </div>
+        </DrawerHead>
     );
     return (
         <Drawer open={open} onClose={onClose} labelId="candidate-details-title" title={r.fullName} header={header}
             resize={{ storeKey: 'candidate-details-width', initial: 980, min: 520 }}
         >
             {/* Owner 2026-11-25 (reference layout): the section on the left, the person on the right; one column below ~770 px. */}
-            <div className="@container">
+            <div className="@container -mx-4 -my-5 min-h-[calc(100%+2.5rem)] bg-background px-4 py-4 sm:-mx-6 sm:px-5">
             <div className="grid items-start gap-x-5 gap-y-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(260px,300px)]">
-            {/* The left column sits on a very light grey panel, its cards white (reference layout). */}
-            <div className="@container min-w-0 space-y-3.5 rounded-2xl bg-surface-elevated p-3 sm:p-3.5">                {pipeline && <PipelineStrip key={`${r.id}:${pipeline.member.id}`} orgId={orgId} record={r} ctx={pipeline} tab={tab} onHistory={() => { setHistoryNonce(n => n + 1); setMembershipNonce(n => n + 1); }} />}
+            {/* The left column: the section's cards, white on the grey ground. */}
+            <div className="@container min-w-0 space-y-3.5">
+                {pipeline && <PipelineStrip key={`${r.id}:${pipeline.member.id}`} orgId={orgId} record={r} ctx={pipeline} tab={tab} onHistory={() => { setHistoryNonce(n => n + 1); setMembershipNonce(n => n + 1); }} />}
 
                 {/* Change status */}
                 {statusOpen && (
@@ -434,7 +432,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                     </p>
                                 </div>
                             )}
-                            <dl className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-3.5 border-t border-border-subtle pt-3.5 @xl:grid-cols-3">
+                            <dl className="mt-3.5 grid grid-cols-2 gap-2 border-t border-border-subtle pt-3.5 @xl:grid-cols-3">
                                 <Row label="Profile status" value={r.incomplete?'Incomplete — add a phone number or email':null} />
                                 <Row label="Alternate phone" value={r.alternatePhone} />
                                 <Row label="State" value={r.state} />
@@ -461,7 +459,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         {r.trackerValues && <details className={`${CARD} p-4`}>
                             <summary className="cursor-pointer text-sm font-semibold">Tracker values</summary>
                             <p className="mt-2 text-xs text-text-secondary">Saved at the last import of this record, including extra columns. Changes here in HRMS do not change these source values.</p>
-                            <dl className="mt-3 grid grid-cols-1 gap-3 @2xl:grid-cols-2">{Object.entries(r.trackerValues).map(([label, value]) => <Row key={label} label={label} value={value} />)}</dl>
+                            <dl className="mt-3 grid grid-cols-1 gap-2 @2xl:grid-cols-2">{Object.entries(r.trackerValues).map(([label, value]) => <Row key={label} label={label} value={value} />)}</dl>
                         </details>}
                     </>
                 )}
@@ -496,7 +494,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             </div>
 
             {/* The person, on every tab (owner 2026-11-25, the reference layout's right panel). */}
-            <aside aria-label={`About ${r.fullName}`} className="min-w-0 divide-y divide-border-subtle rounded-2xl bg-surface px-4 ring-1 ring-inset ring-border @3xl:sticky @3xl:top-0">
+            <aside aria-label={`About ${r.fullName}`} className="min-w-0 divide-y divide-border-subtle rounded-[20px] border border-border-subtle bg-surface px-4 shadow-[var(--w-shadow)] @3xl:sticky @3xl:top-0">
                 {open && <CandidateRemarks key={r.id} orgId={orgId} record={r} nonce={historyNonce} onAdd={addRemark} />}
                 {open&&<SourceProfile orgId={orgId} id={r.id}/>}
                 <section aria-labelledby="cand-personal-title" className="py-4">
@@ -616,7 +614,7 @@ function CallsCount({ orgId, record, nonce }: { orgId: string; record: Candidate
         return () => ctrl.abort();
     }, [orgId, record.id, record.candidateId, nonce]);
     if (!n || n.id !== record.id || n.n === 0) return null;
-    return <span className="ml-1.5 text-xs font-medium opacity-70">{n.n}</span>;
+    return <span className={TAB_COUNT}>{n.n}</span>;
 }
 
 /** The "In N positions" tag in the header. */
@@ -640,7 +638,7 @@ function ActivityCount({ orgId, record, nonce }: { orgId: string; record: Candid
         return () => ctrl.abort();
     }, [orgId, record.id, nonce]);
     if (!n || n.id !== record.id || n.n === 0) return null;
-    return <span className="ml-1.5 text-xs font-medium opacity-70">{n.n}</span>;
+    return <span className={TAB_COUNT}>{n.n}</span>;
 }
 
 /** The positions this person is in, with the stage in each. */
