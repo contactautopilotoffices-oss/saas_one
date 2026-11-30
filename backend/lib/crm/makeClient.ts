@@ -27,8 +27,52 @@ export interface MakeRunResult {
     detail?: string;
 }
 
+/**
+ * The webhook the intake scenario now listens on.
+ *
+ * Preferred over the API because Make's REST API needs a paid plan: on Free,
+ * generating a token fails outright. Webhooks work on every plan, so this is
+ * the route that actually functions here.
+ */
+export function abmIntakeWebhook(): string | undefined {
+    return process.env.MAKE_ABM_INTAKE_WEBHOOK;
+}
+
 export function isMakeConfigured(): boolean {
-    return Boolean(process.env.MAKE_API_TOKEN);
+    return Boolean(abmIntakeWebhook() || process.env.MAKE_API_TOKEN);
+}
+
+/**
+ * Hand a payload to the intake scenario through its webhook.
+ *
+ * Make answers "Accepted" immediately and runs the scenario behind that, so a
+ * 2xx means queued, not finished. There is no execution id on this route,
+ * which is the one thing the API gave us and this does not.
+ */
+export async function postToWebhook(
+    url: string,
+    payload: Record<string, unknown>
+): Promise<MakeRunResult> {
+    try {
+        const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(30_000),
+        });
+        const text = await res.text().catch(() => '');
+        if (!res.ok) {
+            return {
+                ok: false,
+                status: res.status,
+                error: `Make's webhook refused the request (${res.status})`,
+                detail: text.slice(0, 500),
+            };
+        }
+        return { ok: true, status: res.status, detail: text.slice(0, 200) };
+    } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : 'Could not reach the Make webhook' };
+    }
 }
 
 export function abmIntakeScenarioId(): string {

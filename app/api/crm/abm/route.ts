@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backend/lib/crm/abmClient';
+import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -147,7 +148,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({
             configured: false,
             reason:
-                'ABM_SUPABASE_URL and ABM_SUPABASE_SERVICE_ROLE_KEY are not set on this deployment.',
+                'ABM_SUPABASE_URL_ABM and ABM_SUPABASE_SERVICE_ROLE_KEY_ABM are not set on this deployment.',
             totals: null,
             funnel: [],
             accounts: [],
@@ -179,6 +180,19 @@ export async function GET(request: NextRequest) {
     if (leadsRes.error && isMissingColumnError(leadsRes.error)) {
         tenantScoped = false;
         leadsRes = await buildLeadQuery(false);
+    }
+
+    // How much does unscoped actually matter? With a single organization on
+    // this deployment, "not filtered by organization" filters out nothing and
+    // is a footnote. With several, it means one org can read another's leads,
+    // which is worth shouting about. Let the UI pitch it accordingly instead
+    // of always sounding like a fault.
+    let orgCount = 1;
+    if (!tenantScoped) {
+        const { count } = await supabaseAdmin
+            .from('organizations')
+            .select('id', { count: 'exact', head: true });
+        orgCount = count ?? 1;
     }
 
     // The trap right after applying the port migration: the column exists, so
@@ -344,6 +358,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
         configured: true,
         tenant_scoped: tenantScoped,
+        organization_count: orgCount,
         unassigned_leads: unassigned,
         organization_id: access.organizationId,
         totals,
