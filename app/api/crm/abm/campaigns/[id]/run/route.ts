@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { isMissingTableError } from '@/backend/lib/crm/abmClient';
-import { runScenario, abmIntakeScenarioId, isMakeConfigured } from '@/backend/lib/crm/makeClient';
+import { runScenario, abmIntakeScenarioId, isMakeConfigured, abmIntakeWebhook, postToWebhook } from '@/backend/lib/crm/makeClient';
+import { discoverLeads, enrichPhones } from '@/backend/lib/crm/opporaDiscovery';
+import { isOpporaConfigured } from '@/backend/lib/crm/opporaClient';
+import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
 
 /**
  * POST /api/crm/abm/campaigns/[id]/run — hand a queued request to Make.
@@ -36,7 +39,7 @@ export async function POST(
         return NextResponse.json(
             {
                 error: 'Make is not connected',
-                detail: 'MAKE_API_TOKEN is not set on this deployment, so nothing can be handed to the intake scenario.',
+                detail: 'Set MAKE_ABM_INTAKE_WEBHOOK to the intake scenario\'s webhook URL. (MAKE_API_TOKEN also works, but Make\'s REST API needs a paid plan.)',
             },
             { status: 503 }
         );
@@ -45,7 +48,7 @@ export async function POST(
     // Read the request, scoped to this org so one org cannot run another's.
     const { data: req, error: readErr } = await supabaseAdmin
         .from('abm_campaign_requests')
-        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status')
+        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status, outreach_max, intent')
         .eq('id', id)
         .eq('organization_id', access.organizationId)
         .maybeSingle();
@@ -69,23 +72,74 @@ export async function POST(
         );
     }
 
-    if (req.lead_source !== 'csv') {
-        return NextResponse.json(
-            {
-                error: 'Only CSV requests can be run from here',
-                detail:
-                    'An Oppora request has no leads attached yet. Finding them is a separate step, so there is nothing for the intake scenario to import.',
-            },
-            { status: 409 }
-        );
-    }
+    // Where the leads come from. A CSV already carries them; an Oppora
+    // request has to go and find them, which spends credits, so it happens
+    // here on an explicit press rather than anywhere automatic.
+    let leads: CsvLead[];
+    let discovery: {
+        found?: number;
+        phones_found?: number;
+        phones_pending?: number;
+        creditsCharged?: number;
+        creditsRemaining?: number;
+    } | null = null;
 
-    const leads = Array.isArray(req.csv_leads) ? req.csv_leads : [];
-    if (leads.length === 0) {
-        return NextResponse.json(
-            { error: 'That request has no leads attached' },
-            { status: 409 }
-        );
+    if (req.lead_source === 'csv') {
+        leads = Array.isArray(req.csv_leads) ? (req.csv_leads as CsvLead[]) : [];
+        if (leads.length === 0) {
+            return NextResponse.json({ error: 'That request has no leads attached' }, { status: 409 });
+        }
+    } else {
+        if (!isOpporaConfigured()) {
+            return NextResponse.json(
+                {
+                    error: 'Oppora is not connected',
+                    detail: 'OPPORA_API_KEY is not set on this deployment, so leads cannot be found. Generate a key at app.oppora.ai under Integrations, Oppora API.',
+                },
+                { status: 503 }
+            );
+        }
+
+        await supabaseAdmin
+            .from('abm_campaign_requests')
+            .update({ status: 'sourcing', started_at: new Date().toISOString(), status_detail: 'Finding leads with Oppora' })
+            .eq('id', req.id);
+
+        const found = await discoverLeads({
+            limit: req.outreach_max || 25,
+            area: req.target_area,
+        });
+
+        if (!found.ok || !found.leads) {
+            await supabaseAdmin
+                .from('abm_campaign_requests')
+                .update({
+                    status: 'failed',
+                    status_detail: [found.error, found.detail].filter(Boolean).join(' — ').slice(0, 500),
+                })
+                .eq('id', req.id);
+            return NextResponse.json({ error: found.error, detail: found.detail }, { status: 502 });
+        }
+
+        // Phones are what WhatsApp needs, and discovery does not return them.
+        // Charged per reveal, so it is capped at what was asked for.
+        const enriched = await enrichPhones(found.leads, found.leads.length);
+        leads = enriched.leads;
+
+        discovery = {
+            phones_found: enriched.found,
+            phones_pending: enriched.pending,
+            found: found.found,
+            creditsCharged: found.creditsCharged,
+            creditsRemaining: found.creditsRemaining,
+        };
+
+        // Keep what was found, so a later Make failure does not lose paid-for
+        // leads and force the search to be run, and charged, again.
+        await supabaseAdmin
+            .from('abm_campaign_requests')
+            .update({ csv_leads: leads, csv_row_count: leads.length })
+            .eq('id', req.id);
     }
 
     // Mark it in flight first. If Make accepts the run and this process then
@@ -96,13 +150,20 @@ export async function POST(
         .update({ status: 'sourcing', started_at: new Date().toISOString(), status_detail: 'Handed to Make' })
         .eq('id', req.id);
 
-    // The scenario's input interface: campaign, target_office, leads_json.
-    // leads_json is declared as text, so the array is sent serialised.
-    const result = await runScenario(abmIntakeScenarioId(), {
+    // The scenario reads campaign, target_office and leads_json. leads_json is
+    // consumed as raw JSON by the HTTP module, so the array is sent serialised.
+    const payload = {
         campaign: req.campaign_name,
         target_office: req.target_property_name || req.target_area || 'Andheri East',
         leads_json: JSON.stringify(leads),
-    });
+    };
+
+    // Webhook first: Make's REST API needs a paid plan, so on Free the webhook
+    // is the only route that works.
+    const webhook = abmIntakeWebhook();
+    const result = webhook
+        ? await postToWebhook(webhook, payload)
+        : await runScenario(abmIntakeScenarioId(), payload);
 
     if (!result.ok) {
         await supabaseAdmin
@@ -123,7 +184,11 @@ export async function POST(
         .update({
             status: 'running',
             status_detail: result.executionId ? `Make execution ${result.executionId}` : 'Queued in Make',
-            result: { make_execution_id: result.executionId ?? null, leads_sent: leads.length },
+            result: {
+                make_execution_id: result.executionId ?? null,
+                leads_sent: leads.length,
+                ...(discovery ? { oppora: discovery } : {}),
+            },
         })
         .eq('id', req.id)
         .select('id, status, status_detail')
@@ -133,6 +198,7 @@ export async function POST(
         ok: true,
         leads_sent: leads.length,
         execution_id: result.executionId ?? null,
+        discovery,
         request: updated ?? null,
     });
 }

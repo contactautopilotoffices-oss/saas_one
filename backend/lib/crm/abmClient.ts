@@ -19,11 +19,27 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let cached: SupabaseClient | null | undefined;
 
+/**
+ * Where the ABM credentials live, in order of preference.
+ *
+ * The _ABM-suffixed names come first deliberately. On this deployment the
+ * unsuffixed names were already taken by something else, so reading those
+ * first would point the ABM client at the wrong database. The suffixed pair
+ * is the explicit one, so it wins.
+ */
+export function abmSupabaseUrl(): string | undefined {
+    return process.env.ABM_SUPABASE_URL_ABM || process.env.ABM_SUPABASE_URL;
+}
+
+export function abmSupabaseKey(): string | undefined {
+    return process.env.ABM_SUPABASE_SERVICE_ROLE_KEY_ABM || process.env.ABM_SUPABASE_SERVICE_ROLE_KEY;
+}
+
 export function getAbmClient(): SupabaseClient | null {
     if (cached !== undefined) return cached;
 
-    const url = process.env.ABM_SUPABASE_URL;
-    const key = process.env.ABM_SUPABASE_SERVICE_ROLE_KEY;
+    const url = abmSupabaseUrl();
+    const key = abmSupabaseKey();
 
     if (!url || !key) {
         cached = null;
@@ -36,9 +52,9 @@ export function getAbmClient(): SupabaseClient | null {
     return cached;
 }
 
-/** True when both ABM env vars are present. */
+/** True when both ABM env vars are present, under either spelling. */
 export function isAbmConfigured(): boolean {
-    return Boolean(process.env.ABM_SUPABASE_URL && process.env.ABM_SUPABASE_SERVICE_ROLE_KEY);
+    return Boolean(abmSupabaseUrl() && abmSupabaseKey());
 }
 
 /**

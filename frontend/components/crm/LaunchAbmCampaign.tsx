@@ -791,24 +791,21 @@ export default function LaunchAbmCampaign() {
                                             {new Date(r.requested_at).toLocaleDateString()}
                                         </td>
                                         <td className="py-2.5 px-4 text-right">
-                                            {r.status === 'queued' && r.lead_source === 'csv' ? (
+                                            {r.status === 'queued' ? (
                                                 <button
                                                     type="button"
                                                     disabled={running === r.id}
                                                     onClick={() => runRequest(r)}
-                                                    title="Hand these leads to the Make intake scenario"
+                                                    title={r.lead_source === 'csv'
+                                                        ? 'Hand these leads to the Make intake scenario'
+                                                        : 'Find leads with Oppora, then hand them to the Make intake scenario. This spends Oppora credits.'}
                                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50 transition-all"
                                                 >
                                                     {running === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-                                                    {running === r.id ? 'Sending…' : 'Run intake'}
+                                                    {running === r.id
+                                                        ? (r.lead_source === 'csv' ? 'Sending…' : 'Finding…')
+                                                        : (r.lead_source === 'csv' ? 'Run intake' : 'Find & run')}
                                                 </button>
-                                            ) : r.status === 'queued' ? (
-                                                <span
-                                                    title="Oppora requests have no leads attached yet, so there is nothing to import."
-                                                    className="text-xs text-text-secondary"
-                                                >
-                                                    needs leads
-                                                </span>
                                             ) : (
                                                 <span className="text-xs text-text-secondary">—</span>
                                             )}

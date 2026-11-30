@@ -194,6 +194,14 @@
     {
       "path": "/api/cron/candidate-indexing",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/abm-reply-alerts",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/abm-cadence",
+      "schedule": "0 * * * *"
     }
   ]
 }

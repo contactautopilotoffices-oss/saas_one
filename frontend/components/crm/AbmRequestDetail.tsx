@@ -61,10 +61,12 @@ export function stagesFor(r: RequestDetail): Stage[] {
         {
             key: 'leads',
             label: 'Leads attached',
-            state: isCsv ? 'done' : 'blocked',
+            state: isCsv || handedOff || done ? 'done' : failed ? 'blocked' : 'current',
             note: isCsv
                 ? `${r.csv_row_count ?? 0} rows from ${r.csv_filename || 'an uploaded file'}, validated and stored with the request.`
-                : 'An Oppora request has no leads attached. Finding them is a separate step that this app does not perform, so there is nothing yet for the intake to import.',
+                : r.csv_row_count
+                    ? `${r.csv_row_count} decision makers found with Oppora and stored with the request.`
+                    : 'Press Find & run to search Oppora for decision makers in this area. That spends Oppora credits, which is why it waits for a press.',
         },
         {
             key: 'intake',
@@ -78,7 +80,7 @@ export function stagesFor(r: RequestDetail): Stage[] {
                         : r.status_detail || 'Queued in Make.'
                     : isCsv
                         ? 'Ready. Press Run intake to hand these leads to the Make intake scenario.'
-                        : 'Waiting on leads.',
+                        : 'Runs straight after the Oppora search, in the same press.',
         },
         {
             key: 'imported',
