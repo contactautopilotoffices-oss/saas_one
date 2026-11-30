@@ -49,6 +49,8 @@ export interface Position {
   jdFileName: string | null;
   /** Only on a single position (get), not on the list. */
   jdText?: string | null;
+  /** Approved fields the JD reader must leave alone. Only on a single position. */
+  approvedRequest?: { openings: number; hasEducation: boolean; hasExperience: boolean; hasSkills: boolean; hasBudget: boolean };
   interviewRounds?: string[];
   filters: Partial<SearchFilters>;
   prefer: Preferences;

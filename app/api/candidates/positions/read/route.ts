@@ -1,13 +1,10 @@
 import { NextResponse } from "next/server";
 
 import { MAX_JD_BYTES, MAX_JD_LENGTH, RESUME_SCAN_MAX_PAGES, SEARCH_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { draftFromReads } from "@/backend/lib/candidates/position-draft";
-import { readPositionDetails } from "@/backend/lib/candidates/position-reader";
+import { readPositionDraft } from "@/backend/lib/candidates/position-reader";
 import { jobCaller } from "@/backend/lib/candidates/models";
 import { pdfPageCount, scanResume } from "@/backend/lib/candidates/resume-scan";
-import { parseQuery } from "@/backend/lib/candidates/query-spec";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
-import type { PositionReadResponse } from "@/backend/lib/candidates/types";
 import { DocumentError, extractText, fileExtension, isSupportedFile } from "@/backend/lib/hr-assistant/extract-text";
 
 import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
@@ -70,18 +67,9 @@ export async function POST(request: Request) {
     if (!text.trim()) throw new CandidateActionError(400, fileName ? "No text could be read from that file." : "Paste a job description first.");
     const cut = text.length > MAX_JD_LENGTH;
     const read = cut ? text.slice(0, MAX_JD_LENGTH) : text;
-    const [spec, details] = await Promise.all([parseQuery(read, new Date().toISOString().slice(0, 10)), readPositionDetails(read)]);
-    if (!spec.aiParsed && !details.read) notices.push("The AI couldn't read that just now, so nothing was filled in. Please try again or fill the form by hand.");
-    else if (!spec.aiParsed) notices.push("The requirements could not be read this time; the job's details were. Fill the must-haves by hand or try again.");
-    else if (!details.read) notices.push("The job's details could not be read this time; the requirements were. Fill the title and the rest by hand or try again.");
+    const result = await readPositionDraft(read, fileName);
     if (cut) notices.push(`Only the first ${MAX_JD_LENGTH.toLocaleString("en-IN")} characters were read.`);
-    const conflicts = spec.spec.conflicts?.filter(c => c.field !== "experience" || !details.read) ?? [];
-    if (conflicts.length) notices.unshift(`The JD gives conflicting values for ${conflicts.map(c => c.field).join(" and ")}. Check those fields.`);
-    if (details.details.experienceConflict) notices.unshift("The JD gives conflicting experience requirements. Check the experience range.");
-    else if (details.read && !details.details.experience && /experience/i.test(read)) notices.push("Check the experience range. No clear, required range could be verified from the JD.");
-    const draft = draftFromReads(spec.spec, details.details, read, fileName);
-    const out: PositionReadResponse = { draft, aiParsed: spec.aiParsed || details.read, notices };
-    return NextResponse.json(out);
+    return NextResponse.json({ ...result, notices: [...result.notices, ...notices] });
   } catch (error) {
     return errorResponse(error, "Couldn't read the job description");
   }

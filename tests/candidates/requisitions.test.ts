@@ -645,7 +645,9 @@ describe("manpower requisitions", () => {
     assert.deepEqual([draft.minExperienceYears, draft.maxExperienceYears, draft.requestedInPlan, draft.jdFileName], [0, 1, false, "JD.pdf"]);
     assert.deepEqual(await requisitionJdPdf(client, ORG, draft.id), new Uint8Array(pdf));
     const submitted = await submitRequisition(client, ORG, manager, draft.id, department);
-    const reviewed = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), submitted.id, { decision: "approve", inPlan: true });
+    const reviewed = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), submitted.id, { decision: "approve", inPlan: true }, {
+      jdCaller: async () => { throw new Error("Position reader unavailable"); },
+    });
     assert.deepEqual([reviewed.requestedInPlan, reviewed.inPlan], [false, true]);
     const position = await getPosition(client, ORG, reviewed.positionId!);
     assert.equal(position.jdText, "Position requires 0 to 1 years of experience.");

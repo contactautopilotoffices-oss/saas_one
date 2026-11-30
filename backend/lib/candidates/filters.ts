@@ -66,6 +66,9 @@ export const DEFENCE_OPTIONS = [
 ] as const;
 export type DefenceBackground = (typeof DEFENCE_OPTIONS)[number]["id"];
 
+export const MAX_SEARCH_KEYWORDS = 20;
+export const MAX_SEARCH_TERM_LENGTH = 60;
+
 export interface KeywordToken {
   text: string;
   /** Starred: every starred keyword must be on the record. The rest: at least one of them. */
@@ -75,6 +78,8 @@ export interface KeywordToken {
    * when it has `text` or any one of these. Absent or empty for a plain keyword.
    */
   alts?: string[];
+  /** Positions show tools in their own field while search still treats them as keywords. */
+  source?: "tool";
 }
 
 /** Every spelling a keyword chip accepts: its text and its alternatives, each once. */

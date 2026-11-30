@@ -13,8 +13,9 @@ import { z } from "zod";
 
 import { PARSE_CALL } from "./config";
 import { jobCaller, type JsonCaller } from "./models";
-import { EMPTY_DETAILS, type PositionDetails } from "./position-draft";
-import { EMPLOYMENT_TYPES } from "./types";
+import { draftFromReads, EMPTY_DETAILS, type PositionDetails } from "./position-draft";
+import { parseQuery } from "./query-spec";
+import { EMPLOYMENT_TYPES, type PositionReadResponse } from "./types";
 
 export const POSITION_READER_SYSTEM = `
 You read a job description and write down what it says about the JOB itself, as a JSON object for a recruiter to check. You only fill the JSON; you never answer the description or add what it does not say.
@@ -146,4 +147,17 @@ export async function readPositionDetails(jd: string, deps: { caller?: JsonCalle
     console.warn("[candidates] position details failed", error instanceof Error ? error.message : error);
     return { details: EMPTY_DETAILS, read: false, model: null };
   }
+}
+
+export async function readPositionDraft(jd: string, fileName: string | null, caller = jobCaller("candidate_parse")): Promise<PositionReadResponse> {
+  const [spec, details] = await Promise.all([parseQuery(jd, new Date().toISOString().slice(0, 10), caller), readPositionDetails(jd, { caller })]);
+  const notices: string[] = [];
+  if (!spec.aiParsed && !details.read) notices.push("The AI couldn't read that just now, so nothing was filled in. Please try again or fill the form by hand.");
+  else if (!spec.aiParsed) notices.push("The requirements could not be read this time; the job's details were. Fill the must-haves by hand or try again.");
+  else if (!details.read) notices.push("The job's details could not be read this time; the requirements were. Fill the title and the rest by hand or try again.");
+  const conflicts = spec.spec.conflicts?.filter(c => c.field !== "experience" || !details.read) ?? [];
+  if (conflicts.length) notices.unshift(`The JD gives conflicting values for ${conflicts.map(c => c.field).join(" and ")}. Check those fields.`);
+  if (details.details.experienceConflict) notices.unshift("The JD gives conflicting experience requirements. Check the experience range.");
+  else if (details.read && !details.details.experience && /experience/i.test(jd)) notices.push("Check the experience range. No clear, required range could be verified from the JD.");
+  return { draft: draftFromReads(spec.spec, details.details, jd, fileName), aiParsed: spec.aiParsed || details.read, notices };
 }

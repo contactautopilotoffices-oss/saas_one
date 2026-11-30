@@ -6,7 +6,7 @@
  *   draftFromPosition : a saved position -> the draft to edit it
  *   filtersFromDraft  : the draft's requirements -> the SearchFilters the position runs with
  */
-import { EMPTY_FILTERS, NOTICE_BUCKETS, type KeywordToken, type SearchFilters } from "./filters";
+import { EMPTY_FILTERS, MAX_SEARCH_KEYWORDS, MAX_SEARCH_TERM_LENGTH, NOTICE_BUCKETS, type KeywordToken, type SearchFilters } from "./filters";
 import type { Preferences, SearchSpec } from "./query-spec";
 import type { EmploymentType, Position, PositionDraft } from "./types";
 
@@ -109,8 +109,8 @@ export function draftFromPosition(p: Position): PositionDraft {
     expMaxYears: f.expMax ?? null,
     noticeMaxDays: noticeMax,
     mustHaves: keywords.filter((k) => k.required).map((k) => ({ text: k.text, alts: unique(k.alts ?? []) })),
-    niceToHaves: keywords.filter((k) => !k.required).map((k) => k.text),
-    tools: [],
+    niceToHaves: keywords.filter(k => !k.required && k.source !== "tool").map(k => k.text),
+    tools: keywords.filter(k => !k.required && k.source === "tool").map(k => k.text),
     prefer: p.prefer ?? {},
     jdText: p.jdText ?? "",
     jdFileName: p.jdFileName,
@@ -121,15 +121,15 @@ export function draftFromPosition(p: Position): PositionDraft {
 export function filtersFromDraft(d: PositionDraft): SearchFilters {
   const keywords: KeywordToken[] = [];
   const seen = new Set<string>();
-  const add = (text: string, required: boolean, alts: string[] = []) => {
+  const add = (text: string, required: boolean, alts: string[] = [], source?: KeywordToken["source"]) => {
     const t = text.trim();
     if (!t || seen.has(t.toLowerCase())) return;
     seen.add(t.toLowerCase());
-    keywords.push(alts.length ? { text: t, required, alts } : { text: t, required });
+    keywords.push({ text: t, required, ...(alts.length ? { alts } : {}), ...(source ? { source } : {}) });
   };
   for (const g of d.mustHaves) add(g.text, true, unique(g.alts));
   for (const t of d.niceToHaves) add(t, false);
-  for (const t of d.tools) add(t, false);
+  for (const t of d.tools) add(t, false, [], "tool");
   const notice = d.noticeMaxDays === null ? [] : NOTICE_BUCKETS.filter((b) => b.max !== null && b.max <= Math.max(15, d.noticeMaxDays as number)).map((b) => b.id);
   return {
     ...EMPTY_FILTERS,
@@ -147,8 +147,41 @@ export function filtersFromDraft(d: PositionDraft): SearchFilters {
   };
 }
 
+/** Fit the generated filters to Search's input limits, with the requester’s keywords first. */
+export function approvedPositionFilters(filters: SearchFilters): SearchFilters {
+  return {
+    ...filters,
+    locations: filters.locations.map(location => location.slice(0, MAX_SEARCH_TERM_LENGTH)),
+    keywords: filters.keywords.slice(0, MAX_SEARCH_KEYWORDS).map(({ text, alts, ...keyword }) => ({
+      ...keyword,
+      text: text.slice(0, MAX_SEARCH_TERM_LENGTH),
+      ...(alts?.length ? { alts: alts.slice(0, 10).map(alt => alt.slice(0, MAX_SEARCH_TERM_LENGTH)) } : {}),
+    })),
+    salaryMax: (filters.salaryMax ?? 0) > 1000 ? null : filters.salaryMax,
+  };
+}
+
 /** The preferences a position keeps: its title as the preferred role, plus what the JD reader preferred. */
 export function preferFromDraft(d: PositionDraft): Preferences {
   const roles = unique([d.title, ...(d.prefer.roles ?? [])]);
   return { ...d.prefer, ...(roles.length ? { roles } : {}) };
+}
+
+/** Drop inferred preferences for inputs that already come from an approved request. */
+export function approvedPositionPreferences(prefer: Preferences, approval: { hasExperience: boolean; hasBudget: boolean }): Preferences {
+  return {
+    max_notice_days: prefer.max_notice_days,
+    min_relevant_exp_months: approval.hasExperience ? undefined : prefer.min_relevant_exp_months,
+    max_expected_inhand: approval.hasBudget ? undefined : prefer.max_expected_inhand,
+  };
+}
+
+export function approvedPositionInputs(row: Record<string, unknown>): NonNullable<Position["approvedRequest"]> {
+  return {
+    openings: Number(row.positions) || 1,
+    hasEducation: Boolean(row.qualification),
+    hasExperience: row.min_experience_years != null || row.max_experience_years != null,
+    hasSkills: Array.isArray(row.required_skills) && row.required_skills.length > 0,
+    hasBudget: row.budget_min_ctc != null || row.budget_max_ctc != null,
+  };
 }

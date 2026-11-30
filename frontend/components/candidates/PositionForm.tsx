@@ -5,7 +5,7 @@ import LastChanged from './LastChanged';
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, FileUp, Plus, Search, Sparkles, X } from 'lucide-react';
 import type { SearchFilters } from '@/backend/lib/candidates/filters';
-import { draftFromPosition, emptyDraft, filtersFromDraft, preferFromDraft } from '@/backend/lib/candidates/position-draft';
+import { approvedPositionFilters, approvedPositionPreferences, draftFromPosition, emptyDraft, filtersFromDraft, preferFromDraft } from '@/backend/lib/candidates/position-draft';
 import type { Preferences } from '@/backend/lib/candidates/query-spec';
 import {
     EMPLOYMENT_TYPE_LABELS, EMPLOYMENT_TYPES, POSITION_PRIORITIES, PRIORITY_LABELS,
@@ -152,6 +152,11 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
     const linkChanged = (link?.jdId ?? null) !== (position?.jd?.id ?? null) || (link?.version ?? null) !== (position?.jd?.version ?? null);
     const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF(s => ({ ...s, [key]: value }));
     const editing = !!position;
+    const approval = position?.approvedRequest;
+    const approvedScope = position && approval ? {
+        title: position.title, department: str(position.department), location: str(position.location),
+    } : null;
+    const title = approvedScope?.title ?? f.title;
 
     /** The AI fills the form from the JD; a field it did not find keeps what is typed. */
     const fillFrom = async (job: string | File) => {
@@ -167,30 +172,44 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
         const hasExperience = d.expMinYears !== null || d.expMaxYears !== null;
         setF(s => ({
             ...s,
-            title: filled.title || s.title, department: filled.department || s.department, designation: filled.designation || s.designation, location: filled.location || s.location,
-            employmentType: filled.employmentType || s.employmentType, openings: d.openings ? filled.openings : s.openings,
-            education: filled.education || s.education, budgetMin: filled.budgetMin || s.budgetMin, budgetMax: filled.budgetMax || s.budgetMax, summary: filled.summary || s.summary,
-            expMin: hasExperience ? filled.expMin : s.expMin, expMax: hasExperience ? filled.expMax : s.expMax, noticeMax: filled.noticeMax || s.noticeMax,
-            mustHaves: filled.mustHaves.length ? filled.mustHaves : s.mustHaves, niceToHaves: filled.niceToHaves || s.niceToHaves, tools: filled.tools || s.tools,
-            prefer: d.prefer, jdText: d.jdText, jdFileName: d.jdFileName ?? s.jdFileName,
+            title: approvedScope?.title ?? (filled.title || s.title),
+            department: approvedScope?.department ?? (filled.department || s.department),
+            location: approvedScope?.location ?? (filled.location || s.location),
+            designation: filled.designation || s.designation, employmentType: filled.employmentType || s.employmentType,
+            openings: approval ? (Number(s.openings) >= 1 && Number(s.openings) <= approval.openings ? s.openings : str(position?.openings)) : d.openings ? filled.openings : s.openings,
+            education: approval?.hasEducation ? s.education : filled.education || s.education,
+            budgetMin: approval?.hasBudget ? s.budgetMin : filled.budgetMin || s.budgetMin,
+            budgetMax: approval?.hasBudget ? s.budgetMax : filled.budgetMax || s.budgetMax,
+            summary: filled.summary || s.summary,
+            expMin: hasExperience && !approval?.hasExperience ? filled.expMin : s.expMin,
+            expMax: hasExperience && !approval?.hasExperience ? filled.expMax : s.expMax,
+            noticeMax: filled.noticeMax || s.noticeMax,
+            mustHaves: !approval?.hasSkills && filled.mustHaves.length ? filled.mustHaves : s.mustHaves,
+            niceToHaves: approval?.hasSkills ? [...new Set([...list(s.niceToHaves), ...d.niceToHaves])].join(', ') : filled.niceToHaves || s.niceToHaves,
+            tools: filled.tools || s.tools,
+            prefer: approval ? approvedPositionPreferences(d.prefer, approval) : d.prefer,
+            jdText: d.jdText, jdFileName: d.jdFileName ?? s.jdFileName,
         }));
-        setNotice(res.data.notices.join(' ') || (res.data.aiParsed ? 'Filled in from the JD. Check every field before saving.' : ''));
+        const notices = res.data.notices.filter(note => !approval?.hasExperience || !note.includes('Check the experience range.'));
+        setNotice(notices.join(' ') || (res.data.aiParsed ? 'Filled in from the JD. Check every field before saving.' : ''));
         setJdOpen(false);
         if (res.data.aiParsed) notify('Filled in from the JD. Check every field.', 'success');
     };
 
     const save = async () => {
-        if (!f.title.trim() || busy) return;
-        const d = toDraft(f);
+        if (!title.trim() || busy) return;
+        const d = toDraft({ ...f, ...approvedScope });
+        if (approval && (d.openings ?? 1) > approval.openings) { notify(`This hiring request approved up to ${approval.openings} openings.`, 'error'); return; }
         if (d.budgetMinInhand !== null && d.budgetMaxInhand !== null && d.budgetMinInhand > d.budgetMaxInhand) { notify("The budget's minimum is above its maximum.", 'error'); return; }
         if (d.expMinYears !== null && d.expMaxYears !== null && d.expMinYears > d.expMaxYears) { notify('The experience minimum is above its maximum.', 'error'); return; }
         setBusy(true);
+        const filters = filtersFromDraft(d);
         const body = {
             interviewRounds: roundPlan.split('\n').map(s => s.trim()).filter(Boolean),
             orgId, title: d.title, department: d.department, location: d.location, designation: d.designation, employmentType: d.employmentType,
             openings: d.openings ?? 1, hiringManager: d.hiringManager, priority: d.priority, targetDays: d.targetDays ?? 21,
             education: d.education, budgetMinInhand: d.budgetMinInhand, budgetMaxInhand: d.budgetMaxInhand, summary: d.summary,
-            jdText: d.jdText || undefined, jdFileName: d.jdFileName, filters: filtersFromDraft(d), prefer: preferFromDraft(d),
+            jdText: d.jdText || undefined, jdFileName: d.jdFileName, filters: approval ? approvedPositionFilters(filters) : filters, prefer: preferFromDraft(d),
         };
         // Owner 2026-11-17: the library link. Sent when there is something to record: a new link, or a text to save.
         const jdLibrary = link
@@ -222,7 +241,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
             description={editing ? 'Change what you need; the search this position runs with is rebuilt from the requirements.' : 'Paste or upload the JD and let the AI fill the form, or type it in. Candidates are added to a position from the search results.'}
             footer={<>
                 <button type="button" onClick={onClose} disabled={busy} className={BTN_SECONDARY}>Cancel</button>
-                <button type="button" onClick={() => void save()} disabled={busy || reading || !f.title.trim()} className={BTN_PRIMARY}>{busy && <Spinner />}{editing ? 'Save changes' : 'Save position'}</button>
+                <button type="button" onClick={() => void save()} disabled={busy || reading || !title.trim()} className={BTN_PRIMARY}>{busy && <Spinner />}{editing ? 'Save changes' : 'Save position'}</button>
             </>}
         >
             <div className="space-y-5">
@@ -265,7 +284,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                     ) : f.jdText.trim() ? (
                         <label className="mt-2 flex items-center gap-x-1.5 text-xs text-text-primary">
                             <input type="checkbox" checked={saveToLibrary} onChange={e => setSaveToLibrary(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />
-                            Save this JD to the library{f.title.trim() ? ` as "${f.title.trim()}"` : ''}, so it can be picked for the next opening
+                                    Save this JD to the library{title.trim() ? ` as "${title.trim()}"` : ''}, so it can be picked for the next opening
                         </label>
                     ) : null}
                     {position && <LastChanged orgId={orgId} table="candidate_positions" id={position.id}/>}
@@ -274,18 +293,18 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
 
                 {/* 2. Basics */}
                 <FormGroup step={2} title="Basics"><div className="space-y-3">
-                    {field('Title', 'pos-title', <input id="pos-title" value={f.title} onChange={e => set('title', e.target.value)} placeholder="e.g. Assistant Manager – Business Development" className={INPUT} autoFocus={!f.title} />, 'required')}
+                    {field('Title', 'pos-title', <input id="pos-title" value={title} readOnly={!!approvedScope} onChange={e => set('title', e.target.value)} placeholder="e.g. Assistant Manager – Business Development" className={INPUT} autoFocus={!title} />, approvedScope ? 'approved hiring request' : 'required')}
                     <div className="grid gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {field('Department', 'pos-department', <input id="pos-department" value={f.department} onChange={e => set('department', e.target.value)} placeholder="e.g. Business Development" className={INPUT} />)}
+                        {field('Department', 'pos-department', <input id="pos-department" value={approvedScope?.department ?? f.department} readOnly={!!approvedScope} onChange={e => set('department', e.target.value)} placeholder="e.g. Business Development" className={INPUT} />)}
                         {field('Designation / grade', 'pos-designation', <input id="pos-designation" value={f.designation} onChange={e => set('designation', e.target.value)} placeholder="e.g. Manager, M2" className={INPUT} />)}
-                        {field('Location', 'pos-location', <input id="pos-location" value={f.location} onChange={e => set('location', e.target.value)} placeholder="e.g. Noida" className={INPUT} />, 'the search filters on it')}
+                        {field('Location', 'pos-location', <input id="pos-location" value={approvedScope?.location ?? f.location} readOnly={!!approvedScope} onChange={e => set('location', e.target.value)} placeholder="e.g. Noida" className={INPUT} />, 'the search filters on it')}
                         {field('Employment type', 'pos-type', (
                             <select id="pos-type" value={f.employmentType} onChange={e => set('employmentType', e.target.value as '' | EmploymentType)} className={INPUT}>
                                 <option value="">Not said</option>
                                 {EMPLOYMENT_TYPES.map(t => <option key={t} value={t}>{EMPLOYMENT_TYPE_LABELS[t]}</option>)}
                             </select>
                         ))}
-                        {field('Openings', 'pos-openings', <input id="pos-openings" type="number" min={1} max={500} value={f.openings} onChange={e => set('openings', e.target.value)} className={INPUT} />)}
+                        {field('Openings', 'pos-openings', <input id="pos-openings" type="number" min={1} max={approval?.openings ?? 500} value={f.openings} onChange={e => set('openings', e.target.value)} className={INPUT} />, approval ? `up to ${approval.openings} approved` : undefined)}
                         {field('Hiring manager', 'pos-hm', <input id="pos-hm" value={f.hiringManager} onChange={e => set('hiringManager', e.target.value)} placeholder="Who the hire reports to" className={INPUT} />)}
                         {field('Priority', 'pos-priority', (
                             <select id="pos-priority" value={f.priority} onChange={e => set('priority', e.target.value as PositionPriority)} className={INPUT}>

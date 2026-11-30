@@ -19,6 +19,7 @@ import { parseFilters } from "./filter-search";
 import { jdLinksFor } from "./jd-library";
 import type { SearchFilters } from "./filters";
 import { allRows } from "./paged-rows";
+import { approvedPositionInputs } from "./position-draft";
 import { audit } from "./audit";
 import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
@@ -181,13 +182,23 @@ async function positionActivity(client: SupabaseClient, orgId: string, ids: stri
 export async function getPosition(client: SupabaseClient, orgId: string, id: string): Promise<Position> {
   const { outreach } = await loadRecruitmentConfig(client, orgId);
   const run = (columns: string) => client.from("candidate_positions").select(`${columns}, jd_text`).eq("organization_id", orgId).eq("id", id).is("deleted_at", null).maybeSingle();
-  let { data, error } = await run(POSITION_COLUMNS + DETAIL_COLUMNS);
+  let { data, error } = await run(POSITION_COLUMNS + DETAIL_COLUMNS + ", requisition_id");
+  if (error && missingRelation(error) && /requisition_id/.test(error.message ?? "")) ({ data, error } = await run(POSITION_COLUMNS + DETAIL_COLUMNS));
   if (error && detailsMissing(error)) ({ data, error } = await run(POSITION_COLUMNS));
   if (error) fail("load the position", error);
   if (!data) throw new CandidateActionError(404, "That position no longer exists.");
   const row = data as unknown as Record<string, unknown>;
-  const [counts, names, jds] = await Promise.all([countsFor(client, orgId, [id]), namesOf(client, [row.recruiter_id as string].filter(Boolean)), jdLinksFor(client, orgId, [id])]);
-  return { ...toPosition(row, counts.get(id) ?? emptyCounts(), true, names, outreach.holidays), jd: jds.get(id) ?? null };
+  const [counts, names, jds, request] = await Promise.all([
+    countsFor(client, orgId, [id]), namesOf(client, [row.recruiter_id as string].filter(Boolean)), jdLinksFor(client, orgId, [id]),
+    row.requisition_id ? client.from("recruitment_requisitions")
+      .select("positions, qualification, required_skills, min_experience_years, max_experience_years, budget_min_ctc, budget_max_ctc")
+      .eq("organization_id", orgId).eq("id", row.requisition_id).single() : null,
+  ]);
+  if (request?.error) fail("read the approved hiring request", request.error);
+  return {
+    ...toPosition(row, counts.get(id) ?? emptyCounts(), true, names, outreach.holidays), jd: jds.get(id) ?? null,
+    ...(request?.data ? { approvedRequest: approvedPositionInputs(request.data) } : {}),
+  };
 }
 
 const text = (max: number) => z.string().trim().max(max);
