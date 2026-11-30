@@ -46,6 +46,7 @@ import {
     Bot,
     ChevronDown,
     CircleDot,
+    ClipboardList,
     Coins,
     Gauge,
     IndianRupee,
@@ -116,6 +117,7 @@ import AgentProfile from './AgentProfile';
 import AgentReinforcement from './AgentReinforcement';
 import AgentCouncil from './AgentCouncil';
 import AgentCredentials from './AgentCredentials';
+import PratikshaTickets from './PratikshaTickets';
 
 /* ==========================================================================
  * Shapes
@@ -188,7 +190,7 @@ interface ComposeResponse {
     error?: string;
 }
 
-type DetailTab = 'configure' | 'prompt' | 'context' | 'delivery' | 'cost' | 'activity' | 'uptime' | 'profile' | 'reinforcement' | 'council' | 'credentials';
+type DetailTab = 'configure' | 'prompt' | 'context' | 'delivery' | 'tickets' | 'cost' | 'activity' | 'uptime' | 'profile' | 'reinforcement' | 'council' | 'credentials';
 
 /**
  * ORDER IS THE SEQUENCE SOMEBODY ACTUALLY WORKS IN, not the order the tabs were
@@ -201,6 +203,7 @@ const TABS: Array<{ key: DetailTab; label: string; Icon: React.ElementType }> = 
     { key: 'prompt', label: 'Instructions', Icon: PenLine },
     { key: 'context', label: 'Examples & facts', Icon: BookOpen },
     { key: 'delivery', label: 'Delivery', Icon: Send },
+    { key: 'tickets', label: 'Tickets', Icon: ClipboardList },
     { key: 'cost', label: 'Cost', Icon: IndianRupee },
     { key: 'activity', label: 'Activity', Icon: Activity },
     { key: 'uptime', label: 'Uptime', Icon: Timer },
@@ -806,7 +809,7 @@ export default function AgentConsole({ orgId }: AgentConsoleProps) {
                                     aria-label="Agent detail"
                                     className="mt-5 flex gap-1 overflow-x-auto border-b border-border"
                                 >
-                                    {TABS.map(({ key, label, Icon }) => {
+                                    {TABS.filter(({ key }) => key !== 'tickets' || selected.agent_key === 'pratiksha').map(({ key, label, Icon }) => {
                                         const on = tab === key;
                                         return (
                                             <button
@@ -891,6 +894,7 @@ export default function AgentConsole({ orgId }: AgentConsoleProps) {
                                             onSaved={() => void load(true)}
                                         />
                                     )}
+                                    {tab === 'tickets' && selected.agent_key === 'pratiksha' && <PratikshaTickets key={orgId} orgId={orgId} />}
                                     {tab === 'cost' && <AgentCost orgId={orgId} agentKey={selected.agent_key} />}
                                     {tab === 'activity' && <AgentActivity orgId={orgId} agentKey={selected.agent_key} />}
                                     {tab === 'uptime' && <AgentUptime orgId={orgId} agentKey={selected.agent_key} />}

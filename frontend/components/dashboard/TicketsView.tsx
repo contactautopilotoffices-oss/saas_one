@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { CheckCircle2, Plus, X, Loader2, Activity, Search, Calendar, User, ChevronDown, ChevronRight, Check, Building2, SlidersHorizontal } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -1415,6 +1416,12 @@ const TicketsView: React.FC<TicketsViewProps> = ({ propertyId, organizationId, c
                                     hasMaterialRequest={Boolean((ticket.material_requests?.length ?? 0) > 0)}
                                     isVendorTagged={Boolean(ticket.needs_vendor_procurement)}
                                 />
+                                {(membership?.is_master_admin || ['org_super_admin', 'org_admin', 'master_admin'].includes(membership?.org_role || '')
+                                    || membership?.properties.some(p => p.id === (ticket.property_id || ticket.property?.id) && p.role === 'property_admin')) && (
+                                    <Link href={`/tickets/${ticket.id}?pratiksha=1&from=requests`} className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-500/10">
+                                        Pratiksha notes
+                                    </Link>
+                                )}
                             </div>
                         ))}
                     </div>
