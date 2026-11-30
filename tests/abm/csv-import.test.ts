@@ -4,8 +4,11 @@ import {
     normaliseCsvRows,
     estimateCredits,
     findBand,
+    resolveBand,
     OUTREACH_BANDS,
-} from '../../frontend/lib/crm/abmOutreach.ts';
+    CUSTOM_MAX,
+} from '../../frontend/lib/crm/abmOutreach';
+import { isMissingTableError, isMissingColumnError } from '../../backend/lib/crm/abmClient';
 
 /**
  * The CSV import path and the credit estimate behind the ABM launch form.
@@ -106,4 +109,65 @@ test('every band the form offers resolves to sane numbers', () => {
         assert.ok(b.max >= b.min, `${b.value} max`);
         assert.ok(estimateCredits(b.value), `${b.value} must price`);
     }
+});
+
+test('a custom figure is priced on exactly that number', () => {
+    const r = resolveBand('custom', 42);
+    assert.deepEqual(r, { value: 'custom', label: '42 people', min: 42, max: 42 });
+    const e = estimateCredits('custom', 42);
+    const band50 = estimateCredits('50-100');
+    assert.ok(e && band50);
+    assert.ok(e.credits < band50.credits, '42 must cost less than a band priced at 100');
+});
+
+test('a custom figure is rejected unless it is a whole number in range', () => {
+    assert.equal(resolveBand('custom', 0), null, 'zero');
+    assert.equal(resolveBand('custom', -5), null, 'negative');
+    assert.equal(resolveBand('custom', CUSTOM_MAX + 1), null, 'over the cap');
+    assert.equal(resolveBand('custom', null), null, 'missing');
+    assert.equal(resolveBand('custom', Number.NaN), null, 'NaN');
+    assert.equal(resolveBand('custom', Infinity), null, 'Infinity');
+    assert.ok(resolveBand('custom', CUSTOM_MAX), 'the cap itself is allowed');
+    assert.ok(resolveBand('custom', 1), 'one is allowed');
+});
+
+test('a fractional custom figure is floored, never rounded up', () => {
+    assert.equal(resolveBand('custom', 7.9)?.max, 7);
+    // Flooring happens before the cap check, so 500.9 becomes a legal 500
+    // rather than being rejected. Rounding up would have breached the cap.
+    assert.equal(resolveBand('custom', CUSTOM_MAX + 0.9)?.max, CUSTOM_MAX);
+    assert.equal(resolveBand('custom', CUSTOM_MAX + 1), null, 'but a whole number over the cap is rejected');
+    assert.equal(resolveBand('custom', 0.9), null, 'and flooring to zero is rejected');
+});
+
+test('preset bands still resolve through resolveBand', () => {
+    assert.deepEqual(resolveBand('1-35'), findBand('1-35'));
+    assert.equal(resolveBand('nonsense'), null);
+});
+
+/**
+ * The bug that put two red error boxes on the ABM tracker: PostgREST reports a
+ * missing table from its schema cache, not with Postgres's own wording, and a
+ * database predating organization_id fails on the COLUMN rather than the table.
+ */
+test('recognises a missing table however the error is worded', () => {
+    assert.ok(isMissingTableError({ code: 'PGRST205' }));
+    assert.ok(isMissingTableError({ code: '42P01' }));
+    assert.ok(isMissingTableError({
+        message: "Could not find the table 'public.abm_leads' in the schema cache",
+    }));
+    assert.ok(isMissingTableError({ message: 'relation "abm_leads" does not exist' }));
+    assert.equal(isMissingTableError(null), false);
+    assert.equal(isMissingTableError({ code: '23505', message: 'duplicate key' }), false);
+});
+
+test('recognises a missing column, and does not confuse it with a missing table', () => {
+    assert.ok(isMissingColumnError({ code: 'PGRST204' }));
+    assert.ok(isMissingColumnError({ code: '42703' }));
+    assert.ok(isMissingColumnError({
+        message: "Could not find the 'organization_id' column of 'abm_leads' in the schema cache",
+    }));
+    assert.equal(isMissingColumnError({ code: 'PGRST205' }), false, 'a missing table is not a missing column');
+    assert.equal(isMissingTableError({ code: 'PGRST204' }), false, 'a missing column is not a missing table');
+    assert.equal(isMissingColumnError(null), false);
 });

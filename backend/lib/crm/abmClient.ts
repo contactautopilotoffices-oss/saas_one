@@ -54,8 +54,26 @@ export function isAbmConfigured(): boolean {
  */
 export function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
     if (!error) return false;
-    // PGRST205: unknown table. PGRST204: unknown column. 42P01: undefined_table.
+    // PGRST205: unknown table. 42P01: undefined_table.
     if (error.code === 'PGRST205' || error.code === '42P01') return true;
     const msg = error.message || '';
-    return /schema cache/i.test(msg) || /relation .* does not exist/i.test(msg);
+    return /could not find the table/i.test(msg) || /relation .* does not exist/i.test(msg);
+}
+
+/**
+ * True when a Supabase error means "that COLUMN isn't there".
+ *
+ * Distinct from a missing table and worth handling separately: the standalone
+ * ABM project predates organization_id, so a tenant-scoped query against it
+ * fails on the column, not the table. Treating that as a hard error put a red
+ * "Could not read ABM leads" box in the CRM when the real answer was
+ * "this database has not been migrated for multi-tenancy".
+ *
+ * PGRST204: column not found in schema cache. 42703: undefined_column.
+ */
+export function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+    if (!error) return false;
+    if (error.code === 'PGRST204' || error.code === '42703') return true;
+    const msg = error.message || '';
+    return /could not find the .* column/i.test(msg) || /column .* does not exist/i.test(msg);
 }

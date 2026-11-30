@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
-import { getAbmClient, isMissingTableError } from '@/backend/lib/crm/abmClient';
+import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -16,6 +16,13 @@ import { getAbmClient, isMissingTableError } from '@/backend/lib/crm/abmClient';
  */
 
 const LEAD_COLUMNS = [
+    'id',
+    'first_name',
+    'last_name',
+    'designation',
+    'phone',
+    'email',
+    'linkedin_url',
     'company',
     'company_domain',
     'target_area',
@@ -32,6 +39,8 @@ const LEAD_COLUMNS = [
     'li_connect_sent_at',
     'li_connected_at',
     'li_message_sent_at',
+    'li_followup_sent_at',
+    'li_final_sent_at',
     'wa_intro_sent_at',
     'wa_followup_sent_at',
     'wa_final_sent_at',
@@ -56,6 +65,13 @@ const STAGE_ORDER = [
 const SCORE_ORDER = ['COLD', 'WARM', 'HOT'];
 
 interface AbmLead {
+    id: string;
+    first_name: string | null;
+    last_name: string | null;
+    designation: string | null;
+    phone: string | null;
+    email: string | null;
+    linkedin_url: string | null;
     company: string | null;
     company_domain: string | null;
     target_area: string | null;
@@ -72,6 +88,8 @@ interface AbmLead {
     li_connect_sent_at: string | null;
     li_connected_at: string | null;
     li_message_sent_at: string | null;
+    li_followup_sent_at: string | null;
+    li_final_sent_at: string | null;
     wa_intro_sent_at: string | null;
     wa_followup_sent_at: string | null;
     wa_final_sent_at: string | null;
@@ -143,17 +161,32 @@ export async function GET(request: NextRequest) {
     // 20261126000001_abm_outbound_system migration); without this filter a CRM
     // admin of one org would read every org's ABM leads. Rows imported before
     // org wiring have a null organization_id and stay invisible until backfilled.
-    let leadQuery = abm
-        .from('abm_leads')
-        .select(LEAD_COLUMNS)
-        .eq('organization_id', access.organizationId)
-        .limit(MAX_LEADS);
-    if (campaign) leadQuery = leadQuery.eq('campaign', campaign);
+    const buildLeadQuery = (scoped: boolean) => {
+        let q = abm.from('abm_leads').select(LEAD_COLUMNS).limit(MAX_LEADS);
+        if (scoped) q = q.eq('organization_id', access.organizationId);
+        if (campaign) q = q.eq('campaign', campaign);
+        return q;
+    };
 
-    const [leadsRes, funnelRes] = await Promise.all([
-        leadQuery,
-        abm.from('v_abm_funnel').select('*').eq('organization_id', access.organizationId),
-    ]);
+    let tenantScoped = true;
+    let leadsRes = await buildLeadQuery(true);
+
+    // The standalone ABM project predates organization_id. Rather than showing
+    // a red error, fall back to an unscoped read and SAY SO in the response, so
+    // the UI can warn that these rows are not filtered by organization. The
+    // caller is already restricted to CRM admins.
+    if (leadsRes.error && isMissingColumnError(leadsRes.error)) {
+        tenantScoped = false;
+        leadsRes = await buildLeadQuery(false);
+    }
+
+    let funnelRes = await abm
+        .from('v_abm_funnel')
+        .select('*')
+        .eq('organization_id', access.organizationId);
+    if (funnelRes.error && isMissingColumnError(funnelRes.error)) {
+        funnelRes = await abm.from('v_abm_funnel').select('*');
+    }
 
     if (leadsRes.error) {
         // The ABM tables not existing yet is a setup state, not a failure.
@@ -248,10 +281,58 @@ export async function GET(request: NextRequest) {
         truncated: leads.length === MAX_LEADS,
     };
 
+    // Per-person rows. The accounts table answers "which companies", this
+    // answers "who exactly, and how far along are they", which is what the
+    // 8-day cadence is actually tracked on.
+    const people = leads
+        .map((l) => {
+            const name = [l.first_name, l.last_name].filter(Boolean).join(' ').trim();
+            return {
+                id: l.id,
+                name: name || '(no name)',
+                designation: l.designation,
+                company: l.company,
+                target_area: l.target_area,
+                score: l.score,
+                stage: l.stage,
+                campaign: l.campaign,
+                day: sequenceDay(l.sequence_start),
+                has_phone: Boolean(l.phone),
+                has_email: Boolean(l.email),
+                has_linkedin: Boolean(l.linkedin_url),
+                touches: {
+                    li_invited: Boolean(l.li_connect_sent_at),
+                    li_accepted: Boolean(l.li_connected_at),
+                    li_message: Boolean(l.li_message_sent_at),
+                    wa_intro: Boolean(l.wa_intro_sent_at),
+                    wa_followup: Boolean(l.wa_followup_sent_at),
+                    wa_final: Boolean(l.wa_final_sent_at),
+                    called: Boolean(l.called_at),
+                },
+                touch_count: [
+                    l.li_connect_sent_at, l.li_message_sent_at, l.li_followup_sent_at,
+                    l.li_final_sent_at, l.wa_intro_sent_at, l.wa_followup_sent_at,
+                    l.wa_final_sent_at, l.called_at,
+                ].filter(Boolean).length,
+                replied_at: l.replied_at,
+                reply_intent: l.replied_at ? l.reply_intent : null,
+                stopped: Boolean(l.stopped_at),
+            };
+        })
+        .sort((a, b) => {
+            // Replies first, then furthest along, then most contacted.
+            if (Boolean(b.replied_at) !== Boolean(a.replied_at)) return b.replied_at ? 1 : -1;
+            const s = rank(STAGE_ORDER, b.stage) - rank(STAGE_ORDER, a.stage);
+            if (s !== 0) return s;
+            return b.touch_count - a.touch_count;
+        });
+
     return NextResponse.json({
         configured: true,
+        tenant_scoped: tenantScoped,
         totals,
         funnel: funnelRes.error ? [] : funnelRes.data || [],
         accounts,
+        people,
     });
 }

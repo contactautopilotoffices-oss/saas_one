@@ -3,11 +3,12 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { isMissingTableError } from '@/backend/lib/crm/abmClient';
 import {
-    findBand,
+    resolveBand,
     estimateCredits,
     CREDIT_ASSUMPTIONS,
     OUTREACH_BANDS,
     MAX_CSV_ROWS,
+    CUSTOM_MAX,
     normaliseCsvRows,
     type CsvLead,
 } from '@/frontend/lib/crm/abmOutreach';
@@ -45,7 +46,14 @@ export async function GET(request: NextRequest) {
             .order('name'),
         supabaseAdmin
             .from('abm_campaign_requests')
-            .select('*')
+            // Explicit columns, NOT select('*'): csv_leads holds up to 500
+            // parsed rows per request, so '*' dragged megabytes of JSON into
+            // every page load of the ABM tracker.
+            .select(
+                'id, campaign_name, target_property_name, target_area, outreach_band, ' +
+                'outreach_min, outreach_max, estimated_credits, status, status_detail, ' +
+                'requested_at, lead_source, csv_filename, csv_row_count, intent'
+            )
             .eq('organization_id', access.organizationId)
             .order('requested_at', { ascending: false })
             .limit(20),
@@ -115,10 +123,14 @@ export async function POST(request: NextRequest) {
 
     // Outreach band sizes an Oppora search. A CSV already has a fixed number of
     // rows, so the band is irrelevant there and is recorded from the row count.
-    const band = findBand(String(body.outreach_band || ''));
+    const band = resolveBand(String(body.outreach_band || ''), body.outreach_custom);
     if (leadSource === 'oppora' && !band) {
+        const allowed = [...OUTREACH_BANDS.map((b) => b.value), 'custom'].join(', ');
         return NextResponse.json(
-            { error: `outreach_band must be one of: ${OUTREACH_BANDS.map((b) => b.value).join(', ')}` },
+            {
+                error: `outreach_band must be one of: ${allowed}`,
+                detail: `For "custom", send outreach_custom as a whole number from 1 to ${CUSTOM_MAX}.`,
+            },
             { status: 400 }
         );
     }
@@ -186,7 +198,7 @@ export async function POST(request: NextRequest) {
     }
 
     // A CSV costs no Oppora credits: nothing is discovered or enriched.
-    const estimate = csvLeads ? null : estimateCredits(sizing.value);
+    const estimate = csvLeads ? null : estimateCredits(sizing.value, sizing.max);
 
     const { data, error } = await supabaseAdmin
         .from('abm_campaign_requests')
@@ -209,7 +221,12 @@ export async function POST(request: NextRequest) {
             estimate_basis: csvLeads ? null : CREDIT_ASSUMPTIONS,
             status: 'queued',
         })
-        .select()
+        // Same reason as the GET: never echo the csv_leads blob back.
+        .select(
+            'id, campaign_name, target_property_name, target_area, outreach_band, ' +
+            'outreach_min, outreach_max, estimated_credits, status, requested_at, ' +
+            'lead_source, csv_filename, csv_row_count'
+        )
         .single();
 
     if (error) {

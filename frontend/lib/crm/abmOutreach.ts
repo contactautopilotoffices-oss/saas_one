@@ -12,10 +12,38 @@ export const OUTREACH_BANDS = [
     { value: '50-100', label: '50 – 100 people', min: 50, max: 100 },
 ] as const;
 
-export type OutreachBand = (typeof OUTREACH_BANDS)[number]['value'];
+export type OutreachBand = (typeof OUTREACH_BANDS)[number]['value'] | 'custom';
 
-export function findBand(value: string) {
+/** Hard ceiling on a custom figure, matching the CSV row cap. */
+export const CUSTOM_MAX = 500;
+
+export interface ResolvedBand {
+    value: string;
+    label: string;
+    min: number;
+    max: number;
+}
+
+export function findBand(value: string): ResolvedBand | null {
     return OUTREACH_BANDS.find((b) => b.value === value) ?? null;
+}
+
+/**
+ * Resolve the chosen size, whether it came from a preset band or a typed
+ * custom figure. A custom number is both the floor and the ceiling: the user
+ * asked for exactly that many, so the credit warning is priced on it rather
+ * than on the top of some wider range.
+ *
+ * Returns null for anything it cannot make sense of, so callers fail closed.
+ */
+export function resolveBand(value: string, custom?: number | null): ResolvedBand | null {
+    if (value === 'custom') {
+        if (custom === null || custom === undefined) return null;
+        const n = Math.floor(Number(custom));
+        if (!Number.isFinite(n) || n < 1 || n > CUSTOM_MAX) return null;
+        return { value: 'custom', label: `${n} people`, min: n, max: n };
+    }
+    return findBand(value);
 }
 
 /**
@@ -53,8 +81,8 @@ export interface CreditEstimate {
 }
 
 /** Upper-bound estimate for a band. Always estimates against the band's max. */
-export function estimateCredits(band: OutreachBand | string): CreditEstimate | null {
-    const b = findBand(band);
+export function estimateCredits(band: OutreachBand | string, custom?: number | null): CreditEstimate | null {
+    const b = resolveBand(band, custom);
     if (!b) return null;
 
     const a = CREDIT_ASSUMPTIONS;
