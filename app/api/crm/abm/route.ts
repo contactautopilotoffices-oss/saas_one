@@ -139,12 +139,20 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const campaign = searchParams.get('campaign');
 
-    let leadQuery = abm.from('abm_leads').select(LEAD_COLUMNS).limit(MAX_LEADS);
+    // Tenant scoping. abm_leads carries organization_id (see the
+    // 20261126000001_abm_outbound_system migration); without this filter a CRM
+    // admin of one org would read every org's ABM leads. Rows imported before
+    // org wiring have a null organization_id and stay invisible until backfilled.
+    let leadQuery = abm
+        .from('abm_leads')
+        .select(LEAD_COLUMNS)
+        .eq('organization_id', access.organizationId)
+        .limit(MAX_LEADS);
     if (campaign) leadQuery = leadQuery.eq('campaign', campaign);
 
     const [leadsRes, funnelRes] = await Promise.all([
         leadQuery,
-        abm.from('v_abm_funnel').select('*'),
+        abm.from('v_abm_funnel').select('*').eq('organization_id', access.organizationId),
     ]);
 
     if (leadsRes.error) {
