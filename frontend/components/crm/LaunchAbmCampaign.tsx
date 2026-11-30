@@ -2,8 +2,9 @@
 
 import React from 'react';
 import Papa from 'papaparse';
-import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText } from 'lucide-react';
+import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText, Sparkles } from 'lucide-react';
 import AbmCsvGuide from '@/frontend/components/crm/AbmCsvGuide';
+import PlaceAutocompleteInput from '@/frontend/components/crm/PlaceAutocompleteInput';
 import {
     OUTREACH_BANDS,
     estimateCredits,
@@ -76,6 +77,8 @@ export default function LaunchAbmCampaign() {
 
     const [showHelp, setShowHelp] = React.useState(false);
     const [showCsvGuide, setShowCsvGuide] = React.useState(false);
+    const [drafting, setDrafting] = React.useState(false);
+    const [draftError, setDraftError] = React.useState<string | null>(null);
     const [confirming, setConfirming] = React.useState(false);
     const [submitting, setSubmitting] = React.useState(false);
     const [submitError, setSubmitError] = React.useState<string | null>(null);
@@ -152,6 +155,36 @@ export default function LaunchAbmCampaign() {
         });
     }
 
+    async function draftBrief() {
+        setDrafting(true);
+        setDraftError(null);
+        try {
+            const res = await fetch('/api/crm/abm/assist', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    campaign_name: campaignName.trim() || undefined,
+                    property_name: properties.find((p) => p.id === propertyId)?.name,
+                    target_area: targetArea.trim() || undefined,
+                    size: usingCsv
+                        ? `${csvParsed?.leads.length ?? 0} from an uploaded list`
+                        : band === 'custom' ? String(customNum ?? '') : band || undefined,
+                    hint: intent.trim() || undefined,
+                }),
+            });
+            const body = await res.json();
+            if (!res.ok) {
+                setDraftError(body?.detail ? `${body.error}: ${body.detail}` : body?.error || `Failed (${res.status})`);
+                return;
+            }
+            if (body.brief) setIntent(body.brief);
+        } catch (e) {
+            setDraftError(e instanceof Error ? e.message : 'Could not draft the brief');
+        } finally {
+            setDrafting(false);
+        }
+    }
+
     async function submit() {
         setSubmitting(true);
         setSubmitError(null);
@@ -193,7 +226,7 @@ export default function LaunchAbmCampaign() {
     if (loading) {
         return (
             <div className="bg-surface rounded-2xl border border-border p-8 text-center">
-                <Loader2 className="w-5 h-5 text-text-tertiary mx-auto animate-spin" />
+                <Loader2 className="w-5 h-5 text-text-secondary mx-auto animate-spin" />
             </div>
         );
     }
@@ -204,7 +237,7 @@ export default function LaunchAbmCampaign() {
                 <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
                 <div>
                     <p className="text-sm font-bold text-text-primary">Could not load the launch form</p>
-                    <p className="text-xs text-text-secondary mt-1">{loadError}</p>
+                    <p className="text-xs text-text-primary mt-1">{loadError}</p>
                 </div>
             </div>
         );
@@ -219,7 +252,7 @@ export default function LaunchAbmCampaign() {
                     </div>
                     <div className="min-w-0 mr-auto">
                         <h2 className="text-sm font-black text-text-primary">Launch an ABM campaign</h2>
-                        <p className="text-[11px] text-text-tertiary">
+                        <p className="text-xs text-text-secondary">
                             Pick who to reach, review the cost, then queue it
                         </p>
                     </div>
@@ -231,7 +264,7 @@ export default function LaunchAbmCampaign() {
                         className={`w-7 h-7 rounded-full border transition-colors inline-flex items-center justify-center text-xs font-black shrink-0 ${
                             showHelp
                                 ? 'bg-violet-500 border-violet-500 text-white'
-                                : 'border-border bg-surface text-text-tertiary hover:text-violet-600 hover:border-violet-400'
+                                : 'border-border bg-surface text-text-secondary hover:text-violet-600 hover:border-violet-400'
                         }`}
                     >
                         i
@@ -239,7 +272,7 @@ export default function LaunchAbmCampaign() {
                 </div>
 
                 {showHelp && (
-                    <div className="px-5 py-4 border-b border-border bg-surface-elevated text-xs text-text-secondary space-y-2">
+                    <div className="px-5 py-4 border-b border-border bg-surface-elevated text-xs text-text-primary space-y-2">
                         <p>
                             <span className="font-bold text-text-primary">ABM, account-based marketing,</span> is
                             outbound aimed at a named list of companies rather than at whoever fills in a form.
@@ -271,7 +304,7 @@ export default function LaunchAbmCampaign() {
                             CSV below and press the small <span className="font-black">i</span> next to the file field
                             for the exact column format and a downloadable template.
                         </p>
-                        <p className="text-text-tertiary">
+                        <p className="text-text-secondary">
                             Nobody on the Do Not Contact list is ever messaged, and a refusal adds them to it
                             permanently.
                         </p>
@@ -281,30 +314,46 @@ export default function LaunchAbmCampaign() {
                 {!ready && (
                     <div className="px-5 py-4 bg-amber-50 dark:bg-amber-950/20 border-b border-border flex gap-3">
                         <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
-                        <p className="text-xs text-text-secondary">{notReadyReason}</p>
+                        <p className="text-xs text-text-primary">{notReadyReason}</p>
                     </div>
                 )}
 
                 <div className="p-5 space-y-4">
                     <div>
-                        <label htmlFor="abm-intent" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
-                            What do you want to run?
-                        </label>
+                        <div className="flex items-center gap-2 mb-1.5">
+                            <label htmlFor="abm-intent" className="block text-xs font-bold text-text-primary uppercase tracking-wider">
+                                What do you want to run?
+                            </label>
+                            <button
+                                type="button"
+                                onClick={draftBrief}
+                                disabled={drafting}
+                                title="Write this line from the fields below"
+                                className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-sm shadow-violet-500/25 hover:from-violet-600 hover:to-indigo-700 disabled:opacity-50 transition-all"
+                            >
+                                {drafting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                                {drafting ? 'Writing…' : 'Write it for me'}
+                            </button>
+                        </div>
                         <input
                             id="abm-intent"
                             type="text"
                             value={intent}
                             onChange={(e) => setIntent(e.target.value)}
                             placeholder="e.g. Andheri campaign for growing companies near SEEPZ"
-                            className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                            className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30"
                         />
-                        <p className="text-[11px] text-text-tertiary mt-1">
-                            One line, in your own words. Stored with the request for context.
+                        <p className="text-xs text-text-primary mt-1">
+                            One line, in your own words. Stored with the request for context. Fill in the fields
+                            below, or type a few words, then press <strong>Write it for me</strong> to have it drafted.
                         </p>
+                        {draftError && (
+                            <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">{draftError}</p>
+                        )}
                     </div>
 
                     <div>
-                        <span className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                        <span className="block text-xs font-bold text-text-primary uppercase tracking-wider mb-1.5">
                             Where do the leads come from?
                         </span>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -321,11 +370,11 @@ export default function LaunchAbmCampaign() {
                                     <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                                         !usingCsv ? 'bg-gradient-to-br from-violet-400 to-indigo-500 shadow-sm shadow-violet-500/25' : 'bg-surface border border-border'
                                     }`}>
-                                        <Search className={`w-3.5 h-3.5 ${!usingCsv ? 'text-white' : 'text-text-tertiary'}`} />
+                                        <Search className={`w-3.5 h-3.5 ${!usingCsv ? 'text-white' : 'text-text-secondary'}`} />
                                     </span>
                                     <span className="text-sm font-bold text-text-primary">Find them with Oppora</span>
                                 </span>
-                                <span className="block text-[11px] text-text-secondary mt-1">
+                                <span className="block text-xs text-text-primary mt-1">
                                     Scrapes matching decision makers. Spends credits.
                                 </span>
                             </button>
@@ -342,11 +391,11 @@ export default function LaunchAbmCampaign() {
                                     <span className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
                                         usingCsv ? 'bg-gradient-to-br from-emerald-400 to-teal-500 shadow-sm shadow-emerald-500/25' : 'bg-surface border border-border'
                                     }`}>
-                                        <Upload className={`w-3.5 h-3.5 ${usingCsv ? 'text-white' : 'text-text-tertiary'}`} />
+                                        <Upload className={`w-3.5 h-3.5 ${usingCsv ? 'text-white' : 'text-text-secondary'}`} />
                                     </span>
                                     <span className="text-sm font-bold text-text-primary">Upload a CSV</span>
                                 </span>
-                                <span className="block text-[11px] text-text-secondary mt-1">
+                                <span className="block text-xs text-text-primary mt-1">
                                     Your own list. Nothing is scraped, no credits used.
                                 </span>
                             </button>
@@ -355,7 +404,7 @@ export default function LaunchAbmCampaign() {
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label htmlFor="abm-name" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                            <label htmlFor="abm-name" className="block text-xs font-bold text-text-primary uppercase tracking-wider mb-1.5">
                                 Campaign <span className="text-rose-500">*</span>
                             </label>
                             <input
@@ -365,9 +414,9 @@ export default function LaunchAbmCampaign() {
                                 onChange={(e) => setCampaignName(e.target.value)}
                                 placeholder="Andheri ABM"
                                 maxLength={120}
-                                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30"
                             />
-                            <p className="text-[11px] text-text-tertiary mt-1">
+                            <p className="text-xs text-text-secondary mt-1">
                                 Just a label for this run. Target wherever you like; the area and property
                                 fields below are what actually scope it.
                             </p>
@@ -377,7 +426,7 @@ export default function LaunchAbmCampaign() {
                                         key={p}
                                         type="button"
                                         onClick={() => setCampaignName(p)}
-                                        className="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-surface-elevated border border-border text-text-secondary hover:text-text-primary transition-colors"
+                                        className="text-xs font-semibold px-2 py-0.5 rounded-lg bg-surface-elevated border border-border text-text-primary hover:text-text-primary transition-colors"
                                     >
                                         {p}
                                     </button>
@@ -386,7 +435,7 @@ export default function LaunchAbmCampaign() {
                         </div>
 
                         <div>
-                            <label htmlFor="abm-property" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                            <label htmlFor="abm-property" className="block text-xs font-bold text-text-primary uppercase tracking-wider mb-1.5">
                                 Property you are selling
                             </label>
                             <select
@@ -401,27 +450,25 @@ export default function LaunchAbmCampaign() {
                                 ))}
                             </select>
                             {properties.length === 0 && (
-                                <p className="text-[11px] text-text-tertiary mt-1">No active properties found for this org.</p>
+                                <p className="text-xs text-text-secondary mt-1">No active properties found for this org.</p>
                             )}
                         </div>
 
                         <div>
-                            <label htmlFor="abm-area" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                            <label htmlFor="abm-area" className="block text-xs font-bold text-text-primary uppercase tracking-wider mb-1.5">
                                 Target area
                             </label>
-                            <input
+                            <PlaceAutocompleteInput
                                 id="abm-area"
-                                type="text"
                                 value={targetArea}
-                                onChange={(e) => setTargetArea(e.target.value)}
+                                onChange={setTargetArea}
                                 placeholder="Andheri East, MIDC, Marol…"
-                                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30"
                             />
                         </div>
 
                         {!usingCsv ? (
                             <div>
-                                <label htmlFor="abm-band" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                                <label htmlFor="abm-band" className="block text-xs font-bold text-text-primary uppercase tracking-wider mb-1.5">
                                     How many people <span className="text-rose-500">*</span>
                                 </label>
                                 <select
@@ -446,12 +493,12 @@ export default function LaunchAbmCampaign() {
                                             value={customCount}
                                             onChange={(e) => { setCustomCount(e.target.value); setConfirming(false); }}
                                             placeholder={`Exact number, 1 to ${CUSTOM_MAX}`}
-                                            className={`w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30 ${
+                                            className={`w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30 ${
                                                 customValid ? 'border-border' : 'border-rose-400'
                                             }`}
                                         />
                                         {!customValid && (
-                                            <p className="text-[11px] text-rose-500 mt-1">
+                                            <p className="text-xs text-rose-500 mt-1">
                                                 Enter a whole number between 1 and {CUSTOM_MAX}.
                                             </p>
                                         )}
@@ -461,7 +508,7 @@ export default function LaunchAbmCampaign() {
                         ) : (
                             <div>
                                 <div className="flex items-center gap-2 mb-1.5">
-                                    <label htmlFor="abm-csv" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                    <label htmlFor="abm-csv" className="block text-xs font-bold text-text-primary uppercase tracking-wider">
                                         Lead file <span className="text-rose-500">*</span>
                                     </label>
                                     <button
@@ -469,15 +516,15 @@ export default function LaunchAbmCampaign() {
                                         onClick={() => setShowCsvGuide((v) => !v)}
                                         aria-expanded={showCsvGuide}
                                         aria-label="What format should the CSV be in?"
-                                        className={`w-5 h-5 rounded-full border transition-colors inline-flex items-center justify-center text-[10px] font-black ${
+                                        className={`w-5 h-5 rounded-full border transition-colors inline-flex items-center justify-center text-[11px] font-black ${
                                             showCsvGuide
                                                 ? 'bg-emerald-500 border-emerald-500 text-white'
-                                                : 'border-border bg-surface text-text-tertiary hover:text-emerald-600 hover:border-emerald-400'
+                                                : 'border-border bg-surface text-text-secondary hover:text-emerald-600 hover:border-emerald-400'
                                         }`}
                                     >
                                         i
                                     </button>
-                                    <span className="text-[10px] text-text-tertiary">format &amp; how to track</span>
+                                    <span className="text-[11px] text-text-secondary">format &amp; how to track</span>
                                 </div>
                                 <input
                                     id="abm-csv"
@@ -485,9 +532,9 @@ export default function LaunchAbmCampaign() {
                                     type="file"
                                     accept=".csv,text/csv"
                                     onChange={(e) => handleFile(e.target.files?.[0])}
-                                    className="w-full text-xs text-text-secondary file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-surface-elevated file:text-text-primary hover:file:bg-border cursor-pointer"
+                                    className="w-full text-xs text-text-primary file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-surface-elevated file:text-text-primary hover:file:bg-border cursor-pointer"
                                 />
-                                <p className="text-[11px] text-text-tertiary mt-1">
+                                <p className="text-xs text-text-secondary mt-1">
                                     Up to {MAX_CSV_ROWS} rows. The count comes from the file, so no range is needed.
                                 </p>
                             </div>
@@ -500,9 +547,9 @@ export default function LaunchAbmCampaign() {
                         <div className="rounded-xl border border-rose-300/60 bg-rose-50 dark:bg-rose-950/20 p-3 flex gap-2.5">
                             <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                             <div className="min-w-0">
-                                <p className="text-xs text-text-secondary">{csvError}</p>
+                                <p className="text-xs text-text-primary">{csvError}</p>
                                 {csvParsed && csvParsed.skipped.length > 0 && (
-                                    <p className="text-[11px] text-text-tertiary mt-1">
+                                    <p className="text-xs text-text-secondary mt-1">
                                         First problems: {csvParsed.skipped.slice(0, 3).map((s) => `row ${s.row} (${s.reason})`).join(', ')}
                                     </p>
                                 )}
@@ -518,22 +565,22 @@ export default function LaunchAbmCampaign() {
                                     <p className="text-sm font-bold text-text-primary">
                                         {csvParsed.leads.length} usable {csvParsed.leads.length === 1 ? 'lead' : 'leads'} in {csvName}
                                     </p>
-                                    <p className="text-[11px] text-text-secondary mt-1">
+                                    <p className="text-xs text-text-primary mt-1">
                                         Columns read: {csvParsed.mapped.join(', ') || 'none recognised'}
                                     </p>
                                     {csvParsed.unmapped.length > 0 && (
-                                        <p className="text-[11px] text-text-tertiary mt-0.5">
+                                        <p className="text-xs text-text-secondary mt-0.5">
                                             Ignored: {csvParsed.unmapped.join(', ')}
                                         </p>
                                     )}
                                     {csvParsed.skipped.length > 0 && (
-                                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                                        <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
                                             {csvParsed.skipped.length} row{csvParsed.skipped.length === 1 ? '' : 's'} skipped:{' '}
                                             {csvParsed.skipped.slice(0, 3).map((s) => `row ${s.row} (${s.reason})`).join(', ')}
                                             {csvParsed.skipped.length > 3 ? ', …' : ''}
                                         </p>
                                     )}
-                                    <p className="text-[11px] text-text-tertiary mt-2">
+                                    <p className="text-xs text-text-secondary mt-2">
                                         No Oppora credits are used for an uploaded list, and the Oppora discovery
                                         step is skipped entirely.
                                     </p>
@@ -552,16 +599,16 @@ export default function LaunchAbmCampaign() {
                                     </p>
                                     <ul className="mt-2 space-y-0.5">
                                         {estimate.breakdown.map((row) => (
-                                            <li key={row.label} className="text-[11px] text-text-secondary flex justify-between gap-3">
+                                            <li key={row.label} className="text-xs text-text-primary flex justify-between gap-3">
                                                 <span>
                                                     {row.label}
-                                                    {!row.confirmed && <span className="text-text-tertiary"> (assumed rate)</span>}
+                                                    {!row.confirmed && <span className="text-text-secondary"> (assumed rate)</span>}
                                                 </span>
                                                 <span className="font-mono tabular-nums">{row.credits}</span>
                                             </li>
                                         ))}
                                     </ul>
-                                    <p className="text-[11px] text-text-tertiary mt-2">
+                                    <p className="text-xs text-text-secondary mt-2">
                                         An upper-bound estimate against the top of the range, not a quote. Only the
                                         discovery rate of {CREDIT_ASSUMPTIONS.discoveryCreditsPerPage} credits per page is
                                         confirmed; the per-lead email and phone rates are assumptions in
@@ -570,7 +617,7 @@ export default function LaunchAbmCampaign() {
                                     </p>
                                     <ul className="mt-2 space-y-0.5">
                                         {NON_CREDIT_WARNINGS.map((w) => (
-                                            <li key={w} className="text-[11px] text-text-secondary">• {w}</li>
+                                            <li key={w} className="text-xs text-text-primary">• {w}</li>
                                         ))}
                                     </ul>
                                 </div>
@@ -587,7 +634,7 @@ export default function LaunchAbmCampaign() {
                                 <p className="text-sm font-bold text-text-primary">No credits, but still outbound</p>
                                 <ul className="mt-1.5 space-y-0.5">
                                     {NON_CREDIT_WARNINGS.map((w) => (
-                                        <li key={w} className="text-[11px] text-text-secondary">• {w}</li>
+                                        <li key={w} className="text-xs text-text-primary">• {w}</li>
                                     ))}
                                 </ul>
                             </div>
@@ -596,7 +643,7 @@ export default function LaunchAbmCampaign() {
 
                     <div className="rounded-xl border border-border bg-surface-elevated p-3 flex gap-2.5">
                         <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
-                        <p className="text-[11px] text-text-secondary">
+                        <p className="text-xs text-text-primary">
                             Queuing records the request. It does not source leads, spend credits or message
                             anyone yet — that is a separate step.
                         </p>
@@ -605,14 +652,14 @@ export default function LaunchAbmCampaign() {
                     {submitError && (
                         <div className="rounded-xl border border-rose-300/60 bg-rose-50 dark:bg-rose-950/20 p-3 flex gap-2.5">
                             <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
-                            <p className="text-xs text-text-secondary">{submitError}</p>
+                            <p className="text-xs text-text-primary">{submitError}</p>
                         </div>
                     )}
 
                     {justQueued && (
                         <div className="rounded-xl border border-emerald-300/60 bg-emerald-50 dark:bg-emerald-950/20 p-3 flex gap-2.5">
                             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                            <p className="text-xs text-text-secondary">
+                            <p className="text-xs text-text-primary">
                                 Queued <span className="font-bold text-text-primary">{justQueued.campaign_name}</span> for{' '}
                                 {justQueued.outreach_band} people. Nothing has been sent.
                             </p>
@@ -648,7 +695,7 @@ export default function LaunchAbmCampaign() {
                                     type="button"
                                     disabled={submitting}
                                     onClick={() => setConfirming(false)}
-                                    className="px-3 py-2 rounded-xl text-sm font-semibold text-text-secondary hover:text-text-primary transition-colors"
+                                    className="px-3 py-2 rounded-xl text-sm font-semibold text-text-primary hover:text-text-primary transition-colors"
                                 >
                                     Cancel
                                 </button>
@@ -666,7 +713,7 @@ export default function LaunchAbmCampaign() {
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm">
                             <thead>
-                                <tr className="text-[10px] text-text-tertiary uppercase tracking-wider">
+                                <tr className="text-[11px] text-text-secondary uppercase tracking-wider">
                                     <th className="text-left font-bold py-2.5 px-4">Campaign</th>
                                     <th className="text-left font-bold py-2.5 px-4">Property</th>
                                     <th className="text-left font-bold py-2.5 px-4">Area</th>
@@ -681,23 +728,23 @@ export default function LaunchAbmCampaign() {
                                 {requests.map((r) => (
                                     <tr key={r.id} className="hover:bg-surface-elevated transition-colors">
                                         <td className="py-2.5 px-4 font-bold text-text-primary">{r.campaign_name}</td>
-                                        <td className="py-2.5 px-4 text-text-secondary">{r.target_property_name || '—'}</td>
-                                        <td className="py-2.5 px-4 text-text-secondary">{r.target_area || '—'}</td>
-                                        <td className="py-2.5 px-4 text-text-secondary text-xs">
+                                        <td className="py-2.5 px-4 text-text-primary">{r.target_property_name || '—'}</td>
+                                        <td className="py-2.5 px-4 text-text-primary">{r.target_area || '—'}</td>
+                                        <td className="py-2.5 px-4 text-text-primary text-xs">
                                             {r.lead_source === 'csv' ? 'CSV upload' : 'Oppora'}
                                         </td>
-                                        <td className="py-2.5 px-4 text-text-secondary">
+                                        <td className="py-2.5 px-4 text-text-primary">
                                             {r.lead_source === 'csv' ? (r.csv_row_count ?? '—') : r.outreach_band}
                                         </td>
-                                        <td className="py-2.5 px-4 text-right text-text-secondary font-mono tabular-nums">
+                                        <td className="py-2.5 px-4 text-right text-text-primary font-mono tabular-nums">
                                             {r.estimated_credits ?? '—'}
                                         </td>
                                         <td className="py-2.5 px-4">
-                                            <span className={`text-[10px] font-black px-2 py-0.5 rounded ${STATUS_STYLES[r.status] || STATUS_STYLES.cancelled}`}>
+                                            <span className={`text-[11px] font-black px-2 py-0.5 rounded ${STATUS_STYLES[r.status] || STATUS_STYLES.cancelled}`}>
                                                 {r.status}
                                             </span>
                                         </td>
-                                        <td className="py-2.5 px-4 text-text-tertiary text-xs">
+                                        <td className="py-2.5 px-4 text-text-secondary text-xs">
                                             {new Date(r.requested_at).toLocaleDateString()}
                                         </td>
                                     </tr>
