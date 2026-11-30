@@ -560,7 +560,7 @@ export default function WorkflowRequestDetail({
                             <strong className={`block text-xl font-black tabular-nums ${currentBalance > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
                                 {inr(currentBalance)}
                             </strong>
-                            {paidAmt > 0 && (
+                            {paidAmt > 0 ? (
                                 <div className="mt-2 space-y-1">
                                     <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                                         <div
@@ -572,7 +572,14 @@ export default function WorkflowRequestDetail({
                                         Spent: {inr(spentAmt)} ({percentSpent}%)
                                     </span>
                                 </div>
-                            )}
+                            ) : detail.requester_wallet ? (
+                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1 block">
+                                    User wallet now:{' '}
+                                    <strong className={detail.requester_wallet.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                                        {inr(detail.requester_wallet.balance)}
+                                    </strong>
+                                </span>
+                            ) : null}
                         </div>
                     </div>
 
@@ -720,6 +727,45 @@ export default function WorkflowRequestDetail({
                                 <FileText size={18} className="text-primary" />
                                 {actions.find(a => a.key === action)?.label || action}
                             </h3>
+
+                            {action === 'allocate' && (() => {
+                                const w = detail.requester_wallet || { received: 0, spent: 0, returned: 0, balance: 0 };
+                                const hasCash = w.balance > 0;
+                                return (
+                                    <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                                        hasCash
+                                            ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/70'
+                                            : 'bg-emerald-50/80 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                                    }`}>
+                                        <div className="flex items-center gap-2.5">
+                                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                                hasCash ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                            }`}>
+                                                <Wallet size={16} />
+                                            </div>
+                                            <div>
+                                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                                                    {r?.requester?.full_name || r?.requester?.email || 'Requester'}&apos;s Current Wallet Balance
+                                                </span>
+                                                {w.received > 0 ? (
+                                                    <span className="text-[11px] text-slate-600 dark:text-slate-300 font-medium tabular-nums">
+                                                        Received: {inr(w.received)} &bull; Spent: {inr(w.spent)} &bull; Returned: {inr(w.returned)}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                                                        No active petty cash balance held
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <strong className={`text-lg font-black tabular-nums ${
+                                            hasCash ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'
+                                        }`}>
+                                            {inr(w.balance)}
+                                        </strong>
+                                    </div>
+                                );
+                            })()}
 
                             {['allocate', 'return', 'resubmit', 'submit'].includes(action) && (
                                 <label className="block">
