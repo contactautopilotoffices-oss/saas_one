@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
 import { PC_SELECT, pcError, isUuid } from '@/backend/lib/pettyCash/api';
+import { walletTotalsByRequester } from '@/backend/lib/pettyCash/wallet';
 export async function GET(request: NextRequest) {
     const access = await resolvePettyCashAccess(request, readOrgId(request));
     if (isPettyCashAccessError(access)) return access;
@@ -25,11 +26,31 @@ export async function GET(request: NextRequest) {
     const property = q.get('property_id');
     if (property) { if (!isUuid(property)) return NextResponse.json({ error: 'Invalid property' }, { status: 400 }); query = query.eq('property_id', property); }
     if (q.get('status')) query = query.eq('status', q.get('status')!);
-    const search = (q.get('search') || '').replace(/[^a-zA-Z0-9 @._-]/g, '').slice(0, 100);
-    if (search) query = query.ilike('purpose', `%${search}%`);
+    const search = (q.get('search') || '').replace(/[^a-zA-Z0-9 @._-]/g, '').slice(0, 100).trim();
+    if (search) query = query.or(`purpose.ilike.%${search}%,request_no.ilike.%${search}%`);
     const { data, error, count } = await query.order('created_at', { ascending: false }).range((page - 1) * pageSize, page * pageSize - 1);
     if (error) return pcError(error);
-    return NextResponse.json({ requests: data, pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.ceil((count || 0) / pageSize) } });
+
+    const rows = data || [];
+    let walletsByRequester: Record<string, ReturnType<typeof walletTotalsByRequester>[string]> = {};
+    const requesterIds = Array.from(new Set(rows.map((r: any) => r.requester_id).filter(Boolean)));
+    if (requesterIds.length > 0) {
+        const walletRes = await supabaseAdmin
+            .from('petty_cash_wallet_entries')
+            .select('requester_id, kind, amount')
+            .eq('organization_id', access.organizationId)
+            .in('requester_id', requesterIds);
+        if (!walletRes.error && walletRes.data) {
+            walletsByRequester = walletTotalsByRequester(walletRes.data);
+        }
+    }
+
+    const enriched = rows.map((r: any) => ({
+        ...r,
+        requester_wallet: walletsByRequester[r.requester_id] || { received: 0, spent: 0, returned: 0, balance: 0 },
+    }));
+
+    return NextResponse.json({ requests: enriched, pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.ceil((count || 0) / pageSize) } });
 }
 export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null);

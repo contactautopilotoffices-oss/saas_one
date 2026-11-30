@@ -109,6 +109,7 @@ export interface PettyCashRequest {
     assigned_approver?: { id: string; full_name?: string; email?: string } | null;
     payer?: { id: string; full_name?: string } | null;
     property?: { id: string; name?: string; code?: string } | null;
+    requester_wallet?: { received: number; spent: number; returned: number; balance: number } | null;
 }
 
 export interface PettyCashDocument {
