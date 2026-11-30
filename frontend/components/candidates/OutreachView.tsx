@@ -173,7 +173,7 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
     const profile = useCandidateProfile(orgId);
     const [openingProfile, setOpeningProfile] = useState(false);
     const [data, setData] = useState<{ applications: ApplicationEntry[]; total: number; form: OutreachSettings['applicationForm'] } | null>(null);
-    const [positions, setPositions] = useState<Position[]>([]);
+    const [positions, setPositions] = useState<Pick<Position, 'id' | 'title' | 'location'>[]>([]);
     const [positionId, setPositionId] = useState('');
     const [page, setPage] = useState(1);
     const [openId, setOpenId] = useState<string | null>(null);
@@ -181,7 +181,7 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
     const [link, setLink] = useState<string | null>(null);
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted && res.ok) setPositions(res.data.positions); });
+        void api<{ positions: typeof positions }>(`/api/candidates/positions${qs({ orgId, view: 'picker' })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted && res.ok) setPositions(res.data.positions); });
         return () => ctrl.abort();
     }, [orgId]);
     useEffect(() => {
@@ -746,23 +746,3 @@ function AutoEditor({ value, onChange }: { value: OutreachSettings; onChange: (v
 }
 
 /** The bulk send dialog's data, loaded once per opening. */
-export function useOutreachChoices(orgId: string, open: boolean) {
-    const [state, setState] = useState<{ settings: OutreachSettings; mailboxes: { id: string; address: string }[]; positions: Position[] } | null>(null);
-    const [error, setError] = useState<string | null>(null);
-    useEffect(() => {
-        if (!open) return;
-        const ctrl = new AbortController();
-        const signal = ctrl.signal;
-        void Promise.all([
-            api<SettingsResponse>(`/api/candidates/outreach/settings${qs({ orgId })}`, { signal }),
-            api<{ mailboxes: { id: string; address: string }[] }>(`/api/candidates/outreach/campaigns${qs({ orgId })}`, { signal }),
-            api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal }),
-        ]).then(([s, c, p]) => {
-            if (signal.aborted) return;
-            if (!s.ok) { setError(s.error); return; }
-            setState({ settings: s.data.settings, mailboxes: c.ok ? c.data.mailboxes : [], positions: p.ok ? p.data.positions : [] });
-        });
-        return () => ctrl.abort();
-    }, [open, orgId]);
-    return { state, error };
-}

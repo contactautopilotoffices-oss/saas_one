@@ -67,7 +67,10 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<ApiResul
 }
 
 function resultFrom<T>(status: number, body: unknown): ApiResult<T> {
-    if (status >= 200 && status < 300) return { ok: true, status, data: body as T };
+    if (status >= 200 && status < 300) {
+        if (body !== null || status === 204) return { ok: true, status, data: body as T };
+        return { ok: false, status, error: 'The server returned an unexpected response. Reload and try again.', body, noAccess: false, aborted: false };
+    }
     const res = { status };
 
     const serverError =

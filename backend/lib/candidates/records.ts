@@ -7,6 +7,7 @@ import { z } from "zod";
 import { CandidateActionError } from './errors';
 import {semanticAdditionalFields} from './ingestion-fields';
 import { distinctCandidateIds } from "./distinct";
+import { MatchFilters, matchArgs, matchingPage } from "./match-query";
 import { saveCandidateIdentity } from './identity';
 export { CandidateActionError } from './errors';
 
@@ -359,12 +360,23 @@ export async function listRecords(client: SupabaseClient, orgId: string, options
   const useFilterView = Date.now() - listBlacklistMissingAt >= LIST_RECHECK_MS;
   const run = (view: string, columns: string, withBlacklist: boolean) => readRecordColumns(async recordColumns=>{
     const query=(fields:string)=>{
-      let q=client.from(view).select(fields,{count:'exact'}).eq('organization_id',orgId);
+      let q=client.from(view).select(fields,options.distinctCandidates ? undefined : {count:'exact'}).eq('organization_id',orgId);
       if(withBlacklist && mode!=='all')q=q.eq('blacklisted',mode==='only');
       return applyFilters(q,options).order('updated_at',{ascending:false}).order('id');
     };
     if(!options.distinctCandidates)return query(columns.replace(RECORD_COLUMNS,recordColumns)).range(from,from+pageSize-1);
     try{
+      if (withBlacklist) {
+        const matcher = new MatchFilters();
+        if (mode !== "all") matcher.eq("blacklisted", mode === "only");
+        const fast = await matchingPage(client,
+          matchArgs(orgId, applyFilters(matcher, options).terms, { column: "updated_at", ascending: false }), from, pageSize);
+        if (fast) {
+          if (!fast.ids.length) return { data: [], error: null, count: fast.total };
+          const result = await query(columns.replace(RECORD_COLUMNS, recordColumns)).in("id", fast.ids);
+          return { ...result, count: fast.total };
+        }
+      }
       const ids=await distinctCandidateIds((a,b)=>query('id,candidate_id').range(a,b));
       const selected=ids.slice(from,from+pageSize);
       if(!selected.length)return {data:[],error:null,count:ids.length};

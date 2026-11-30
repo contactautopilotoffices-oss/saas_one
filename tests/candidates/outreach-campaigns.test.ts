@@ -11,6 +11,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { listActions, setBlacklist } from "../../backend/lib/candidates/actions";
+import { filterRecords, parseFilters, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
 import { APPLICATION_SOURCE, personalLink, openLink, publicForm, submitApplication, listApplications, FormError, recordFieldsFrom } from "../../backend/lib/candidates/applications";
 import {
   cancelCampaign, campaignSends, createAutoCampaign, createCampaign, getCampaign, previewCampaign, processCampaign, type CampaignSenders,
@@ -18,9 +19,9 @@ import {
 import {
   DEFAULT_APPLICATION_FORM, DEFAULT_OUTREACH, fillTemplate, stageNotification, toOutreachSettings, validateOutreachSettings, whatsappParams, type OutreachSettings,
 } from "../../backend/lib/candidates/outreach-settings";
-import { addMembers, createPosition, listMembers, moveMember } from "../../backend/lib/candidates/positions";
+import { addMembers, createPosition, listMembers, listPositions, moveMember } from "../../backend/lib/candidates/positions";
 import { DEFAULT_STAGES, findStage } from "../../backend/lib/candidates/stage-list";
-import { createRecord, getRecord } from "../../backend/lib/candidates/records";
+import { createRecord, getRecord, listRecords } from "../../backend/lib/candidates/records";
 import { loadRecruitmentConfig, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 
 import { freshDb } from "./db-stub";
@@ -222,6 +223,47 @@ describe("job application form and outreach", () => {
     assert.equal(whatsapp.length, 0);
     await processCampaign(client, ORG, auto!.id, senders);
     assert.equal((await getCampaign(client, ORG, auto!.id)).status, "done");
+  });
+  it("pages a large search in SQL and queues every matching person exactly once", async () => {
+    await db.exec("create role service_role");
+    await db.exec(readFileSync("supabase/migrations/20261130000003_recruitment_search_performance.sql", "utf8"));
+    // Seed synthetic profiles without running identity intake for each fixture.
+    await db.exec("begin; set local session_replication_role = replica");
+    try {
+      await db.query(`insert into candidates (id, organization_id, full_name, email, email_key)
+        select md5('bulk-match-' || n)::uuid, $1, 'Bulk applicant ' || n, 'bulk' || n || '@example.test', 'bulk' || n || '@example.test'
+        from generate_series(1, 1023) n`, [ORG]);
+      await db.query(`insert into candidate_applications (organization_id, candidate_id, role, status)
+        select $1::uuid, md5('bulk-match-' || n)::uuid, 'MEP, HVAC', 'new' from generate_series(1, 1023) n
+        union all select $1::uuid, md5('bulk-match-1')::uuid, 'MEP, HVAC', 'new'`, [ORG]);
+      await db.exec("commit");
+    } catch (error) { await db.exec("rollback"); throw error; }
+    const filters = parseFilters({ roles: ["MEP, HVAC"], keywords: [{ text: "HVAC", required: true, alts: ["VRF"] }], sort: "name" });
+    const stats: string[] = [];
+    const traced = { ...client, rpc: async (name: string, args: Record<string, unknown>) => {
+      const result = await client.rpc(name, args);
+      if (!result.error) stats.push(name);
+      return result;
+    } } as unknown as SupabaseClient;
+    const first = await filterRecords(traced, ORG, filters, 1, 20, undefined, true);
+    const second = await filterRecords(traced, ORG, filters, 2, 20, undefined, true);
+    assert.equal(stats.filter(name => name === "recruitment_candidate_page").length, 2);
+    assert.deepEqual([first.total, first.records.length, second.records.length], [1023, 20, 20]);
+    assert.equal(new Set([...first.records, ...second.records].map(p => p.candidateId)).size, 40);
+    assert.equal((await listRecords(client, ORG, { q: "Bulk applicant", distinctCandidates: true, pageSize: 20 })).total, 1023);
+    assert.equal((await resumeFieldAvailability(traced, ORG)).applied, true);
+    assert.ok((await listPositions(traced, ORG)).some(p => p.id === positionId));
+    assert.ok(stats.includes("recruitment_filter_field_counts"));
+    assert.ok(stats.includes("recruitment_position_activity"));
+
+    const body = { search: { filters, total: first.total, requestId: "00000000-0000-0000-0000-0000000000cd" }, positionId, whatsappTemplateId: "wa_job_opening" };
+    assert.equal((await previewCampaign(client, ORG, body)).recipients, 1023);
+    await assert.rejects(createCampaign(client, ORG, ME, { ...body, search: { ...body.search, total: 20 } }), /match count changed/);
+    const campaign = await createCampaign(client, ORG, ME, body);
+    assert.equal(campaign.counts.queued, 1023);
+    assert.equal((await createCampaign(client, ORG, ME, body)).id, campaign.id);
+    const { rows } = await db.query<{ count: number }>("select count(*)::int from recruitment_outreach_sends where campaign_id = $1", [campaign.id]);
+    assert.equal(rows[0].count, 1023);
   });
 });
 import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

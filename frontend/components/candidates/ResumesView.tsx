@@ -456,7 +456,7 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
     const [roleTitles, setRoleTitles] = useState<string[]>([]);
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: { title: string }[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ positions: { title: string }[] }>(`/api/candidates/positions${qs({ orgId, view: 'picker' })}`, { signal: ctrl.signal }).then(res => {
             if (!ctrl.signal.aborted && res.ok) setRoleTitles([...new Set(res.data.positions.map(p => p.title))]);
         });
         return () => ctrl.abort();

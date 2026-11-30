@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Activity, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { Activity, lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -11,17 +11,20 @@ import {
 import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
-import RecruitmentHub, { HubTabs, type HubTab } from './RecruitmentHub';
+import type { HubTab } from './RecruitmentHub';
 import EchoAssistant from './EchoAssistant';
 import type { EchoNav } from '@/backend/lib/candidates/assistant-types';
 import { useTheme } from '@/frontend/context/ThemeContext';
 import { api, qs } from '@/frontend/components/candidates/api';
 import { BTN_SECONDARY, EASE_PATIENT, Spinner } from '@/frontend/components/candidates/ui';
-import RecruitmentDashboardView from '@/frontend/components/candidates/RecruitmentDashboardView';
-import OffersView from '@/frontend/components/candidates/OffersView';
-import { AuditLog } from '@/frontend/components/candidates/PrivacyControls';
-import HiringManagerCandidates from '../HiringManagerCandidates';
-import RequisitionsView from '../RequisitionsView';
+
+const RecruitmentHub = lazy(() => import('./RecruitmentHub'));
+const HubTabs = lazy(() => import('./RecruitmentHub').then(m => ({ default: m.HubTabs })));
+const RecruitmentDashboardView = lazy(() => import('@/frontend/components/candidates/RecruitmentDashboardView'));
+const OffersView = lazy(() => import('@/frontend/components/candidates/OffersView'));
+const AuditLog = lazy(() => import('@/frontend/components/candidates/PrivacyControls').then(m => ({ default: m.AuditLog })));
+const HiringManagerCandidates = lazy(() => import('../HiringManagerCandidates'));
+const RequisitionsView = lazy(() => import('../RequisitionsView'));
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
@@ -303,7 +306,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <h1 className="m-0 font-display text-2xl font-extrabold tracking-[-0.03em]">{title}</h1>
                         <p className="m-0 mt-1 text-sm text-text-secondary">{description}</p>
                     </div>
-                    {!restricted && view === 'home' && <HubTabs tab={tab} setTab={setTab} />}
+                    {!restricted && view === 'home' && <Suspense fallback={<Spinner />}><HubTabs tab={tab} setTab={setTab} /></Suspense>}
                     <div className="grow" />
                     {refreshButton}
                     <div role="group" aria-label="Color theme" className="flex rounded-xl border border-border bg-surface p-1">
@@ -323,15 +326,17 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                 {restricted ? (
                     // The screens a manager, department head or approver had before, in the same shell as HR's.
                     <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
+                        <Suspense fallback={<Spinner />}>
                         {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
                         {section === 'offers' && <OffersView orgId={orgId} />}
                         {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} /><HiringManagerCandidates orgId={orgId} /></>}
                         {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p className="text-sm text-text-secondary">No recruitment workspace is assigned to this account.</p>)}
+                        </Suspense>
                     </Activity>
                 ) : (<>
                 {user?.id && <EchoAssistant key={`${orgId}:${user.id}`} orgId={orgId} userId={user.id} showStrip={view === 'home'} drawerSlot={echoSlot} onNavigate={openFromEcho} />}
 
-                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
+                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><Suspense fallback={<Spinner />}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Suspense></Activity>}
 
                 {/* Every other sidebar item is the existing Recruitment view. Kept mounted once opened, so going Home and
                     back never loses a search or an upload in progress. */}

@@ -122,7 +122,13 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
 }) {
     const [section, setSection] = useState<SectionId | null>(null);
     const [pastRoles,setPastRoles] = useState<{id:string;title:string}[]>([]);
-    useEffect(()=>{ const ctrl=new AbortController(); void api<{positions:{id:string;title:string}[]}>(`/api/candidates/positions${qs({orgId,status:'all'})}`,{signal:ctrl.signal}).then(res=>{if(!ctrl.signal.aborted && res.ok) setPastRoles(res.data.positions);}); return ()=>ctrl.abort(); },[orgId]);
+    useEffect(() => {
+        if (section !== 'employment') return;
+        const ctrl = new AbortController();
+        void api<{ positions: { id: string; title: string }[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', view: 'picker' })}`, { signal: ctrl.signal })
+            .then(res => { if (!ctrl.signal.aborted && res.ok) setPastRoles(res.data.positions); });
+        return () => ctrl.abort();
+    }, [orgId, section]);
 
     const [preferredOpen, setPreferredOpen] = useState(false);
     const [showPpg, setShowPpg] = useState(false);

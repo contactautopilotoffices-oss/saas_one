@@ -691,9 +691,9 @@ function levelAfterHod(c: RecruitmentConfig, raisedBy: unknown, headId: string |
  * What this person may do: HR roles, org admins and the master admin see every request; the configured approvers decide
  * at their level; anyone else (an active member) raises and follows their own.
  */
-export async function requisitionAccess(client: SupabaseClient, userId: string, orgId: string): Promise<RequisitionAccess & { config: RecruitmentConfig; member: boolean }> {
+export async function requisitionAccess(client: SupabaseClient, userId: string, orgId: string, roleFacts = candidateRoleFacts(userId, orgId, client)): Promise<RequisitionAccess & { config: RecruitmentConfig; member: boolean }> {
   const [facts, config] = await Promise.all([
-    candidateRoleFacts(userId, orgId, client), loadRecruitmentConfig(client, orgId),
+    roleFacts, loadRecruitmentConfig(client, orgId),
   ]);
   if (!facts) throw new CandidateActionError(503, "Could not verify recruitment roles. Try again.");
   const isMaster = facts.isMasterAdmin;
@@ -703,7 +703,7 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
   // Owner 2026-11-24: a department head decides first on their departments' requests.
   const approverLevels: RequisitionLevel[] = [...(headOf.length && canApproveRequisitionAtLevel(facts, "hod") ? ["hod" as const] : []),
     ...APPROVAL_LEVELS.filter((level) => canApproveRequisitionAtLevel(facts, level) && approversAt(config, level).includes(userId))];
-  const canRaise = await canRaiseRequisitions(client, userId, orgId, config);
+  const canRaise = roles.some(role => config.raisers.roles.includes(role)) || await canRaiseRequisitions(client, userId, orgId, config);
   // Someone picked to raise requests, or a department head, counts as a member even with only property roles.
   return { canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, configured: configured(config), canRaise, headOf, userId, config, member: isMaster || roles.length > 0 || canRaise || headOf.length > 0 };
 }

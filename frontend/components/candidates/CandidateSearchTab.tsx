@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Activity, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { BadgeIndianRupee, CircleAlert, ClipboardList, FileSpreadsheet, FileText, FolderKanban, Gauge, Layers, Lock, Mail, Search, Send, Settings2, Upload, Users, UserSearch } from 'lucide-react';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
@@ -10,23 +10,24 @@ import type { CandidateListResponse, Position, ResumeFilesResponse, ResumeSummar
 import type { ApiFailure } from './api';
 import { api, NO_ACCESS_MESSAGE, qs } from './api';
 import { formatCount } from './format';
-import HiringRequestsPage from '@/frontend/components/recruitment/HiringRequestsPage';
 import OfferLetterSettings from './OfferLetterSettings';
-import OffersView from './OffersView';
-import RecruitmentDashboardView from './RecruitmentDashboardView';
 import RejectionReasonsSettings from './RejectionReasonsSettings';
 import StagesSettings from './StagesSettings';
-import PipelineView from './PipelineView';
-import PositionsView from './PositionsView';
-import RecordsView from './RecordsView';
-import ResumesView from './ResumesView';
-import EmailView from './EmailView';
-import OutreachView from './OutreachView';
 import RecruitmentMailButton from './RecruitmentMailButton';
-import SearchView from './SearchView';
-import SheetsView from './SheetsView';
 import { IssueJobsWatcher } from './IssuesModal';
 import { BTN_SECONDARY, CARD, EASE_PATIENT, EmptyState, Spinner, UiProvider } from './ui';
+
+const HiringRequestsPage = lazy(() => import('@/frontend/components/recruitment/HiringRequestsPage'));
+const OffersView = lazy(() => import('./OffersView'));
+const RecruitmentDashboardView = lazy(() => import('./RecruitmentDashboardView'));
+const PipelineView = lazy(() => import('./PipelineView'));
+const PositionsView = lazy(() => import('./PositionsView'));
+const RecordsView = lazy(() => import('./RecordsView'));
+const ResumesView = lazy(() => import('./ResumesView'));
+const EmailView = lazy(() => import('./EmailView'));
+const OutreachView = lazy(() => import('./OutreachView'));
+const SearchView = lazy(() => import('./SearchView'));
+const SheetsView = lazy(() => import('./SheetsView'));
 
 /**
  * Recruitment (owner 2026-11-02 as Candidate Search; 2026-11-15 the Recruitment module): find people in the uploaded
@@ -251,6 +252,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                     <div key={id} data-recruitment-screen={id} role={hideTabs ? "region" : "tabpanel"} id={`cand-panel-${id}`} aria-label={hideTabs ? label : undefined} aria-labelledby={hideTabs ? undefined : `cand-tab-${id}`} hidden={view !== id} className="min-w-0">
                       {/* Resume and sheet imports finish even when their tabs are hidden. */}
                       <Activity mode={(view === id && refreshingView !== id) || id === 'resumes' || id === 'sheets' ? 'visible' : 'hidden'}>
+                        <Suspense fallback={<p role="status" className="flex items-center gap-2 py-4 text-sm text-text-secondary"><Spinner />Loading {label.toLowerCase()}…</p>}>
                         {id === 'search' && <SearchView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
                         {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
                         {id === 'requisitions' && <HiringRequestsPage key={requisitionVersion} orgId={orgId} embedded mode="hr" />}
@@ -264,6 +266,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                         {id === 'email' && <EmailView orgId={orgId} onSettings={() => open('resumes')} onRequisitions={() => { setRequisitionVersion(n => n + 1); open('requisitions'); }} />}
                         {/* Owner 2026-11-20: the hiring request approvers are in the Tech dashboard's HR Configs tab */}
                         {id === 'settings' && <RecruitmentSettings orgId={orgId} />}
+                        </Suspense>
                       </Activity>
                     </div>
                 ))}

@@ -1,7 +1,7 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
 
-import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
+import { candidateRoleFacts, getCandidatesAdmin, type CandidateRoleFacts } from "@/backend/lib/candidates/access";
 import { requisitionAccess } from "@/backend/lib/candidates/requisitions";
 import type { RequisitionAccess, RecruitmentConfig } from "@/backend/lib/candidates/types";
 import { createClient } from "@/frontend/utils/supabase/server";
@@ -12,7 +12,7 @@ export { actorFor, errorResponse, rateLimited, readJson, UUID };
 
 type Access = RequisitionAccess & { config: RecruitmentConfig; member: boolean };
 type AuthResult =
-  | { user: User; orgId: string; admin: SupabaseClient; access: Access; error?: never }
+  | { user: User; orgId: string; admin: SupabaseClient; access: Access; roles: CandidateRoleFacts; error?: never }
   | { error: NextResponse };
 
 /**
@@ -26,7 +26,13 @@ export async function requireOrgMember(orgId: unknown): Promise<AuthResult> {
   if (!user) return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   if (typeof orgId !== "string" || !UUID.test(orgId)) return { error: NextResponse.json({ error: "orgId is required" }, { status: 400 }) };
   const admin = getCandidatesAdmin();
-  const access = await requisitionAccess(admin, user.id, orgId);
-  if (!access.member) return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
-  return { user, orgId, admin, access };
+  try {
+    const facts = candidateRoleFacts(user.id, orgId, admin);
+    const [access, roles] = await Promise.all([requisitionAccess(admin, user.id, orgId, facts), facts]);
+    if (!roles) return { error: NextResponse.json({ error: "Couldn't load recruitment permissions." }, { status: 503 }) };
+    if (!access.member) return { error: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
+    return { user, orgId, admin, access, roles };
+  } catch (error) {
+    return { error: errorResponse(error, "Couldn't load recruitment permissions.") };
+  }
 }

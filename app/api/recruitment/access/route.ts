@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
-import { candidateRoleFacts, resolveCandidateAccess } from "@/backend/lib/candidates/access";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { requireOrgMember } from "../_lib/auth";
 
 export async function GET(request: Request) {
   const auth = await requireOrgMember(new URL(request.url).searchParams.get("orgId"));
   if (auth.error) return auth.error;
-  const roles = await candidateRoleFacts(auth.user.id, auth.orgId, auth.admin);
-  if (!roles) return NextResponse.json({ error: "Couldn't load recruitment permissions." }, { status: 503 });
+  const { roles } = auth;
   return NextResponse.json({
     hr: resolveCandidateAccess(roles, "hr"),
     configure: resolveCandidateAccess(roles, "configure"),
