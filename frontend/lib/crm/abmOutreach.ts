@@ -129,6 +129,44 @@ export const CSV_COLUMNS: Record<string, string[]> = {
     industry: ['industry', 'sector'],
 };
 
+/**
+ * What each column is for, and whether a row survives without it.
+ *
+ * Rendered directly by the CSV guide in the UI, so the on-screen instructions
+ * and the validator can never drift apart: both read CSV_COLUMNS for the
+ * accepted header spellings and this for the rules.
+ */
+export const CSV_FIELD_GUIDE: {
+    field: keyof CsvLead;
+    need: 'required' | 'one-of' | 'optional';
+    note: string;
+}[] = [
+    { field: 'first_name', need: 'required', note: 'Used to address the message. A full name in one column is fine.' },
+    { field: 'company', need: 'required', note: 'Named in the opening line of the outreach copy.' },
+    { field: 'phone', need: 'one-of', note: 'Indian mobiles only for WhatsApp. 10 digits, or with 91 or 0 in front; anything else is kept but never messaged.' },
+    { field: 'email', need: 'one-of', note: 'Stored for reference. The 8-day sequence does not send email.' },
+    { field: 'linkedin_url', need: 'one-of', note: 'The full profile URL. Drives the LinkedIn invite and messages.' },
+    { field: 'last_name', need: 'optional', note: 'Only used alongside the first name.' },
+    { field: 'designation', need: 'optional', note: 'Job title. Helps you judge seniority in the tracker.' },
+    { field: 'company_domain', need: 'optional', note: 'Used by the Do Not Contact check to block a whole company.' },
+    { field: 'target_area', need: 'optional', note: 'Andheri East, MIDC, Marol. Shown as a column in the tracker.' },
+    { field: 'industry', need: 'optional', note: 'Shown under the company name.' },
+];
+
+/** A ready-to-fill template, so nobody has to guess the header spelling. */
+export function csvTemplate(): string {
+    const headers = [
+        'first_name', 'last_name', 'company', 'designation',
+        'phone', 'email', 'linkedin_url', 'company_domain', 'target_area', 'industry',
+    ];
+    const example = [
+        'Asha', 'Mehta', 'Orgful Technologies', 'Founder',
+        '9812345670', 'asha@orgful.com', 'https://www.linkedin.com/in/ashamehta',
+        'orgful.com', 'Andheri East', 'SaaS',
+    ];
+    return `${headers.join(',')}\n${example.join(',')}\n`;
+}
+
 export interface CsvLead {
     first_name: string;
     last_name?: string;

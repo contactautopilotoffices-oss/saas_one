@@ -3,6 +3,7 @@
 import React from 'react';
 import Papa from 'papaparse';
 import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText } from 'lucide-react';
+import AbmCsvGuide from '@/frontend/components/crm/AbmCsvGuide';
 import {
     OUTREACH_BANDS,
     estimateCredits,
@@ -74,6 +75,7 @@ export default function LaunchAbmCampaign() {
     const fileRef = React.useRef<HTMLInputElement | null>(null);
 
     const [showHelp, setShowHelp] = React.useState(false);
+    const [showCsvGuide, setShowCsvGuide] = React.useState(false);
     const [confirming, setConfirming] = React.useState(false);
     const [submitting, setSubmitting] = React.useState(false);
     const [submitError, setSubmitError] = React.useState<string | null>(null);
@@ -255,6 +257,19 @@ export default function LaunchAbmCampaign() {
                             <span className="font-bold text-text-primary">This page</span> is where you start one
                             and watch it. The table below shows every person being contacted, how far through the
                             sequence they are, which channels have been used, and who replied.
+                        </p>
+                        <p>
+                            <span className="font-bold text-text-primary">Tracking it:</span> each person has six
+                            progress squares, one per planned touch, which turn green as each is sent. Hover one to see
+                            its day and channel. The Day column shows where they are in the 8 days, replies sort to the
+                            top automatically, and the search and campaign filter narrow the list once you are running
+                            more than one campaign.
+                        </p>
+                        <p>
+                            <span className="font-bold text-text-primary">Two ways to get leads in:</span> let Oppora
+                            find them, which spends credits, or upload your own CSV, which spends none. Choose Upload a
+                            CSV below and press the small <span className="font-black">i</span> next to the file field
+                            for the exact column format and a downloadable template.
                         </p>
                         <p className="text-text-tertiary">
                             Nobody on the Do Not Contact list is ever messaged, and a refusal adds them to it
@@ -445,9 +460,25 @@ export default function LaunchAbmCampaign() {
                             </div>
                         ) : (
                             <div>
-                                <label htmlFor="abm-csv" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
-                                    Lead file <span className="text-rose-500">*</span>
-                                </label>
+                                <div className="flex items-center gap-2 mb-1.5">
+                                    <label htmlFor="abm-csv" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                                        Lead file <span className="text-rose-500">*</span>
+                                    </label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowCsvGuide((v) => !v)}
+                                        aria-expanded={showCsvGuide}
+                                        aria-label="What format should the CSV be in?"
+                                        className={`w-5 h-5 rounded-full border transition-colors inline-flex items-center justify-center text-[10px] font-black ${
+                                            showCsvGuide
+                                                ? 'bg-emerald-500 border-emerald-500 text-white'
+                                                : 'border-border bg-surface text-text-tertiary hover:text-emerald-600 hover:border-emerald-400'
+                                        }`}
+                                    >
+                                        i
+                                    </button>
+                                    <span className="text-[10px] text-text-tertiary">format &amp; how to track</span>
+                                </div>
                                 <input
                                     id="abm-csv"
                                     ref={fileRef}
@@ -462,6 +493,8 @@ export default function LaunchAbmCampaign() {
                             </div>
                         )}
                     </div>
+
+                    {usingCsv && showCsvGuide && <AbmCsvGuide />}
 
                     {usingCsv && csvError && (
                         <div className="rounded-xl border border-rose-300/60 bg-rose-50 dark:bg-rose-950/20 p-3 flex gap-2.5">
