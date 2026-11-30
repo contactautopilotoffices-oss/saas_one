@@ -35,11 +35,12 @@ import { markContacted } from "./audit";
 import { parsePhone } from "./normalize";
 import { campaignFor, maskPhone, withinSendingHours } from "./outreach";
 import { moveMember } from "./positions";
-import { defaultFlowDeps, fileInterview, interviewExtras, scorecardLinks, type FlowDeps } from "./hiring";
+import { defaultFlowDeps, fileInterview, getScorecard, interviewExtras, scorecardLinks, type FlowDeps } from "./hiring";
 import { loadInterviewAnalyses } from "./interview-analysis";
 import { interviewPageUrl, newInterviewToken } from "./interview-page";
 import { guidelinesLine, whatsappParams } from "./outreach-settings";
 import { loadRecruitmentConfig } from "./requisitions";
+import { allRows } from "./paged-rows";
 import { CandidateActionError, getRecord } from "./records";
 import { INTERVIEW_MODES, type Interview, type InterviewMode, type InterviewSend } from "./types";
 
@@ -279,6 +280,93 @@ async function memberId(client: SupabaseClient, orgId: string, positionId: strin
   return (data as { id: string }).id;
 }
 
+export async function interviewPanelPeople(client: SupabaseClient, orgId: string, deps: Pick<InterviewDeps, "people">) {
+  const [people, members] = await Promise.all([
+    deps.people(),
+    allRows<{ user_id: string }>((from, to) => client.from("organization_memberships").select("user_id")
+      .eq("organization_id", orgId).eq("is_active", true).order("id").range(from, to)),
+  ]);
+  const memberIds = new Set(members.map(m => m.user_id));
+  return people.filter(person => memberIds.has(person.id));
+}
+
+export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: string, by: Actor, id: string,
+  recipient: { interviewerId: unknown } | { scorecardId: string }, deps: InterviewDeps): Promise<InterviewSend> {
+  const card = "scorecardId" in recipient ? await getScorecard(client, recipient.scorecardId) : null;
+  if (card && (card.organizationId !== orgId || card.interviewId !== id)) throw new CandidateActionError(404, "Scorecard not found.");
+  const requested = "interviewerId" in recipient ? recipient.interviewerId : card?.panelUserId;
+  if (typeof requested !== "string" || !UUID.test(requested)) throw new CandidateActionError(400, "Choose an interviewer.");
+  const interviewerId = requested.toLowerCase();
+
+  const { data: row, error } = await client.from("recruitment_interviews")
+    .select("candidate_id, application_id, position_id, round, at, at_local, mode, venue, join_path, status, interviewer_ids")
+    .eq("organization_id", orgId).eq("id", id).maybeSingle();
+  if (error) throw error;
+  if (!row) throw new CandidateActionError(404, "That interview is no longer there.");
+  if (row.status !== "scheduled") throw new CandidateActionError(409, "Only scheduled interviews can send an interviewer invite.");
+  const assigned = row.interviewer_ids.includes(interviewerId);
+  if (!card && assigned) throw new CandidateActionError(409, "This interviewer is already assigned.");
+  if (card && (!assigned || card.submittedAt)) throw new CandidateActionError(409, "This interviewer no longer has a pending scorecard.");
+  if (!row.application_id || !canUseCandidate(await candidateConsent(client, orgId, row.candidate_id))) {
+    throw new CandidateActionError(409, "This candidate is unavailable for an interview invite.");
+  }
+
+  const [people, account, record, position, original] = await Promise.all([
+    interviewPanelPeople(client, orgId, deps),
+    client.from("users").select("email").eq("id", interviewerId).maybeSingle(),
+    getRecord(client, orgId, row.application_id),
+    client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle(),
+    client.from("candidate_actions").select("remark, meta, created_by_name").eq("organization_id", orgId).eq("candidate_id", row.candidate_id)
+      .contains("meta", { kind: "interview", interviewId: id }).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
+  if (account.error || position.error || original.error) throw account.error ?? position.error ?? original.error;
+  if (record.deletedAt) throw new CandidateActionError(409, "This candidate record is archived.");
+  const person = people.find(p => p.id === interviewerId);
+  if (!person) throw new CandidateActionError(400, "Choose an active interviewer in this organization.");
+  const email = account.data?.email?.trim();
+  if (!email) throw new CandidateActionError(409, "This interviewer has no email address on their account.");
+  if (!deps.scorecardLink) throw new CandidateActionError(503, "Scorecard links are unavailable. Please try again.");
+
+  const online = row.mode === "online";
+  const joinUrl = online && row.join_path ? `${deps.appUrl}${row.join_path}` : null;
+  if (online && !joinUrl) throw new CandidateActionError(409, "This interview has no video call link.");
+  const when = new Date(row.at);
+  let cardId = card?.id;
+  if (!cardId) {
+    await requireInterviewSlot(client, orgId, [interviewerId], null, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
+    const added = await client.rpc("recruitment_add_interviewer", {
+      p_org: orgId, p_interview: id, p_at: when.toISOString(), p_interviewer: interviewerId, p_name: person.name, p_actor: by.id, p_actor_name: by.name,
+    });
+    if (["42883", "PGRST202"].includes(added.error?.code ?? "")) throw new CandidateActionError(503, "Adding interviewers requires database migration 20261130000002.");
+    if (added.error?.code === "PT409") throw new CandidateActionError(409, added.error.message);
+    if (added.error) throw added.error;
+    cardId = added.data as string;
+  }
+
+  const who = { to: "interviewer" as const, name: person.name };
+  const role = position.data?.title ?? "the role";
+  const label = istLabel(row.at_local);
+  const round = row.round ?? "Interview";
+  let scorecard: string | undefined;
+  try {
+    scorecard = (await scorecardLinks(client, orgId, { ...deps, scorecardLink: deps.scorecardLink }, id,
+      new Map([[interviewerId, cardId]]), { candidate: record.fullName, role, round, when: label, designation: record.currentDesignation },
+      new Map([[interviewerId, person.name]]), new Date(Math.max(+when, +(deps.now?.() ?? new Date()))))).get(interviewerId);
+  } catch (error) {
+    console.error("[candidates] interview scorecard link failed", error);
+  }
+  if (!scorecard) return { ...who, channel: "email", ok: false, note: "The personal scorecard link could not be created. Retry the invite." };
+  const where = row.venue ?? "Our office";
+  const html = emailHtml(`Interview: ${record.fullName} for ${role}`,
+    [["Round", round], ["When", label], ["How", online ? "Video call" : "In person"],
+      ...(online ? [] : [["Where", where] as [string, string]]),
+      ...(original.data?.remark ? [["Note", original.data.remark] as [string, string]] : []),
+      ["Scheduled by", original.data?.created_by_name ?? "HR"]],
+    joinUrl, "This is your personal invitation and scorecard link.", scorecard);
+  return tryEmail(deps, email, `Interview: ${record.fullName} · ${round} · ${label}`, html, who,
+    [interviewCalendar(id, when.toISOString(), `Interview: ${role}`, joinUrl ?? where)]);
+}
+
 async function tryEmail(deps: InterviewDeps, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string },attachments?:{filename:string;content:Buffer;contentType?:string}[]): Promise<InterviewSend> {
   try {
     await deps.sendEmail(to, subject, html,attachments);
@@ -388,7 +476,8 @@ export async function listInterviews(client: SupabaseClient, orgId: string, cand
       rsvpNote: extra?.rsvpNote ?? null,
       mode: text(a.meta.mode),
       venue: text(a.meta.venue),
-      interviewers: text(a.meta.interviewer),
+      interviewers: extra?.interviewers ?? text(a.meta.interviewer),
+      interviewerIds: extra?.interviewerIds,
       note: a.remark,
       meetingId,
       joinUrl: joinPath ? `${appUrl.replace(/\/$/, "")}${joinPath}` : null,
@@ -429,7 +518,7 @@ export async function startInterviewRecording(client: SupabaseClient, orgId: str
   if (interview.meetingId && interview.meeting && !["failed", "deleted", "discarded"].includes(interview.meeting.status)) {
     throw new CandidateActionError(409, "This interview was already recorded. Its notes show in the Interviews tab.");
   }
-  const attendeeIds = Array.isArray(entry.meta.interviewerIds) ? entry.meta.interviewerIds.filter((id): id is string => typeof id === "string") : [];
+  const attendeeIds = interview.interviewerIds ?? (Array.isArray(entry.meta.interviewerIds) ? entry.meta.interviewerIds.filter((id): id is string => typeof id === "string") : []);
   const meeting = await deps.createMeeting(by.id, { title, attendeeIds, extraNames: [name], kind: "room" });
   await recordAction(client, orgId, by, {
     candidateId: entry.candidateId, applicationId: entry.applicationId, positionId: entry.positionId, action: "remark",

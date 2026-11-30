@@ -22,7 +22,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { indiaDay, workingHoursBetween } from "./workdays";
 import { APPROVAL_LEVEL_LABELS, REQUISITION_STATUS_LABELS, experienceText, type Requisition, type RequisitionLevel } from "./types";
-import { activeRoles, headOfDepartment, heldRequisitions, HR_ROLES, loadRecruitmentConfig, passFromDepartmentHead, unassignedRoles, waitingRequisitions, type RequisitionEvent } from "./requisitions";
+import { activeRoles, headOfDepartment, heldRequisitions, HR_ROLES, loadHiringRequestConfig, loadRecruitmentConfig, passFromDepartmentHead, unassignedRoles, waitingRequisitions, type RequisitionEvent } from "./requisitions";
 
 const NOTICES = "recruitment_requisition_notices";
 const TOKEN_ENTITY = "recruitment_requisition";
@@ -283,7 +283,7 @@ async function notifyDirectorInformed(client: SupabaseClient, orgId: string, dep
 
 /** 72 h without a decision: the Director (at the HR Head's level) or the matrix's escalation recipients are told. */
 async function notifyEscalated(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, level: RequisitionLevel, overall = false): Promise<void> {
-  const config = await loadRecruitmentConfig(client, orgId);
+  const config = await loadHiringRequestConfig(client, orgId);
   // At the HR Head's level the Director is the escalation; at the Director's level, the Director's backup (and whoever the matrix names).
   const escalateTo = overall ? [...new Set([config.hrHead.userId, config.hrHead.backupUserId, config.director.userId, config.director.backupUserId, r.currentApproverId])] : level === "hr_head" ? [config.director.userId, config.director.backupUserId] : [config.director.backupUserId, config.hrHead.userId];
   const [who, extra] = await Promise.all([people(client, [...escalateTo, r.currentApproverId]), deps.matrixRecipients(orgId, REQUISITION_EVENT_KEYS.escalation, { approverId: r.currentApproverId })]);
@@ -369,7 +369,7 @@ const DECISION_WORDS: Record<string, string> = { approved: "approved", rejected:
 
 /** The department head, the HR Head and the Director of a request (the primaries), without the people in `except`. */
 async function stakeholders(client: SupabaseClient, orgId: string, r: Requisition, except: (string | null | undefined)[]): Promise<string[]> {
-  const config = await loadRecruitmentConfig(client, orgId);
+  const config = await loadHiringRequestConfig(client, orgId);
   const skip = new Set(except.filter(Boolean));
   return [...new Set([headOfDepartment(config, r.department), config.hrHead.userId, config.director.userId].filter((id): id is string => Boolean(id) && !skip.has(id as string)))];
 }
@@ -480,7 +480,7 @@ async function sentSince(client: SupabaseClient, orgId: string, requisitionId: s
 
 /** Spec A24: day 15 and day 20 to the raiser ("still needed, or withdraw?"), day 25 to the HR Head. */
 async function chaseHold(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, kind: "hold_15" | "hold_20" | "hold_25", confirmedAt: string | null): Promise<void> {
-  const config = await loadRecruitmentConfig(client, orgId);
+  const config = await loadHiringRequestConfig(client, orgId);
   const timing = config.outreach.requisitionTiming;
   const days = kind === "hold_25" ? timing.holdEscalationDays : kind === "hold_20" ? timing.secondHoldDays : timing.firstHoldDays;
   const ids = kind === "hold_25" ? [config.hrHead.userId, config.hrHead.backupUserId] : [r.raisedBy];

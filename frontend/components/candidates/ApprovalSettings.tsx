@@ -19,8 +19,8 @@ interface Person { id: string; name: string; department: string | null; role: st
 interface Pools { hr: Person[]; directors: Person[] }
 type Slot = 'hrHead' | 'director';
 const SLOTS: { id: Slot; label: string; hint: string; pool: keyof Pools; from: string }[] = [
-    { id: 'hrHead', label: 'HR Head', hint: 'Reviews every request first and ticks whether the role is in the approved plan.', pool: 'hr', from: 'active HR Heads or HR Managers' },
-    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level; told about in-plan approvals.', pool: 'directors', from: 'active Directors' },
+    { id: 'hrHead', label: 'HR Head', hint: 'Reviews the request and checks whether the role is in the approved plan.', pool: 'hr', from: 'active HR or Tech users' },
+    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level.', pool: 'directors', from: 'active Directors, HR or Tech users' },
 ];
 const EMPTY: RecruitmentConfig = { hrHead: { userId: null, backupUserId: null }, director: { userId: null, backupUserId: null }, directorCtcLevel: null, targetDays: 21, raisers: { roles: [], userIds: [] }, departmentHeads: [], rejectionReasons: [], offerLetter: "", hierarchy: [], outreach: DEFAULT_OUTREACH };
 

@@ -22,7 +22,7 @@ export async function GET(request: Request) {
     const { config: _config, member: _member, ...access } = auth.access;
     void _config; void _member;
     const [requisitions, hierarchy, requesterDepartment] = await Promise.all([
-      listRequisitions(auth.admin, auth.orgId, { userId: auth.user.id, seesAll: access.seesAll, headOf: access.headOf }),
+      listRequisitions(auth.admin, auth.orgId, { ...access, userId: auth.user.id }),
       // Owner 2026-11-24: the form's department and role dropdowns (only those who may raise a request need them).
       access.canRaise ? formHierarchy(auth.admin, auth.orgId, auth.access.config) : Promise.resolve(undefined),
       access.canRaise ? employeeDepartment(auth.admin, auth.orgId, auth.user.id) : Promise.resolve(undefined),

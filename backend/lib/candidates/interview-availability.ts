@@ -44,7 +44,9 @@ export async function suggestInterviewSlots(client: SupabaseClient, orgId: strin
   return slots;
 }
 
-export async function requireInterviewSlot(client: SupabaseClient, orgId: string, panel: string[], candidateId: string, at: Date, exclude?: { interviewId: string; meetingId: string | null }) {
+export async function requireInterviewSlot(client: SupabaseClient, orgId: string, panel: string[], candidateId: string | null, at: Date, exclude?: { interviewId: string; meetingId: string | null }) {
   const busy = await interviewBusyTimes(client, orgId, panel, candidateId, at, new Date(+at + HOUR), exclude);
-  if (busy.some(b => b.start < +at + HOUR && b.end > +at)) throw new CandidateActionError(409, "The candidate or a panel member already has a booking at this time. Choose another slot.");
+  if (busy.some(b => b.start < +at + HOUR && b.end > +at)) throw new CandidateActionError(409, candidateId
+    ? "The candidate or a panel member already has a booking at this time. Choose another slot."
+    : "This interviewer already has a booking at this time.");
 }
