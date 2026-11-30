@@ -77,15 +77,20 @@ describe("isAllowedBotPath", () => {
       "/master",
       "/tickets/t-1",
       "/hr-tickets",
-      "/recruitment",
       "/crm/leads",
-      `/${ORG}/recruitment/`,
       `/${ORG}/hr-assistant/documents`,
       `/${ORG}/properties/p1/guest-requests`,
       `/org/${ORG}/dashboard`,
       "/property/p1/mst/requests/r1",
     ]) {
       assert.equal(isAllowedBotPath(p), true, `expected ${p} to allow Otto`);
+    }
+  });
+
+  it("hides Otto in Recruitment and its legacy hiring-request entry point", () => {
+    for (const section of ["recruitment", "hiring-requests"]) {
+      assert.equal(isAllowedBotPath(`/${section}`), false);
+      assert.equal(isAllowedBotPath(`/${ORG}/${section}/`), false);
     }
   });
 

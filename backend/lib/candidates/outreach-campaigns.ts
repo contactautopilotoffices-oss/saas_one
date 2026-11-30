@@ -21,7 +21,9 @@ import { z } from "zod";
 import { recordAction, type Actor } from "./actions";
 import { markContacted } from "./audit";
 import { personalLink, systemActor } from "./applications";
-import { filterRecords } from "./filter-search";
+import { filterRecords, parseFilters, searchMatchArgs } from "./filter-search";
+import { matchingPage } from "./match-query";
+import { allRows } from "./paged-rows";
 import { EMPTY_FILTERS, type SearchFilters } from "./filters";
 import { parseEmail, parsePhone } from "./normalize";
 import { fillTemplate, whatsappParams, type OutreachSettings, type OutreachTemplate, type PlaceholderValues, SELECTION_EMAIL } from "./outreach-settings";
@@ -84,13 +86,17 @@ export async function sendingMailboxes(client: SupabaseClient, orgId: string): P
 // Creating a campaign ---------------------------------------------------------------------------------------------------
 
 const CreateInput = z.object({
-  applicationIds: z.array(z.string().regex(UUID)).min(1, "Pick at least one candidate.").max(MAX_RECIPIENTS, `At most ${MAX_RECIPIENTS} people in one send.`),
+  applicationIds: z.array(z.string().regex(UUID)).min(1, "Pick at least one candidate.").max(MAX_RECIPIENTS, `At most ${MAX_RECIPIENTS} individually selected people in one send.`).optional(),
+  search: z.object({ filters: z.record(z.string(), z.unknown()), total: z.number().int().positive().max(1_000_000_000), requestId: z.string().regex(UUID).optional() }).optional(),
   positionId: z.string().regex(UUID).nullish(),
   whatsappTemplateId: z.string().nullish(),
   emailTemplateId: z.string().nullish(),
   mailConnectionId: z.string().regex(UUID).nullish(),
   expectedStage: z.string().min(1).max(80).optional(),
-});
+}).refine(input => Boolean(input.applicationIds) !== Boolean(input.search) && !(input.search && input.expectedStage),
+  "Choose candidates from the list or use all matches in the search.");
+
+const FILTERED_SEND_MIGRATION = "Sending to all search matches requires the Recruitment search performance migration.";
 
 export interface CampaignSummary {
   id: string; source: "manual" | "auto"; channels: ("whatsapp" | "email")[]; positionId: string | null; positionTitle: string | null; requisitionId: string | null;
@@ -128,6 +134,23 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
     if (!data) throw new CandidateActionError(400, "That position no longer exists.");
   }
 
+  const channels = [...(wa ? ["whatsapp" as const] : []), ...(em ? ["email" as const] : [])];
+  const values = {
+    organization_id: orgId, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
+    whatsapp_template: wa, email_template: em, mail_connection_id: mailConnectionId, status: "queued",
+    created_by: by.id ?? null, created_by_name: by.name,
+  };
+  if (input.search) {
+    const args = searchMatchArgs(orgId, parseFilters(input.search.filters));
+    const { data, error } = await client.rpc("recruitment_queue_filtered_outreach", {
+      ...args, p_campaign: { ...values, id: input.search.requestId }, p_expected: input.search.total,
+    });
+    if (error?.code === "PT409") throw new CandidateActionError(409, error.message);
+    if (error && ["PGRST202", "42883"].includes(error.code)) throw new CandidateActionError(503, FILTERED_SEND_MIGRATION);
+    if (error) fail("queue the messages", error);
+    return getCampaign(client, orgId, data);
+  }
+
   // One row per person (a person with two records is messaged once), and per channel.
   const rows = await getRecordRows(client, orgId, [...new Set(input.applicationIds)]);
   const byCandidate = new Map<string, string>();
@@ -141,13 +164,7 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
     if (error) fail("check the stage", error);
     if (data?.stage !== input.expectedStage) throw new CandidateActionError(409, "The candidate's stage changed. Close this update and check the pipeline.");
   }
-  const channels = [...(wa ? ["whatsapp" as const] : []), ...(em ? ["email" as const] : [])];
-
-  const { data: created, error } = await client.from(CAMPAIGNS).insert({
-    organization_id: orgId, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
-    whatsapp_template: wa, email_template: em, mail_connection_id: mailConnectionId, status: "queued", total: byCandidate.size,
-    created_by: by.id ?? null, created_by_name: by.name,
-  }).select("id").single();
+  const { data: created, error } = await client.from(CAMPAIGNS).insert({ ...values, total: byCandidate.size }).select("id").single();
   if (error) {
     if ((error as { code?: string }).code === "23505") throw new CandidateActionError(409, "This request already has its automatic outreach.");
     fail("start the send", error);
@@ -215,8 +232,8 @@ export async function processCampaign(client: SupabaseClient, orgId: string, cam
     await sendOne(client, orgId, c, settings, row, positionInfo, senders, now);
   }
 
-  const { count } = await client.from(SENDS).select("id", { count: "exact", head: true }).eq("campaign_id", c.id).in("status", ["queued", "sending"]);
-  const done = (count ?? 0) === 0;
+  const { count, error: remainingError } = await client.from(SENDS).select("id", { count: "exact", head: true }).eq("campaign_id", c.id).in("status", ["queued", "sending"]);
+  const done = !remainingError && count === 0;
   if (done) await client.from(CAMPAIGNS).update({ status: "done", finished_at: new Date().toISOString() }).eq("id", c.id).neq("status", "cancelled");
   return { processed, done };
 }
@@ -317,14 +334,20 @@ const EMPTY_COUNTS = (): CampaignSummary["counts"] => ({ queued: 0, sending: 0, 
 
 async function summaries(client: SupabaseClient, orgId: string, rows: CampaignRow[]): Promise<CampaignSummary[]> {
   if (!rows.length) return [];
-  const [{ data: sends }, { data: positions }] = await Promise.all([
-    client.from(SENDS).select("campaign_id, status").in("campaign_id", rows.map((r) => r.id)),
-    client.from("candidate_positions").select("id, title").eq("organization_id", orgId).in("id", [...new Set(rows.map((r) => r.position_id).filter((x): x is string => Boolean(x)))]),
+  const ids = rows.map(r => r.id);
+  const positionIds = [...new Set(rows.flatMap(r => r.position_id ? [r.position_id] : []))];
+  const [rollup, { data: positions }] = await Promise.all([
+    client.rpc("recruitment_outreach_counts", { p_org: orgId, p_campaigns: ids }),
+    positionIds.length ? client.from("candidate_positions").select("id, title").eq("organization_id", orgId).in("id", positionIds) : { data: [] },
   ]);
+  type Tally = { campaign_id: string; status: keyof CampaignSummary["counts"]; total?: number };
+  if (rollup.error && !["PGRST202", "42883"].includes(rollup.error.code)) fail("count the messages", rollup.error);
+  const sends = rollup.error ? await allRows<Tally>((from, to) => client.from(SENDS).select("campaign_id, status")
+    .eq("organization_id", orgId).in("campaign_id", ids).order("id").range(from, to)) : rollup.data as Tally[];
   const counts = new Map<string, CampaignSummary["counts"]>();
-  for (const s of (sends ?? []) as { campaign_id: string; status: keyof CampaignSummary["counts"] }[]) {
+  for (const s of sends ?? []) {
     const c = counts.get(s.campaign_id) ?? EMPTY_COUNTS();
-    c[s.status] += 1;
+    c[s.status] += Number(s.total ?? 1);
     counts.set(s.campaign_id, c);
   }
   const titles = new Map(((positions ?? []) as { id: string; title: string }[]).map((p) => [p.id, p.title]));
@@ -368,7 +391,16 @@ export async function previewCampaign(client: SupabaseClient, orgId: string, bod
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   const wa = templateOf(settings, input.data.whatsappTemplateId, "whatsapp");
   const em = templateOf(settings, input.data.emailTemplateId, "email");
-  const rows = await getRecordRows(client, orgId, input.data.applicationIds.slice(0, 1));
+  let ids = [...new Set(input.data.applicationIds)];
+  let recipients = ids.length;
+  if (input.data.search) {
+    const matches = await matchingPage(client, searchMatchArgs(orgId, parseFilters(input.data.search.filters)), 0, 1);
+    if (!matches) throw new CandidateActionError(503, FILTERED_SEND_MIGRATION);
+    if (matches.total !== input.data.search.total) throw new CandidateActionError(409, "The match count changed. Refresh the search before sending.");
+    ids = matches.ids;
+    recipients = matches.total;
+  }
+  const rows = await getRecordRows(client, orgId, ids.slice(0, 1));
   const first = (rows as unknown as { full_name?: string | null }[])[0];
   const position = input.data.positionId
     ? ((await client.from("candidate_positions").select("title, location").eq("organization_id", orgId).eq("id", input.data.positionId).maybeSingle()).data as { title?: string; location?: string | null } | null)
@@ -382,7 +414,7 @@ export async function previewCampaign(client: SupabaseClient, orgId: string, bod
   const emSubject = em ? fillTemplate(em.subject ?? "", values) : null;
   const emBody = em ? fillTemplate(em.body, { ...values, recruiter_name: "(your name)" }) : null;
   const gaps = [...new Set([...(waText?.gaps ?? []), ...(emSubject?.gaps ?? []), ...(emBody?.gaps ?? [])])];
-  return { whatsapp: waText?.text ?? null, email: em ? { subject: emSubject!.text, body: emBody!.text } : null, gaps, recipients: new Set(input.data.applicationIds).size };
+  return { whatsapp: waText?.text ?? null, email: em ? { subject: emSubject!.text, body: emBody!.text } : null, gaps, recipients };
 }
 
 // Automatic outreach when a hiring request is approved ---------------------------------------------------------------------

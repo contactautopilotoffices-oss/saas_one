@@ -1,6 +1,6 @@
 'use client';
 
-import React, { Activity, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import React, { Activity, lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -11,17 +11,20 @@ import {
 import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
-import RecruitmentHub, { HubTabs, type HubTab } from './RecruitmentHub';
-import EchoAssistant from './EchoAssistant';
+import type { HubTab } from './RecruitmentHub';
+import EchoAssistant, { echoLoginId } from './EchoAssistant';
 import type { EchoNav } from '@/backend/lib/candidates/assistant-types';
 import { useTheme } from '@/frontend/context/ThemeContext';
 import { api, qs } from '@/frontend/components/candidates/api';
 import { BTN_SECONDARY, EASE_PATIENT, Spinner } from '@/frontend/components/candidates/ui';
-import RecruitmentDashboardView from '@/frontend/components/candidates/RecruitmentDashboardView';
-import OffersView from '@/frontend/components/candidates/OffersView';
-import { AuditLog } from '@/frontend/components/candidates/PrivacyControls';
-import HiringManagerCandidates from '../HiringManagerCandidates';
-import RequisitionsView from '../RequisitionsView';
+
+const RecruitmentHub = lazy(() => import('./RecruitmentHub'));
+const HubTabs = lazy(() => import('./RecruitmentHub').then(m => ({ default: m.HubTabs })));
+const RecruitmentDashboardView = lazy(() => import('@/frontend/components/candidates/RecruitmentDashboardView'));
+const OffersView = lazy(() => import('@/frontend/components/candidates/OffersView'));
+const AuditLog = lazy(() => import('@/frontend/components/candidates/PrivacyControls').then(m => ({ default: m.AuditLog })));
+const HiringManagerCandidates = lazy(() => import('../HiringManagerCandidates'));
+const RequisitionsView = lazy(() => import('../RequisitionsView'));
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
@@ -106,25 +109,51 @@ const RAIL_ROW_ON = 'font-semibold text-primary-dark dark:text-primary';
 
 export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const searchParams = useSearchParams();
-    const { user, membership } = useAuth();
-    const [tab, setTab] = useState<HubTab>('overview');
+    const { user, session, membership } = useAuth();
+    const userId = user?.id;
+    const loginId = echoLoginId(session?.access_token);
+    const [tab, setTab] = useState<HubTab>(() => searchParams?.get('tab') === 'interviews' ? 'interviews' : 'overview');
     const { theme, toggleTheme } = useTheme();
     const [accessAttempt, setAccessAttempt] = useState(0);
     const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
     const [importRefreshes, setImportRefreshes] = useState({ resumes: 0, sheets: 0 });
-    const [accessState, setAccessState] = useState<{ orgId: string; access: Access | null; error: string } | null>(null);
+    const [accessState, setAccessState] = useState<{ orgId: string; userId: string; access: Access | null; error: string } | null>(null);
     const collapsed = useSyncExternalStore(subscribeRail, readCollapsed, () => false);
     const toggleRail = () => writeCollapsed(!collapsed);
     useEffect(() => {
+        if (!userId) return;
         const ctrl = new AbortController();
-        void api<Access>(`/api/recruitment/access${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
-            if (!ctrl.signal.aborted) setAccessState({ orgId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error });
-        });
-        return () => ctrl.abort();
-    }, [orgId, accessAttempt]);
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
+        let recoverOnReconnect = false;
+        const readAccess = async (retry: boolean) => {
+            const res = await api<Access>(`/api/recruitment/access${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 });
+            if (ctrl.signal.aborted) return;
+            const temporary = !res.ok && !res.aborted && (res.status === 0 || res.status >= 500);
+            if (retry && temporary && navigator.onLine) {
+                retryTimer = setTimeout(() => void readAccess(false), 500);
+                return;
+            }
+            recoverOnReconnect = temporary;
+            setAccessState({ orgId, userId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error });
+        };
+        const reconnect = () => {
+            if (!recoverOnReconnect) return;
+            recoverOnReconnect = false;
+            setAccessState(null);
+            void readAccess(true);
+        };
+        window.addEventListener('online', reconnect);
+        void readAccess(true);
+        return () => {
+            ctrl.abort();
+            clearTimeout(retryTimer);
+            window.removeEventListener('online', reconnect);
+        };
+    }, [orgId, userId, accessAttempt]);
 
     const viewParam = searchParams?.get('view') ?? null;
-    const access = accessState?.orgId === orgId ? accessState.access : null;
+    const currentAccess = accessState?.orgId === orgId && accessState.userId === userId ? accessState : null;
+    const access = currentAccess?.access;
     const view: WorkspaceView = isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
     useEffect(() => {
         if (!refreshingView) return;
@@ -159,6 +188,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     // ECHO (owner 2026-11-30): its drawer sits in this row beside the page, and it opens screens through `go`.
     const [echoSlot, setEchoSlot] = useState<HTMLDivElement | null>(null);
+    const [echoHeader, setEchoHeader] = useState<HTMLDivElement | null>(null);
     const [echoPosition, setEchoPosition] = useState<string | undefined>();
     const openFromEcho = useCallback((nav: EchoNav) => {
         if (nav.view === 'interviews' || nav.view === 'scorecards') { setTab(nav.view === 'interviews' ? 'interviews' : 'overview'); go('home'); }
@@ -168,9 +198,10 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
 
-    if (accessState?.orgId !== orgId) return <div className="p-5"><Spinner /></div>;
+    if (!currentAccess) return <div role="status" className="flex items-center gap-2 p-5"><Spinner />Checking Recruitment access…</div>;
     if (!access) return <div className="space-y-2 p-5">
-        <p role="alert">{accessState.error || 'Recruitment is unavailable for this account.'}</p>
+        <h1 className="text-xl font-bold">Recruitment</h1>
+        <p role="alert">{currentAccess.error || 'Recruitment is unavailable for this account.'}</p>
         <button type="button" className={BTN_SECONDARY} onClick={() => { setAccessState(null); setAccessAttempt(n => n + 1); }}>Try again</button>
     </div>;
     // Owner 2026-11-30 (Phase 4): managers, department heads and approvers (anyone without the HR role) get the same
@@ -303,9 +334,10 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <h1 className="m-0 font-display text-2xl font-extrabold tracking-[-0.03em]">{title}</h1>
                         <p className="m-0 mt-1 text-sm text-text-secondary">{description}</p>
                     </div>
-                    {!restricted && view === 'home' && <HubTabs tab={tab} setTab={setTab} />}
+                    {!restricted && view === 'home' && <Suspense fallback={<Spinner />}><HubTabs tab={tab} setTab={setTab} /></Suspense>}
                     <div className="grow" />
                     {refreshButton}
+                    {!restricted && view !== 'home' && <div ref={setEchoHeader} className="flex items-center gap-2" />}
                     <div role="group" aria-label="Color theme" className="flex rounded-xl border border-border bg-surface p-1">
                         <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary hover:text-text-primary'}`}><Sun className="h-[18px] w-[18px]" aria-hidden /></button>
                         <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary'}`}><Moon className="h-[18px] w-[18px]" aria-hidden /></button>
@@ -323,15 +355,17 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                 {restricted ? (
                     // The screens a manager, department head or approver had before, in the same shell as HR's.
                     <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
+                        <Suspense fallback={<Spinner />}>
                         {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
                         {section === 'offers' && <OffersView orgId={orgId} />}
                         {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} /><HiringManagerCandidates orgId={orgId} /></>}
                         {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p className="text-sm text-text-secondary">No recruitment workspace is assigned to this account.</p>)}
+                        </Suspense>
                     </Activity>
                 ) : (<>
-                {user?.id && <EchoAssistant key={`${orgId}:${user.id}`} orgId={orgId} userId={user.id} showStrip={view === 'home'} drawerSlot={echoSlot} onNavigate={openFromEcho} />}
+                {user?.id && <EchoAssistant key={`${orgId}:${user.id}:${loginId}`} orgId={orgId} userId={user.id} loginId={loginId} showStrip={view === 'home'} drawerSlot={echoSlot} headerSlot={echoHeader} floatingVoice onNavigate={openFromEcho} />}
 
-                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
+                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><Suspense fallback={<Spinner />}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Suspense></Activity>}
 
                 {/* Every other sidebar item is the existing Recruitment view. Kept mounted once opened, so going Home and
                     back never loses a search or an upload in progress. */}

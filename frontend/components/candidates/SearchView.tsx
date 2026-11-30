@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CircleAlert, Download, ListFilter, Send, Sparkles, UserSearch, X } from 'lucide-react';
 import {
     allKeywordTerms, blankFields, EMPTY_FILTERS, filterChips, hasActiveFilter, SORT_LABELS, SORTS,
@@ -9,24 +9,34 @@ import {
 import type { Preferences } from '@/backend/lib/candidates/query-spec';
 import { type CandidateRecord, type Position, type RecordStatus, type SearchResponse, type SearchResult } from '@/backend/lib/candidates/types';
 import { downloadCsv,recordsToCsv } from './export-csv';
-import { SavedSearches } from './PrivacyControls';
 import { api, type ApiResult } from './api';
-import BulkOutreachDialog from './BulkOutreachDialog';
-import CandidateDetails from './CandidateDetails';
+import BulkOutreachDialog, { type OutreachSelection } from './BulkOutreachDialog';
 import type { PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
 import FilterRail, { FilterStrip } from './FilterRail';
 import { formatCount } from './format';
 import KeywordBar from './KeywordBar';
 import JdStrip from './JdStrip';
-import { PositionDialog } from './PipelineView';
-import { preferLabels } from './PositionsView';
 import SearchFor from './SearchFor';
 import QuickView from './QuickView';
 import { useStatusRemark } from './Remarks';
-import RecordForm from './RecordForm';
 import ResultCard from './ResultCard';
 import UnderstoodCard from './UnderstoodCard';
 import { Dropdown, Spinner, useUi, type DropdownOption } from './ui';
+
+const CandidateDetails = lazy(() => import('./CandidateDetails'));
+const RecordForm = lazy(() => import('./RecordForm'));
+const PositionDialog = lazy(() => import('./PipelineView').then(m => ({ default: m.PositionDialog })));
+const SavedSearches = lazy(() => import('./PrivacyControls').then(m => ({ default: m.SavedSearches })));
+
+function preferLabels(prefer: Preferences): PreferredItem[] {
+    const out: PreferredItem[] = [];
+    if (prefer.roles?.length) out.push({ key: 'roles', label: `Role: ${prefer.roles.join(' / ')}` });
+    if (prefer.locations?.length) out.push({ key: 'locations', label: `Location: ${prefer.locations.join(' / ')}` });
+    if (prefer.min_relevant_exp_months !== undefined) out.push({ key: 'min_relevant_exp_months', label: `Relevant exp ≥ ${Math.round((prefer.min_relevant_exp_months / 12) * 10) / 10} yrs` });
+    if (prefer.max_notice_days !== undefined) out.push({ key: 'max_notice_days', label: `Notice ≤ ${prefer.max_notice_days} days` });
+    if (prefer.max_expected_inhand !== undefined) out.push({ key: 'max_expected_inhand', label: `Expected ≤ ₹${Math.round(prefer.max_expected_inhand / 1000)}K/month` });
+    return out;
+}
 
 /*
  * Recruitment workspace skin (owner 2026-11-25): white cards with a hairline border on the light grey page, teal as
@@ -118,6 +128,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [page, setPage] = useState(1);
     const [list, setList] = useState<{ key: string; total: number; blankCount: number; records: CandidateRecord[] } | null>(null);
     const [listError, setListError] = useState('');
+    const [retry, setRetry] = useState(0);
     const [loading, setLoading] = useState(true);
     const [ranked, setRanked] = useState<SearchResponse | null>(null);
     const [ranking, setRanking] = useState(false);
@@ -138,7 +149,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [loosen, setLoosen] = useState<{ label: string; count: number; clear: Partial<SearchFilters> } | null>(null);
     const [details, setDetails] = useState<{ record: CandidateRecord; open: boolean } | null>(null);
     const [editor, setEditor] = useState<{ record: CandidateRecord; key: number; open: boolean } | null>(null);
-    const [availability, setAvailability] = useState<FieldAvailability | null>(null);
+    const [fields, setFields] = useState<{ key: string; data: FieldAvailability } | null>(null);
+    const [startingPointsOpen, setStartingPointsOpen] = useState(false);
     // Ticked candidates belong to one set of filters; another search starts with nothing ticked.
     const [pickedState, setPickedState] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
     /** The candidate shown in the quick view. Owner 2026-11-11: it is closed until a card is clicked. */
@@ -178,22 +190,26 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         setNotices([]);
     }, []);
 
-    // Which resume filters have data yet; the rest stay greyed out. Refreshed after an upload or an edit.
+    const filterKey = JSON.stringify([orgId, filters]);
+    const fieldKey = `${orgId}:${dataVersion}`;
+    const availability = fields?.key === fieldKey ? fields.data : null;
+    const filtersVisible = over ? overOpen : rowWidth !== null && !collapsed;
+    const resultsSettled = !!list || !!listError;
     useEffect(() => {
+        if (!filtersVisible || !resultsSettled || availability) return;
         const ctrl = new AbortController();
         void api<FieldAvailability>(`/api/candidates/filter-fields?orgId=${encodeURIComponent(orgId)}`, { signal: ctrl.signal }).then(res => {
-            if (!ctrl.signal.aborted && res.ok) setAvailability(res.data);
+            if (!ctrl.signal.aborted && res.ok) setFields({ key: fieldKey, data: res.data });
         });
         return () => ctrl.abort();
-    }, [orgId, dataVersion]);
+    }, [orgId, fieldKey, availability, filtersVisible, resultsSettled]);
 
-    // The list: a short pause after a change, and the old list stays up meanwhile, so nothing flashes.
-    const filterKey = JSON.stringify(filters);
     useEffect(() => {
         const ctrl = new AbortController();
+        setListError('');
         setLoading(true);
         const t = setTimeout(() => {
-            void api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters, page, pageSize: PAGE_SIZE }, signal: ctrl.signal }).then(res => {
+            void api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters, page, pageSize: PAGE_SIZE }, signal: ctrl.signal, timeoutMs: 20_000 }).then(res => {
                 if (ctrl.signal.aborted) return;
                 setLoading(false);
                 if (!res.ok) { setListError(res.error); if (res.noAccess) reportError(res); return; }
@@ -205,11 +221,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     records: page > 1 && prev?.key === filterKey ? [...prev.records, ...res.data.records.filter(r => !prev.records.some(x => x.id === r.id))] : res.data.records,
                 }));
             });
-        }, page > 1 ? 0 : 250);
+        }, hasActiveFilter(filters) && page === 1 ? 180 : 0);
         return () => { clearTimeout(t); ctrl.abort(); };
         // filterKey stands for filters; dataVersion refetches after an edit, an upload or a delete in another view.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [filterKey, page, orgId, dataVersion, reportError]);
+    }, [filterKey, page, orgId, dataVersion, retry, reportError]);
 
     // No results: find the one filter whose removal brings back the most candidates.
     const total = list?.key === filterKey ? list.total : null;
@@ -221,7 +237,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         if (!chips.length) return;
         const ctrl = new AbortController();
         void Promise.all(chips.map(async chip => {
-            const res = await api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters: { ...filters, ...chip.clear }, page: 1, pageSize: 1 }, signal: ctrl.signal });
+            const res = await api<{ total: number }>('/api/candidates/filter', { json: { orgId, filters: { ...filters, ...chip.clear }, countOnly: true }, signal: ctrl.signal });
             return { chip, count: res.ok ? res.data.total : 0 };
         })).then(all => {
             if (ctrl.signal.aborted) return;
@@ -312,17 +328,19 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         const ctrl = new AbortController();
         if (jobText) setWithoutCounts({ key: starredKey, counts: Object.fromEntries(starred.map(t => [t, null])) });
         setNearly({ key: starredKey, n: null });
-        void api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters: { ...filters, keywords: filters.keywords.map(k => ({ ...k, required: false })) }, page: 1, pageSize: 1 }, signal: ctrl.signal })
-            .then(res => { if (!ctrl.signal.aborted) setNearly({ key: starredKey, n: res.ok ? Math.max(0, res.data.total - total) : null }); });
-        if (jobText) {
-            void Promise.all(starred.slice(0, 6).map(async text => {
-                const res = await api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters: { ...filters, keywords: filters.keywords.filter(k => k.text !== text) }, page: 1, pageSize: 1 }, signal: ctrl.signal });
-                return [text, res.ok ? Math.max(0, res.data.total - total) : null] as const;
-            })).then(pairs => {
+        const count = (keywords: SearchFilters['keywords']) => api<{ total: number }>('/api/candidates/filter',
+            { json: { orgId, filters: { ...filters, keywords }, countOnly: true }, signal: ctrl.signal });
+        void (async () => {
+            const broader = await count(filters.keywords.map(k => ({ ...k, required: false })));
+            if (ctrl.signal.aborted) return;
+            setNearly({ key: starredKey, n: broader.ok ? Math.max(0, broader.data.total - total) : null });
+            if (!jobText) return;
+            for (const text of starred.slice(0, 6)) {
+                const res = await count(filters.keywords.filter(k => k.text !== text));
                 if (ctrl.signal.aborted) return;
-                setWithoutCounts({ key: starredKey, counts: Object.fromEntries(pairs) });
-            });
-        }
+                setWithoutCounts(current => ({ key: starredKey, counts: { ...current.counts, [text]: res.ok ? Math.max(0, res.data.total - total) : null } }));
+            }
+        })();
         return () => ctrl.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [starredKey, jobText, loading]);
@@ -381,7 +399,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         changeRail({ width: Math.max(RAIL_MIN, Math.min(RAIL_MAX, rail.width + (e.key === 'ArrowRight' ? 16 : -16))) });
     };
 
-    const records = list?.records ?? [];
+    const records = list?.key === filterKey ? list.records : [];
     const results: SearchResult[] = ranked ? ranked.results : records.map(plainResult);
     const active = hasActiveFilter(filters) || preferred.length > 0;
     const activeCount = filterChips(filters).length + filters.keywords.length + filters.excludes.length;
@@ -405,7 +423,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const allPicked = results.length > 0 && results.every(x => picked.includes(x.record.id));
     const pick = (record: CandidateRecord, on: boolean) => setPickedState({ key: filterKey, ids: on ? [...picked.filter(id => id !== record.id), record.id] : picked.filter(id => id !== record.id) });
     const pickAll = (on: boolean) => setPickedState({ key: filterKey, ids: on ? results.map(x => x.record.id) : [] });
-    const [bulkSend, setBulkSend] = useState(false);
+    const [bulkSend, setBulkSend] = useState<OutreachSelection | null>(null);
 
     // Open only for a card that was clicked and is still in the list; a new search that drops it closes the view.
     const focused = canQuick && focusId ? results.find(x => x.record.id === focusId) ?? null : null;
@@ -413,34 +431,34 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     return (
         <div className="space-y-4">
             {statusRemarkDialog}
-            <BulkOutreachDialog orgId={orgId} applicationIds={pickedRecords.map(r => r.id)} open={bulkSend} onClose={() => setBulkSend(false)} />
-            <PositionDialog
-                open={positionOpen} orgId={orgId}
+            {bulkSend && <BulkOutreachDialog orgId={orgId} {...bulkSend} open onClose={() => setBulkSend(null)} />}
+            {positionOpen && <Suspense fallback={<Spinner />}><PositionDialog
+                open orgId={orgId}
                 seed={{ title: jobFileName ? jobFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') : '', jdText: jobText, jdFileName: jobFileName || undefined, filters, prefer }}
                 onClose={() => setPositionOpen(false)}
                 onSaved={p => { setPositionOpen(false); setPositionTitle(p.title); onDataChanged(); }}
-            />
+            /></Suspense>}
             {/* The hero card: the screen's name with the live count, the keyword box, and the saved starting points. */}
             <section aria-label="Search for candidates" className={`${PANEL} space-y-4 px-5 py-5`}>
                 <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                     <div className="min-w-0">
                         <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-text-primary">Build your shortlist</h2>
                         <p role="status" className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-text-secondary">
-                            <span className="tabular-nums">{total === null ? 'Loading…' : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}</span>
+                            <span className="tabular-nums">{total === null ? (listError ? 'Results unavailable' : 'Loading…') : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}</span>
                             {total !== null && starred.length > 0 && <span>· {starred.length === 1 ? 'have the starred keyword' : 'have every starred keyword'}{nearlyN ? ` · ${formatCount(nearlyN)} more have ${starred.length === 2 ? 'one of the two' : 'some of them'}` : ''}</span>}
                             {loading && total !== null && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
                         </p>
                     </div>
                 </header>
                 <KeywordBar bare orgId={orgId} filters={filters} update={update} reading={reading} onReadJob={readJob} jobNote={jobNote} />
-                <details className="group rounded-2xl bg-surface-elevated px-4 py-3">
+                <details onToggle={e => setStartingPointsOpen(e.currentTarget.open)} className="group rounded-2xl bg-surface-elevated px-4 py-3">
                     <summary className={`flex cursor-pointer list-none items-center gap-x-2 text-sm font-semibold text-text-primary [&::-webkit-details-marker]:hidden ${FOCUS} rounded-lg`}>
                         <ChevronRight className="h-4 w-4 text-text-tertiary transition-transform duration-200 group-open:rotate-90" aria-hidden />Start from a role or a saved search
                     </summary>
-                    <div className="mt-3 space-y-3">
+                    {startingPointsOpen && <div className="mt-3 space-y-3">
                         <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
-                        <SavedSearches orgId={orgId} filters={filters} onLoad={f => { setFilters(f); setPage(1); }} />
-                    </div>
+                        <Suspense fallback={<Spinner />}><SavedSearches orgId={orgId} filters={filters} onLoad={f => { update(f); }} /></Suspense>
+                    </div>}
                 </details>
             </section>
             {jobText && (
@@ -519,7 +537,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                 </button>
                             )}
                             <p className="text-sm text-text-secondary">
-                                {total === null ? 'Loading results…' : <>Showing <span className="font-semibold tabular-nums text-text-primary">{formatCount(results.length)}</span> of <span className="tabular-nums">{formatCount(ranked?.matchingCount ?? total)}</span></>}
+                                {total === null ? (listError ? 'Results unavailable' : 'Loading results…') : <>Showing <span className="font-semibold tabular-nums text-text-primary">{formatCount(results.length)}</span> of <span className="tabular-nums">{formatCount(ranked?.matchingCount ?? total)}</span></>}
                             </p>
                             {ranked && (
                                 <span className="inline-flex h-7 items-center gap-x-1.5 rounded-full bg-accent-light px-2.5 text-xs font-semibold text-accent-dark dark:bg-accent/15 dark:text-accent">
@@ -581,13 +599,14 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     )}
 
                     {listError && (
-                        <p role="alert" className={`${PANEL} flex gap-x-3 gap-y-3 bg-red-50 px-4 py-4 text-sm text-text-primary dark:bg-red-400/10`}>
-                            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden />{listError}
-                        </p>
+                        <div role="alert" className={`${PANEL} flex flex-wrap items-center gap-3 bg-red-50 px-4 py-4 text-sm text-text-primary dark:bg-red-400/10`}>
+                            <CircleAlert className="h-4 w-4 shrink-0 text-error" aria-hidden /><span>{listError}</span>
+                            <button type="button" onClick={() => setRetry(n => n + 1)} className={BTN_SECONDARY}>Retry search</button>
+                        </div>
                     )}
 
                     {/* While the first list loads: three shimmering placeholders the shape of a card. */}
-                    {!list && !listError && [0, 1, 2].map(i => (
+                    {total === null && !listError && [0, 1, 2].map(i => (
                         <div key={i} aria-hidden className={`${PANEL} flex gap-x-4 px-5 py-5`}>
                             <div className="recruitment-shimmer h-12 w-12 shrink-0 rounded-full" />
                             <div className="flex-1 space-y-2.5">
@@ -619,9 +638,12 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                             {pickedRecords.length > 0 && (
                                 <>
                                     <button type="button" onClick={()=>void exportSelected()} disabled={exporting} className={BTN_BAR}><Download className="h-4 w-4"/>Export to Excel</button>
-                                    <button type="button" onClick={() => setBulkSend(true)} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Send message</button>
+                                    <button type="button" onClick={() => setBulkSend({ applicationIds: pickedRecords.map(r => r.id) })} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Send message</button>
                                     <button type="button" onClick={() => pickAll(false)} className={`ml-auto inline-flex h-8 items-center gap-x-1 rounded-lg px-2 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-text-primary ${FOCUS}`}><X className="h-3.5 w-3.5" aria-hidden />Clear</button>
                                 </>
+                            )}
+                            {!loading && !listError && total !== null && total > PAGE_SIZE && (
+                                <button type="button" onClick={() => setBulkSend({ search: { filters, total } })} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Message all {formatCount(total)} matches</button>
                             )}
                         </div>
                     )}
@@ -666,6 +688,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 )}
             </div>
 
+            <Suspense fallback={<Spinner />}>
             {details && (
                 <CandidateDetails
                     orgId={orgId}
@@ -695,6 +718,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     }}
                 />
             )}
+            </Suspense>
         </div>
     );
 }

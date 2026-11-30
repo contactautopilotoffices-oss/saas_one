@@ -1,6 +1,7 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
+import React, { createContext, useContext, useLayoutEffect, useSyncExternalStore } from 'react';
 
 type Theme = 'light' | 'dark';
 
@@ -10,33 +11,49 @@ interface ThemeContextType {
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
+const APP_THEME = 'theme';
+const RECRUITMENT_THEME = 'recruitment-theme';
+type ThemeKey = typeof APP_THEME | typeof RECRUITMENT_THEME;
+const inMemoryTheme: Partial<Record<ThemeKey, Theme>> = {};
+const listeners = new Set<() => void>();
+
+function readTheme(key: ThemeKey): Theme {
+    if (inMemoryTheme[key]) return inMemoryTheme[key];
+    try { return localStorage.getItem(key) === 'dark' ? 'dark' : 'light'; } catch { return 'light'; }
+}
+
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    window.addEventListener('storage', listener);
+    return () => {
+        listeners.delete(listener);
+        window.removeEventListener('storage', listener);
+    };
+}
+
+const defaultTheme = (): Theme => 'light';
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-    const [theme, setTheme] = useState<Theme>('light');
+    const pathname = usePathname() ?? '';
+    const key = /\/recruitment\/?$/.test(pathname) ? RECRUITMENT_THEME : APP_THEME;
+    const lightOnly = /\/(?:hr-tickets|hr-assistant\/documents|hiring-requests)\/?$/.test(pathname);
+    const theme = useSyncExternalStore(subscribe, () => lightOnly ? 'light' : readTheme(key), defaultTheme);
 
-    // Initialize theme from localStorage or system preference
-    useEffect(() => {
-        let savedTheme: Theme | null = null;
-        try {
-            savedTheme = localStorage.getItem('theme') as Theme | null;
-        } catch {}
-        if (savedTheme) {
-            setTheme(savedTheme);
-            document.documentElement.classList.toggle('dark', savedTheme === 'dark');
-        } else {
-            // Default to light for a unified white experience
-            setTheme('light');
-            document.documentElement.classList.remove('dark');
-        }
-    }, []);
+    // Apply before paint so the document and its dialogs switch together on navigation.
+    useLayoutEffect(() => {
+        document.documentElement.classList.toggle('dark', theme === 'dark');
+    }, [theme]);
 
     const toggleTheme = () => {
+        if (lightOnly) return;
         const newTheme = theme === 'light' ? 'dark' : 'light';
-        setTheme(newTheme);
         try {
-            localStorage.setItem('theme', newTheme);
-        } catch {}
-        document.documentElement.classList.toggle('dark', newTheme === 'dark');
+            localStorage.setItem(key, newTheme);
+            delete inMemoryTheme[key];
+        } catch {
+            inMemoryTheme[key] = newTheme;
+        }
+        listeners.forEach(listener => listener());
     };
 
     return (

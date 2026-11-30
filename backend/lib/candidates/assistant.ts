@@ -14,7 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import type { CandidateRoleFacts } from "./access";
-import { listActions } from "./actions";
+import { listActions, namesOf } from "./actions";
 import {
   ECHO_KINDS, ECHO_MAX_HISTORY, ECHO_MAX_TEXT, ECHO_TOOLS, ECHO_VIEWS,
   type EchoContext, type EchoNav, type EchoReply, type EchoRoute, type EchoSource, type EchoTurn,
@@ -38,6 +38,7 @@ export interface EchoCtx {
   admin: SupabaseClient;
   orgId: string;
   userId: string;
+  userName?: string;
   roles: CandidateRoleFacts;
   now: Date;
   context: EchoContext;
@@ -178,9 +179,11 @@ const dayAndClock = (iso: string) => new Date(iso).toLocaleString("en-IN", { wee
 const daysSince = (iso: string | null | undefined, now: Date) => (iso ? Math.max(0, Math.floor((+now - Date.parse(iso)) / DAY)) : null);
 const squash = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
-function greeting(now: Date): string {
+function greeting(now: Date, fullName?: string | null): string {
   const hour = Number(new Date(now).toLocaleString("en-GB", { hour: "2-digit", hour12: false, timeZone: IST }));
-  return hour < 12 ? "Good morning." : hour < 17 ? "Good afternoon." : "Good evening.";
+  const salutation = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const name = fullName?.trim().split(/\s+/, 1)[0].slice(0, 48);
+  return `${salutation}${name ? `, ${name}` : ""}.`;
 }
 
 function inMinutes(iso: string, now: Date): string {
@@ -261,42 +264,62 @@ async function resolvePosition(ctx: EchoCtx, route: EchoRoute): Promise<Resolved
 // ---------------------------------------------------------------------------
 
 async function brief(ctx: EchoCtx): Promise<EchoReply> {
-  const data = await recruitmentDashboard(ctx.admin, ctx.orgId, ctx.now, false, { userId: ctx.userId, roles: ctx.roles });
+  const [data, names] = await Promise.all([
+    recruitmentDashboard(ctx.admin, ctx.orgId, ctx.now, false, { userId: ctx.userId, roles: ctx.roles }, true),
+    namesOf(ctx.admin, [ctx.userId]),
+  ]);
+  const hello = greeting(ctx.now, names.get(ctx.userId)?.trim() || ctx.userName);
   const scope = data.myWork ? "mine" : "team";
   const work = data.myWork ?? data.today;
   const facts = briefingFacts(data, scope, ctx.now);
-  const yours = scope === "mine" ? "Your" : "The team's";
   const next = work.interviews.find((iv) => iv.status === "scheduled" && Date.parse(iv.at) >= +ctx.now);
-
-  // Most time-sensitive first; at most three.
-  const lines: { display: string; spoken: string }[] = [];
+  const lines: { priority: number; display: string; spoken: string; link: NonNullable<EchoReply["links"]>[number] }[] = [];
+  const add = (priority: number, view: EchoNav["view"], label: string, display: string, spoken = display) =>
+    lines.push({ priority, display, spoken, link: { label, nav: { view } } });
   if (next) {
     const when = inMinutes(next.at, ctx.now);
-    lines.push({ display: `${yours} next interview is with ${next.candidateName} ${when}.`, spoken: `${yours} next interview starts ${when}.` });
+    const soon = Date.parse(next.at) - +ctx.now < 60 * 60_000;
+    const yours = scope === "mine" ? "Your" : "The team's";
+    const later = Number(facts.remaining) > 1 ? ` There are ${facts.remaining} interviews left today.` : "";
+    add(soon ? 0 : 6, "interviews", `${facts.remaining} upcoming today`,
+      `${yours} next interview is with ${next.candidateName} ${when}.${later}`,
+      `${yours} next interview starts ${when}.${later}`);
   }
-  const count = (n: string, one: string, many: string, tail: string) => {
-    if (Number(n) > 0) lines.push({ display: `${plural(Number(n), one, many)} ${tail}.`, spoken: `${plural(Number(n), one, many)} ${tail}.` });
-  };
-  count(facts.attendance, "interview", "interviews", "earlier today still need attendance marked");
-  count(facts.scorecards, "scorecard is", "scorecards are", "still pending");
-  count(facts.offers, "offer is", "offers are", "awaiting a decision");
-  count(facts.waiting, "candidate is", "candidates are", "waiting on a next step");
-  const top = lines.slice(0, 3);
-
-  if (!top.length) {
-    const idle = `${greeting(ctx.now)} Nothing needs you right now. I can find candidates, prepare an interview, answer HR policy questions and explain where something is stuck.`;
-    return say("brief", idle);
+  const emails = Number(facts.emails), profiles = Number(facts.profiles);
+  if (emails) {
+    const urgent = work.emails?.filter(mail => mail.priority === "urgent").length ?? 0;
+    add(urgent ? 1 : profiles ? 4 : 7, "email", "Review inbox",
+      urgent ? `The inbox has ${plural(urgent, "urgent email", "urgent emails")} to review.`
+        + (profiles ? ` It also has ${plural(profiles, "candidate profile", "candidate profiles")} awaiting review.` : "")
+        : profiles ? `The inbox has ${plural(profiles, "candidate profile", "candidate profiles")} awaiting review.`
+          : `${plural(emails, "email needs", "emails need")} attention.`);
   }
+  const attendance = Number(facts.attendance), scorecards = Number(facts.scorecards);
+  if (attendance || scorecards) {
+    const attendanceLine = `Attendance still needs to be recorded for ${plural(attendance, "interview", "interviews")} from earlier today.`;
+    const scorecardLine = `${plural(scorecards, "interview scorecard is", "interview scorecards are")} waiting for feedback.`;
+    add(attendance ? 2 : 5, attendance ? "interviews" : "scorecards", attendance ? "Update attendance" : "Review scorecards",
+      [attendance && attendanceLine, scorecards && scorecardLine].filter(Boolean).join(" "));
+  }
+  const approvals = work.offersAwaiting.filter(offer => offer.status === "pending");
+  const replies = work.offersAwaiting.length - approvals.length;
+  if (approvals.length || replies) {
+    const approvalLine = `${plural(approvals.length, "offer needs", "offers need")} an approval decision.`;
+    const replyLine = `${plural(replies, "sent offer is", "sent offers are")} awaiting a candidate response.`;
+    add(approvals.length ? 3 : 8, "offers", "Review offers", [approvals.length && approvalLine, replies && replyLine].filter(Boolean).join(" "));
+  }
+  const waiting = Number(facts.waiting);
+  if (waiting) {
+    add(9, "pipeline", "Review pipeline", `${plural(waiting, "candidate has", "candidates have")} been waiting past the screening target.`);
+  }
+  const top = lines.sort((a, b) => a.priority - b.priority).slice(0, 3);
+  if (!top.length) return say("brief", `${hello} Nothing needs you right now.`);
   return {
     tool: "brief",
-    display: [greeting(ctx.now), ...top.map((l) => l.display)].join(" "),
-    spoken: [greeting(ctx.now), ...top.map((l) => l.spoken)].join(" "),
+    display: [hello, ...top.map((l) => l.display)].join(" "),
+    spoken: [hello, ...top.map((l) => l.spoken)].join(" "),
     sources: [],
-    links: [
-      { label: `${facts.remaining} to go today`, nav: { view: "interviews" } },
-      { label: `${plural(Number(facts.scorecards), "scorecard", "scorecards")} pending`, nav: { view: "scorecards" } },
-      { label: `${plural(Number(facts.offers), "offer", "offers")} awaiting`, nav: { view: "offers" } },
-    ],
+    links: [...new Map(top.map(line => [line.link.nav.view, line.link])).values()],
   };
 }
 

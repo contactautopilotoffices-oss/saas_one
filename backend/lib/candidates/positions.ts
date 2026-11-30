@@ -127,7 +127,6 @@ async function interviewsDoneFor(client: SupabaseClient, orgId: string, position
 
 /** Open positions first, newest first; `status` narrows. */
 export async function listPositions(client: SupabaseClient, orgId: string, status: "open" | "closed" | "all" = "open", complete = false, ownerId?: string, includeActivity = true): Promise<Position[]> {
-  const { outreach } = await loadRecruitmentConfig(client, orgId);
   const query = (columns: string) => {
     let q = client.from("candidate_positions").select(columns).eq("organization_id", orgId).is("deleted_at", null);
     if (status !== "all") q = q.eq("status", status);
@@ -140,22 +139,43 @@ export async function listPositions(client: SupabaseClient, orgId: string, statu
     if (error) throw error;
     return (data ?? []) as unknown as Record<string, unknown>[];
   };
-  const rows = await read(POSITION_COLUMNS + DETAIL_COLUMNS).catch(error =>
-    detailsMissing(error) ? read(POSITION_COLUMNS).catch(e => fail("load the positions", e)) : fail("load the positions", error));
+  const [rows, { outreach }] = await Promise.all([
+    read(POSITION_COLUMNS + DETAIL_COLUMNS).catch(error =>
+      detailsMissing(error) ? read(POSITION_COLUMNS).catch(e => fail("load the positions", e)) : fail("load the positions", error)),
+    loadRecruitmentConfig(client, orgId),
+  ]);
   const positions: Position[] = [];
   for (let i = 0; i < rows.length; i += 100) {
     const batch = rows.slice(i, i + 100);
     const ids = batch.map(r => r.id as string);
-    const [counts, names, jds, done] = await Promise.all([
-      includeActivity ? countsFor(client, orgId, ids) : null, namesOf(client, batch.map(r => r.recruiter_id as string).filter(Boolean)),
-      jdLinksFor(client, orgId, ids), includeActivity ? interviewsDoneFor(client, orgId, ids) : null,
+    const [activity, names, jds] = await Promise.all([
+      includeActivity ? positionActivity(client, orgId, ids) : null,
+      namesOf(client, batch.map(r => r.recruiter_id as string).filter(Boolean)),
+      jdLinksFor(client, orgId, ids),
     ]);
     positions.push(...batch.map(row => ({
-      ...toPosition(row, counts?.get(row.id as string) ?? emptyCounts(), false, names, outreach.holidays), jd: jds.get(row.id as string) ?? null,
-      ...(done ? { interviewsDone: done.get(row.id as string) ?? 0 } : {}),
+      ...toPosition(row, activity?.counts.get(row.id as string) ?? emptyCounts(), false, names, outreach.holidays), jd: jds.get(row.id as string) ?? null,
+      ...(activity?.done ? { interviewsDone: activity.done.get(row.id as string) ?? 0 } : {}),
     })));
   }
   return positions;
+}
+
+async function positionActivity(client: SupabaseClient, orgId: string, ids: string[]) {
+  const { data, error } = await client.rpc("recruitment_position_activity", { p_org: orgId, p_positions: ids });
+  if (error && ["PGRST202", "42883", "42P01"].includes(error.code)) {
+    const [counts, done] = await Promise.all([countsFor(client, orgId, ids), interviewsDoneFor(client, orgId, ids)]);
+    return { counts, done };
+  }
+  if (error) fail("count position activity", error);
+  const counts = new Map(ids.map(id => [id, emptyCounts()]));
+  const done = new Map<string, number>();
+  for (const row of (data ?? []) as { position_id: string; stage: Stage | null; total: number }[]) {
+    const stages = counts.get(row.position_id);
+    if (row.stage === null) done.set(row.position_id, Number(row.total));
+    else if (stages) stages[row.stage] = Number(row.total);
+  }
+  return { counts, done };
 }
 
 export async function getPosition(client: SupabaseClient, orgId: string, id: string): Promise<Position> {

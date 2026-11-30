@@ -17,6 +17,15 @@ export async function GET(request: Request) {
   const status = params.get("status");
   try {
     const yours = params.get("scope") === "mine" && !resolveCandidateAccess(auth.roles, "configure");
+    if (params.get("view") === "picker") {
+      let picker = auth.admin.from("candidate_positions").select("id, title, location, openings")
+        .eq("organization_id", auth.orgId).is("deleted_at", null);
+      if (status !== "all") picker = picker.eq("status", status === "closed" ? "closed" : "open");
+      if (yours) picker = picker.or(`recruiter_id.eq.${auth.user.id},and(recruiter_id.is.null,created_by.eq.${auth.user.id})`);
+      const { data, error } = await picker.order("created_at", { ascending: false }).order("id").limit(200);
+      if (!error) return NextResponse.json({ positions: data });
+      if (!["42703", "PGRST204"].includes(error.code)) throw error;
+    }
     return NextResponse.json({ positions: await listPositions(auth.admin, auth.orgId, status === "closed" || status === "all" ? status : "open", false, yours ? auth.user.id : undefined, params.get("view") !== "pipeline") });
   } catch (error) {
     return errorResponse(error, "Couldn't load the positions");

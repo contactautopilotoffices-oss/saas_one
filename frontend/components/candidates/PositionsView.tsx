@@ -2,7 +2,6 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Briefcase, Building2, CalendarDays, ChevronDown, ChevronRight, CircleDot, LayoutGrid, List, ClipboardPaste, FileUp, Info, Layers, MapPin, MoreHorizontal, PencilLine, Plus, RotateCcw, Search, Trash2, Users, XCircle } from 'lucide-react';
-import type { Preferences } from '@/backend/lib/candidates/query-spec';
 import { boardColumns, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { EMPLOYMENT_TYPE_LABELS, PRIORITY_LABELS, type Position, type PositionReadResponse } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
@@ -25,17 +24,6 @@ import { BTN_PRIMARY, BTN_SECONDARY, CARD, CARD_HOVER, Dialog, EmptyState, INPUT
  * and "View pipeline" in the footer, and a 3px status edge.
  * Spacing: two-axis utilities only (px-4, gap-x-2): app/globals.css redefines p-* and gap-* on an 8px scale.
  */
-
-/** How a preference reads as a chip, for the Search view when a position's filters are loaded. */
-export function preferLabels(prefer: Preferences): { key: keyof Preferences; label: string }[] {
-    const out: { key: keyof Preferences; label: string }[] = [];
-    if (prefer.roles?.length) out.push({ key: 'roles', label: `Role: ${prefer.roles.join(' / ')}` });
-    if (prefer.locations?.length) out.push({ key: 'locations', label: `Location: ${prefer.locations.join(' / ')}` });
-    if (prefer.min_relevant_exp_months !== undefined) out.push({ key: 'min_relevant_exp_months', label: `Relevant exp ≥ ${Math.round((prefer.min_relevant_exp_months / 12) * 10) / 10} yrs` });
-    if (prefer.max_notice_days !== undefined) out.push({ key: 'max_notice_days', label: `Notice ≤ ${prefer.max_notice_days} days` });
-    if (prefer.max_expected_inhand !== undefined) out.push({ key: 'max_expected_inhand', label: `Expected ≤ ₹${Math.round(prefer.max_expected_inhand / 1000)}K/month` });
-    return out;
-}
 
 /** Visible focus everywhere on this screen: a primary outline (owner 2026-11-25). */
 const FOCUS = 'outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';

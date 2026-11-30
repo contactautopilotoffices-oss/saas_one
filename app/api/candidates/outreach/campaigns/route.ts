@@ -19,6 +19,9 @@ export async function GET(request: Request) {
   const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
   if (auth.error) return auth.error;
   try {
+    if (new URL(request.url).searchParams.get("view") === "mailboxes") {
+      return NextResponse.json({ mailboxes: await sendingMailboxes(auth.admin, auth.orgId) });
+    }
     const [campaigns, mailboxes] = await Promise.all([listCampaigns(auth.admin, auth.orgId), sendingMailboxes(auth.admin, auth.orgId)]);
     return NextResponse.json({ campaigns, mailboxes });
   } catch (error) {
@@ -41,6 +44,7 @@ export async function POST(request: Request) {
     if (body.action === "preview") return NextResponse.json(await previewCampaign(auth.admin, auth.orgId, body));
     if (body.action !== "send") return NextResponse.json({ error: "Choose preview or send." }, { status: 400 });
     const campaign = await createCampaign(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body);
+    if (body.search) return NextResponse.json({ campaign, processed: 0, done: campaign.status === "done" || campaign.status === "cancelled" });
     const first = await processCampaign(auth.admin, auth.orgId, campaign.id, defaultCampaignSenders(auth.admin, auth.orgId));
     return NextResponse.json({ campaign: await getCampaign(auth.admin, auth.orgId, campaign.id), ...first });
   } catch (error) {

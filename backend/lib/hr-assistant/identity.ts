@@ -10,7 +10,7 @@ export const BOT_TITLE = `${BOT_NAME} · HR Assistant`;
 // Opt-in route allowlist: newly added screens never show Otto until explicitly listed here.
 const ORG_UUID = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const DASHBOARD_SECTION =
-  "(?:dashboard|accounts(?:\\/(?:bounty|grievance|invoices|po\\/[^/]+))?|ai-assistant(?:\\/train)?|ai-tickets|aop|book-room|crm(?:\\/(?:abm|activities|ai|calendar|campaigns|coaching|followups|help|import|leads|marketing|performance|playbooks|reports|settings|signals|spend|target|tasks))?|flow-map|hiring-requests|hr-assistant\\/documents|hr-tickets|meera|org-efficiency|org-progress|petty-cash|procurement-management|properties\\/[^/]+\\/(?:dashboard|guest-requests|utilities\\/analytics)|recruitment|rooms|satej|settings(?:\\/escalation)?|users)";
+  "(?:dashboard|accounts(?:\\/(?:bounty|grievance|invoices|po\\/[^/]+))?|ai-assistant(?:\\/train)?|ai-tickets|aop|book-room|crm(?:\\/(?:abm|activities|ai|calendar|campaigns|coaching|followups|help|import|leads|marketing|performance|playbooks|reports|settings|signals|spend|target|tasks))?|flow-map|hr-assistant\\/documents|hr-tickets|meera|org-efficiency|org-progress|petty-cash|procurement-management|properties\\/[^/]+\\/(?:dashboard|guest-requests|utilities\\/analytics)|rooms|satej|settings(?:\\/escalation)?|users)";
 const EXACT_BOT_PATHS = new Set(["/dashboard", "/procurement", "/master"]);
 const ALLOWED_BOT_PATTERNS = [
   new RegExp(`^(?:\\/${ORG_UUID})?\\/${DASHBOARD_SECTION}$`),

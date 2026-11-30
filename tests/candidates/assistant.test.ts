@@ -53,20 +53,28 @@ it('accepts only a turn: text or a registered tool, capped history, checked ids'
   assert.equal(parseTurn({ resume: route({ tool: 'brief' }) })!.resume!.tool, 'brief');
 });
 
-it('briefs from recorded facts, keeps names off the spoken line, and never turns a failed read into zero', async () => {
+it('greets the recruiter by name and changes the spoken brief as the work changes', async () => {
   const { db, add, ctx, deps } = await fixture();
+  const brief = (context = ctx()) => echoTurn(context, parseTurn({ resume: route({ tool: 'brief' }) })!, deps());
   try {
-    const idle = await echoTurn(ctx(), parseTurn({ resume: route({ tool: 'brief' }) })!, deps());
-    assert.match(idle.display, /Nothing needs you right now/);
+    const idle = await brief({ ...ctx(), userName: 'Stale Metadata' });
+    assert.match(idle.spoken, /^Good afternoon, Sanil\. Nothing needs you right now/);
+    assert.equal(idle.links, undefined);
 
     await add('Rahul Mehta', '2026-11-30T12:55');
-    const reply = await echoTurn(ctx(), parseTurn({ resume: route({ tool: 'brief' }) })!, deps());
+    await add('Feedback Candidate', '2026-11-30T10:00');
+    await db.query("update recruitment_interviews set status = 'done' where at < $1", [now.toISOString()]);
+    const reply = await brief();
     assert.match(reply.display, /next interview is with Rahul Mehta in 25 minutes/);
     assert.match(reply.spoken, /next interview starts in 25 minutes/);
-    assert.ok(!reply.spoken.includes('Rahul'), 'names stay on screen');
+    assert.ok(!/Rahul|Feedback Candidate/.test(reply.spoken), 'candidate names stay on screen');
+    assert.deepEqual(reply.links?.map(link => link.nav.view), ['interviews', 'scorecards']);
+    const later = await brief({ ...ctx(), now: new Date('2026-11-30T05:45:00Z') });
+    assert.match(later.spoken, /^Good morning, Sanil\. 1 interview scorecard is waiting for feedback\./);
+    assert.deepEqual(later.links?.map(link => link.nav.view), ['scorecards', 'interviews']);
 
     await db.exec('alter table recruitment_interviews rename to recruitment_interviews_gone');
-    const broken = await echoTurn(ctx(), parseTurn({ resume: route({ tool: 'brief' }) })!, deps());
+    const broken = await brief();
     assert.equal(broken.unavailable, true);
     assert.ok(!/\b0\b|Nothing needs you/.test(broken.display), 'an unreadable source is not an empty queue');
   } finally { await db.close(); }

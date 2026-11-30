@@ -12,15 +12,28 @@ import tailwind from '@tailwindcss/postcss';
 test('recruitment navigation, layouts, theme and responsive error states', { timeout: 180000 }, async () => {
  const root = process.cwd();
  const bundle = await build({
-  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace'; import {ThemeProvider} from './frontend/context/ThemeContext'; import LegacyRequests from './app/(dashboard)/[orgId]/hiring-requests/page'; createRoot(document.getElementById('root')).render(<ThemeProvider>{location.pathname.endsWith("/hiring-requests")?<LegacyRequests/>:<Workspace orgId="test-org"/>}</ThemeProvider>);`, loader:'tsx', resolveDir:root },
+  stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {usePathname} from 'next/navigation';
+   import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace';
+   import {ThemeProvider} from './frontend/context/ThemeContext';
+   import LegacyRequests from './app/(dashboard)/[orgId]/hiring-requests/page';
+   import HrTickets from './app/(dashboard)/[orgId]/hr-tickets/page';
+   const params=Promise.resolve({orgId:'test-org'});
+   function App() {
+    const path=usePathname();
+    if(path.endsWith('/hiring-requests')) return <LegacyRequests/>;
+    if(path.endsWith('/hr-tickets')) return <HrTickets params={params}/>;
+    return <Workspace orgId="test-org"/>;
+   }
+   createRoot(document.getElementById('root')).render(<ThemeProvider><App/></ThemeProvider>);`, loader:'tsx', resolveDir:root },
   bundle:true, write:false, format:'iife', platform:'browser', tsconfig:resolve('tsconfig.json'), define:{'process.env.NODE_ENV':'"development"','process.env':'{}'},
   plugins:[{name:'test-host', setup(b){
-   b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar)$/}, args=>({path:args.path,namespace:'host'}));
+   b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent)$/}, args=>({path:args.path,namespace:'host'}));
    b.onLoad({filter:/.*/,namespace:'host'}, args=>({loader:'jsx',resolveDir:root,contents:
     args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},membership:{},loading:false});` :
     args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr'];` :
+    args.path.includes('HRTicketsContent') ? `import React from 'react'; export default function Tickets(){return <h1>HR Helpdesk</h1>;}` :
     args.path==='next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
-    `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>location.pathname; export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
+    `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>useSyncExternalStore(sub,()=>location.pathname); export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   }}]
  });
  const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components";'),{from:resolve('app/globals.css')})).css;
@@ -39,6 +52,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    const page=await browser.newPage({viewport:{width,height:1000},reducedMotion:'reduce'});
    page.setDefaultTimeout(10_000);
    const errors=[]; page.on('pageerror',e=>{errors.push(e.message); console.error(e.stack)});
+   if (width===390) await page.addInitScript(() => {
+    const timeout=AbortSignal.timeout;
+    let first=true;
+    AbortSignal.timeout=ms=>{
+     if (first && ms===15_000) { first=false; return timeout.call(AbortSignal,100); }
+     return timeout.call(AbortSignal,ms);
+    };
+   });
    const candidate = {id:'candidate-1',candidateId:'person-1',fullName:'Asha Rao',email:'asha@example.com',phone:'9876543210',currentDesignation:'Facility Manager',currentOrganization:'Example Ltd',location:'Mumbai',role:'Senior Facility Manager',status:'in_process',totalExpMonths:72,relevantExpMonths:48,noticePeriodDays:30,currentInhand:50000,expectedInhand:65000,sheetId:null,sheetName:null,sourceRow:null,candidateSource:'Referral',sourcingDate:'2026-11-20',remark:null,createdAt:'2026-11-20',updatedAt:'2026-11-25',deletedAt:null,indexed:true};
    const stages=[{key:'screening',name:'Screening',column:'Screening',kind:'progress',tone:'violet',whatsapp:false,message:null,needsRemark:false,hidden:false},{key:'interview',name:'Interview',column:'Interview',kind:'progress',tone:'teal',whatsapp:false,message:null,needsRemark:false,hidden:false}];
    const position={id:'position-1',title:'Senior Facility Manager',status:'open',department:'Operations',location:'Mumbai',employmentType:'full_time',createdAt:'2026-11-20',daysOpen:6,targetDays:30,inPipeline:1,counts:{screening:1},filters:{},prefer:{},summary:'Lead workplace operations and a growing facilities team.',openings:2,recruiterId:null,budgetMin:null,budgetMax:null};
@@ -56,7 +77,9 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     const url=route.request().url();
     let body;
     if(url.includes('/recruitment/access?')) {
-     if (++accessReads===1 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
+     accessReads++;
+     if (accessReads<=2 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
+     if (accessReads===1 && width===390) return; // Let the client's short first deadline expire.
      body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
     }
     else if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
@@ -99,10 +122,16 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     if(body?.today){body.myWork=body.today;body.myInterviewWeek=body.interviewWeek;body.myRoleIds=[position.id];}
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body || {error:'Could not load this section. Try again.'})});
    });
-   await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment`);
+   await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment${width===390?'?view=pipeline':''}`);
    if (width===1440) {
     await page.getByRole('alert').getByText('Test access failure').waitFor();
-    await page.getByRole('button',{name:'Try again'}).click();
+    assert.equal(accessReads,2,'a persistent 503 uses one automatic retry');
+    await page.getByRole('button',{name:'Try again'}).waitFor();
+    await page.evaluate(()=>dispatchEvent(new Event('online')));
+   } else {
+    await page.getByRole('heading',{name:'Pipeline',exact:true,level:1}).waitFor();
+    assert.equal(accessReads,2,'the workspace retries and opens the requested tab after a timeout');
+    await page.locator('#recruitment-nav-home').click();
    }
    await page.getByRole('tab',{name:'Overview',exact:true}).waitFor();
    await page.evaluate(()=>document.fonts.ready);
@@ -221,7 +250,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await screen.getByRole('button',{name:'Cards',exact:true}).click();
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).waitFor();
     }
-    if(id==='resumes') { assert.equal(await page.getByRole('button',{name:'Upload resumes',exact:true}).count(),1); await screen.getByRole('button',{name:'Import & sources',exact:true}).click(); await screen.getByRole('heading',{name:'Add resumes',exact:true}).waitFor(); await screen.getByRole('button',{name:'Resume library',exact:true}).click(); }
+    if(id==='resumes') { const importTab=screen.getByRole('button',{name:'Import & sources',exact:true}); await importTab.waitFor(); assert.equal(await page.getByRole('button',{name:'Upload resumes',exact:true}).count(),1); await importTab.click(); await screen.getByRole('heading',{name:'Add resumes',exact:true}).waitFor(); await screen.getByRole('button',{name:'Resume library',exact:true}).click(); }
     if(id==='outreach') { await screen.getByRole('button',{name:'Choose candidates',exact:true}).click(); assert.equal(await page.locator('#recruitment-nav-search').getAttribute('aria-current'),'page'); await page.locator('#recruitment-nav-outreach').click(); }
     if(id==='sheets') { assert.equal(await screen.getByRole('button',{name:'Clear all data',exact:true}).count(),0); await screen.getByRole('button',{name:'Import a sheet',exact:true}).click(); await screen.getByRole('heading',{name:'Bring your sourcing data together'}).waitFor(); }
     if(id==='dashboard') { await screen.getByRole('button',{name:'Role health',exact:true}).click(); await screen.getByRole('region',{name:'Roles',exact:true}).waitFor(); }
@@ -270,7 +299,21 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:'Switch to dark theme'}).click();
    assert.ok(await page.locator('html').evaluate(el=>el.classList.contains('dark')));
    assert.equal(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(23, 23, 23)');
+   assert.deepEqual(await page.evaluate(()=>[localStorage.getItem('theme'),localStorage.getItem('recruitment-theme')]),[null,'dark']);
+   if(width===1440){
+    await page.evaluate(()=>history.replaceState(null,'','/test-org/hr-tickets?tab=tasks'));
+    await page.getByRole('heading',{name:'HR Helpdesk'}).waitFor();
+    assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false);
+    await page.evaluate(()=>localStorage.setItem('theme','dark'));
+    await page.reload();
+    await page.getByRole('heading',{name:'HR Helpdesk'}).waitFor();
+    assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false,'HR stays light with an old app-wide dark setting');
+    await page.evaluate(()=>history.replaceState(null,'','/test-org/recruitment'));
+    await page.getByRole('button',{name:'Switch to dark theme',pressed:true}).waitFor();
+    assert.ok(await page.locator('html').evaluate(el=>el.classList.contains('dark')));
+   }
    await page.getByRole('button',{name:'Switch to light theme'}).click();
+   assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false);
    assert.equal(await page.getByRole('link',{name:'Autopilot',exact:true}).getAttribute('href'),'/test-org/hr-tickets');
    assert.deepEqual(errors,[]);
    if(width===1440){await page.goto(`http://127.0.0.1:${server.address().port}/test-org/hiring-requests`);await page.waitForURL('**/test-org/recruitment?view=requisitions');}

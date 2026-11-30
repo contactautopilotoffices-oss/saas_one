@@ -28,7 +28,8 @@ export async function POST(request: Request) {
   const input = parseTurn(body);
   if (!input) return NextResponse.json({ error: "Say or type what you need, in up to 500 characters." }, { status: 400 });
   try {
-    const ctx = { admin: auth.admin, orgId: auth.orgId, userId: auth.user.id, roles: auth.roles, now: new Date(), context: input.context, history: input.history };
+    const userName = auth.user.user_metadata?.full_name ?? auth.user.user_metadata?.name;
+    const ctx = { admin: auth.admin, orgId: auth.orgId, userId: auth.user.id, userName: typeof userName === "string" ? userName : undefined, roles: auth.roles, now: new Date(), context: input.context, history: input.history };
     const reply = await echoTurn(ctx, input, defaultEchoDeps(ctx, {
       allowSearch: () => !rateLimited("search", auth.user.id, SEARCH_RATE_LIMIT),
       // The HR policy assistant keeps its own access rule and its own log.

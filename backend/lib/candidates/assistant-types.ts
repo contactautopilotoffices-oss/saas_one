@@ -48,7 +48,7 @@ export interface EchoReply {
   tool: EchoTool;
   /** Everything, for the screen. */
   display: string;
-  /** What may be read aloud: counts and times, never names, pay, contact details or feedback. */
+  /** What may be read aloud: the signed-in person's greeting, counts and times. Candidate names stay on screen. */
   spoken: string;
   /** The server's signature over `spoken` for this person: the speak route voices nothing else. Absent when the server has no signing key. */
   spokenSig?: string;

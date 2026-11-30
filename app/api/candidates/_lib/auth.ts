@@ -35,15 +35,18 @@ export async function requireCandidateAccess(orgId: unknown, permission: Candida
   return { user, orgId, admin: getCandidatesAdmin(), roles };
 }
 
+/**
+ * Owner 2026-11-30: "all HR logins must see all pipeline and positions". Every login that reached here already has
+ * Recruitment access, so this only checks that the position exists in the organisation; the 2026-11-29 rule that kept a
+ * pipeline to its assigned recruiter (or creator) is gone. The Tech "configure" capability still skips the lookup.
+ */
 export async function requirePositionOwner(auth: Extract<AuthResult, { orgId: string }>, positionId: unknown) {
   if (resolveCandidateAccess(auth.roles, "configure")) return;
-  if (typeof positionId !== "string" || !UUID.test(positionId)) throw new CandidateActionError(403, "Choose a position assigned to you.");
-  const { data, error } = await auth.admin.from("candidate_positions").select("recruiter_id, created_by")
+  if (typeof positionId !== "string" || !UUID.test(positionId)) throw new CandidateActionError(404, "Choose a position.");
+  const { data, error } = await auth.admin.from("candidate_positions").select("id")
     .eq("organization_id", auth.orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (error) throw error;
-  if (!data || (data.recruiter_id ?? data.created_by) !== auth.user.id) {
-    throw new CandidateActionError(403, "Only the assigned recruiter or HR Head can work on this pipeline.");
-  }
+  if (!data) throw new CandidateActionError(404, "That position was not found.");
 }
 
 export async function requirePositionResource(

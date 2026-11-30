@@ -290,7 +290,20 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
 
             {tab === 'overview' && <div role="tabpanel" id="hub-panel-overview" aria-labelledby="hub-tab-overview" className="flex flex-col gap-4">
             <div className={hasEmails?'halo-top':undefined}>
-                {hasEmails&&<section aria-label="Important recruitment emails" className={`${GLASS} min-w-0 space-y-2 p-5`}><h2 className={H2}>Emails needing attention · {emails.length}</h2>{emails.slice(0,5).map(m=><a key={m.id} href={`?view=email&mailId=${encodeURIComponent(m.id)}`} className="block rounded-xl bg-surface-elevated p-3 text-sm transition-colors hover:bg-muted"><strong>{m.priority} · {m.subject}</strong><span className="mt-1 block text-text-secondary">{m.summary}</span><span className="mt-1 block text-xs font-semibold text-primary-dark dark:text-primary">{scope==='team'?`Owner: ${m.ownerName??'Unassigned'} · `:''}{m.profiles?`${m.profiles} profile(s) to review · `:''}Open email →</span></a>)}</section>}
+                {hasEmails && (
+                    <section aria-label="Important recruitment emails" className={`${GLASS} flex h-96 min-w-0 flex-col gap-2 p-5`}>
+                        <h2 className={H2}>Emails needing attention · {emails.length}</h2>
+                        <div role="group" aria-label="Email alerts" tabIndex={0} className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+                            {emails.map(m => (
+                                <a key={m.id} href={`?view=email&mailId=${encodeURIComponent(m.id)}`} className="block rounded-xl bg-surface-elevated p-3 text-sm transition-colors hover:bg-muted">
+                                    <strong>{m.priority} · {m.subject}</strong>
+                                    <span className="mt-1 block text-text-secondary">{m.summary}</span>
+                                    <span className="mt-1 block text-xs font-semibold text-primary-dark dark:text-primary">{scope === 'team' ? `Owner: ${m.ownerName ?? 'Unassigned'} · ` : ''}{m.profiles ? `${m.profiles} profile(s) to review · ` : ''}Open email →</span>
+                                </a>
+                            ))}
+                        </div>
+                    </section>
+                )}
 
                 {/* The totals as stat cards: a tinted icon, the number, and the week as a dot matrix. */}
                 <div role="group" aria-label="Team totals" className={`grid min-w-0 grid-cols-2 gap-3 ${hasEmails?'':'lg:grid-cols-4'}`}>
