@@ -29,6 +29,15 @@ create table if not exists abm_campaign_requests (
   -- The one-line brief typed in the form, kept verbatim for context.
   intent               text,
 
+  -- Where the leads come from.
+  --   'oppora' = discover them with Oppora, which spends credits
+  --   'csv'    = the user uploaded a file, so no scraping and no credits
+  lead_source          text not null default 'oppora'
+                         check (lead_source in ('oppora','csv')),
+  csv_filename         text,
+  csv_row_count        int,
+  csv_leads            jsonb,        -- the parsed rows, held until intake runs
+
   -- What to run, and where.
   campaign_name        text not null,
   target_property_id   uuid references properties(id) on delete set null,
@@ -37,7 +46,9 @@ create table if not exists abm_campaign_requests (
 
   -- How many people to reach. Band is what the user picked; min/max are the
   -- numbers it resolved to, stored so a later band rename cannot rewrite history.
-  outreach_band        text not null check (outreach_band in ('1-35','35-50','50-100')),
+  -- 'csv' means the size came from the uploaded file, not from a chosen range,
+  -- in which case min and max are both the usable row count.
+  outreach_band        text not null check (outreach_band in ('1-35','35-50','50-100','csv')),
   outreach_min         int  not null check (outreach_min >= 1),
   outreach_max         int  not null check (outreach_max >= outreach_min),
 
@@ -57,6 +68,22 @@ create table if not exists abm_campaign_requests (
   created_at           timestamptz not null default now(),
   updated_at           timestamptz not null default now()
 );
+
+-- Added separately so re-running against an earlier install picks them up.
+alter table abm_campaign_requests
+  add column if not exists lead_source  text not null default 'oppora';
+alter table abm_campaign_requests
+  add column if not exists csv_filename text;
+alter table abm_campaign_requests
+  add column if not exists csv_row_count int;
+alter table abm_campaign_requests
+  add column if not exists csv_leads    jsonb;
+
+do $$ begin
+  alter table abm_campaign_requests
+    add constraint abm_campaign_requests_lead_source_check
+    check (lead_source in ('oppora','csv'));
+exception when duplicate_object then null; end $$;
 
 create index if not exists idx_abm_campaign_requests_org
   on abm_campaign_requests (organization_id, requested_at desc);

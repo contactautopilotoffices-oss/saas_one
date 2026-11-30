@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
-import { getAbmClient } from '@/backend/lib/crm/abmClient';
+import { getAbmClient, isMissingTableError } from '@/backend/lib/crm/abmClient';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -156,6 +156,18 @@ export async function GET(request: NextRequest) {
     ]);
 
     if (leadsRes.error) {
+        // The ABM tables not existing yet is a setup state, not a failure.
+        // Report it the same way as missing credentials so the page can explain
+        // itself instead of showing a red error.
+        if (isMissingTableError(leadsRes.error)) {
+            return NextResponse.json({
+                configured: false,
+                reason: 'The ABM tables do not exist in this database yet. Apply supabase/migrations/20261126000001_abm_outbound_system.sql.',
+                totals: null,
+                funnel: [],
+                accounts: [],
+            });
+        }
         console.error('[crm/abm] lead read failed:', leadsRes.error.message);
         return NextResponse.json(
             { error: 'Could not read ABM leads', detail: leadsRes.error.message },

@@ -78,6 +78,116 @@ export function estimateCredits(band: OutreachBand | string): CreditEstimate | n
     };
 }
 
+/* ------------------------------------------------------------------ *
+ * CSV import
+ *
+ * The alternative to Oppora discovery: the user brings their own leads, so
+ * nothing is scraped and no credits are spent.
+ * ------------------------------------------------------------------ */
+
+export const MAX_CSV_ROWS = 500;
+
+/** Accepted column headings, lowercased. First match wins. */
+export const CSV_COLUMNS: Record<string, string[]> = {
+    first_name: ['first_name', 'first name', 'firstname', 'name', 'full_name', 'full name'],
+    last_name: ['last_name', 'last name', 'lastname', 'surname'],
+    company: ['company', 'company_name', 'company name', 'organisation', 'organization'],
+    designation: ['designation', 'title', 'job_title', 'job title', 'role'],
+    phone: ['phone', 'mobile', 'phone_number', 'phone number', 'contact', 'contact_number'],
+    email: ['email', 'email_address', 'email address', 'e-mail'],
+    linkedin_url: ['linkedin_url', 'linkedin', 'linkedin url', 'profile', 'profile_url'],
+    company_domain: ['company_domain', 'domain', 'website'],
+    target_area: ['target_area', 'area', 'location', 'city'],
+    industry: ['industry', 'sector'],
+};
+
+export interface CsvLead {
+    first_name: string;
+    last_name?: string;
+    company: string;
+    designation?: string;
+    phone?: string;
+    email?: string;
+    linkedin_url?: string;
+    company_domain?: string;
+    target_area?: string;
+    industry?: string;
+}
+
+export interface CsvParseResult {
+    leads: CsvLead[];
+    skipped: { row: number; reason: string }[];
+    /** Headings we recognised, so the UI can show what was actually mapped. */
+    mapped: string[];
+    unmapped: string[];
+}
+
+function pick(row: Record<string, unknown>, field: string): string {
+    const aliases = CSV_COLUMNS[field] || [];
+    for (const key of Object.keys(row)) {
+        if (aliases.includes(key.trim().toLowerCase())) {
+            const v = row[key];
+            if (v === null || v === undefined) return '';
+            return String(v).trim();
+        }
+    }
+    return '';
+}
+
+/**
+ * Turn raw parsed CSV rows into leads.
+ *
+ * A row needs at minimum a name and a company; without those the outreach copy
+ * has nothing to address. It also needs at least one way to reach the person,
+ * a phone, an email or a LinkedIn URL, otherwise it can never enter any queue.
+ * Everything rejected is reported with its row number rather than dropped
+ * silently.
+ *
+ * Shared by the upload form and the API, so the browser preview and what the
+ * server stores can never disagree.
+ */
+export function normaliseCsvRows(rows: Record<string, unknown>[]): CsvParseResult {
+    const leads: CsvLead[] = [];
+    const skipped: { row: number; reason: string }[] = [];
+
+    const headings = rows.length ? Object.keys(rows[0]).map((h) => h.trim().toLowerCase()) : [];
+    const known = new Set(Object.values(CSV_COLUMNS).flat());
+    const mapped = headings.filter((h) => known.has(h));
+    const unmapped = headings.filter((h) => !known.has(h) && h.length > 0);
+
+    rows.forEach((row, i) => {
+        const rowNo = i + 2; // +1 for zero-index, +1 for the header line
+        const firstName = pick(row, 'first_name');
+        const company = pick(row, 'company');
+        const phone = pick(row, 'phone');
+        const email = pick(row, 'email');
+        const linkedin = pick(row, 'linkedin_url');
+
+        if (!firstName && !company && !phone && !email && !linkedin) return; // blank line
+        if (!firstName) { skipped.push({ row: rowNo, reason: 'no name' }); return; }
+        if (!company) { skipped.push({ row: rowNo, reason: 'no company' }); return; }
+        if (!phone && !email && !linkedin) {
+            skipped.push({ row: rowNo, reason: 'no phone, email or LinkedIn URL' });
+            return;
+        }
+
+        leads.push({
+            first_name: firstName,
+            last_name: pick(row, 'last_name') || undefined,
+            company,
+            designation: pick(row, 'designation') || undefined,
+            phone: phone || undefined,
+            email: email || undefined,
+            linkedin_url: linkedin || undefined,
+            company_domain: pick(row, 'company_domain') || undefined,
+            target_area: pick(row, 'target_area') || undefined,
+            industry: pick(row, 'industry') || undefined,
+        });
+    });
+
+    return { leads, skipped, mapped, unmapped };
+}
+
 /**
  * What a launch consumes beyond Oppora credits. These are quotas and sending
  * limits rather than credits, so they are listed, not totalled.
