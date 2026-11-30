@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
+import { isMissingTableError } from '@/backend/lib/crm/abmClient';
 import {
     findBand,
     estimateCredits,
     CREDIT_ASSUMPTIONS,
     OUTREACH_BANDS,
+    MAX_CSV_ROWS,
+    normaliseCsvRows,
+    type CsvLead,
 } from '@/frontend/lib/crm/abmOutreach';
 
 /**
@@ -54,8 +58,7 @@ export async function GET(request: NextRequest) {
     // A missing table means the migration has not been applied yet. Say so
     // plainly instead of 500ing, so the form can explain itself.
     if (reqRes.error) {
-        const missing = /relation .*abm_campaign_requests.* does not exist/i.test(reqRes.error.message);
-        if (missing) {
+        if (isMissingTableError(reqRes.error)) {
             return NextResponse.json({
                 ready: false,
                 reason: 'The abm_campaign_requests table does not exist yet. Apply supabase/migrations/20261130000001_abm_campaign_requests.sql.',
@@ -108,13 +111,54 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: `campaign_name must be ${MAX_NAME} characters or fewer` }, { status: 400 });
     }
 
+    const leadSource = body.lead_source === 'csv' ? 'csv' : 'oppora';
+
+    // Outreach band sizes an Oppora search. A CSV already has a fixed number of
+    // rows, so the band is irrelevant there and is recorded from the row count.
     const band = findBand(String(body.outreach_band || ''));
-    if (!band) {
+    if (leadSource === 'oppora' && !band) {
         return NextResponse.json(
             { error: `outreach_band must be one of: ${OUTREACH_BANDS.map((b) => b.value).join(', ')}` },
             { status: 400 }
         );
     }
+
+    // CSV path: validate the rows server-side with the same rules the browser
+    // used, so a hand-crafted request cannot store junk.
+    let csvLeads: CsvLead[] | null = null;
+    let csvSkipped: { row: number; reason: string }[] = [];
+    if (leadSource === 'csv') {
+        const rows = Array.isArray(body.csv_rows) ? body.csv_rows : null;
+        if (!rows || rows.length === 0) {
+            return NextResponse.json(
+                { error: 'Upload a CSV with at least one usable row' },
+                { status: 400 }
+            );
+        }
+        if (rows.length > MAX_CSV_ROWS) {
+            return NextResponse.json(
+                { error: `That file has ${rows.length} rows. The limit is ${MAX_CSV_ROWS}.` },
+                { status: 400 }
+            );
+        }
+        const parsed = normaliseCsvRows(rows as Record<string, unknown>[]);
+        if (parsed.leads.length === 0) {
+            return NextResponse.json(
+                {
+                    error: 'No usable rows in that CSV',
+                    detail: 'Each row needs a name, a company, and at least one of phone, email or LinkedIn URL.',
+                },
+                { status: 400 }
+            );
+        }
+        csvLeads = parsed.leads;
+        csvSkipped = parsed.skipped;
+    }
+
+    // Size: the chosen band for Oppora, the usable row count for a CSV.
+    const sizing = csvLeads
+        ? { value: 'csv', min: csvLeads.length, max: csvLeads.length }
+        : { value: band!.value, min: band!.min, max: band!.max };
 
     const intent = String(body.intent || '').trim().slice(0, MAX_INTENT) || null;
     const targetArea = String(body.target_area || '').trim() || null;
@@ -141,7 +185,8 @@ export async function POST(request: NextRequest) {
         propertyName = prop.name;
     }
 
-    const estimate = estimateCredits(band.value);
+    // A CSV costs no Oppora credits: nothing is discovered or enriched.
+    const estimate = csvLeads ? null : estimateCredits(sizing.value);
 
     const { data, error } = await supabaseAdmin
         .from('abm_campaign_requests')
@@ -149,23 +194,26 @@ export async function POST(request: NextRequest) {
             organization_id: access.organizationId,
             created_by: access.user.id,
             intent,
+            lead_source: leadSource,
+            csv_filename: csvLeads ? String(body.csv_filename || '').slice(0, 255) || null : null,
+            csv_row_count: csvLeads ? csvLeads.length : null,
+            csv_leads: csvLeads,
             campaign_name: campaignName,
             target_property_id: propertyId,
             target_property_name: propertyName,
             target_area: targetArea,
-            outreach_band: band.value,
-            outreach_min: band.min,
-            outreach_max: band.max,
-            estimated_credits: estimate?.credits ?? null,
-            estimate_basis: CREDIT_ASSUMPTIONS,
+            outreach_band: sizing.value,
+            outreach_min: sizing.min,
+            outreach_max: sizing.max,
+            estimated_credits: estimate?.credits ?? (csvLeads ? 0 : null),
+            estimate_basis: csvLeads ? null : CREDIT_ASSUMPTIONS,
             status: 'queued',
         })
         .select()
         .single();
 
     if (error) {
-        const missing = /relation .*abm_campaign_requests.* does not exist/i.test(error.message);
-        if (missing) {
+        if (isMissingTableError(error)) {
             return NextResponse.json(
                 {
                     error: 'ABM campaign requests are not set up yet',
@@ -178,5 +226,8 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Could not queue the campaign', detail: error.message }, { status: 502 });
     }
 
-    return NextResponse.json({ request: data, queued: true }, { status: 201 });
+    return NextResponse.json(
+        { request: data, queued: true, skipped_rows: csvSkipped },
+        { status: 201 }
+    );
 }

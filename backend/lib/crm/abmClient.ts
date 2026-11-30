@@ -40,3 +40,22 @@ export function getAbmClient(): SupabaseClient | null {
 export function isAbmConfigured(): boolean {
     return Boolean(process.env.ABM_SUPABASE_URL && process.env.ABM_SUPABASE_SERVICE_ROLE_KEY);
 }
+
+/**
+ * True when a Supabase error means "that table isn't there yet", i.e. the ABM
+ * migrations have not been applied.
+ *
+ * Worth being thorough: PostgREST does NOT pass Postgres's own
+ * 'relation "x" does not exist' through. It answers from its schema cache with
+ *   PGRST205: Could not find the table 'public.abm_leads' in the schema cache
+ * An earlier version of this check only matched the Postgres wording, so a
+ * perfectly normal "not migrated yet" state surfaced in the CRM as
+ * "Could not load ABM data". Match the code first, the wording second.
+ */
+export function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
+    if (!error) return false;
+    // PGRST205: unknown table. PGRST204: unknown column. 42P01: undefined_table.
+    if (error.code === 'PGRST205' || error.code === '42P01') return true;
+    const msg = error.message || '';
+    return /schema cache/i.test(msg) || /relation .* does not exist/i.test(msg);
+}

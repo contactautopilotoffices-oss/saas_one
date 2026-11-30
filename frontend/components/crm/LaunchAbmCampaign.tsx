@@ -1,13 +1,17 @@
 'use client';
 
 import React from 'react';
-import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info } from 'lucide-react';
+import Papa from 'papaparse';
+import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText } from 'lucide-react';
 import {
     OUTREACH_BANDS,
     estimateCredits,
+    normaliseCsvRows,
     NON_CREDIT_WARNINGS,
     CREDIT_ASSUMPTIONS,
+    MAX_CSV_ROWS,
     type OutreachBand,
+    type CsvParseResult,
 } from '@/frontend/lib/crm/abmOutreach';
 
 /**
@@ -29,6 +33,8 @@ interface CampaignRequest {
     estimated_credits: number | null;
     status: string;
     requested_at: string;
+    lead_source?: string;
+    csv_row_count?: number | null;
 }
 
 // Starting points for the name field. Free text, so anywhere else is fine too.
@@ -57,6 +63,14 @@ export default function LaunchAbmCampaign() {
     const [targetArea, setTargetArea] = React.useState('');
     const [band, setBand] = React.useState<OutreachBand | ''>('');
 
+    // 'oppora' = scrape leads (spends credits). 'csv' = bring your own file.
+    const [leadSource, setLeadSource] = React.useState<'oppora' | 'csv'>('oppora');
+    const [csvName, setCsvName] = React.useState('');
+    const [csvRows, setCsvRows] = React.useState<Record<string, unknown>[]>([]);
+    const [csvParsed, setCsvParsed] = React.useState<CsvParseResult | null>(null);
+    const [csvError, setCsvError] = React.useState<string | null>(null);
+    const fileRef = React.useRef<HTMLInputElement | null>(null);
+
     const [confirming, setConfirming] = React.useState(false);
     const [submitting, setSubmitting] = React.useState(false);
     const [submitError, setSubmitError] = React.useState<string | null>(null);
@@ -83,8 +97,49 @@ export default function LaunchAbmCampaign() {
 
     React.useEffect(() => { load(); }, [load]);
 
-    const estimate = band ? estimateCredits(band) : null;
-    const canSubmit = campaignName.trim().length > 0 && band !== '' && !submitting;
+    const usingCsv = leadSource === 'csv';
+    // A CSV spends no Oppora credits, so no estimate is shown for it.
+    const estimate = !usingCsv && band ? estimateCredits(band) : null;
+    const csvReady = usingCsv && (csvParsed?.leads.length || 0) > 0;
+    const canSubmit =
+        campaignName.trim().length > 0 && !submitting && (usingCsv ? csvReady : band !== '');
+
+    function handleFile(file: File | undefined) {
+        setCsvError(null);
+        setCsvParsed(null);
+        setCsvRows([]);
+        setCsvName('');
+        setConfirming(false);
+        if (!file) return;
+
+        setCsvName(file.name);
+        Papa.parse<Record<string, unknown>>(file, {
+            header: true,
+            skipEmptyLines: true,
+            complete: (res) => {
+                const rows = (res.data || []).filter(Boolean);
+                if (rows.length === 0) {
+                    setCsvError('That file has no rows.');
+                    return;
+                }
+                if (rows.length > MAX_CSV_ROWS) {
+                    setCsvError(`That file has ${rows.length} rows. The limit is ${MAX_CSV_ROWS}.`);
+                    return;
+                }
+                const parsed = normaliseCsvRows(rows);
+                if (parsed.leads.length === 0) {
+                    setCsvError(
+                        'No usable rows. Each row needs a name, a company, and at least one of phone, email or LinkedIn URL.'
+                    );
+                    setCsvParsed(parsed);
+                    return;
+                }
+                setCsvRows(rows);
+                setCsvParsed(parsed);
+            },
+            error: (err) => setCsvError(err.message || 'Could not read that file.'),
+        });
+    }
 
     async function submit() {
         setSubmitting(true);
@@ -98,7 +153,10 @@ export default function LaunchAbmCampaign() {
                     campaign_name: campaignName.trim(),
                     target_property_id: propertyId || undefined,
                     target_area: targetArea.trim() || undefined,
-                    outreach_band: band,
+                    lead_source: leadSource,
+                    outreach_band: usingCsv ? undefined : band,
+                    csv_rows: usingCsv ? csvRows : undefined,
+                    csv_filename: usingCsv ? csvName : undefined,
                 }),
             });
             const body = await res.json();
@@ -109,6 +167,8 @@ export default function LaunchAbmCampaign() {
             setJustQueued(body.request);
             setConfirming(false);
             setIntent(''); setCampaignName(''); setPropertyId(''); setTargetArea(''); setBand('');
+            setCsvRows([]); setCsvParsed(null); setCsvName(''); setCsvError(null);
+            if (fileRef.current) fileRef.current.value = '';
             load();
         } catch (e) {
             setSubmitError(e instanceof Error ? e.message : 'Failed to queue');
@@ -168,6 +228,48 @@ export default function LaunchAbmCampaign() {
                         <p className="text-[11px] text-text-tertiary mt-1">
                             One line, in your own words. Stored with the request for context.
                         </p>
+                    </div>
+
+                    <div>
+                        <span className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                            Where do the leads come from?
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => { setLeadSource('oppora'); setConfirming(false); }}
+                                className={`text-left p-3 rounded-xl border transition-colors ${
+                                    !usingCsv
+                                        ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                                        : 'border-border bg-surface-elevated hover:border-text-tertiary'
+                                }`}
+                            >
+                                <span className="flex items-center gap-2">
+                                    <Search className={`w-4 h-4 ${!usingCsv ? 'text-primary' : 'text-text-tertiary'}`} />
+                                    <span className="text-sm font-bold text-text-primary">Find them with Oppora</span>
+                                </span>
+                                <span className="block text-[11px] text-text-secondary mt-1">
+                                    Scrapes matching decision makers. Spends credits.
+                                </span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setLeadSource('csv'); setConfirming(false); }}
+                                className={`text-left p-3 rounded-xl border transition-colors ${
+                                    usingCsv
+                                        ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                                        : 'border-border bg-surface-elevated hover:border-text-tertiary'
+                                }`}
+                            >
+                                <span className="flex items-center gap-2">
+                                    <Upload className={`w-4 h-4 ${usingCsv ? 'text-primary' : 'text-text-tertiary'}`} />
+                                    <span className="text-sm font-bold text-text-primary">Upload a CSV</span>
+                                </span>
+                                <span className="block text-[11px] text-text-secondary mt-1">
+                                    Your own list. Nothing is scraped, no credits used.
+                                </span>
+                            </button>
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -232,23 +334,88 @@ export default function LaunchAbmCampaign() {
                             />
                         </div>
 
-                        <div>
-                            <label htmlFor="abm-band" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
-                                How many people <span className="text-rose-500">*</span>
-                            </label>
-                            <select
-                                id="abm-band"
-                                value={band}
-                                onChange={(e) => { setBand(e.target.value as OutreachBand | ''); setConfirming(false); }}
-                                className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
-                            >
-                                <option value="">Select a range…</option>
-                                {OUTREACH_BANDS.map((b) => (
-                                    <option key={b.value} value={b.value}>{b.label}</option>
-                                ))}
-                            </select>
-                        </div>
+                        {!usingCsv ? (
+                            <div>
+                                <label htmlFor="abm-band" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                                    How many people <span className="text-rose-500">*</span>
+                                </label>
+                                <select
+                                    id="abm-band"
+                                    value={band}
+                                    onChange={(e) => { setBand(e.target.value as OutreachBand | ''); setConfirming(false); }}
+                                    className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                                >
+                                    <option value="">Select a range…</option>
+                                    {OUTREACH_BANDS.map((b) => (
+                                        <option key={b.value} value={b.value}>{b.label}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        ) : (
+                            <div>
+                                <label htmlFor="abm-csv" className="block text-[11px] font-bold text-text-secondary uppercase tracking-wider mb-1.5">
+                                    Lead file <span className="text-rose-500">*</span>
+                                </label>
+                                <input
+                                    id="abm-csv"
+                                    ref={fileRef}
+                                    type="file"
+                                    accept=".csv,text/csv"
+                                    onChange={(e) => handleFile(e.target.files?.[0])}
+                                    className="w-full text-xs text-text-secondary file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-surface-elevated file:text-text-primary hover:file:bg-border cursor-pointer"
+                                />
+                                <p className="text-[11px] text-text-tertiary mt-1">
+                                    Up to {MAX_CSV_ROWS} rows. The count comes from the file, so no range is needed.
+                                </p>
+                            </div>
+                        )}
                     </div>
+
+                    {usingCsv && csvError && (
+                        <div className="rounded-xl border border-rose-300/60 bg-rose-50 dark:bg-rose-950/20 p-3 flex gap-2.5">
+                            <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                                <p className="text-xs text-text-secondary">{csvError}</p>
+                                {csvParsed && csvParsed.skipped.length > 0 && (
+                                    <p className="text-[11px] text-text-tertiary mt-1">
+                                        First problems: {csvParsed.skipped.slice(0, 3).map((s) => `row ${s.row} (${s.reason})`).join(', ')}
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {usingCsv && csvParsed && csvParsed.leads.length > 0 && (
+                        <div className="rounded-xl border border-border bg-surface-elevated p-4">
+                            <div className="flex items-start gap-2.5">
+                                <FileText className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-sm font-bold text-text-primary">
+                                        {csvParsed.leads.length} usable {csvParsed.leads.length === 1 ? 'lead' : 'leads'} in {csvName}
+                                    </p>
+                                    <p className="text-[11px] text-text-secondary mt-1">
+                                        Columns read: {csvParsed.mapped.join(', ') || 'none recognised'}
+                                    </p>
+                                    {csvParsed.unmapped.length > 0 && (
+                                        <p className="text-[11px] text-text-tertiary mt-0.5">
+                                            Ignored: {csvParsed.unmapped.join(', ')}
+                                        </p>
+                                    )}
+                                    {csvParsed.skipped.length > 0 && (
+                                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+                                            {csvParsed.skipped.length} row{csvParsed.skipped.length === 1 ? '' : 's'} skipped:{' '}
+                                            {csvParsed.skipped.slice(0, 3).map((s) => `row ${s.row} (${s.reason})`).join(', ')}
+                                            {csvParsed.skipped.length > 3 ? ', …' : ''}
+                                        </p>
+                                    )}
+                                    <p className="text-[11px] text-text-tertiary mt-2">
+                                        No Oppora credits are used for an uploaded list, and the Oppora discovery
+                                        step is skipped entirely.
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     {estimate && (
                         <div className="rounded-xl border border-amber-300/60 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/20 p-4">
@@ -282,6 +449,22 @@ export default function LaunchAbmCampaign() {
                                         ))}
                                     </ul>
                                 </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* The quota warnings apply to an uploaded list too: those people
+                        still enter the sequence. Only the credit cost differs. */}
+                    {usingCsv && csvReady && (
+                        <div className="rounded-xl border border-amber-300/60 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/20 p-4 flex gap-2.5">
+                            <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+                            <div>
+                                <p className="text-sm font-bold text-text-primary">No credits, but still outbound</p>
+                                <ul className="mt-1.5 space-y-0.5">
+                                    {NON_CREDIT_WARNINGS.map((w) => (
+                                        <li key={w} className="text-[11px] text-text-secondary">• {w}</li>
+                                    ))}
+                                </ul>
                             </div>
                         </div>
                     )}
@@ -330,7 +513,11 @@ export default function LaunchAbmCampaign() {
                                     className="px-4 py-2 rounded-xl bg-amber-500 text-white text-sm font-bold disabled:opacity-40 hover:opacity-90 transition-opacity inline-flex items-center gap-2"
                                 >
                                     {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                    {submitting ? 'Queuing…' : `Confirm, use ~${estimate?.credits ?? 0} credits`}
+                                    {submitting
+                                        ? 'Queuing…'
+                                        : usingCsv
+                                            ? `Confirm, import ${csvParsed?.leads.length ?? 0} leads`
+                                            : `Confirm, use ~${estimate?.credits ?? 0} credits`}
                                 </button>
                                 <button
                                     type="button"
@@ -358,6 +545,7 @@ export default function LaunchAbmCampaign() {
                                     <th className="text-left font-bold py-2.5 px-4">Campaign</th>
                                     <th className="text-left font-bold py-2.5 px-4">Property</th>
                                     <th className="text-left font-bold py-2.5 px-4">Area</th>
+                                    <th className="text-left font-bold py-2.5 px-4">Source</th>
                                     <th className="text-left font-bold py-2.5 px-4">People</th>
                                     <th className="text-right font-bold py-2.5 px-4">Est. credits</th>
                                     <th className="text-left font-bold py-2.5 px-4">Status</th>
@@ -370,7 +558,12 @@ export default function LaunchAbmCampaign() {
                                         <td className="py-2.5 px-4 font-bold text-text-primary">{r.campaign_name}</td>
                                         <td className="py-2.5 px-4 text-text-secondary">{r.target_property_name || '—'}</td>
                                         <td className="py-2.5 px-4 text-text-secondary">{r.target_area || '—'}</td>
-                                        <td className="py-2.5 px-4 text-text-secondary">{r.outreach_band}</td>
+                                        <td className="py-2.5 px-4 text-text-secondary text-xs">
+                                            {r.lead_source === 'csv' ? 'CSV upload' : 'Oppora'}
+                                        </td>
+                                        <td className="py-2.5 px-4 text-text-secondary">
+                                            {r.lead_source === 'csv' ? (r.csv_row_count ?? '—') : r.outreach_band}
+                                        </td>
                                         <td className="py-2.5 px-4 text-right text-text-secondary font-mono tabular-nums">
                                             {r.estimated_credits ?? '—'}
                                         </td>
