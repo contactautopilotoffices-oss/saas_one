@@ -63,8 +63,8 @@ export default function AbmStatTile({
                     <p className="text-3xl font-black text-text-primary leading-none tracking-tight tabular-nums">
                         {value}
                     </p>
-                    <p className="text-xs text-text-secondary font-bold mt-1.5">{label}</p>
-                    {hint && <p className="text-[11px] text-text-tertiary mt-0.5 truncate">{hint}</p>}
+                    <p className="text-xs text-text-primary font-bold mt-1.5">{label}</p>
+                    {hint && <p className="text-xs text-text-secondary mt-0.5 truncate">{hint}</p>}
                 </div>
             </div>
         </div>

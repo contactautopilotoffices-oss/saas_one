@@ -57,7 +57,7 @@ export default function AbmAccountsPanel({
                     <Building2 className="w-3.5 h-3.5 text-white" />
                 </div>
                 <h2 className="text-sm font-black text-text-primary mr-auto">Target accounts</h2>
-                <span className="text-[11px] text-text-tertiary font-medium">
+                <span className="text-xs text-text-secondary font-medium">
                     {totalLeads} {totalLeads === 1 ? 'contact' : 'contacts'} across {visible.length}{' '}
                     {visible.length === 1 ? 'company' : 'companies'}
                     {hidden > 0 && <span className="ml-1">({hidden} test hidden)</span>}
@@ -66,18 +66,18 @@ export default function AbmAccountsPanel({
 
             {visible.length === 0 ? (
                 <div className="p-10 text-center">
-                    <Inbox className="w-7 h-7 text-text-tertiary mx-auto mb-2.5" />
+                    <Inbox className="w-7 h-7 text-text-secondary mx-auto mb-2.5" />
                     <p className="text-sm font-bold text-text-primary">No target accounts yet</p>
-                    <p className="text-xs text-text-secondary mt-1 max-w-sm mx-auto">
+                    <p className="text-xs text-text-primary mt-1 max-w-sm mx-auto">
                         Companies appear once their people are imported through{' '}
-                        <span className="font-mono text-[11px]">abm_intake</span>.
+                        <span className="font-mono text-xs">abm_intake</span>.
                     </p>
                 </div>
             ) : (
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                         <thead>
-                            <tr className="text-[10px] text-text-tertiary uppercase tracking-wider bg-surface-elevated/60">
+                            <tr className="text-[11px] text-text-secondary uppercase tracking-wider bg-surface-elevated/60">
                                 <th className="text-left font-bold py-2.5 px-4">Account</th>
                                 <th className="text-left font-bold py-2.5 px-4">Area</th>
                                 <th className="text-left font-bold py-2.5 px-4">Score</th>
@@ -94,24 +94,24 @@ export default function AbmAccountsPanel({
                                     <td className="py-3 px-4">
                                         <span className="font-bold text-text-primary">{a.company}</span>
                                         {a.industry && (
-                                            <span className="block text-[11px] text-text-tertiary">{a.industry}</span>
+                                            <span className="block text-xs text-text-secondary">{a.industry}</span>
                                         )}
                                     </td>
-                                    <td className="py-3 px-4 text-text-secondary">{a.target_area || '—'}</td>
+                                    <td className="py-3 px-4 text-text-primary">{a.target_area || '—'}</td>
                                     <td className="py-3 px-4">
-                                        <span className={`text-[10px] font-black px-2 py-0.5 rounded ${SCORE_STYLES[a.score] || SCORE_STYLES.COLD}`}>
+                                        <span className={`text-[11px] font-black px-2 py-0.5 rounded ${SCORE_STYLES[a.score] || SCORE_STYLES.COLD}`}>
                                             {a.score}
                                         </span>
                                     </td>
-                                    <td className="py-3 px-4 text-text-secondary">{STAGE_LABELS[a.stage] || a.stage}</td>
-                                    <td className="py-3 px-4 text-right text-text-secondary tabular-nums">
+                                    <td className="py-3 px-4 text-text-primary">{STAGE_LABELS[a.stage] || a.stage}</td>
+                                    <td className="py-3 px-4 text-right text-text-primary tabular-nums">
                                         {a.day === null ? '—' : a.day > 8 ? `${a.day} past` : a.day}
                                     </td>
-                                    <td className="py-3 px-4 text-right text-text-secondary tabular-nums">{a.people}</td>
-                                    <td className="py-3 px-4 text-[11px] text-text-secondary whitespace-nowrap font-mono">
+                                    <td className="py-3 px-4 text-right text-text-primary tabular-nums">{a.people}</td>
+                                    <td className="py-3 px-4 text-xs text-text-primary whitespace-nowrap font-mono">
                                         {`in ${a.touches.li_accepted}/${a.touches.li_invited} · wa ${a.touches.wa_sent} · ☎ ${a.touches.called}`}
                                     </td>
-                                    <td className="py-3 px-4 text-text-secondary text-xs">
+                                    <td className="py-3 px-4 text-text-primary text-xs">
                                         {a.replied === 0 ? '—' : (
                                             <span className={a.reply_intent === 'interested' ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
                                                 {a.reply_intent || 'unknown'}

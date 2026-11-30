@@ -50,14 +50,14 @@ export default function AbmCsvGuide() {
                 <button
                     type="button"
                     onClick={downloadTemplate}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
                 >
                     <Download className="w-3 h-3" />
                     Template
                 </button>
             </div>
 
-            <div className="p-4 space-y-4 text-xs text-text-secondary">
+            <div className="p-4 space-y-4 text-xs text-text-primary">
                 <div>
                     <p className="font-bold text-text-primary mb-1">The rule, in one line</p>
                     <p>
@@ -72,7 +72,7 @@ export default function AbmCsvGuide() {
                     <div className="overflow-x-auto rounded-lg border border-emerald-200/60 dark:border-emerald-800/40 bg-surface">
                         <table className="w-full">
                             <thead>
-                                <tr className="text-[10px] text-text-tertiary uppercase tracking-wider bg-surface-elevated/60">
+                                <tr className="text-[11px] text-text-secondary uppercase tracking-wider bg-surface-elevated/60">
                                     <th className="text-left font-bold py-2 px-3">Column</th>
                                     <th className="text-left font-bold py-2 px-3">Need</th>
                                     <th className="text-left font-bold py-2 px-3">Headings accepted</th>
@@ -82,24 +82,24 @@ export default function AbmCsvGuide() {
                             <tbody className="divide-y divide-border">
                                 {CSV_FIELD_GUIDE.map((f) => (
                                     <tr key={f.field}>
-                                        <td className="py-2 px-3 font-mono text-[11px] font-bold text-text-primary whitespace-nowrap">
+                                        <td className="py-2 px-3 font-mono text-xs font-bold text-text-primary whitespace-nowrap">
                                             {f.field}
                                         </td>
                                         <td className="py-2 px-3">
-                                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded whitespace-nowrap ${NEED_STYLES[f.need]}`}>
+                                            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded whitespace-nowrap ${NEED_STYLES[f.need]}`}>
                                                 {NEED_LABELS[f.need]}
                                             </span>
                                         </td>
-                                        <td className="py-2 px-3 font-mono text-[10px] text-text-tertiary">
+                                        <td className="py-2 px-3 font-mono text-[11px] text-text-secondary">
                                             {(CSV_COLUMNS[f.field] || []).join(', ')}
                                         </td>
-                                        <td className="py-2 px-3 text-[11px]">{f.note}</td>
+                                        <td className="py-2 px-3 text-xs">{f.note}</td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </div>
-                    <p className="text-[11px] text-text-tertiary mt-1.5">
+                    <p className="text-xs text-text-secondary mt-1.5">
                         Headings are matched case-insensitively and spaces are fine, so <span className="font-mono">First Name</span>,{' '}
                         <span className="font-mono">first_name</span> and <span className="font-mono">FIRSTNAME</span> all work.
                         Columns not on this list are ignored, and the upload tells you which ones it ignored so a
@@ -109,7 +109,7 @@ export default function AbmCsvGuide() {
 
                 <div>
                     <p className="font-bold text-text-primary mb-1.5">Example</p>
-                    <pre className="bg-surface rounded-lg border border-emerald-200/60 dark:border-emerald-800/40 p-3 overflow-x-auto text-[10px] font-mono leading-relaxed text-text-secondary">
+                    <pre className="bg-surface rounded-lg border border-emerald-200/60 dark:border-emerald-800/40 p-3 overflow-x-auto text-[11px] font-mono leading-relaxed text-text-primary">
 {`first_name,last_name,company,designation,phone,email,linkedin_url
 Asha,Mehta,Orgful Technologies,Founder,9812345670,asha@orgful.com,https://linkedin.com/in/ashamehta
 Bim,Rao,NoOrg Labs,Head of Admin,,bim@noorg.in,
@@ -159,7 +159,7 @@ Cy,,Solo Ventures,,09812345671,,`}
                         </li>
                         <li>
                             <strong>Import.</strong> The queued leads go into the ABM database through{' '}
-                            <span className="font-mono text-[10px]">abm_intake</span>, which de-duplicates against everyone
+                            <span className="font-mono text-[11px]">abm_intake</span>, which de-duplicates against everyone
                             already there and blocks anyone on the Do Not Contact list. Their 8-day clock starts here.
                         </li>
                         <li>
@@ -174,10 +174,10 @@ Cy,,Solo Ventures,,09812345671,,`}
                     <ul className="space-y-1.5">
                         <li>
                             <strong>Recent requests</strong>, just below this form, shows every queue with its status:{' '}
-                            <span className="font-mono text-[10px]">queued</span> →{' '}
-                            <span className="font-mono text-[10px]">sourcing</span> →{' '}
-                            <span className="font-mono text-[10px]">running</span> →{' '}
-                            <span className="font-mono text-[10px]">completed</span>. A CSV request shows its row count and 0 credits.
+                            <span className="font-mono text-[11px]">queued</span> →{' '}
+                            <span className="font-mono text-[11px]">sourcing</span> →{' '}
+                            <span className="font-mono text-[11px]">running</span> →{' '}
+                            <span className="font-mono text-[11px]">completed</span>. A CSV request shows its row count and 0 credits.
                         </li>
                         <li>
                             <strong>Outreach by person</strong> is where you watch it day to day. Each person has six

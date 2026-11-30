@@ -107,20 +107,20 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
             <div className="px-5 py-4 border-b border-border flex flex-wrap items-center gap-3">
                 <div className="mr-auto">
                     <h2 className="text-sm font-black text-text-primary">Outreach by person</h2>
-                    <p className="text-[11px] text-text-tertiary mt-0.5">
+                    <p className="text-xs text-text-secondary mt-0.5">
                         {visible.length} of {people.length - (showTest ? 0 : testCount)} shown, replies first
                     </p>
                 </div>
 
                 <div className="relative">
-                    <Search className="w-3.5 h-3.5 text-text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <Search className="w-3.5 h-3.5 text-text-secondary absolute left-2.5 top-1/2 -translate-y-1/2" />
                     <input
                         type="search"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search name, company, area…"
                         aria-label="Search people"
-                        className="w-56 pl-8 pr-3 py-1.5 text-xs rounded-lg bg-surface-elevated border border-border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                        className="w-56 pl-8 pr-3 py-1.5 text-xs rounded-lg bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30"
                     />
                 </div>
 
@@ -141,10 +141,10 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                         type="button"
                         onClick={() => setShowTest((v) => !v)}
                         title={showTest ? 'Hide schema-test leads' : `Show ${testCount} hidden test lead${testCount === 1 ? '' : 's'}`}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-bold rounded-lg border transition-colors ${
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors ${
                             showTest
                                 ? 'bg-amber-100 dark:bg-amber-900/30 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
-                                : 'bg-surface-elevated border-border text-text-tertiary hover:text-text-primary'
+                                : 'bg-surface-elevated border-border text-text-secondary hover:text-text-primary'
                         }`}
                     >
                         <FlaskConical className="w-3 h-3" />
@@ -155,13 +155,13 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
 
             {visible.length === 0 ? (
                 <div className="p-10 text-center">
-                    <Inbox className="w-7 h-7 text-text-tertiary mx-auto mb-2.5" />
+                    <Inbox className="w-7 h-7 text-text-secondary mx-auto mb-2.5" />
                     <p className="text-sm font-bold text-text-primary">
                         {people.length === 0 ? 'Nobody in a sequence yet' : 'Nothing matches that filter'}
                     </p>
-                    <p className="text-xs text-text-secondary mt-1 max-w-sm mx-auto">
+                    <p className="text-xs text-text-primary mt-1 max-w-sm mx-auto">
                         {people.length === 0 ? (
-                            <>Leads appear here once they are imported through <span className="font-mono text-[11px]">abm_intake</span>.</>
+                            <>Leads appear here once they are imported through <span className="font-mono text-xs">abm_intake</span>.</>
                         ) : testCount > 0 && !showTest ? (
                             <>Only schema-test leads are present, and those are hidden. Use the toggle above to see them.</>
                         ) : (
@@ -173,7 +173,7 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                         <thead>
-                            <tr className="text-[10px] text-text-tertiary uppercase tracking-wider bg-surface-elevated/60">
+                            <tr className="text-[11px] text-text-secondary uppercase tracking-wider bg-surface-elevated/60">
                                 <th className="text-left font-bold py-2.5 px-4">Person</th>
                                 <th className="text-left font-bold py-2.5 px-4">Company</th>
                                 <th className="text-left font-bold py-2.5 px-4">Reachable</th>
@@ -189,34 +189,34 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                     <td className="py-3 px-4">
                                         <div className="flex items-center gap-2">
                                             <span className="font-bold text-text-primary">{p.name}</span>
-                                            <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${SCORE_STYLES[p.score] || SCORE_STYLES.COLD}`}>
+                                            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${SCORE_STYLES[p.score] || SCORE_STYLES.COLD}`}>
                                                 {p.score}
                                             </span>
                                             {isTestLead(p) && (
-                                                <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
+                                                <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200">
                                                     TEST
                                                 </span>
                                             )}
                                         </div>
                                         {p.designation && (
-                                            <span className="block text-[11px] text-text-tertiary mt-0.5">{p.designation}</span>
+                                            <span className="block text-xs text-text-secondary mt-0.5">{p.designation}</span>
                                         )}
                                     </td>
-                                    <td className="py-3 px-4 text-text-secondary">
+                                    <td className="py-3 px-4 text-text-primary">
                                         {p.company || '—'}
                                         {p.target_area && (
-                                            <span className="block text-[11px] text-text-tertiary">{p.target_area}</span>
+                                            <span className="block text-xs text-text-secondary">{p.target_area}</span>
                                         )}
                                     </td>
                                     <td className="py-3 px-4">
                                         {p.has_phone || p.has_email || p.has_linkedin ? (
-                                            <span className="flex items-center gap-1.5 text-text-tertiary">
+                                            <span className="flex items-center gap-1.5 text-text-secondary">
                                                 {p.has_phone && <Phone className="w-3.5 h-3.5 text-emerald-500" aria-label="Phone" />}
                                                 {p.has_email && <Mail className="w-3.5 h-3.5 text-blue-500" aria-label="Email" />}
                                                 {p.has_linkedin && <Linkedin className="w-3.5 h-3.5 text-sky-600" aria-label="LinkedIn" />}
                                             </span>
                                         ) : (
-                                            <span className="text-[11px] font-bold text-rose-500">unreachable</span>
+                                            <span className="text-xs font-bold text-rose-500">unreachable</span>
                                         )}
                                     </td>
                                     <td className="py-3 px-4">
@@ -225,10 +225,10 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                                 <span
                                                     key={s.key}
                                                     title={`${s.label}: ${p.touches[s.key] ? 'sent' : 'not yet'}`}
-                                                    className={`w-6 h-5 rounded-md text-[9px] font-black inline-flex items-center justify-center transition-colors ${
+                                                    className={`w-6 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center transition-colors ${
                                                         p.touches[s.key]
                                                             ? 'bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-sm shadow-emerald-500/25'
-                                                            : 'bg-surface-elevated text-text-tertiary border border-border'
+                                                            : 'bg-surface-elevated text-text-secondary border border-border'
                                                     }`}
                                                 >
                                                     {s.short}
@@ -236,20 +236,20 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                             ))}
                                         </span>
                                     </td>
-                                    <td className="py-3 px-4 text-right text-text-secondary tabular-nums">
+                                    <td className="py-3 px-4 text-right text-text-primary tabular-nums">
                                         {p.day === null ? '—' : p.day > 8 ? (
-                                            <span className="text-text-tertiary">{p.day}<span className="text-[10px]"> past</span></span>
+                                            <span className="text-text-secondary">{p.day}<span className="text-[11px]"> past</span></span>
                                         ) : p.day}
                                     </td>
                                     <td className="py-3 px-4">
-                                        <span className={`text-[10px] font-black px-2 py-0.5 rounded ${STAGE_STYLES[p.stage] || STAGE_STYLES.new}`}>
+                                        <span className={`text-[11px] font-black px-2 py-0.5 rounded ${STAGE_STYLES[p.stage] || STAGE_STYLES.new}`}>
                                             {STAGE_LABELS[p.stage] || p.stage}
                                         </span>
                                         {p.stopped && !p.replied_at && (
-                                            <span className="block text-[10px] text-text-tertiary mt-0.5">stopped</span>
+                                            <span className="block text-[11px] text-text-secondary mt-0.5">stopped</span>
                                         )}
                                     </td>
-                                    <td className="py-3 px-4 text-text-secondary text-xs">
+                                    <td className="py-3 px-4 text-text-primary text-xs">
                                         {p.replied_at ? (
                                             <span className={p.reply_intent === 'interested' ? 'font-bold text-emerald-600 dark:text-emerald-400' : ''}>
                                                 {p.reply_intent || 'unknown'}

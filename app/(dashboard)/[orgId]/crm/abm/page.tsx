@@ -29,6 +29,8 @@ interface AbmResponse {
     configured: boolean;
     reason?: string;
     tenant_scoped?: boolean;
+    unassigned_leads?: number;
+    organization_id?: string;
     totals: AbmTotals | null;
     accounts: AbmAccount[];
     people?: AbmPerson[];
@@ -74,7 +76,7 @@ export default function AbmTrackerPage() {
                     <h1 className="text-2xl font-black text-text-primary tracking-tight leading-tight">
                         ABM Tracker
                     </h1>
-                    <p className="text-sm text-text-secondary mt-0.5">
+                    <p className="text-sm text-text-primary mt-0.5">
                         Account-based outbound, across LinkedIn, WhatsApp and phone over 8 days
                     </p>
                 </div>
@@ -84,7 +86,7 @@ export default function AbmTrackerPage() {
 
             {loading && (
                 <div className="bg-surface rounded-2xl border border-border p-8 text-center">
-                    <p className="text-sm text-text-secondary">Loading ABM accounts…</p>
+                    <p className="text-sm text-text-primary">Loading ABM accounts…</p>
                 </div>
             )}
 
@@ -93,7 +95,7 @@ export default function AbmTrackerPage() {
                     <AlertCircle className="w-5 h-5 text-rose-500 shrink-0 mt-0.5" />
                     <div>
                         <p className="text-sm font-bold text-text-primary">Could not load ABM data</p>
-                        <p className="text-xs text-text-secondary mt-1">{error}</p>
+                        <p className="text-xs text-text-primary mt-1">{error}</p>
                     </div>
                 </div>
             )}
@@ -103,12 +105,12 @@ export default function AbmTrackerPage() {
                     <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
                     <div>
                         <p className="text-sm font-bold text-text-primary">ABM is not connected yet</p>
-                        <p className="text-xs text-text-secondary mt-1">
+                        <p className="text-xs text-text-primary mt-1">
                             The ABM outbound system runs in its own database. This deployment needs
-                            <code className="mx-1 px-1 py-0.5 rounded bg-surface-elevated font-mono text-[11px]">ABM_SUPABASE_URL</code>
+                            <code className="mx-1 px-1 py-0.5 rounded bg-surface-elevated font-mono text-xs">ABM_SUPABASE_URL</code>
                             and
-                            <code className="mx-1 px-1 py-0.5 rounded bg-surface-elevated font-mono text-[11px]">ABM_SUPABASE_SERVICE_ROLE_KEY</code>
-                            before accounts appear here. See <span className="font-mono text-[11px]">docs/abm/CRM_ALIGNMENT.md</span>.
+                            <code className="mx-1 px-1 py-0.5 rounded bg-surface-elevated font-mono text-xs">ABM_SUPABASE_SERVICE_ROLE_KEY</code>
+                            before accounts appear here. See <span className="font-mono text-xs">docs/abm/CRM_ALIGNMENT.md</span>.
                         </p>
                     </div>
                 </div>
@@ -116,16 +118,40 @@ export default function AbmTrackerPage() {
 
             {!loading && !error && data?.configured && (
                 <>
+                    {/* Scoping is on but nothing carries an org yet: the state
+                        immediately after applying the port migration. */}
+                    {data.tenant_scoped !== false && (data.unassigned_leads ?? 0) > 0 && (
+                        <div className="bg-surface rounded-2xl border border-amber-400/70 dark:border-amber-700 p-5 flex gap-3.5">
+                            <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+                            <div className="min-w-0">
+                                <p className="text-sm font-black text-text-primary">
+                                    {data.unassigned_leads} lead{data.unassigned_leads === 1 ? '' : 's'} are not
+                                    assigned to an organization
+                                </p>
+                                <p className="text-sm text-text-primary mt-1.5">
+                                    Organization scoping is switched on, so only leads belonging to this org appear
+                                    here. These were imported before the column existed, so they belong to nobody and
+                                    are hidden. Run this once in the ABM database to claim them:
+                                </p>
+                                <pre className="mt-2.5 p-3 rounded-lg bg-slate-900 text-slate-100 text-xs font-mono overflow-x-auto">
+{`update abm_leads
+set organization_id = '${data.organization_id}'
+where organization_id is null;`}
+                                </pre>
+                            </div>
+                        </div>
+                    )}
+
                     {data.tenant_scoped === false && (
                         <div className="bg-surface rounded-2xl border border-amber-300/60 dark:border-amber-800/60 p-4 flex gap-3">
                             <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
                             <div>
                                 <p className="text-sm font-bold text-text-primary">Not filtered by organization</p>
-                                <p className="text-xs text-text-secondary mt-1">
-                                    This ABM database has no <span className="font-mono text-[11px]">organization_id</span> column,
+                                <p className="text-xs text-text-primary mt-1">
+                                    This ABM database has no <span className="font-mono text-xs">organization_id</span> column,
                                     so every lead in it is shown regardless of org. That is the standalone ABM project&apos;s
                                     original schema. Applying{' '}
-                                    <span className="font-mono text-[11px]">20261126000001_abm_outbound_system.sql</span>{' '}
+                                    <span className="font-mono text-xs">20261126000001_abm_outbound_system.sql</span>{' '}
                                     adds the column and turns scoping on.
                                 </p>
                             </div>
@@ -161,7 +187,7 @@ export default function AbmTrackerPage() {
 
 
                     {totals?.truncated && (
-                        <p className="text-[11px] text-text-tertiary">
+                        <p className="text-xs text-text-secondary">
                             Showing the first 2000 contacts. Narrow by campaign to see the rest.
                         </p>
                     )}

@@ -169,6 +169,7 @@ export async function GET(request: NextRequest) {
     };
 
     let tenantScoped = true;
+    let unassigned = 0;
     let leadsRes = await buildLeadQuery(true);
 
     // The standalone ABM project predates organization_id. Rather than showing
@@ -178,6 +179,19 @@ export async function GET(request: NextRequest) {
     if (leadsRes.error && isMissingColumnError(leadsRes.error)) {
         tenantScoped = false;
         leadsRes = await buildLeadQuery(false);
+    }
+
+    // The trap right after applying the port migration: the column exists, so
+    // scoping switches on, but every existing lead still has organization_id
+    // null and the page goes blank. Count those rather than let it look like
+    // the data vanished. They are NOT returned: showing another org's rows is
+    // exactly what the scoping is for.
+    if (tenantScoped && !leadsRes.error && (leadsRes.data?.length ?? 0) === 0) {
+        const { count } = await abm
+            .from('abm_leads')
+            .select('id', { count: 'exact', head: true })
+            .is('organization_id', null);
+        unassigned = count ?? 0;
     }
 
     let funnelRes = await abm
@@ -330,6 +344,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
         configured: true,
         tenant_scoped: tenantScoped,
+        unassigned_leads: unassigned,
+        organization_id: access.organizationId,
         totals,
         funnel: funnelRes.error ? [] : funnelRes.data || [],
         accounts,
