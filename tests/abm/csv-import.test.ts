@@ -5,8 +5,11 @@ import {
     estimateCredits,
     findBand,
     resolveBand,
+    csvTemplate,
     OUTREACH_BANDS,
     CUSTOM_MAX,
+    CSV_COLUMNS,
+    CSV_FIELD_GUIDE,
 } from '../../frontend/lib/crm/abmOutreach';
 import { isMissingTableError, isMissingColumnError } from '../../backend/lib/crm/abmClient';
 
@@ -170,4 +173,44 @@ test('recognises a missing column, and does not confuse it with a missing table'
     assert.equal(isMissingColumnError({ code: 'PGRST205' }), false, 'a missing table is not a missing column');
     assert.equal(isMissingTableError({ code: 'PGRST204' }), false, 'a missing column is not a missing table');
     assert.equal(isMissingColumnError(null), false);
+});
+
+/**
+ * The CSV guide shown in the UI is rendered from these same constants. These
+ * guard against the on-screen instructions drifting away from what the parser
+ * actually enforces, which would be worse than no instructions at all.
+ */
+test('every documented column is one the parser actually recognises', () => {
+    for (const f of CSV_FIELD_GUIDE) {
+        assert.ok(
+            Array.isArray(CSV_COLUMNS[f.field]) && CSV_COLUMNS[f.field].length > 0,
+            `${f.field} is documented but has no accepted headings`
+        );
+    }
+});
+
+test('every column the parser recognises is documented', () => {
+    const documented = new Set(CSV_FIELD_GUIDE.map((f) => f.field));
+    for (const field of Object.keys(CSV_COLUMNS)) {
+        assert.ok(documented.has(field as never), `${field} is parsed but missing from the guide`);
+    }
+});
+
+test('the guide marks exactly the fields the validator treats as mandatory', () => {
+    const required = CSV_FIELD_GUIDE.filter((f) => f.need === 'required').map((f) => f.field).sort();
+    assert.deepEqual(required, ['company', 'first_name']);
+    const oneOf = CSV_FIELD_GUIDE.filter((f) => f.need === 'one-of').map((f) => f.field).sort();
+    assert.deepEqual(oneOf, ['email', 'linkedin_url', 'phone']);
+});
+
+test('the downloadable template is a CSV the parser accepts', () => {
+    const [headerLine, row] = csvTemplate().trim().split('\n');
+    const headers = headerLine.split(',');
+    const values = row.split(',');
+    const parsed = normaliseCsvRows([
+        Object.fromEntries(headers.map((h, i) => [h, values[i]])),
+    ]);
+    assert.equal(parsed.leads.length, 1, 'the example row must survive validation');
+    assert.equal(parsed.skipped.length, 0);
+    assert.deepEqual(parsed.unmapped, [], 'the template must use only recognised headings');
 });
