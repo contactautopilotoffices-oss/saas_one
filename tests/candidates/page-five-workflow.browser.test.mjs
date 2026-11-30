@@ -14,7 +14,7 @@ import HiringManagerCandidates from './frontend/components/recruitment/HiringMan
 import {CandidateOffers} from './frontend/components/candidates/OffersView';
 import {DEFAULT_STAGES} from './backend/lib/candidates/stage-list';
 import {UiProvider} from './frontend/components/candidates/ui';
-const position={id:'position',title:'Engineer',status:'open',interviewRounds:['Manager','HR'],filters:{},prefer:{},openings:1};
+const position={id:'position',title:'Engineer',department:'Operations',location:'Mumbai',status:'open',interviewRounds:['Manager','HR'],filters:{expMin:0,expMax:1},prefer:{},openings:1,approvedRequest:{openings:1,hasExperience:true}};
 const record={id:'application',candidateId:'candidate',fullName:'Candidate'};
 createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}>{location.pathname==='/position' ? <PositionForm open orgId="org" position={position} onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/slots' ? <ScheduleInterviewForm orgId="org" position={position} record={record} member={{stage:'l1_pending'}} stages={DEFAULT_STAGES} onCancel={()=>{}} onSaved={()=>{}}/> : location.pathname==='/offer' ? <CandidateOffers orgId="org" record={record} interviews={[{id:'interview',positionId:'position',positionTitle:'Engineer',status:'done',scorecards:[]}]}/> : <HiringManagerCandidates orgId="org"/>}</UiProvider>);`, resolveDir: process.cwd(), loader: 'tsx' },
         bundle: true, write: false, format: 'iife', tsconfig: resolve('tsconfig.json'), define: { 'process.env': '{}' },
@@ -36,6 +36,14 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             page.setDefaultTimeout(5000);
             let saved;
             await page.route('**/api/**', route => {
+                if (new URL(route.request().url()).pathname.endsWith('/positions/read')) return route.fulfill({ json: {
+                    aiParsed: true, notices: [], draft: {
+                        title: 'Senior Designer', department: 'Creative', location: 'Delhi', openings: 5,
+                        designation: 'M2', employmentType: 'contract', expMinYears: 5, expMaxYears: 8, priority: 'normal',
+                        mustHaves: [], niceToHaves: [], tools: ['Figma'], prefer: { roles: ['Senior Designer'], locations: ['Delhi'] },
+                        jdText: 'Contract design role.', jdFileName: 'role.pdf',
+                    },
+                } });
                 if (route.request().method() !== 'GET') {
                     saved = route.request().postDataJSON();
                     return route.fulfill({ json: { ok: true, position: { id: 'position' } } });
@@ -47,10 +55,21 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             });
             const base = `http://127.0.0.1:${server.address().port}`;
             await page.goto(`${base}/position`);
+            await page.getByRole('button', { name: 'Paste a JD', exact: true }).click();
+            await page.getByLabel('Job description text').fill('Contract design role.');
+            await page.getByRole('button', { name: 'Fill in from the JD' }).click();
+            await page.getByText('Filled in from the JD.', { exact: false }).waitFor();
+            assert.equal(await page.getByLabel(/^Title/).inputValue(), 'Engineer');
+            assert.equal(await page.getByLabel(/^Department/).inputValue(), 'Operations');
+            assert.equal(await page.getByLabel(/^Location/).inputValue(), 'Mumbai');
+            assert.equal(await page.getByLabel(/^Openings/).inputValue(), '1');
+            assert.equal(await page.getByLabel(/^Designation/).inputValue(), 'M2');
             await page.getByLabel('Required interview rounds').fill('Manager\nHR\nDirector');
             await page.getByRole('button', { name: 'Save changes', exact: true }).click();
             await page.waitForFunction(() => !document.querySelector('button[disabled]'));
             assert.deepEqual(saved.interviewRounds, ['Manager', 'HR', 'Director']);
+            assert.deepEqual([saved.title, saved.department, saved.location, saved.openings], ['Engineer', 'Operations', 'Mumbai', 1]);
+            assert.deepEqual([saved.filters.expMin, saved.filters.expMax, saved.prefer.locations], [0, 1, undefined]);
             await page.goto(`${base}/slots`);
             await page.getByRole('button', { name: 'Find available 60-minute slots' }).click();
             await page.getByRole('button', { name: /Tue.*1 Dec.*11:00/ }).click();

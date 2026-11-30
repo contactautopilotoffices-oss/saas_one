@@ -8,6 +8,7 @@ import { listPositions } from "@/backend/lib/candidates/positions";
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /** Positions (owner 2026-11-15). Query: orgId, status (open | closed | all; open by default). */
 export async function GET(request: Request) {

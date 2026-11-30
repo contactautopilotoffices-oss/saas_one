@@ -32,12 +32,15 @@ import { z } from "zod";
 
 import { namesOf, type Actor } from "./actions";
 import { audit } from "./audit";
+import { MAX_JD_LENGTH, RESUME_SCAN_MAX_PAGES } from "./config";
 import { DEFAULT_REJECTION_REASONS } from "./stage-list";
 import { EMPTY_FILTERS } from "./filters";
 import { DEFAULT_OUTREACH, SettingsError, toOutreachSettings, validateOutreachSettings, type OutreachSettings } from "./outreach-settings";
 import { workingHoursBetween } from "./workdays";
 import { canActAtApprovalLevel, canApproveRequisitionAtLevel, candidateRoleFacts, resolveCandidateAccess } from "./access";
 import { allRows } from "./paged-rows";
+import type { JsonCaller } from "./models";
+import { approvedPositionFilters, approvedPositionInputs, approvedPositionPreferences, filtersFromDraft, preferFromDraft } from "./position-draft";
 import { createPosition, getPosition } from "./positions";
 import { CandidateActionError } from "./records";
 import {
@@ -966,6 +969,7 @@ export interface RequisitionDeps {
   /** undefined is for system-created email drafts; null means the signed-in requester has no assigned department. */
   requesterDepartment?: string | null;
   jd?: { fileName: string; text: string | null; pdfBase64: string };
+  jdCaller?: JsonCaller;
 }
 
 function validateRequesterDepartment(dept: string | null | undefined, selected: unknown): void {
@@ -1276,14 +1280,50 @@ export async function passFromDepartmentHead(client: SupabaseClient, orgId: stri
 }
 
 /** Opens or recovers the single position belonging to an approved request. */
-export async function openRequisitionPosition(client: SupabaseClient, orgId: string, by: Actor, id: string) {
+export async function openRequisitionPosition(client: SupabaseClient, orgId: string, by: Actor, id: string, caller?: JsonCaller) {
   const row = await loadRow(client, orgId, id);
   if (row.status !== "approved") throw new CandidateActionError(409, "Approve the hiring request before opening a position.");
   if (row.position_id) return getPosition(client, orgId, row.position_id as string);
-  const config = await loadRecruitmentConfig(client, orgId);
-  const jd = row.jd_file_name ? await client.from(TABLE).select("jd_text").eq("organization_id", orgId).eq("id", id).single() : null;
+  const fileName = row.jd_file_name as string | null;
+  const [config, jd] = await Promise.all([
+    loadRecruitmentConfig(client, orgId),
+    fileName ? client.from(TABLE).select("jd_text").eq("organization_id", orgId).eq("id", id).single() : null,
+  ]);
   if (jd?.error) fail("read the job description", jd.error);
+  let jdText = jd?.data?.jd_text?.trim() || undefined;
+  if (fileName && !jdText) {
+    const pdf = await requisitionJdPdf(client, orgId, id);
+    if (pdf) {
+      try {
+        const [{ pdfPageCount, scanResume }, { jobCaller }] = await Promise.all([import("./resume-scan"), import("./models")]);
+        const pages = await pdfPageCount(pdf);
+        if (pages === null || pages <= RESUME_SCAN_MAX_PAGES) {
+          jdText = (await scanResume(pdf, caller ?? jobCaller("candidate_parse"), 18_000)).text.slice(0, MAX_JD_LENGTH) || undefined;
+        }
+      } catch {
+        // The approval and position still stand if an attached scan could not be read.
+      }
+    }
+  }
+  const parsed = jdText ? await (await import("./position-reader")).readPositionDraft(jdText, fileName, caller) : null;
   const skills = Array.isArray(row.required_skills) ? (row.required_skills as string[]) : [];
+  const approval = approvedPositionInputs(row);
+  const title = row.role_title as string;
+  const location = row.location as string | null;
+  const expMin = num(row.min_experience_years), expMax = num(row.max_experience_years);
+  const draft = parsed?.aiParsed ? {
+    ...parsed.draft,
+    title,
+    location,
+    education: approval.hasEducation ? row.qualification as string : parsed.draft.education,
+    expMinYears: approval.hasExperience ? expMin : parsed.draft.expMinYears,
+    expMaxYears: approval.hasExperience ? expMax : parsed.draft.expMaxYears,
+    mustHaves: approval.hasSkills ? [] : parsed.draft.mustHaves,
+    niceToHaves: [...skills, ...parsed.draft.niceToHaves],
+    budgetMinInhand: approval.hasBudget ? null : parsed.draft.budgetMinInhand,
+    budgetMaxInhand: approval.hasBudget ? null : parsed.draft.budgetMaxInhand,
+    prefer: approvedPositionPreferences(parsed.draft.prefer, approval),
+  } : null;
   const band = [num(row.budget_min_ctc), num(row.budget_max_ctc)].map((v) => (v === null ? null : `₹${(v / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} LPA`));
   const summary = [
     `Opened from requisition ${row.requisition_no ?? ""} raised by ${row.raised_by_name ?? "a manager"}.`,
@@ -1291,13 +1331,18 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
     row.target_joining_date ? `Target joining ${day(row.target_joining_date)}.` : null,
     row.request_type === "replacement" ? `Replacement for ${row.replacing_name ?? "an employee"}.` : "New position.",
     row.justification ? `Justification: ${String(row.justification).slice(0, 1200)}` : null,
-  ].filter(Boolean).join(" ");
+    draft?.summary,
+  ].filter(Boolean).join(" ").slice(0, 2000);
   const position = await createPosition(client, orgId, by, {
-    title: row.role_title, department: row.department ?? null, location: row.location ?? null, openings: Number(row.positions) || 1,
-    education: row.qualification ?? null, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
-    jdText: (jd?.data?.jd_text as string | null) ?? undefined,
-    jdFileName: (row.jd_file_name as string | null) ?? undefined,
-    filters: { ...EMPTY_FILTERS, keywords: skills.map((text) => ({ text, required: false })), expMin: num(row.min_experience_years), expMax: num(row.max_experience_years) },
+    title, department: row.department ?? null, location: location ?? null, openings: approval.openings,
+    education: draft?.education ?? row.qualification ?? null, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
+    jdText, jdFileName: fileName ?? undefined,
+    designation: draft?.designation, employmentType: draft?.employmentType,
+    budgetMinInhand: draft?.budgetMinInhand, budgetMaxInhand: draft?.budgetMaxInhand,
+    filters: approvedPositionFilters(draft ? filtersFromDraft(draft) : {
+      ...EMPTY_FILTERS, keywords: skills.map((text) => ({ text, required: false })), expMin, expMax,
+    }),
+    prefer: draft ? preferFromDraft(draft) : undefined,
     // Spec A03: nobody recruits for it until HR assigns someone (the approver is not the recruiter).
     recruiterId: null,
   }, id);
@@ -1319,7 +1364,7 @@ async function approveFinal(client: SupabaseClient, orgId: string, by: Actor, ro
 
   let positionId: string | null = null;
   try {
-    positionId = (await openRequisitionPosition(client, orgId, by, id)).id;
+    positionId = (await openRequisitionPosition(client, orgId, by, id, deps.jdCaller)).id;
   } catch (error) {
     // Keep the approval; HR can retry opening this request's position without another approval.
     console.error("[candidates] position from requisition failed", error);

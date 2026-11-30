@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { DEFAULT_OUTREACH, validateOutreachSettings } from "../../backend/lib/candidates/outreach-settings";
 import { organisationsWithFlow } from "../../backend/lib/candidates/hiring";
+import type { JsonCaller } from "../../backend/lib/candidates/models";
+import { draftFromPosition } from "../../backend/lib/candidates/position-draft";
 import { createPosition, updatePosition } from "../../backend/lib/candidates/positions";
 import { checkHeadcountPlan, createRequisition, decideRequisition, getRequisition, loadRecruitmentConfig, openRequisitionPosition, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { runRequisitionReminders, type NotifyDeps } from "../../backend/lib/candidates/requisition-notify";
@@ -90,6 +92,43 @@ it("blocks direct, cross-scope and duplicate position creation while allowing re
     assert.equal(recovered.id, original.id);
     assert.equal((await db.query("select id from candidate_positions where requisition_id=$1", [request.id])).rows.length, 1);
     await assert.rejects(db.query("insert into candidate_positions(organization_id,title,requisition_id) values ($1,'Different role',$2)", [org, request.id]), /within the role/);
+  } finally { await db.close(); }
+});
+
+it("reads an attached JD at approval and keeps the requested scope and criteria", async () => {
+  const { db, client } = await setup();
+  try {
+    const jd = "Senior Designer, Creative, Delhi. Four openings. Contract, grade M2. Requires 5 to 8 years of experience. Figma and usability testing.";
+    const readCalls: string[] = [];
+    const jdCaller: JsonCaller = async call => {
+      assert.ok(call.user.includes(jd));
+      readCalls.push(call.label);
+      return { model: "fixture", text: JSON.stringify(call.label === "position details" ? {
+        title: "Senior Designer", department: "Creative", designation: "M2", openings: 4,
+        employment_type: "contract", education: "MBA", tools: ["Figma"], summary: "Runs usability testing.",
+        experience_min_months: 60, experience_max_months: 96, experience_evidence: "5 to 8 years of experience",
+        budget_min_inhand: 50000, budget_max_inhand: 65000,
+      } : {
+        summary: "Design work", must: { locations: ["Delhi"], skill_groups: [["Usability", "Research"]], max_notice_days: 30 },
+        prefer: { roles: ["Senior Designer"], locations: ["Delhi"], min_relevant_exp_months: 60, max_expected_inhand: 65000 },
+        keywords: ["Prototyping"],
+      }) };
+    };
+    const request = await createRequisition(client, org, by(manager), {
+      ...form, minExperienceYears: 0, maxExperienceYears: 1, qualification: "B.E.", requiredSkills: ["Design systems"],
+    }, { jd: { fileName: "role.pdf", text: jd, pdfBase64: "" }, now: () => at("20") });
+    await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { jdCaller, now: () => at("20") });
+    const position = await openRequisitionPosition(client, org, by(head), request.id, jdCaller);
+    assert.deepEqual(readCalls.sort(), ["candidate-search:parse", "position details"]);
+    assert.deepEqual([position.title, position.department, position.location, position.openings], ["Engineer", "Operations", "Mumbai", 1]);
+    assert.deepEqual([position.designation, position.employmentType, position.education, position.budgetMaxInhand], ["M2", "contract", "B.E.", null]);
+    assert.deepEqual([position.filters.expMin, position.filters.expMax, position.filters.locations], [0, 1, ["Mumbai"]]);
+    assert.deepEqual(position.filters.keywords?.map(k => k.text), ["Design systems", "Prototyping", "Figma"]);
+    assert.deepEqual(draftFromPosition(position).tools, ["Figma"]);
+    assert.deepEqual(position.prefer, { roles: ["Engineer"] });
+    assert.match(position.summary ?? "", /Runs usability testing/);
+    assert.equal(position.jdText, jd);
+    assert.deepEqual(position.approvedRequest, { openings: 1, hasEducation: true, hasExperience: true, hasSkills: true, hasBudget: true });
   } finally { await db.close(); }
 });
 

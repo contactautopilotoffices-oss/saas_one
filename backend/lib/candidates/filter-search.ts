@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import {
-  allKeywordTerms, conflictChoices, DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, EMPTY_FILTERS, filtersFromSpec, hasBlankableFilter, keywordTerms as termsOf,
+  allKeywordTerms, conflictChoices, DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, EMPTY_FILTERS, filtersFromSpec, hasBlankableFilter, keywordTerms as termsOf, MAX_SEARCH_KEYWORDS, MAX_SEARCH_TERM_LENGTH,
   NO_QUALIFICATION, NOTICE_BUCKETS, RESUME_FIELD_COLUMNS, RESUME_FIELDS, salaryRupees, SORTS, SOURCED_MONTHS, sourcedSince, withoutResumeFields,
   type FieldAvailability, type FilterResponse, type KeywordToken, type OptionField, type OptionItem, type PreferredItem, type ResumeField, type SearchFilters,
 } from "./filters";
@@ -22,7 +22,7 @@ import { attachInferred, CandidateActionError, getRecord, markResumes, readRecor
 import { resumeSnippet } from "./snippet";
 import { RECORD_STATUSES, type CandidateRecord } from "./types";
 
-const word = z.string().trim().min(1).max(60);
+const word = z.string().trim().min(1).max(MAX_SEARCH_TERM_LENGTH);
 const name = z.string().trim().max(80);
 const number = z.number().min(0).max(1000).nullable();
 const year = z.number().int().min(1950).max(2100).nullable();
@@ -34,7 +34,7 @@ const FiltersSchema = z.object({
   statuses: z.array(z.enum(RECORD_STATUSES)).max(RECORD_STATUSES.length).optional(),
   contactedAfter: isoDate.optional(), contactedBefore: isoDate.optional(), appliedPositionId: z.string().uuid().nullable().optional(),
   includeIncomplete: z.boolean().optional(), salaryType: z.enum(["inhand", "ctc"]).optional(),
-  keywords: z.array(z.object({ text: word, required: z.boolean(), alts: z.array(word).max(10).optional() })).max(20),
+  keywords: z.array(z.object({ text: word, required: z.boolean(), alts: z.array(word).max(10).optional(), source: z.literal("tool").optional() })).max(MAX_SEARCH_KEYWORDS),
   excludes: z.array(word).max(20),
   locations: z.array(word).max(20),
   relocate: z.boolean(),

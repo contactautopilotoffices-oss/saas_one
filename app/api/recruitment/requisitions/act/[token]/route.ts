@@ -16,6 +16,7 @@ import { requireAssignedReviewer } from "../../../_lib/reviewer";
  * follows the link decides nothing; POST claims the token once and records the decision as that approver.
  */
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 const ENTITY = "recruitment_requisition";
 
 const html = (body: string, status = 200) => new NextResponse(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });

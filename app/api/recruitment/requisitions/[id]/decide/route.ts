@@ -7,6 +7,7 @@ import { decideRequisition } from "@/backend/lib/candidates/requisitions";
 import { actorFor, errorResponse, rateLimited, readJson, requireOrgMember, UUID } from "../../../_lib/auth";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 type Params = { params: Promise<{ id: string }> };
 

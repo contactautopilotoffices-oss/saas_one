@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { draftFromPosition, draftFromReads, emptyDraft, filtersFromDraft, preferFromDraft } from "../../backend/lib/candidates/position-draft";
+import { approvedPositionFilters, draftFromPosition, draftFromReads, emptyDraft, filtersFromDraft, preferFromDraft } from "../../backend/lib/candidates/position-draft";
 import { looksLikeDetails, parsePositionDetails, POSITION_READER_SCHEMA, POSITION_READER_SYSTEM } from "../../backend/lib/candidates/position-reader";
 import type { SearchSpec } from "../../backend/lib/candidates/query-spec";
 import type { Position } from "../../backend/lib/candidates/types";
@@ -52,7 +52,7 @@ describe("the position draft", () => {
   it("turns the requirements into the search: must-haves starred with their spellings, the rest plain, the ranges as filters", () => {
     const d = { ...emptyDraft(), title: "AM BD", location: "Noida", expMinYears: 5, expMaxYears: 7, noticeMaxDays: 30, budgetMaxInhand: 75000, mustHaves: [{ text: "Business development", alts: ["B2B sales"] }], niceToHaves: ["brokers", "Business development"], tools: ["CRM", "brokers"] };
     const f = filtersFromDraft(d);
-    assert.deepEqual(f.keywords, [{ text: "Business development", required: true, alts: ["B2B sales"] }, { text: "brokers", required: false }, { text: "CRM", required: false }]);
+    assert.deepEqual(f.keywords, [{ text: "Business development", required: true, alts: ["B2B sales"] }, { text: "brokers", required: false }, { text: "CRM", required: false, source: "tool" }]);
     assert.deepEqual([f.locations, f.expBasis, f.expMin, f.expMax], [["Noida"], "total", 5, 7]);
     assert.deepEqual(f.notice, ["15", "30"], "notice up to 30 days = the two buckets within it");
     assert.deepEqual([f.salaryBasis, f.salaryUnit, f.salaryMax, f.includeNoSalary], ["expected", "month", 75, true]);
@@ -65,7 +65,7 @@ describe("the position draft", () => {
     const p = {
       id: "p1", title: "AM BD", department: "BD", location: "Noida", jdFileName: "jd.pdf", jdText: "the JD", status: "open", targetDays: 30,
       designation: null, employmentType: "contract", openings: 2, hiringManager: "Lohitaksha", priority: "urgent", education: "MBA", budgetMinInhand: null, budgetMaxInhand: null, summary: "s",
-      filters: { keywords: [{ text: "MEP", required: true, alts: ["HVAC"] }, { text: "AutoCAD", required: false }], locations: ["Noida"], expMin: 4, expMax: 8, notice: ["15", "30", "60"], salaryBasis: "expected", salaryUnit: "month", salaryMin: 40, salaryMax: 60 },
+      filters: { keywords: [{ text: "MEP", required: true, alts: ["HVAC"] }, { text: "AutoCAD", required: false }, { text: "Figma", required: false, source: "tool" }], locations: ["Noida"], expMin: 4, expMax: 8, notice: ["15", "30", "60"], salaryBasis: "expected", salaryUnit: "month", salaryMin: 40, salaryMax: 60 },
       prefer: { roles: ["AM BD"] }, recruiterName: null, createdAt: "", updatedAt: "", closedAt: null, daysOpen: 1, counts: {},
     } as unknown as Position;
     const d = draftFromPosition(p);
@@ -73,7 +73,15 @@ describe("the position draft", () => {
     assert.deepEqual([d.expMinYears, d.expMaxYears, d.noticeMaxDays], [4, 8, 60]);
     assert.deepEqual(d.mustHaves, [{ text: "MEP", alts: ["HVAC"] }]);
     assert.deepEqual(d.niceToHaves, ["AutoCAD"]);
+    assert.deepEqual(d.tools, ["Figma"]);
     assert.deepEqual([d.budgetMinInhand, d.budgetMaxInhand], [40000, 60000], "the budget read back from the salary filter when the position has none");
+  });
+
+  it("fits auto-filled keywords to Search's limits with approved terms first", () => {
+    const filters = filtersFromDraft({ ...emptyDraft(), niceToHaves: ["Approved skill", ...Array.from({ length: 25 }, (_, i) => `Parsed skill ${i}`)] });
+    const limited = approvedPositionFilters(filters);
+    assert.equal(limited.keywords.length, 20);
+    assert.equal(limited.keywords[0].text, "Approved skill");
   });
 
   it("uses the JD's quoted experience over generic search filters and rejects invented ranges", () => {
