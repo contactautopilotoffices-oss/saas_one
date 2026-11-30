@@ -256,10 +256,10 @@ const NOTE_LABEL: Record<string, string> = { interview: 'Interview scheduled', f
 const labelOf = (a: CandidateAction) => (a.action === 'remark' && typeof a.meta.kind === 'string' && a.meta.kind in NOTE_LABEL ? NOTE_LABEL[a.meta.kind] : ACTION_LABEL[a.action] ?? a.action);
 
 export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: string; record: CandidateRecord; nonce: number; onAdd: () => void }) {
-    const { notify } = useUi();
     const [state, setState] = useState<{ id: string; remarks: CandidateAction[] } | null>(null);
     const [formatted, setFormatted] = useState<Record<string, RemarkBullet[]>>({});
-    const [busy, setBusy] = useState<string | null>(null);
+    /** The remarks the automatic formatting has finished with, well or not; the rest still show "Formatting…". */
+    const [settled, setSettled] = useState<Record<string, true>>({});
     const path = `/api/candidates/${encodeURIComponent(record.id)}/actions`;
     useEffect(() => {
         const ctrl = new AbortController();
@@ -269,20 +269,20 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
         return () => ctrl.abort();
     }, [orgId, path, nonce]);
 
+    // Owner 2026-11-30: every plain remark shown here is formatted by itself, with no "Format with AI" button to press.
+    // The original text stays on screen while the AI works and stays for good if the formatting is unavailable.
     useEffect(()=>{
       if(state?.id!==path)return;
       const ctrl=new AbortController();
-      const notes=state.remarks.filter(n=>typeof n.meta.source==='string'&&n.remark&&!Array.isArray(n.meta.bullets)).slice(0,4);
-      void Promise.allSettled(notes.map(async note=>{const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});if(!ctrl.signal.aborted&&r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));}));
+      const notes=state.remarks.slice(0,4).filter(n=>n.remark&&!n.toValue&&!n.meta.kind&&!(Array.isArray(n.meta.bullets)&&n.meta.bullets.length));
+      void Promise.allSettled(notes.map(async note=>{
+        const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});
+        if(ctrl.signal.aborted)return;
+        if(r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));
+        setSettled(all=>({...all,[note.id]:true}));
+      }));
       return()=>ctrl.abort();
     },[state,path,orgId]);
-    const format = async (id: string) => {
-        setBusy(id);
-        const res = await api<{ bullets: RemarkBullet[] }>(path, { json: { orgId, formatRemarkId: id } });
-        setBusy(null);
-        if (!res.ok || !res.data.bullets.length) { notify(res.ok ? 'AI formatting is unavailable. The original remark is shown.' : res.error, 'info'); return; }
-        setFormatted(all => ({ ...all, [id]: res.data.bullets }));
-    };
 
     const remarks = state?.id === path ? state.remarks : [];
     return (
@@ -311,7 +311,7 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
                                 {bullets.map((bullet, i) => <li key={i} className="break-words"><strong>{bullet.label}:</strong> {bullet.value}</li>)}
                             </ul> : <>
                                 <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
-                                {!feedback && <button type="button" disabled={!!busy} onClick={() => void format(note.id)} className="mt-1 text-xs font-semibold text-accent underline-offset-2 hover:underline">{busy === note.id ? 'Formatting…' : 'Format with AI'}</button>}
+                                {!feedback && !settled[note.id] && <p className="mt-1 text-xs font-semibold text-accent" aria-live="polite">Formatting…</p>}
                             </>}
                         </div>;
                     })}

@@ -61,7 +61,8 @@ export function AddToPositionSelect({ orgId, applicationIds, disabled, onAdded, 
     const [busy, setBusy] = useState(false);
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, scope: 'mine' })}`, { signal: ctrl.signal }).then(res => {
+        // Owner 2026-11-30: every HR login sees every position here, as on the Positions tab (no "mine" scope).
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             setPositions(res.ok ? res.data.positions : []);
         });
@@ -273,9 +274,10 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     if (selectNonce !== seenSelect) { setSeenSelect(selectNonce); if (selectPosition) setSelectedId(selectPosition.positionId); }
 
     // Every position, open ones first: a closed one is still readable here.
+    // Owner 2026-11-30: no "mine" scope; every HR login sees every position's pipeline, not only the ones they recruit for.
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', scope: 'mine', view: 'pipeline' })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', view: 'pipeline' })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
             if (ctrl.signal.aborted) return;
             if (!res.ok) {
                 setPositionError(res.error);
