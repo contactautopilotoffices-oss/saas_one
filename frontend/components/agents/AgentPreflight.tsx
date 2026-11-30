@@ -114,8 +114,9 @@ export default function AgentPreflight({ orgId, agentKey }: { orgId: string; age
 
             {!data.canSend && data.canRun && (
                 <p className="mt-3 rounded-[10px] border border-amber-200 bg-amber-50 px-3 py-2 text-[12.5px] leading-relaxed text-amber-800">
-                    It will run, but it will not mail anyone. That is the state worth watching — a
-                    silent agent looks identical to a healthy one.
+                    {agentKey === 'pratiksha'
+                        ? 'Ticket reviews and notes can run. Push follow-ups stay off until both the agent and a property are Live with push enabled.'
+                        : 'It will run, but it will not mail anyone. That is the state worth watching — a silent agent looks identical to a healthy one.'}
                 </p>
             )}
         </div>

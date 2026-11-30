@@ -61,11 +61,51 @@ export async function preflight(orgId: string, agentKey: string): Promise<Prefli
         key: 'status', label: 'Lifecycle',
         state: agent.status === 'live' ? 'ok' : agent.status === 'shadow' ? 'advisory' : 'blocking',
         detail:
-            agent.status === 'live' ? 'Live — it runs and it sends.'
-            : agent.status === 'shadow' ? 'Shadow — it runs the whole job and mails nobody. Rehearsal only.'
+            agent.status === 'live' ? (agentKey === 'pratiksha' ? 'Live — ticket reviews run; property controls decide whether push can send.' : 'Live — it runs and it sends.')
+            : agent.status === 'shadow' ? (agentKey === 'pratiksha' ? 'Shadow — ticket reviews run without push follow-ups.' : 'Shadow — it runs the whole job and mails nobody. Rehearsal only.')
             : `${agent.status} — it does nothing at all.`,
-        fix: agent.status === 'draft' ? 'Move to shadow, watch a few runs, then promote.' : undefined,
+        fix: ['draft', 'paused'].includes(agent.status) ? 'Move to shadow, watch a few runs, then promote.' : undefined,
     });
+
+    if (agentKey === 'pratiksha') {
+        const [propertyResult, reviews, notes, outbox] = await Promise.all([
+            supabaseAdmin.from('pratiksha_property_config').select('property_id,mode,push_enabled')
+                .eq('organization_id', orgId).in('mode', ['review', 'live']),
+            supabaseAdmin.from('pratiksha_ticket_reviews').select('ticket_id').eq('organization_id', orgId).limit(1),
+            supabaseAdmin.from('pratiksha_ticket_notes').select('id').eq('organization_id', orgId).limit(1),
+            supabaseAdmin.from('pratiksha_push_outbox').select('id').eq('organization_id', orgId).limit(1),
+        ]);
+        const properties = propertyResult.data ?? [];
+        push({ key: 'properties', label: 'Property monitoring',
+            state: propertyResult.error || !properties.length ? 'blocking' : 'ok',
+            detail: propertyResult.error ? `Property controls unreadable: ${propertyResult.error.message}`
+                : properties.length ? `${properties.length} propert${properties.length === 1 ? 'y' : 'ies'} enabled for Review or Live.` : 'All properties are Off.',
+            fix: propertyResult.error ? 'Apply the Pratiksha property migration.'
+                : properties.length ? undefined : 'Tickets tab → Property controls → set a property to Review and Save.',
+        });
+        const storageError = reviews.error || notes.error || outbox.error;
+        push({ key: 'storage', label: 'Ticket review storage', state: storageError ? 'blocking' : 'ok',
+            detail: storageError ? `Review data unavailable: ${storageError.message}` : 'Reviews, notes, and push outbox are available.',
+            fix: storageError ? 'Apply both Pratiksha ticket migrations.' : undefined,
+        });
+        const cronReady = Boolean(process.env.CRON_SECRET);
+        push({ key: 'schedule', label: 'Ticket review worker', state: cronReady ? 'ok' : 'blocking',
+            detail: cronReady ? 'Cron route is configured for each minute in production; Preview needs a manual trigger.'
+                : 'CRON_SECRET is missing; the review route will reject every request.',
+            fix: cronReady ? undefined : 'Set CRON_SECRET for this deployment.',
+        });
+        const pushProperties = properties.filter(property => property.mode === 'live' && property.push_enabled).length;
+        push({ key: 'push', label: 'Push follow-ups', state: pushProperties && agent.status === 'live' ? 'ok' : 'advisory',
+            detail: pushProperties && agent.status === 'live' ? `${pushProperties} live propert${pushProperties === 1 ? 'y' : 'ies'} can send push.`
+                : 'Review or Shadow mode saves notes and drafts without sending push.',
+        });
+        const blocking = checks.filter(check => check.state === 'blocking').length;
+        return { checks, canRun: blocking === 0,
+            canSend: blocking === 0 && agent.status === 'live' && pushProperties > 0,
+            summary: blocking ? `${blocking} thing${blocking === 1 ? '' : 's'} must be fixed before this agent can run.`
+                : 'Ready to review tickets. Push follows the agent and property controls.',
+        };
+    }
 
     /* ---- 2. a prompt ------------------------------------------------------- */
     const promptLen = (agent.system_prompt ?? '').trim().length;

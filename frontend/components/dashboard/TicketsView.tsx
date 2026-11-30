@@ -1415,13 +1415,14 @@ const TicketsView: React.FC<TicketsViewProps> = ({ propertyId, organizationId, c
                                     onDelete={canDelete ? (e) => handleDelete(e, ticket.id) : undefined}
                                     hasMaterialRequest={Boolean((ticket.material_requests?.length ?? 0) > 0)}
                                     isVendorTagged={Boolean(ticket.needs_vendor_procurement)}
+                                    footerAction={(membership?.is_master_admin || ['org_super_admin', 'org_admin', 'master_admin'].includes(membership?.org_role || '')
+                                        || membership?.properties.some(p => p.id === (ticket.property_id || ticket.property?.id) && p.role === 'property_admin')) ? (
+                                        <Link href={`/tickets/${ticket.id}?pratiksha=1&from=requests`}
+                                            className="inline-flex min-h-9 items-center rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-600 dark:border-teal-700 dark:bg-teal-950 dark:text-teal-200">
+                                            Pratiksha notes
+                                        </Link>
+                                    ) : undefined}
                                 />
-                                {(membership?.is_master_admin || ['org_super_admin', 'org_admin', 'master_admin'].includes(membership?.org_role || '')
-                                    || membership?.properties.some(p => p.id === (ticket.property_id || ticket.property?.id) && p.role === 'property_admin')) && (
-                                    <Link href={`/tickets/${ticket.id}?pratiksha=1&from=requests`} className="mt-1 inline-block rounded-lg px-3 py-1 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-500/10">
-                                        Pratiksha notes
-                                    </Link>
-                                )}
                             </div>
                         ))}
                     </div>
