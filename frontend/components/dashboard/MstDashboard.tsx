@@ -6,11 +6,11 @@ import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringReque
 import React, { useState, useEffect } from 'react';
 import {
     LayoutDashboard, Ticket, Clock, CheckCircle2, AlertCircle, Plus,
-    LogOut, Settings, Search, UserCircle, Coffee, Fuel, UsersRound,
-    ClipboardList, FolderKanban, Moon, Sun, ChevronRight, ChevronLeft, Cog, X,
-    AlertOctagon, BarChart3, FileText, Wrench, Camera, Menu, Pencil, Loader2, Filter, Activity, Zap, Calendar, ClipboardCheck, ScanLine, Tag, Droplets, CalendarDays
+    Settings, Search, UserCircle, Coffee, Fuel, UsersRound,
+    ClipboardList, FolderKanban, Moon, Sun, ChevronRight, Cog, X,
+    AlertOctagon, BarChart3, FileText, Wrench, Camera, Pencil, Loader2, Filter, Activity, Zap, Calendar, ClipboardCheck, ScanLine, Tag, Droplets, CalendarDays
 ,
-  MessageSquarePlus, ShieldCheck
+  MessageSquarePlus, ShieldCheck, Wallet, Briefcase
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -20,8 +20,10 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { checkInResolver } from '@/frontend/utils/resolver';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
-import NotificationBell from './NotificationBell';
-import PendingActionsBell from './PendingActionsBell';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import ReliabilityBadge from './ReliabilityBadge';
 import Image from 'next/image';
 import { useTheme } from '@/frontend/context/ThemeContext';
@@ -147,13 +149,14 @@ const MstDashboard = () => {
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const { theme, toggleTheme } = useTheme();
     const isDarkMode = theme === 'dark';
-    const [showQuickActions, setShowQuickActions] = useState(true);
     const [incomingTickets, setIncomingTickets] = useState<Ticket[]>([]);
     const [completedTickets, setCompletedTickets] = useState<Ticket[]>([]);
     const [isFetching, setIsFetching] = useState(false);
     const [ticketStats, setTicketStats] = useState({ total: 0, open: 0, closed: 0 });
     const [userRole, setUserRole] = useState('MST Professional');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('mst-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
     const [showQRScanner, setShowQRScanner] = useState(false);
     const [searchQuery, setSearchQuery] = useState('');
     const { getCachedData, setCachedData } = useDataCache();
@@ -590,14 +593,14 @@ const MstDashboard = () => {
     if (isLoading && !property) return (
         <div className="min-h-screen bg-background flex">
             {/* Sidebar Skeleton */}
-            <aside className="w-64 border-r border-border p-6 space-y-6 hidden lg:block bg-white">
+            <aside className={`w-72 shrink-0 border-r border-border p-6 space-y-6 hidden lg:block bg-white ${sidebarCollapsed ? 'lg:w-20 lg:p-3' : ''}`}>
                 <Skeleton className="w-full h-12" />
                 <div className="space-y-3">
                     {[1, 2, 3, 4, 5, 6].map(i => <Skeleton key={i} className="w-full h-10" />)}
                 </div>
             </aside>
-            <main className="flex-1">
-                <header className="h-14 border-b border-border px-6 flex items-center justify-between bg-white">
+            <main className="flex-1 min-w-0">
+                <header className="h-14 border-b border-border px-3 md:px-6 flex items-center justify-between bg-white">
                     <Skeleton className="w-32 h-6" />
                     <Skeleton className="w-48 h-8 rounded-full" />
                 </header>
@@ -672,317 +675,82 @@ const MstDashboard = () => {
     };
 
 
+    const TAB_LABELS: Partial<Record<Tab, string>> = {
+        dashboard: 'Overview', requests: 'Requests', guest_experience: 'Client Support', create_request: 'New Request',
+        'flow-map': 'Live Flow Map', visitors: 'Visitors', diesel: 'Diesel Logger', electricity: 'Electricity Logger',
+        water: 'Water Logger', checklist: 'Checklists', ppm: 'PPM Calendar', assets: 'Assets', roster: 'Roster Management',
+        grievance: 'My Grievances', settings: 'Settings', profile: 'Profile',
+    };
+    const tab = (id: Tab, label: string, group: ShellGroupId, icon: React.ComponentType<{ className?: string }>) =>
+        ({ id, label, group, icon, active: activeTab === id, onSelect: () => handleTabChange(id) });
+    const userName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User';
+
     return (
         <div className="min-h-screen w-full max-w-full bg-background flex font-inter text-text-primary overflow-x-hidden">
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
 
-            {/* Sidebar */}
-            <aside className={`
-                w-64 bg-sidebar border-r border-slate-300 flex flex-col inset-y-0 z-50 transition-all duration-300
-                fixed left-0
-                ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}
-                overflow-hidden
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <ChevronLeft className="w-5 h-5 text-text-secondary" />
-                </button>
-
-                {/* Logo */}
-                <div className="p-5 lg:p-6 pb-1 flex-shrink-0">
-                    <div className="flex flex-col items-center gap-1.5 mb-3">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[9px] text-text-tertiary font-black uppercase tracking-[0.2em]">Maintenance Portal</p>
-                    </div>
-                </div>
-
-                {/* Quick Actions */}
-                <div className="px-3 pb-3">
-                    <div className="flex items-center justify-between mb-2 px-1">
-                        <span className="text-[9px] font-bold text-text-tertiary uppercase tracking-wider">Quick Actions</span>
-                        <button onClick={() => setShowQuickActions(!showQuickActions)} className="text-text-tertiary hover:text-slate-300">
-                            <X className="w-3 h-3" />
-                        </button>
-                    </div>
-                    {showQuickActions && (
-                        <div className="grid grid-cols-1 gap-2">
-                            <button
-                                onClick={() => handleTabChange('create_request')}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 bg-surface-elevated text-text-primary rounded-xl hover:bg-muted transition-all border border-border group shadow-sm"
-                            >
-                                <div className="w-7 h-7 bg-primary/20 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <Plus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-widest">New Request</span>
-                            </button>
-                            <button
-                                onClick={() => { setSidebarOpen(false); setShowQRScanner(true); }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 bg-surface-elevated text-text-primary rounded-xl hover:bg-muted transition-all border border-border group shadow-sm"
-                            >
-                                <div className="w-7 h-7 bg-primary/20 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <ScanLine className="w-4 h-4" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-widest">Scan QR</span>
-                            </button>
-                        </div>
-                    )}
-                </div>
-
-                {/* Navigation */}
-                <nav className="flex-1 px-3 overflow-y-auto min-h-0 custom-scrollbar">
-                    {/* Daily Work */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-text-tertiary uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-primary rounded-full" />
-                            Daily Work
-                        </p>
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => handleTabChange('dashboard')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all text-sm font-bold ${activeTab === 'dashboard'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Overview
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all text-sm font-bold ${activeTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all text-sm font-bold ${activeTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Client Support
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('flow-map')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'flow-map'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Activity className="w-4 h-4" />
-                                Live Flow Map
-                            </button>
-                            {/* Hidden until feature complete: Projects */}
-                        </div>
-                    </div>
-
-                    {/* Operations */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-text-tertiary uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-primary rounded-full" />
-                            Operations
-                        </p>
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitors
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'electricity'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'water'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardCheck className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ppm')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'ppm'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Calendar className="w-4 h-4" />
-                                PPM Calendar
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('assets')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'assets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Wrench className="w-4 h-4" />
-                                Assets
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('roster')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'roster'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                Roster Management
-                            </button>
-                        </div>
-                    </div>
-
-
-                    <div className="mb-6" data-navigation-section="management-hub">
-                        <p className="px-4 mb-3 text-[10px] font-bold uppercase tracking-widest text-text-secondary">Management Hub</p>
-                        <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                        <HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} />
-                    </div>
-{/* System & Personal */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-text-tertiary uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-primary rounded-full" />
-                            System & Personal
-                        </p>
-                        <div className="space-y-0.5">
-                                                        <button
-                                onClick={() => {
-                                    handleTabChange('grievance');
-                                    setSidebarOpen(false);
-                                }}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'grievance' ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
-                            >
-                                <ShieldCheck className="w-4 h-4 text-primary" />
-                                <span className="flex-1 text-left">My Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => { setShowFeedbackModal(true); setSidebarOpen(false); }}
-                                className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold text-text-secondary hover:bg-muted hover:text-text-primary group"
-                            >
-                                <MessageSquarePlus className="w-4 h-4 text-primary" />
-                                Feedback / Bug
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                {/* Footer */}
-                <div className="border-t border-border p-4 pb-12 flex-shrink-0 bg-sidebar">
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="flex items-center gap-2 px-3 py-2 text-text-tertiary hover:text-red-400 rounded-lg w-full transition-colors text-[11px] font-bold uppercase tracking-wider"
-                    >
-                        <LogOut className="w-3.5 h-3.5" />
-                        Sign Out
-                    </button>
-                </div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Maintenance Portal"
+                ariaLabel="Maintenance portal"
+                quickActions={[
+                    { id: 'new-request', label: 'New Request', icon: Plus, onSelect: () => handleTabChange('create_request') },
+                    { id: 'scan', label: 'Scan QR', icon: ScanLine, onSelect: () => setShowQRScanner(true) },
+                ]}
+                items={[
+                    tab('dashboard', 'Overview', 'home', LayoutDashboard),
+                    tab('requests', 'Requests', 'work', Ticket),
+                    tab('guest_experience', 'Client Support', 'work', Ticket),
+                    tab('flow-map', 'Live Flow Map', 'work', Activity),
+                    // Hidden until feature complete: Projects
+                    tab('visitors', 'Visitors', 'ops', UsersRound),
+                    tab('checklist', 'Checklists', 'ops', ClipboardCheck),
+                    tab('ppm', 'PPM Calendar', 'ops', Calendar),
+                    tab('assets', 'Assets', 'ops', Wrench),
+                    tab('roster', 'Roster Management', 'ops', CalendarDays),
+                    tab('diesel', 'Diesel Logger', 'util', Fuel),
+                    tab('electricity', 'Electricity Logger', 'util', Zap),
+                    tab('water', 'Water Logger', 'util', Droplets),
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: userName, detail: property.name }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             {/* Main Content */}
-            <div className="flex-1 w-full min-w-0 max-w-full overflow-x-hidden lg:ml-64 flex flex-col bg-background border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10">
-                {/* Top Header */}
-                <header className="h-14 w-full min-w-0 bg-white border-b border-border flex items-center justify-between px-3 sm:px-4 md:px-6 sticky top-0 z-30">
-                    <div className="flex items-center gap-4">
-                        {/* Mobile Menu Toggle */}
-                        <button
-                            onClick={() => setSidebarOpen(true)}
-                            className="p-2 -ml-2 lg:hidden text-text-tertiary hover:text-text-primary transition-colors"
-                        >
-                            <Menu className="w-6 h-6" />
-                        </button>
-                    </div>
-                    <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
-                        {/* Notification Bell */}
-                        <PendingActionsBell />
-                        <NotificationBell />
-
-                        {/* Shift Status in Navbar */}
+            <div className={`flex-1 w-full min-w-0 max-w-full overflow-x-hidden flex flex-col bg-background relative transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={TAB_LABELS[activeTab] ?? 'Maintenance Portal'}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    showPendingBell
+                    actions={
+                        // Shift Status in Navbar
                         <NavbarShiftStatus
                             isCheckedIn={isCheckedIn}
                             isLoading={isShiftLoading}
                             onToggle={handleShiftToggle}
                         />
-                        <span className="text-xs text-text-secondary font-medium truncate max-w-[110px] sm:max-w-[180px]">
-                            {user?.user_metadata?.full_name || user?.email?.split('@')[0]}
-                        </span>
-                    </div>
-                </header>
+                    }
+                    hideTitleOnMobile
+                    user={{ name: userName }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
 
-                {/* Page Content */}
                 {/* Page Content */}
                 <main id="main-scroll-container" className={`flex-1 w-full min-h-0 max-w-full overflow-y-auto overflow-x-hidden ${activeTab === 'checklist' || activeTab === 'ppm' ? 'p-0' : 'p-2 sm:p-4 md:p-6'} bg-slate-50/50`}>
                 {dashboardContent ?? (<>

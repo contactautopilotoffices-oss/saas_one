@@ -4,11 +4,11 @@ import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import HRTicketsContent from '@/frontend/components/hr/HRTicketsContent';
 
-import { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-    LayoutDashboard, Ticket, Settings, LogOut, Plus,
-    Clock, UsersRound, UserCircle, Shield, Fuel, LogIn, Menu, X, AlertCircle, ClipboardCheck,
-    MessageSquarePlus, CalendarDays, ShieldCheck
+    LayoutDashboard, Ticket, Settings, Plus,
+    Clock, UsersRound, UserCircle, Fuel, LogIn, X, AlertCircle, ClipboardCheck,
+    MessageSquarePlus, CalendarDays, ShieldCheck, Wallet, Briefcase
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -26,6 +26,10 @@ import SOPDashboard from '@/frontend/components/sop/SOPDashboard';
 import TenantRoomBooking from '@/frontend/components/meeting-rooms/TenantRoomBooking';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 
 // Types
 type Tab = 'overview' | 'requests' | 'checkinout' | 'visitors' | 'diesel' | 'checklist' | 'meeting_rooms' | 'settings' | 'profile' | 'grievance';
@@ -75,6 +79,8 @@ const SecurityDashboard = () => {
         securityAlerts: 0
     });
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('security-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
     const [showCreateForm, setShowCreateForm] = useState(false);
 
     const supabase = createClient();
@@ -281,282 +287,60 @@ const SecurityDashboard = () => {
         </div>
     );
 
+    // Header title, as before: the tab name, with Meeting Rooms and HR & Grievances spelled out.
+    const TAB_TITLES: Record<Tab, string> = {
+        overview: 'Overview', requests: 'Requests', checkinout: 'Check In / Out', visitors: 'Visitors', diesel: 'Diesel',
+        checklist: 'Checklist', meeting_rooms: 'Meeting Rooms', settings: 'Settings', profile: 'Profile', grievance: 'HR & Grievances',
+    };
+    const tab = (id: Tab, label: string, group: ShellGroupId, icon: React.ComponentType<{ className?: string }>) =>
+        ({ id, label, group, icon, active: activeTab === id, onSelect: () => handleTabChange(id) });
+
     return (
         <div className="min-h-screen bg-white flex font-inter text-text-primary">
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
-
-            {/* Sidebar */}
-            <aside className={`
-                w-72 bg-white border-r border-slate-300 flex flex-col inset-y-0 z-50 transition-all duration-300
-                fixed left-0
-                ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}
-                overflow-hidden
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-                <div className="p-5 lg:p-6 pb-1 flex-shrink-0">
-                    <div className="flex flex-col items-center gap-1.5 mb-4">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[9px] text-text-tertiary font-black uppercase tracking-[0.2em]">Security Portal</p>
-                    </div>
-                </div>
-
-                <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                    {/* Quick Actions */}
-                    <div className="mb-4">
-                        <p className="text-[9px] font-black text-text-tertiary uppercase tracking-widest px-4 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-secondary rounded-full"></span>
-                            Actions Guide
-                        </p>
-                        <div className="grid grid-cols-2 gap-2 px-3">
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className="flex items-center gap-2 p-2 bg-white text-text-primary rounded-lg hover:bg-muted transition-all border border-border group"
-                                title="New Request"
-                            >
-                                <div className="w-6 h-6 bg-primary/20 rounded-md flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <Plus className="w-3.5 h-3.5 font-black" />
-                                </div>
-                                <span className="text-[9px] font-bold uppercase tracking-tight">Report</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checkinout')}
-                                className="flex items-center gap-2 p-2 bg-muted border border-border rounded-lg hover:bg-emerald-50 focus:bg-emerald-50 transition-all"
-                                title="Check In/Out"
-                            >
-                                <LogIn className="w-3.5 h-3.5 text-emerald-600" />
-                                <span className="text-[9px] font-bold text-text-secondary uppercase tracking-wider">Gate</span>
-                            </button>
-                            <button
-                                onClick={() => alert('URGENT: Emergency SOS Signal Broadcasted to all Staff.')}
-                                className="flex items-center gap-2 p-2 bg-rose-50 border border-border rounded-lg hover:bg-rose-100 transition-all font-black"
-                                title="Emergency SOS"
-                            >
-                                <Shield className="w-3.5 h-3.5 text-rose-600" />
-                                <span className="text-[9px] font-black text-rose-600 uppercase tracking-wider">SOS</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className="flex items-center gap-2 p-2 bg-muted border border-border rounded-lg hover:bg-indigo-50 transition-all"
-                                title="View Visitors"
-                            >
-                                <UsersRound className="w-3.5 h-3.5 text-indigo-600" />
-                                <span className="text-[9px] font-black text-text-secondary uppercase tracking-wider">VMS</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('grievance')}
-                                className={`col-span-2 flex items-center gap-2 p-2 rounded-lg border transition-all ${activeTab === 'grievance'
-                                    ? 'bg-primary text-text-inverse border-primary shadow-xs'
-                                    : 'bg-emerald-50/60 border-emerald-200 text-emerald-800 hover:bg-emerald-100/60'
-                                    }`}
-                                title="Raise HR Request / Grievance"
-                            >
-                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                                <span className="text-[9px] font-bold uppercase tracking-wider">Raise Grievance</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Core Operations */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-text-tertiary uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Core Operations
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('overview')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'overview'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Dashboard
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checkinout')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'checkinout'
-                                    ? 'bg-secondary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LogIn className="w-4 h-4" />
-                                Check In / Out
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Management Hub */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Management Hub
-                        </p>
-                        <div className="space-y-1">
-                            <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                            <HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} />
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitor Registry
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardCheck className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('meeting_rooms')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'meeting_rooms'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                Meeting Rooms
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* System & Personal */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-text-tertiary uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            System & Personal
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('grievance')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'grievance'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ShieldCheck className="w-4 h-4" />
-                                <span className="flex-1 text-left">My Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                <div className="pt-3 border-t border-border px-4 pb-12 flex-shrink-0 bg-white">
-                    {/* User Profile Section */}
-                    <div className="flex items-center gap-2 px-1 mb-3">
-                        <div className="w-8 h-8 bg-brand-orange/10 rounded-full flex items-center justify-center text-brand-orange font-bold text-xs shadow-lg shadow-orange-500/5">
-                            {user?.email?.[0].toUpperCase() || 'S'}
-                        </div>
-                        <div className="flex-1 overflow-hidden">
-                            <p className="font-bold text-xs text-foreground truncate">
-                                {user?.user_metadata?.full_name || 'Security Officer'}
-                            </p>
-                            <p className="text-[9px] text-muted-foreground truncate font-medium">
-                                {user?.email}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="space-y-1">
-                        <button
-                            onClick={() => setShowSignOutModal(true)}
-                            className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600 transition-all font-bold text-[11px] uppercase tracking-wider"
-                        >
-                            <LogOut className="w-3.5 h-3.5" />
-                            <span>Sign Out</span>
-                        </button>
-                    </div>
-                </div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30). The old "Actions Guide" SOS button only showed an
+                alert() and broadcast nothing, so it is not carried over. */}
+            <AppSidebar
+                caption="Security Portal"
+                ariaLabel="Security portal"
+                quickActions={[
+                    { id: 'report', label: 'Report', icon: Plus, title: 'New Request', onSelect: () => handleTabChange('requests') },
+                    { id: 'gate', label: 'Gate', icon: LogIn, title: 'Check In/Out', onSelect: () => handleTabChange('checkinout') },
+                    { id: 'vms', label: 'VMS', icon: UsersRound, title: 'View Visitors', onSelect: () => handleTabChange('visitors') },
+                ]}
+                items={[
+                    tab('overview', 'Dashboard', 'home', LayoutDashboard),
+                    tab('requests', 'Requests', 'work', Ticket),
+                    tab('checkinout', 'Check In / Out', 'ops', LogIn),
+                    tab('visitors', 'Visitor Registry', 'ops', UsersRound),
+                    tab('checklist', 'Checklists', 'ops', ClipboardCheck),
+                    tab('meeting_rooms', 'Meeting Rooms', 'ops', CalendarDays),
+                    tab('diesel', 'Diesel Logger', 'util', Fuel),
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: user?.user_metadata?.full_name || 'Security Officer', detail: user?.email }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className="flex-1 lg:ml-72 flex flex-col bg-white border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10 overflow-y-auto">
+            <main id="main-scroll-container" className={`flex-1 min-w-0 flex flex-col bg-white relative overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
-                {/* Top Header */}
-                <header className="h-16 bg-white border-b border-border flex items-center justify-between px-4 md:px-8 lg:px-12 sticky top-0 z-30">
-                    <div className="flex items-center gap-4">
-                        {/* Mobile Menu Toggle */}
-                        <button
-                            onClick={() => setSidebarOpen(true)}
-                            className="p-2 -ml-2 lg:hidden text-text-tertiary hover:text-text-primary transition-colors"
-                        >
-                            <Menu className="w-6 h-6" />
-                        </button>
-                        <div>
-                            <h1 className="text-xl md:text-2xl font-black text-text-primary tracking-tight capitalize">{activeTab === 'meeting_rooms' ? 'Meeting Rooms' : activeTab === 'grievance' ? 'HR & Grievances' : activeTab}</h1>
-                            {activeTab === 'overview' && (
-                                <p className="hidden sm:block text-text-tertiary text-[10px] font-black uppercase tracking-widest mt-0.5">
-                                    Security Monitoring Hub
-                                </p>
-                            )}
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-3">
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={TAB_TITLES[activeTab] ?? 'Security Portal'}
+                    subtitle={activeTab === 'overview' ? 'Security Monitoring Hub' : undefined}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    actions={
                         <button
                             type="button"
                             onClick={() => handleTabChange('grievance')}
@@ -569,12 +353,13 @@ const SecurityDashboard = () => {
                             <ShieldCheck className="w-3.5 h-3.5" />
                             <span>Raise Grievance</span>
                         </button>
-                        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-slate-50 border border-border rounded-lg">
-                            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-                            <span className="text-[10px] font-black text-text-secondary uppercase tracking-widest">System Live</span>
-                        </div>
-                    </div>
-                </header>
+                    }
+                    user={{ name: user?.user_metadata?.full_name || user?.email || 'Security Officer' }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
                 {dashboardContent ?? (<>
 
 
@@ -723,6 +508,7 @@ const SecurityDashboard = () => {
                 onClose={() => setShowSignOutModal(false)}
                 onConfirm={signOut}
             />
+            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
         </div>
     );
 };

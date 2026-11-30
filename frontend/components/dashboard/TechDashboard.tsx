@@ -7,11 +7,12 @@ import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
     BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, Briefcase, MessageSquarePlus,
-    Menu, Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, Zap,
+    Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, Zap,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
 import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
 import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
@@ -119,6 +120,8 @@ function writeSidebar(collapsed: boolean) {
     sidebarWatchers.forEach(notify => notify());
 }
 const DEFAULT_TAB: TechTab = 'tasks';
+/** Tabs whose header shows the property picker (the others work across the organisation). */
+const HEADER_PROPERTY_TABS = new Set<TechTab>(['requests', 'vms_face', 'water_logger', 'water', 'diesel_logger', 'diesel', 'electricity_logger', 'ppm', 'org_progress', 'org_efficiency', 'visitors', 'escalation']);
 const isTechTab = (v: string | null): v is TechTab => !!v && ALL_TABS.some(t => t.id === v);
 
 /** Tabs that need one property chosen first (they log readings for a building). */
@@ -281,24 +284,28 @@ export default function TechDashboard() {
 
             {/* Main */}
             <main id="main-scroll-container" className={`w-full min-w-0 flex-1 overflow-y-auto bg-white transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
-                <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border/10 bg-white px-4 md:px-8">
-                    <div className="flex min-w-0 items-center gap-3">
-                        <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="-ml-2 p-2 text-text-tertiary lg:hidden">
-                            <Menu className="h-6 w-6" />
-                        </button>
-                        <h1 className="truncate font-display text-xl font-semibold tracking-tight text-text-primary md:text-2xl">{tabLabel}</h1>
-                    </div>
-                    {activeTab !== 'tasks' && activeTab !== 'control_centre' && activeTab !== 'brain' && activeTab !== 'meetings' && activeTab !== 'meeting_room' && activeTab !== 'files' && activeTab !== 'candidates' && activeTab !== 'hr_configs' && activeTab !== 'profile' && activeTab !== 'settings' && activeTab !== 'grievance' && (
-                        <div className="flex items-center gap-3">
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={tabLabel}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    property={HEADER_PROPERTY_TABS.has(activeTab)
+                        ? (activeTab === 'requests' ? <div className="hidden lg:block">{propertySelector}</div> : propertySelector)
+                        : undefined}
+                    actions={activeTab === 'requests' ? (
+                        <>
                             {/* Owner 2026-11-15: on the Requests tab the property choice moves into the page below `lg`, and the
                                 header shows a New button on phones, so the "Requests" heading always has room. */}
-                            {activeTab === 'requests' ? <div className="hidden lg:block">{propertySelector}</div> : propertySelector}
-                            {activeTab === 'requests' && <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreate(true)} />}
+                            <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreate(true)} />
                             {/* Requests view switcher: the Super Admin console's, shared */}
-                            {activeTab === 'requests' && <RequestsViewSwitcher view={requestsView} onChange={view => setQuery({ view })} />}
-                        </div>
-                    )}
-                </header>
+                            <RequestsViewSwitcher view={requestsView} onChange={view => setQuery({ view })} />
+                        </>
+                    ) : undefined}
+                    user={{ name: fullName, photoUrl: photo }}
+                    onProfile={() => openTab('profile')}
+                    onSettings={() => openTab('settings')}
+                    onFeedback={() => setShowFeedback(true)}
+                    onSignOut={() => setShowSignOut(true)}
+                />
 
                 {/* Requests tab: the list sets its own 12px phone padding (RequestsWorkspace), so no side padding here below `lg`. */}
                 <div className={activeTab === 'requests' ? 'pt-3 pb-4 lg:p-8' : 'p-4 md:p-8'}>

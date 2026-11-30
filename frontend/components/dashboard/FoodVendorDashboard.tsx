@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import {
     IndianRupee, LogOut, CheckCircle2, LayoutDashboard,
     FileDown, Clock, Store, Percent, Wallet, ChevronRight, X, History,
-    UserCircle, Settings, Mail, Phone, Building, Save, Loader2, Camera, Plus, Menu,
+    UserCircle, Settings, Mail, Phone, Building, Save, Loader2, Camera, Plus,
   MessageSquarePlus
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -18,6 +18,9 @@ import VendorManagementModal from '@/frontend/components/vendor/VendorManagement
 import SettingsView from './SettingsView';
 import Image from 'next/image';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 
 // Types
 type ViewState = 'entry' | 'already_submitted' | 'dashboard';
@@ -67,6 +70,11 @@ const FoodVendorDashboard = () => {
     const [isExporting, setIsExporting] = useState(false);
     const [activeTab, setActiveTab] = useState<'portal' | 'history' | 'profile' | 'settings' | 'shops'>('portal');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Unified app shell (owner 2026-11-30): on desktop the sidebar can shrink to an icon rail (remembered per browser).
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('food-vendor-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
+    const shellUserName = (user?.user_metadata?.full_name as string | undefined) || vendor?.owner_name || user?.email || 'Vendor';
+    const shellUserPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
     const [history, setHistory] = useState<any[]>([]);
     const [todayDate] = useState(new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }));
 
@@ -589,204 +597,133 @@ const FoodVendorDashboard = () => {
         );
     }
 
-    return (
-        <div className="min-h-screen bg-[#F8F9FC] flex font-inter text-slate-900">
-            {/* Sidebar Overlay */}
-            {sidebarOpen && (
-                <div
-                    className="fixed inset-0 bg-black/40 z-20 lg:hidden"
-                    onClick={() => setSidebarOpen(false)}
-                />
+    // Portal tab's period filter: in the top bar on wide screens, above the content on smaller ones.
+    const periodFilter = (
+        <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-100 shadow-sm w-full sm:w-auto">
+            <div className="flex items-center gap-2 px-3">
+                <Clock className="w-4 h-4 text-slate-400" />
+                <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Period:</span>
+            </div>
+            <input
+                type="date"
+                value={startDate}
+                onChange={(e) => {
+                    setStartDate(e.target.value);
+                    setIsFiltered(true);
+                }}
+                className="text-xs font-bold text-slate-900 border-none bg-slate-50 rounded-lg py-1.5 focus:ring-0 flex-1 min-w-[120px]"
+            />
+            <span className="text-slate-300">to</span>
+            <input
+                type="date"
+                value={endDate}
+                onChange={(e) => {
+                    setEndDate(e.target.value);
+                    setIsFiltered(true);
+                }}
+                className="text-xs font-bold text-slate-900 border-none bg-slate-50 rounded-lg py-1.5 focus:ring-0 flex-1 min-w-[120px]"
+            />
+            {isFiltered && (
+                <button
+                    onClick={() => {
+                        setIsFiltered(false);
+                        setStartDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]);
+                        setEndDate(new Date().toISOString().split('T')[0]);
+                    }}
+                    className="p-1.5 hover:bg-rose-50 text-rose-500 rounded-lg transition-colors"
+                    title="Reset Filter"
+                >
+                    <X className="w-4 h-4" />
+                </button>
             )}
+        </div>
+    );
 
-            {/* Sidebar (Very Minimal) */}
-            <aside className={`w-72 bg-white border-r border-slate-100 flex flex-col fixed h-full z-30 p-8 transition-transform duration-300 ease-in-out lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-                <div className="flex items-center justify-between mb-12">
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center text-text-inverse shrink-0">
-                            <Store className="w-5 h-5" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            {vendors.length > 1 ? (
-                                <select 
-                                    value={activeShopId || ''}
-                                    onChange={(e) => setActiveShopId(e.target.value)}
-                                    className="w-full bg-slate-50 border border-slate-100 rounded-lg p-1.5 text-sm font-bold text-slate-900 truncate outline-none focus:ring-2 focus:ring-primary/20"
-                                >
-                                    {vendors.map(v => (
-                                        <option key={v.id} value={v.id}>{v.shop_name}</option>
-                                    ))}
-                                </select>
-                            ) : (
-                                <h2 className="font-bold text-sm leading-tight text-slate-900 truncate">{vendor?.shop_name}</h2>
+    return (
+        <div className="flex h-dvh overflow-hidden bg-[#F8F9FC] font-inter text-slate-900">
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Vendor Portal"
+                ariaLabel="Vendor portal"
+                quickActions={[{ id: 'add-shop', label: 'Add New Shop', icon: Plus, onSelect: () => setIsManageModalOpen(true) }]}
+                items={[
+                    { id: 'portal', label: 'Portal', group: 'home', icon: LayoutDashboard, active: activeTab === 'portal', onSelect: () => setActiveTab('portal') },
+                    { id: 'history', label: 'History', group: 'fin', icon: History, active: activeTab === 'history', onSelect: () => setActiveTab('history') },
+                    { id: 'shops', label: 'My Shops', group: 'ops', icon: Store, active: activeTab === 'shops', onSelect: () => setActiveTab('shops') },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => setActiveTab('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => setActiveTab('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: shellUserName, detail: vendor?.shop_name || user?.email || undefined, photoUrl: shellUserPhoto }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
+
+            <main className={`min-w-0 flex-1 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={
+                        activeTab === 'portal' ? 'Vendor Portal'
+                            : activeTab === 'history' ? 'Revenue History'
+                                : activeTab === 'shops' ? 'My Shops'
+                                    : activeTab === 'profile' ? 'Vendor Profile'
+                                        : 'Account Settings'
+                    }
+                    subtitle={[vendor?.shop_name, vendor?.property_name].filter(Boolean).join(' · ') || undefined}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    hideTitleOnMobile={activeTab === 'history'}
+                    actions={
+                        <>
+                            {activeTab === 'history' && (
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        onClick={() => setViewState('entry')}
+                                        className="px-3 sm:px-4 py-2 bg-emerald-600 text-white rounded-xl font-black flex items-center justify-center gap-2 hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 text-xs sm:text-sm"
+                                    >
+                                        <Plus className="w-4 h-4" />
+                                        <span className="hidden sm:inline">Record Missing Date</span>
+                                        <span className="sm:hidden">Record</span>
+                                    </button>
+                                    <button
+                                        onClick={() => setShowExportModal(true)}
+                                        className="px-3 sm:px-4 py-2 bg-white border border-slate-100 text-slate-600 rounded-xl font-black flex items-center justify-center gap-2 hover:bg-slate-50 transition-all text-xs sm:text-sm"
+                                    >
+                                        <FileDown className="w-4 h-4" />
+                                        <span className="hidden sm:inline">Export</span>
+                                    </button>
+                                </div>
                             )}
-                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">{vendor?.property_name}</p>
-                        </div>
-                    </div>
-                    <button
-                        onClick={() => setSidebarOpen(false)}
-                        className="lg:hidden p-2 hover:bg-slate-100 rounded-xl transition-colors"
-                    >
-                        <X className="w-5 h-5 text-slate-400" />
-                    </button>
-                </div>
-
-                <nav className="flex-1 space-y-2">
-                    <button
-                        onClick={() => { setActiveTab('portal'); setSidebarOpen(false); }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'portal'
-                            ? 'bg-primary/10 text-primary'
-                            : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'
-                            }`}
-                    >
-                        <LayoutDashboard className="w-4 h-4" />
-                        Portal
-                    </button>
-                    <button
-                        onClick={() => { setActiveTab('history'); setSidebarOpen(false); }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'history'
-                            ? 'bg-primary/10 text-primary'
-                            : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'
-                            }`}
-                    >
-                        <History className="w-4 h-4" />
-                        History
-                    </button>
-                    <button
-                        onClick={() => { setActiveTab('profile'); setSidebarOpen(false); }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'profile'
-                            ? 'bg-primary/10 text-primary'
-                            : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'
-                            }`}
-                    >
-                        <UserCircle className="w-4 h-4" />
-                        Profile
-                    </button>
-                    <button
-                        onClick={() => { setActiveTab('shops'); setSidebarOpen(false); }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'shops'
-                            ? 'bg-primary/10 text-primary'
-                            : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'
-                            }`}
-                    >
-                        <Store className="w-4 h-4" />
-                        My Shops
-                    </button>
-                    <button
-                        onClick={() => { setActiveTab('settings'); setSidebarOpen(false); }}
-                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === 'settings'
-                            ? 'bg-primary/10 text-primary'
-                            : 'text-slate-400 hover:text-slate-600 hover:bg-slate-50'
-                            }`}
-                    >
-                        <Settings className="w-4 h-4" />
-                        Settings
-                    </button>
-                    <button
-                        onClick={() => { setIsManageModalOpen(true); setSidebarOpen(false); }}
-                        className="w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm text-indigo-600 hover:bg-indigo-50 transition-all mt-4 border border-indigo-100"
-                    >
-                        <Plus className="w-4 h-4" />
-                        Add New Shop
-                    </button>
-                </nav>
-
-                <div className="pt-8 border-t border-slate-50">
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="w-full flex items-center gap-3 px-4 py-3 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl font-bold text-sm transition-all group"
-                    >
-                        <LogOut className="w-4 h-4 group-hover:translate-x-1 transition-transform" /> Sign Out
-                    </button>
-                </div>
-            </aside>
-
-            <main className="flex-1 lg:ml-72 p-4 sm:p-6 lg:p-12">
-                <header className="mb-8 lg:mb-12 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-                    <div className="flex items-center gap-3">
-                        <button
-                            onClick={() => setSidebarOpen(true)}
-                            className="lg:hidden p-2.5 bg-white rounded-xl border border-slate-100 shadow-sm hover:bg-slate-50 transition-all"
+                            {/* The period filter is too wide for a phone's top bar: there it sits above the content instead. */}
+                            {activeTab === 'portal' && <div className="hidden xl:block">{periodFilter}</div>}
+                        </>
+                    }
+                    property={vendors.length > 1 ? (
+                        /* Shop switcher (a vendor with more than one shop) */
+                        <select
+                            value={activeShopId || ''}
+                            onChange={(e) => setActiveShopId(e.target.value)}
+                            aria-label="Shop"
+                            className="max-w-[160px] sm:max-w-[220px] bg-slate-50 border border-slate-100 rounded-lg p-1.5 text-sm font-bold text-slate-900 truncate outline-none focus:ring-2 focus:ring-primary/20"
                         >
-                            <Menu className="w-5 h-5 text-slate-600" />
-                        </button>
-                        <div>
-                            <h1 className="text-xl sm:text-2xl lg:text-3xl font-black tracking-tight text-slate-900">
-                                {activeTab === 'portal' && 'Vendor Portal'}
-                                {activeTab === 'history' && 'Revenue History'}
-                                {activeTab === 'shops' && 'My Shops'}
-                                {activeTab === 'profile' && 'Vendor Profile'}
-                                {activeTab === 'settings' && 'Account Settings'}
-                            </h1>
-                            <p className="text-slate-500 font-medium text-sm">
-                                {activeTab === 'portal' && 'Monitoring your revenue and commissions.'}
-                                {activeTab === 'history' && 'Track your past submissions and earnings.'}
-                                {activeTab === 'shops' && 'Manage and view all your cafeteria shops.'}
-                                {activeTab === 'profile' && 'View your store and contact information.'}
-                                {activeTab === 'settings' && 'Update your personal account details.'}
-                            </p>
-                        </div>
-                    </div>
-                    {activeTab === 'history' && (
-                        <div className="flex items-center gap-2 sm:gap-4 w-full sm:w-auto">
-                            <button
-                                onClick={() => setViewState('entry')}
-                                className="flex-1 sm:flex-none px-4 sm:px-6 py-3 bg-emerald-600 text-white rounded-2xl font-black flex items-center justify-center gap-2 hover:bg-emerald-700 transition-all shadow-lg shadow-emerald-100 text-xs sm:text-sm"
-                            >
-                                <Plus className="w-4 h-4" />
-                                <span className="hidden sm:inline">Record Missing Date</span>
-                                <span className="sm:hidden">Record</span>
-                            </button>
-                            <button
-                                onClick={() => setShowExportModal(true)}
-                                className="flex-1 sm:flex-none px-4 sm:px-6 py-3 bg-white border border-slate-100 text-slate-600 rounded-2xl font-black flex items-center justify-center gap-2 hover:bg-slate-50 transition-all text-xs sm:text-sm"
-                            >
-                                <FileDown className="w-4 h-4" />
-                                Export
-                            </button>
-                        </div>
-                    )}
-                    {activeTab === 'portal' && (
-                        <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-100 shadow-sm w-full sm:w-auto">
-                            <div className="flex items-center gap-2 px-3">
-                                <Clock className="w-4 h-4 text-slate-400" />
-                                <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Period:</span>
-                            </div>
-                            <input
-                                type="date"
-                                value={startDate}
-                                onChange={(e) => {
-                                    setStartDate(e.target.value);
-                                    setIsFiltered(true);
-                                }}
-                                className="text-xs font-bold text-slate-900 border-none bg-slate-50 rounded-lg py-1.5 focus:ring-0 flex-1 min-w-[120px]"
-                            />
-                            <span className="text-slate-300">to</span>
-                            <input
-                                type="date"
-                                value={endDate}
-                                onChange={(e) => {
-                                    setEndDate(e.target.value);
-                                    setIsFiltered(true);
-                                }}
-                                className="text-xs font-bold text-slate-900 border-none bg-slate-50 rounded-lg py-1.5 focus:ring-0 flex-1 min-w-[120px]"
-                            />
-                            {isFiltered && (
-                                <button
-                                    onClick={() => {
-                                        setIsFiltered(false);
-                                        setStartDate(new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0]);
-                                        setEndDate(new Date().toISOString().split('T')[0]);
-                                    }}
-                                    className="p-1.5 hover:bg-rose-50 text-rose-500 rounded-lg transition-colors"
-                                    title="Reset Filter"
-                                >
-                                    <X className="w-4 h-4" />
-                                </button>
-                            )}
-                        </div>
-                    )}
-                </header>
+                            {vendors.map(v => (
+                                <option key={v.id} value={v.id}>{v.shop_name}</option>
+                            ))}
+                        </select>
+                    ) : undefined}
+                    user={{ name: shellUserName, photoUrl: shellUserPhoto }}
+                    onProfile={() => setActiveTab('profile')}
+                    onSettings={() => setActiveTab('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
+
+                <div className="p-4 sm:p-6 lg:p-12">
+                {activeTab === 'portal' && <div className="mb-6 xl:hidden">{periodFilter}</div>}
 
                 <AnimatePresence mode="wait">
                     {activeTab === 'portal' ? (
@@ -1094,7 +1031,10 @@ const FoodVendorDashboard = () => {
                         </motion.div>
                     )}
                 </AnimatePresence>
+                </div>
             </main>
+
+            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
 
             <SignOutModal
                 isOpen={showSignOutModal}

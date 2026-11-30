@@ -7,13 +7,14 @@ import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-    Boxes, Briefcase, Building2, Bug, ChevronDown, ClipboardList, DoorOpen, FolderOpen, LayoutDashboard, Menu, Mic, Plus, Settings, ShieldCheck,
+    Boxes, Briefcase, Building2, Bug, ChevronDown, ClipboardList, DoorOpen, FolderOpen, LayoutDashboard, Mic, Plus, Settings, ShieldCheck,
     Ticket, UserCircle,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
 import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
 import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
@@ -258,15 +259,17 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
 
             {/* Main */}
             <main className={`w-full min-w-0 flex-1 bg-white transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
-                <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border/10 bg-white px-4 md:px-8">
-                    <div className="flex min-w-0 items-center gap-3">
-                        <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="-ml-2 p-2 text-text-tertiary lg:hidden">
-                            <Menu className="h-6 w-6" />
-                        </button>
-                        <h1 className="truncate font-display text-xl font-semibold tracking-tight text-text-primary md:text-2xl">{tabLabel}</h1>
-                    </div>
-                    {propertySelector}
-                </header>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={tabLabel}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    property={propertySelector || undefined}
+                    user={{ name: fullName, photoUrl: photo }}
+                    onProfile={() => openItem('profile')}
+                    onSettings={() => openItem('settings')}
+                    onFeedback={() => openItem('feedback')}
+                    onSignOut={() => setShowSignOut(true)}
+                />
 
                 <div className="p-4 md:p-8">
                     {errorMsg && <p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{errorMsg}</p>}
