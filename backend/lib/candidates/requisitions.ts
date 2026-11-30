@@ -708,6 +708,27 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
   return { canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, configured: configured(config), canRaise, headOf, userId, config, member: isMaster || roles.length > 0 || canRaise || headOf.length > 0 };
 }
 
+/** The sidebar only needs configured request access for users who cannot already view all requests. */
+export async function recruitmentWorkspaceAccess(client: SupabaseClient, userId: string, orgId: string) {
+  const roleFacts = candidateRoleFacts(userId, orgId, client);
+  const roles = await roleFacts;
+  if (!roles) throw new CandidateActionError(503, "Could not verify recruitment roles. Try again.");
+  const reports = resolveCandidateAccess(roles, "reports");
+  let requests = reports;
+  if (!reports) {
+    const access = await requisitionAccess(client, userId, orgId, roleFacts);
+    if (!access.member) throw new CandidateActionError(403, "Forbidden");
+    requests = access.canRaise || (access.headOf?.length ?? 0) > 0 || access.approverLevels.length > 0;
+  }
+  return {
+    hr: resolveCandidateAccess(roles, "hr"),
+    configure: resolveCandidateAccess(roles, "configure"),
+    reports,
+    audit: resolveCandidateAccess(roles, "audit"),
+    requests,
+  };
+}
+
 // Rows -----------------------------------------------------------------------------------------------------------------
 
 function toRequisition(row: Record<string, unknown>, names: Map<string, string | null>, now: Date, holidays: readonly string[] = [], approvalSlaDays = APPROVAL_SLA_WORKING_DAYS): Requisition {

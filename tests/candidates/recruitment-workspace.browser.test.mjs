@@ -39,6 +39,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    const page=await browser.newPage({viewport:{width,height:1000},reducedMotion:'reduce'});
    page.setDefaultTimeout(10_000);
    const errors=[]; page.on('pageerror',e=>{errors.push(e.message); console.error(e.stack)});
+   if (width===390) await page.addInitScript(() => {
+    const timeout=AbortSignal.timeout;
+    let first=true;
+    AbortSignal.timeout=ms=>{
+     if (first && ms===15_000) { first=false; return timeout.call(AbortSignal,100); }
+     return timeout.call(AbortSignal,ms);
+    };
+   });
    const candidate = {id:'candidate-1',candidateId:'person-1',fullName:'Asha Rao',email:'asha@example.com',phone:'9876543210',currentDesignation:'Facility Manager',currentOrganization:'Example Ltd',location:'Mumbai',role:'Senior Facility Manager',status:'in_process',totalExpMonths:72,relevantExpMonths:48,noticePeriodDays:30,currentInhand:50000,expectedInhand:65000,sheetId:null,sheetName:null,sourceRow:null,candidateSource:'Referral',sourcingDate:'2026-11-20',remark:null,createdAt:'2026-11-20',updatedAt:'2026-11-25',deletedAt:null,indexed:true};
    const stages=[{key:'screening',name:'Screening',column:'Screening',kind:'progress',tone:'violet',whatsapp:false,message:null,needsRemark:false,hidden:false},{key:'interview',name:'Interview',column:'Interview',kind:'progress',tone:'teal',whatsapp:false,message:null,needsRemark:false,hidden:false}];
    const position={id:'position-1',title:'Senior Facility Manager',status:'open',department:'Operations',location:'Mumbai',employmentType:'full_time',createdAt:'2026-11-20',daysOpen:6,targetDays:30,inPipeline:1,counts:{screening:1},filters:{},prefer:{},summary:'Lead workplace operations and a growing facilities team.',openings:2,recruiterId:null,budgetMin:null,budgetMax:null};
@@ -56,7 +64,9 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     const url=route.request().url();
     let body;
     if(url.includes('/recruitment/access?')) {
-     if (++accessReads===1 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
+     accessReads++;
+     if (accessReads<=2 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
+     if (accessReads===1 && width===390) return; // Let the client's short first deadline expire.
      body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
     }
     else if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
@@ -99,10 +109,16 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     if(body?.today){body.myWork=body.today;body.myInterviewWeek=body.interviewWeek;body.myRoleIds=[position.id];}
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body || {error:'Could not load this section. Try again.'})});
    });
-   await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment`);
+   await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment${width===390?'?view=pipeline':''}`);
    if (width===1440) {
     await page.getByRole('alert').getByText('Test access failure').waitFor();
-    await page.getByRole('button',{name:'Try again'}).click();
+    assert.equal(accessReads,2,'a persistent 503 uses one automatic retry');
+    await page.getByRole('button',{name:'Try again'}).waitFor();
+    await page.evaluate(()=>dispatchEvent(new Event('online')));
+   } else {
+    await page.getByRole('heading',{name:'Pipeline',exact:true,level:1}).waitFor();
+    assert.equal(accessReads,2,'the workspace retries and opens the requested tab after a timeout');
+    await page.locator('#recruitment-nav-home').click();
    }
    await page.getByRole('tab',{name:'Overview',exact:true}).waitFor();
    await page.evaluate(()=>document.fonts.ready);

@@ -18,7 +18,7 @@ import {
   aboveCtcLevel, canDecide, createRequisition, decideRequisition, firstLevelFor, getRequisition, listRequisitions, loadRecruitmentConfig,
   activeRoles, approverPools, canRaiseRequisitions, loadHiringRequestConfig, mayConfigureApprovals, mayConfigureRaisers, requisitionAccess, roleChoices, saveRaisers, saveRecruitmentConfig, submitRequisition, updateRequisition, withdrawRequisition, workingDaysBetween, type RequisitionEvent,
   canEndorse, confirmStillNeeded, endorseRequisition, hasEndorsed, saveDepartmentHeads, saveRejectionReasons, unassignedRoles,
-  checkAgainstHierarchy, hierarchyFromEmployees, requisitionJdPdf, resolveHierarchy, saveHierarchy,
+  checkAgainstHierarchy, hierarchyFromEmployees, recruitmentWorkspaceAccess, requisitionJdPdf, resolveHierarchy, saveHierarchy,
 } from "../../backend/lib/candidates/requisitions";
 
 import { DEFAULT_REJECTION_REASONS } from "../../backend/lib/candidates/stage-list";
@@ -71,6 +71,23 @@ describe("manpower requisitions", () => {
   beforeEach(() => { events.length = 0; sent.length = 0; });
   after(async () => {
     await db.close();
+  });
+
+  it("opens Recruitment for HR and reporting users with just their verified roles", async () => {
+    const roleReadsOnly = {
+      from(table: string) {
+        assert.ok(["users", "organization_memberships"].includes(table), `Unexpected workspace access read: ${table}`);
+        return client.from(table);
+      },
+    } as SupabaseClient;
+    assert.deepEqual(await recruitmentWorkspaceAccess(roleReadsOnly, HR_HEAD, ORG), {
+      hr: true, configure: true, reports: true, audit: true, requests: true,
+    });
+    assert.deepEqual(await recruitmentWorkspaceAccess(roleReadsOnly, DIRECTOR, ORG), {
+      hr: false, configure: false, reports: true, audit: false, requests: true,
+    });
+    assert.equal((await recruitmentWorkspaceAccess(client, MANAGER, ORG)).requests, false);
+    await assert.rejects(recruitmentWorkspaceAccess(client, MANAGER, "00000000-0000-0000-0000-00000000000b"), { status: 403 });
   });
 
   it("is safe to re-run, numbers requests per organisation and year, and keeps its audit trail insert-only", async () => {
@@ -231,6 +248,7 @@ describe("manpower requisitions", () => {
     const saved = await saveRaisers(client, ORG, { roles: ["manager", "manager"], userIds: [DIRECTOR] }, by(TECH, "Tech Person"));
     assert.deepEqual(saved, { roles: ["manager"], userIds: [DIRECTOR] });
     assert.equal(await canRaiseRequisitions(client, MANAGER, ORG), true, "by role");
+    assert.equal((await recruitmentWorkspaceAccess(client, MANAGER, ORG)).requests, true);
     assert.equal(await canRaiseRequisitions(client, DIRECTOR, ORG), true, "by name");
     assert.equal(await canRaiseRequisitions(client, HR_BACKUP, ORG), false, "HR no longer raises");
     assert.equal((await requisitionAccess(client, MANAGER, ORG)).canRaise, true);

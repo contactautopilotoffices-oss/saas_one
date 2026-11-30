@@ -110,25 +110,50 @@ const RAIL_ROW_ON = 'font-semibold text-primary-dark dark:text-primary';
 export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const searchParams = useSearchParams();
     const { user, session, membership } = useAuth();
+    const userId = user?.id;
     const loginId = echoLoginId(session?.access_token);
     const [tab, setTab] = useState<HubTab>(() => searchParams?.get('tab') === 'interviews' ? 'interviews' : 'overview');
     const { theme, toggleTheme } = useTheme();
     const [accessAttempt, setAccessAttempt] = useState(0);
     const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
     const [importRefreshes, setImportRefreshes] = useState({ resumes: 0, sheets: 0 });
-    const [accessState, setAccessState] = useState<{ orgId: string; access: Access | null; error: string } | null>(null);
+    const [accessState, setAccessState] = useState<{ orgId: string; userId: string; access: Access | null; error: string } | null>(null);
     const collapsed = useSyncExternalStore(subscribeRail, readCollapsed, () => false);
     const toggleRail = () => writeCollapsed(!collapsed);
     useEffect(() => {
+        if (!userId) return;
         const ctrl = new AbortController();
-        void api<Access>(`/api/recruitment/access${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
-            if (!ctrl.signal.aborted) setAccessState({ orgId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error });
-        });
-        return () => ctrl.abort();
-    }, [orgId, accessAttempt]);
+        let retryTimer: ReturnType<typeof setTimeout> | undefined;
+        let recoverOnReconnect = false;
+        const readAccess = async (retry: boolean) => {
+            const res = await api<Access>(`/api/recruitment/access${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 });
+            if (ctrl.signal.aborted) return;
+            const temporary = !res.ok && !res.aborted && (res.status === 0 || res.status >= 500);
+            if (retry && temporary && navigator.onLine) {
+                retryTimer = setTimeout(() => void readAccess(false), 500);
+                return;
+            }
+            recoverOnReconnect = temporary;
+            setAccessState({ orgId, userId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error });
+        };
+        const reconnect = () => {
+            if (!recoverOnReconnect) return;
+            recoverOnReconnect = false;
+            setAccessState(null);
+            void readAccess(true);
+        };
+        window.addEventListener('online', reconnect);
+        void readAccess(true);
+        return () => {
+            ctrl.abort();
+            clearTimeout(retryTimer);
+            window.removeEventListener('online', reconnect);
+        };
+    }, [orgId, userId, accessAttempt]);
 
     const viewParam = searchParams?.get('view') ?? null;
-    const access = accessState?.orgId === orgId ? accessState.access : null;
+    const currentAccess = accessState?.orgId === orgId && accessState.userId === userId ? accessState : null;
+    const access = currentAccess?.access;
     const view: WorkspaceView = isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
     useEffect(() => {
         if (!refreshingView) return;
@@ -173,9 +198,10 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
 
-    if (accessState?.orgId !== orgId) return <div className="p-5"><Spinner /></div>;
+    if (!currentAccess) return <div role="status" className="flex items-center gap-2 p-5"><Spinner />Checking Recruitment access…</div>;
     if (!access) return <div className="space-y-2 p-5">
-        <p role="alert">{accessState.error || 'Recruitment is unavailable for this account.'}</p>
+        <h1 className="text-xl font-bold">Recruitment</h1>
+        <p role="alert">{currentAccess.error || 'Recruitment is unavailable for this account.'}</p>
         <button type="button" className={BTN_SECONDARY} onClick={() => { setAccessState(null); setAccessAttempt(n => n + 1); }}>Try again</button>
     </div>;
     // Owner 2026-11-30 (Phase 4): managers, department heads and approvers (anyone without the HR role) get the same
