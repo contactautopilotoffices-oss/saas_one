@@ -95,6 +95,9 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                 (r.purpose || '').toLowerCase().includes(q) ||
                 (r.requester?.full_name || '').toLowerCase().includes(q) ||
                 (r.requester?.email || '').toLowerCase().includes(q) ||
+                (r.assigned_allocator?.full_name || '').toLowerCase().includes(q) ||
+                (r.assigned_approver?.full_name || '').toLowerCase().includes(q) ||
+                (r.recipient_name || '').toLowerCase().includes(q) ||
                 (r.property?.name || '').toLowerCase().includes(q) ||
                 (r.property?.code || '').toLowerCase().includes(q) ||
                 (r.department || '').toLowerCase().includes(q)

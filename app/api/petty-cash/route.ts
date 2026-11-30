@@ -27,7 +27,37 @@ export async function GET(request: NextRequest) {
     if (property) { if (!isUuid(property)) return NextResponse.json({ error: 'Invalid property' }, { status: 400 }); query = query.eq('property_id', property); }
     if (q.get('status')) query = query.eq('status', q.get('status')!);
     const search = (q.get('search') || '').replace(/[^a-zA-Z0-9 @._-]/g, '').slice(0, 100).trim();
-    if (search) query = query.or(`purpose.ilike.%${search}%,request_no.ilike.%${search}%`);
+    if (search) {
+        const [{ data: matchedUsers }, { data: matchedProps }] = await Promise.all([
+            supabaseAdmin
+                .from('users')
+                .select('id')
+                .or(`full_name.ilike.%${search}%,email.ilike.%${search}%`)
+                .limit(50),
+            supabaseAdmin
+                .from('properties')
+                .select('id')
+                .eq('organization_id', access.organizationId)
+                .or(`name.ilike.%${search}%,code.ilike.%${search}%`)
+                .limit(50),
+        ]);
+        const userIds = (matchedUsers || []).map((u: { id: string }) => u.id).filter(Boolean);
+        const propIds = (matchedProps || []).map((p: { id: string }) => p.id).filter(Boolean);
+        const orParts = [
+            `purpose.ilike.%${search}%`,
+            `request_no.ilike.%${search}%`,
+            `recipient_name.ilike.%${search}%`,
+            `department.ilike.%${search}%`,
+        ];
+        if (userIds.length > 0) {
+            const idList = userIds.join(',');
+            orParts.push(`requester_id.in.(${idList})`, `assigned_allocator_id.in.(${idList})`, `assigned_approver_id.in.(${idList})`);
+        }
+        if (propIds.length > 0) {
+            orParts.push(`property_id.in.(${propIds.join(',')})`);
+        }
+        query = query.or(orParts.join(','));
+    }
     const { data, error, count } = await query.order('created_at', { ascending: false }).range((page - 1) * pageSize, page * pageSize - 1);
     if (error) return pcError(error);
 
