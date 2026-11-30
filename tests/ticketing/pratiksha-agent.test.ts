@@ -49,6 +49,7 @@ test('property opt-in, ticket notes and push claims are durable', async () => {
             CREATE TABLE public.oem_agents(organization_id uuid, agent_key text, status text);
             CREATE TABLE public.pratiksha_ticket_reviews(ticket_id uuid PRIMARY KEY, checked_at timestamptz, review jsonb);`);
         await db.exec(await readFile('supabase/migrations/20261130120002_pratiksha_property_agent.sql', 'utf8'));
+        await db.exec(await readFile('supabase/migrations/20261130120003_pratiksha_due_ticket_coverage.sql', 'utf8'));
         const [org, property, ticket, user] = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002',
             '00000000-0000-4000-8000-000000000003', '00000000-0000-4000-8000-000000000004'];
         await db.query('INSERT INTO public.organizations VALUES ($1)', [org]);
@@ -72,6 +73,19 @@ test('property opt-in, ticket notes and push claims are durable', async () => {
         await db.query('UPDATE public.pratiksha_property_config SET mode = $1 WHERE property_id = $2', ['review', property]);
         assert.ok((await db.query<{ ticket_id: string }>('SELECT ticket_id FROM public.pratiksha_due_tickets()')).rows.some(row => row.ticket_id === legacy));
         assert.equal((await db.query<{ ticket_id: string }>('SELECT ticket_id FROM public.pratiksha_due_tickets(1)')).rows[0].ticket_id, legacy);
+        const neverReviewed = '00000000-0000-4000-8000-000000000007';
+        await db.query('INSERT INTO public.tickets(id,organization_id,property_id,status,updated_at) VALUES ($1,$2,$3,$4,$5)',
+            [neverReviewed, org, property, 'assigned', new Date().toISOString()]);
+        for (let i = 8; i < 14; i++) {
+            const urgent = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+            await db.query('INSERT INTO public.tickets(id,organization_id,property_id,status,updated_at,sla_deadline) VALUES ($1,$2,$3,$4,$5,$6)',
+                [urgent, org, property, 'assigned', new Date().toISOString(), new Date(Date.now() - 60_000).toISOString()]);
+            await db.query('INSERT INTO public.pratiksha_ticket_reviews VALUES ($1,$2,$3)',
+                [urgent, new Date(Date.now() - 120_000).toISOString(), { nextCheckAt: new Date(Date.now() - 60_000).toISOString() }]);
+        }
+        const batch = await db.query<{ ticket_id: string }>('SELECT ticket_id FROM public.pratiksha_due_tickets(6)');
+        assert.equal(batch.rows.length, 6);
+        assert.ok(batch.rows.some(row => row.ticket_id === neverReviewed), 'never-reviewed tickets get a slot despite recurring urgent reviews');
         await db.query('INSERT INTO public.pratiksha_ticket_notes(organization_id,property_id,ticket_id,event_key,agent_key,kind,body) VALUES ($1,$2,$3,$4,$5,$6,$7)',
             [org, property, ticket, 'first', 'pratiksha', 'assessment', 'Open']);
         await assert.rejects(db.query('INSERT INTO public.pratiksha_ticket_notes(organization_id,property_id,ticket_id,event_key,agent_key,kind,body) VALUES ($1,$2,$3,$4,$5,$6,$7)',
