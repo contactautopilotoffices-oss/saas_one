@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Target, Building2, TrendingUp, MessageSquare, AlertCircle, Inbox } from 'lucide-react';
+import LaunchAbmCampaign from '@/frontend/components/crm/LaunchAbmCampaign';
 
 /**
  * ABM Tracker — account-based outbound.
@@ -111,6 +112,8 @@ export default function AbmTrackerPage() {
                     Account-based outbound — the 8-day LinkedIn, WhatsApp and call sequence
                 </p>
             </div>
+
+            <LaunchAbmCampaign />
 
             {loading && (
                 <div className="bg-surface rounded-2xl border border-border p-8 text-center">
