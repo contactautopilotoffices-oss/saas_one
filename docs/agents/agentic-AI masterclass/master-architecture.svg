@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1140" viewBox="0 0 1600 1140" font-family="Arial, sans-serif" role="img" aria-labelledby="title desc"><title id="title">Autopilot agent system: from evidence to verified action</title><desc id="desc">Authorized sources feed ingestion and case memory. Pratiksha uses that evidence, calls a model gateway, and coordinates four specialists. The executor checks permissions and mode before taking action. Verified outcomes return to case memory. A sidebar shows an illustrative SS Plaza repair.</desc><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10Z" fill="#397767"/></marker></defs>
+<rect x="0" y="0" width="1600" height="1140" rx="0" fill="#f4f7f4" stroke="none"/>
+<text x="48" y="53" font-size="39" fill="#112e2a" font-weight="700">Autopilot agent system</text>
+<text x="50" y="89" font-size="22" fill="#243f50" font-weight="400">Proposed architecture   /   From operational evidence to a verified outcome</text>
+<text x="48" y="145" font-size="16" fill="#386e61" font-weight="700">01   /   BUILD THE CASE HISTORY</text>
+<rect x="48" y="166" width="335" height="172" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="67" y="197" font-size="23" fill="#113d36" font-weight="700">Sources of record</text>
+<text x="67" y="226" font-size="18" fill="#344f59" font-weight="400">FMS tickets, checklists, PPM</text>
+<text x="67" y="250" font-size="18" fill="#344f59" font-weight="400">Vendor contracts, Zoho Mail &amp; Books</text>
+<text x="67" y="274" font-size="18" fill="#344f59" font-weight="400">WhatsApp exports, files, meetings</text>
+<rect x="425" y="166" width="335" height="172" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="444" y="197" font-size="23" fill="#113d36" font-weight="700">Ingest and validate</text>
+<text x="444" y="226" font-size="18" fill="#344f59" font-weight="400">Normalize, classify, parse attachments</text>
+<text x="444" y="250" font-size="18" fill="#344f59" font-weight="400">Match site, asset, vendor and case</text>
+<text x="444" y="274" font-size="18" fill="#344f59" font-weight="400">Deduplicate, link proof, flag conflicts</text>
+<rect x="802" y="166" width="340" height="172" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="821" y="197" font-size="23" fill="#113d36" font-weight="700">Case memory</text>
+<text x="821" y="226" font-size="18" fill="#344f59" font-weight="400">Supabase: events, owner, due date</text>
+<text x="821" y="250" font-size="18" fill="#344f59" font-weight="400">RAG: retrieve authorized source text</text>
+<text x="821" y="274" font-size="18" fill="#344f59" font-weight="400">Checkpoints and reviewed knowledge</text>
+<path d="M383 253 H424" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M760 253 H801" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M973 338 V365 H597 V419" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="48" y="394" font-size="16" fill="#386e61" font-weight="700">02   /   COORDINATE</text>
+<rect x="48" y="420" width="335" height="146" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="67" y="451" font-size="23" fill="#113d36" font-weight="700">Agent console</text>
+<text x="67" y="480" font-size="18" fill="#344f59" font-weight="400">Ask, inspect, configure and approve</text>
+<text x="67" y="504" font-size="18" fill="#344f59" font-weight="400">Version roles, instructions and tools</text>
+<text x="67" y="528" font-size="18" fill="#344f59" font-weight="400">Set site and agent Shadow / Live</text>
+<rect x="425" y="420" width="335" height="146" rx="12" fill="#134d45" stroke="#134d45"/>
+<text x="444" y="451" font-size="23" fill="#ffffff" font-weight="700">Pratiksha</text>
+<text x="444" y="480" font-size="18" fill="#e6f7ef" font-weight="400">Retrieve evidence and plan</text>
+<text x="444" y="504" font-size="18" fill="#e6f7ef" font-weight="400">Delegate, observe and verify</text>
+<text x="444" y="528" font-size="18" fill="#e6f7ef" font-weight="400">Resume, escalate or stop</text>
+<rect x="802" y="420" width="340" height="146" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="821" y="451" font-size="23" fill="#113d36" font-weight="700">Model gateway</text>
+<text x="821" y="480" font-size="18" fill="#344f59" font-weight="400">Select provider and model per agent</text>
+<text x="821" y="504" font-size="18" fill="#344f59" font-weight="400">Resolve keys server-side</text>
+<text x="821" y="528" font-size="18" fill="#344f59" font-weight="400">Apply budgets, quotas and fallback</text>
+<path d="M383 493 H424" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M760 493 H801" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M593 566 V603" fill="none" stroke="#397767" stroke-width="2.5"/>
+<path d="M178 603 H1006" fill="none" stroke="#397767" stroke-width="2.5"/>
+<text x="48" y="598" font-size="16" fill="#386e61" font-weight="700">03   /   ASSIGN WORK</text>
+<path d="M178 603 V624" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="48" y="625" width="263" height="103" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="67" y="656" font-size="23" fill="#113d36" font-weight="700">PPM</text>
+<text x="67" y="685" font-size="18" fill="#344f59" font-weight="400">Service schedules</text>
+<text x="67" y="709" font-size="18" fill="#344f59" font-weight="400">Visits and findings</text>
+<path d="M178 728 V755" fill="none" stroke="#397767" stroke-width="2.5"/>
+<path d="M455 603 V624" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="325" y="625" width="263" height="103" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="344" y="656" font-size="23" fill="#113d36" font-weight="700">Vendor</text>
+<text x="344" y="685" font-size="18" fill="#344f59" font-weight="400">Contract coverage</text>
+<text x="344" y="709" font-size="18" fill="#344f59" font-weight="400">Vendor visits and ETA</text>
+<path d="M455 728 V755" fill="none" stroke="#397767" stroke-width="2.5"/>
+<path d="M732 603 V624" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="602" y="625" width="263" height="103" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="621" y="656" font-size="23" fill="#113d36" font-weight="700">Procurement</text>
+<text x="621" y="685" font-size="18" fill="#344f59" font-weight="400">Quotes and approvals</text>
+<text x="621" y="709" font-size="18" fill="#344f59" font-weight="400">PO and delivery</text>
+<path d="M732 728 V755" fill="none" stroke="#397767" stroke-width="2.5"/>
+<path d="M1009 603 V624" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<rect x="879" y="625" width="263" height="103" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="898" y="656" font-size="23" fill="#113d36" font-weight="700">Operations</text>
+<text x="898" y="685" font-size="18" fill="#344f59" font-weight="400">Tickets and checklists</text>
+<text x="898" y="709" font-size="18" fill="#344f59" font-weight="400">Verify restored service</text>
+<path d="M1009 728 V755" fill="none" stroke="#397767" stroke-width="2.5"/>
+<path d="M178 755 H1009" fill="none" stroke="#397767" stroke-width="2.5"/>
+<path d="M593 755 V777 H26 V905 H47" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<text x="48" y="811" font-size="16" fill="#386e61" font-weight="700">04   /   CONTROL ACTIONS AND CHECK RESULTS</text>
+<rect x="48" y="828" width="335" height="153" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="67" y="859" font-size="23" fill="#113d36" font-weight="700">Action policy</text>
+<text x="67" y="888" font-size="18" fill="#344f59" font-weight="400">Recheck scope, arguments and mode</text>
+<text x="67" y="912" font-size="18" fill="#344f59" font-weight="400">Shadow: log a proposal only</text>
+<text x="67" y="936" font-size="18" fill="#344f59" font-weight="400">Live: require grant and approval</text>
+<rect x="425" y="828" width="335" height="153" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="444" y="859" font-size="23" fill="#113d36" font-weight="700">Tool execution</text>
+<text x="444" y="888" font-size="18" fill="#344f59" font-weight="400">FMS / Zoho via API or MCP</text>
+<text x="444" y="912" font-size="18" fill="#344f59" font-weight="400">Deduplicate retries; checkpoint waits</text>
+<text x="444" y="936" font-size="18" fill="#344f59" font-weight="400">Isolate generated code if needed</text>
+<rect x="802" y="828" width="340" height="153" rx="12" fill="#ffffff" stroke="#bfcec9"/>
+<text x="821" y="859" font-size="23" fill="#113d36" font-weight="700">Outcome verifier</text>
+<text x="821" y="888" font-size="18" fill="#344f59" font-weight="400">Check evidence against case goal</text>
+<text x="821" y="912" font-size="18" fill="#344f59" font-weight="400">Open → waiting → verified or failed</text>
+<text x="821" y="936" font-size="18" fill="#344f59" font-weight="400">Record receipt, owner and next step</text>
+<path d="M383 905 H424" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M760 905 H801" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)"/>
+<path d="M1142 906 H1172 V251 H1144" fill="none" stroke="#397767" stroke-width="2.5" marker-end="url(#arrow)" stroke-dasharray="7 6"/>
+<rect x="1206" y="130" width="347" height="851" rx="12" fill="#e1ece6" stroke="none"/>
+<text x="1228" y="175" font-size="31" fill="#173c36" font-weight="700">SS Plaza</text>
+<text x="1228" y="208" font-size="21" fill="#243f50" font-weight="400">Illustrative sensor case</text>
+<text x="1228" y="267" font-size="19" fill="#153e34" font-weight="700">1   PPM records the finding</text>
+<text x="1228" y="296" font-size="17" fill="#243f50" font-weight="400">Visit complete; sensor faulty.</text>
+<text x="1228" y="383" font-size="19" fill="#153e34" font-weight="700">2   Vendor checks coverage</text>
+<text x="1228" y="412" font-size="17" fill="#243f50" font-weight="400">Covered? Arrange repair.</text>
+<text x="1228" y="437" font-size="17" fill="#243f50" font-weight="400">Parts excluded? Request spend.</text>
+<text x="1228" y="499" font-size="19" fill="#153e34" font-weight="700">3   Procurement acts if needed</text>
+<text x="1228" y="528" font-size="17" fill="#243f50" font-weight="400">Check existing PO, get approval,</text>
+<text x="1228" y="553" font-size="17" fill="#243f50" font-weight="400">confirm order and delivery.</text>
+<text x="1228" y="615" font-size="19" fill="#153e34" font-weight="700">4   Operations tests the sensor</text>
+<text x="1228" y="644" font-size="17" fill="#243f50" font-weight="400">Delivery is a milestone.</text>
+<text x="1228" y="669" font-size="17" fill="#243f50" font-weight="400">A passed site test closes the issue.</text>
+<text x="1228" y="731" font-size="19" fill="#153e34" font-weight="700">5   Pratiksha reports the result</text>
+<text x="1228" y="760" font-size="17" fill="#243f50" font-weight="400">Show evidence, remaining blockers</text>
+<text x="1228" y="785" font-size="17" fill="#243f50" font-weight="400">and who owns the next action.</text>
+<text x="1228" y="892" font-size="18" fill="#153e34" font-weight="700">Dashed return path</text>
+<text x="1228" y="920" font-size="17" fill="#243f50" font-weight="400">Verified events update case memory.</text>
+<rect x="48" y="1016" width="1505" height="84" rx="12" fill="#153c35" stroke="none"/>
+<text x="68" y="1049" font-size="20" fill="#ffffff" font-weight="700">Across every layer</text>
+<text x="68" y="1078" font-size="19" fill="#e4f3e8" font-weight="400">Identity &amp; site scope   •   Source provenance   •   Run traces and cost   •   Replay and evaluations   •   Human escalation   •   In-app audit trail</text>
+</svg>
