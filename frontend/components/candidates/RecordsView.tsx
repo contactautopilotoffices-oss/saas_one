@@ -34,11 +34,11 @@ const BULK_PARALLEL = 4;
  * tokens only, and every hardcoded tint has a dark: pair.
  */
 const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
-const PANEL = 'rounded-xl border border-border bg-surface';
-const BTN_PRIMARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-lg bg-primary px-3.5 text-sm font-semibold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
-const BTN_SECONDARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-lg border border-border bg-surface px-3.5 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
-const BTN_GHOST = `inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
-const BTN_DANGER_GHOST = `inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-error transition-colors hover:bg-error/[.08] disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const PANEL = 'rounded-[18px] border border-border-subtle bg-surface shadow-[var(--w-shadow)]';
+const BTN_PRIMARY = `recruitment-primary inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-[10px] bg-primary px-3.5 text-sm font-semibold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const BTN_SECONDARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-[10px] border border-border bg-surface px-3.5 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const BTN_GHOST = `inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-2 text-sm font-semibold text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const BTN_DANGER_GHOST = `inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-2 text-sm font-semibold text-error transition-colors hover:bg-error/[.08] disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
 const CHECKBOX = `h-4 w-4 cursor-pointer rounded accent-primary ${FOCUS}`;
 
 /** A coloured rounded pill per status: a light tint with dark text of the same family (light and dark pairs). */
@@ -76,10 +76,10 @@ function PillSelect({ icon: Icon, label, value, onChange, children, active }: {
     icon: React.ComponentType<{ className?: string }>; label: string; value: string; onChange: (v: string) => void; children: React.ReactNode; active: boolean;
 }) {
     return (
-        <label className={`relative inline-flex h-9 min-w-0 items-center rounded-full border bg-surface transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary ${active ? 'border-primary/50' : 'border-border hover:border-text-tertiary'}`}>
+        <label className={`relative inline-flex h-9 min-w-0 items-center rounded-[10px] border bg-surface transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary ${active ? 'border-primary/50' : 'border-border hover:border-text-tertiary'}`}>
             <span className="sr-only">{label}</span>
             <Icon className={`pointer-events-none absolute left-3 h-4 w-4 ${active ? 'text-primary' : 'text-text-tertiary'}`} aria-hidden />
-            <select value={value} onChange={e => onChange(e.target.value)} className="h-full w-full min-w-0 cursor-pointer appearance-none truncate rounded-full bg-transparent py-0 pl-9 pr-8 text-sm font-medium text-text-primary outline-none">
+            <select value={value} onChange={e => onChange(e.target.value)} className="h-full w-full min-w-0 cursor-pointer appearance-none truncate rounded-[10px] bg-transparent py-0 pl-9 pr-8 text-sm font-medium text-text-primary outline-none">
                 {children}
             </select>
             <ChevronDown className="pointer-events-none absolute right-3 h-4 w-4 text-text-tertiary" aria-hidden />

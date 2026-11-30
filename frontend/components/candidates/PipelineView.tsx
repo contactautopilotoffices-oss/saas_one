@@ -61,7 +61,8 @@ export function AddToPositionSelect({ orgId, applicationIds, disabled, onAdded, 
     const [busy, setBusy] = useState(false);
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, scope: 'mine' })}`, { signal: ctrl.signal }).then(res => {
+        // Owner 2026-11-30: every HR login sees every position here, as on the Positions tab (no "mine" scope).
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             setPositions(res.ok ? res.data.positions : []);
         });
@@ -273,9 +274,10 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     if (selectNonce !== seenSelect) { setSeenSelect(selectNonce); if (selectPosition) setSelectedId(selectPosition.positionId); }
 
     // Every position, open ones first: a closed one is still readable here.
+    // Owner 2026-11-30: no "mine" scope; every HR login sees every position's pipeline, not only the ones they recruit for.
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', scope: 'mine', view: 'pipeline' })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', view: 'pipeline' })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
             if (ctrl.signal.aborted) return;
             if (!res.ok) {
                 setPositionError(res.error);
@@ -511,7 +513,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
             ) : (
                 <>
                     <section className="recruitment-hero" aria-label="Role brief">
-                        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">Hiring workspace</p><h2 className="mt-2 text-2xl font-semibold">{position.title}</h2><p className="mt-2 text-sm text-text-secondary">{[position.department, position.location, position.recruiterName ? `Recruiter: ${position.recruiterName}` : 'Recruiter not assigned'].filter(Boolean).join(' · ')}</p></div><span className="rounded-full bg-surface px-4 py-2 text-sm font-medium">{position.daysOpen} / {position.targetDays} days</span></div>
+                        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wider text-text-secondary">Hiring workspace</p><h2 className="mt-2 text-2xl font-semibold">{position.title}</h2><p className="mt-2 text-sm text-text-secondary">{[position.department, position.location, position.recruiterName ? `Recruiter: ${position.recruiterName}` : 'Recruiter not assigned'].filter(Boolean).join(' · ')}</p></div><span className="rounded-xl bg-surface-elevated px-3.5 py-2 text-sm font-semibold tabular-nums">{position.daysOpen} / {position.targetDays} days</span></div>
                         {position.summary && <p className="mt-3 max-w-3xl text-sm text-text-secondary">{position.summary}</p>}
                     </section>
                     {waiting > 0 && <details className={`${CARD} px-5 py-4`}><summary className="cursor-pointer text-sm font-semibold">{waiting} {waiting === 1 ? 'candidate needs' : 'candidates need'} a follow-up</summary><div className="mt-3 grid gap-2 sm:grid-cols-2">{early.filter(m => daysSince(m.stageChangedAt) > WAITING_DAYS).map(m => <button type="button" key={m.id} onClick={() => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids: early.map(x => x.id), scopeLabel: 'Needs follow-up', open: true }); }} className="rounded-xl bg-surface-elevated px-4 py-3 text-left"><span className="block font-semibold">{m.record?.fullName ?? 'Candidate'}</span><span className="text-sm text-text-secondary">{stageOf(m).name} · {daysSince(m.stageChangedAt)} days in stage</span></button>)}</div></details>}
@@ -543,7 +545,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                         const rejected = column.stages.filter(st => st.kind === 'rejected').reduce((n, st) => n + inStage(st.key).length, 0);
                                         const tone = (column.stages.find(st => st.kind !== 'rejected') ?? column.stages[0])?.tone ?? 'grey';
                                         return (
-                                            <section key={column.name} aria-label={column.name} className={`${WELL} flex w-[280px] shrink-0 flex-col gap-y-2.5 px-2.5 py-2.5 ring-1 ring-inset ring-border-subtle`}>
+                                            <section key={column.name} aria-label={column.name} className={`${WELL} flex w-[280px] shrink-0 flex-col gap-y-2.5 rounded-2xl px-2.5 py-2.5 ring-1 ring-inset ring-border-subtle`}>
                                                 {/* Owner 2026-11-25, to the reference board: the round as a pill in its own colour (its first stage's), the count beside it. */}
                                                 <header className="flex items-center gap-x-2 px-1 pb-0.5 pt-1">
                                                     <span title={column.name} className={`inline-flex h-7 min-w-0 items-center gap-x-1.5 rounded-full pl-2 pr-3 font-display text-sm font-semibold ${TONE_CHIP[tone]}`}>

@@ -46,22 +46,22 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                             type="button"
                             onClick={() => setRoleId(c.id)}
                             aria-pressed={on}
-                            className={`flex min-h-14 shrink-0 items-center gap-3 rounded-[20px] border py-2 pl-2.5 pr-4 text-left backdrop-blur-[24px] transition-[transform,background-color,color] duration-300 hover:-translate-y-0.5 ${on
-                                ? 'border-[#5145e4] bg-[#5145e4] text-white shadow-[0_12px_28px_rgba(53,53,53,.25)]'
-                                : 'border-white/95 bg-white/65 dark:border-white/[.13] dark:bg-white/[.07]'}`}
+                            className={`flex min-h-14 shrink-0 items-center gap-3 rounded-2xl border py-2 pl-2.5 pr-4 text-left transition-[transform,background-color,color,box-shadow] duration-300 hover:-translate-y-0.5 ${on
+                                ? 'border-primary bg-primary text-white shadow-[0_10px_24px_-8px_rgba(8,127,156,.6)]'
+                                : 'border-border-subtle bg-surface shadow-[var(--w-shadow)] hover:shadow-[var(--w-shadow-hover)]'}`}
                         >
-                            <span aria-hidden className="h-[34px] w-2 shrink-0 rounded" style={{ background: on ? '#ffffff' : c.color }} />
+                            <span aria-hidden className="h-[34px] w-1.5 shrink-0 rounded-full" style={{ background: on ? 'rgba(255,255,255,.85)' : c.color }} />
                             <span className="leading-tight">
-                                <span className="block max-w-[220px] truncate whitespace-nowrap font-extrabold">{c.label}</span>
-                                <span className={`block max-w-[220px] truncate whitespace-nowrap text-xs ${on ? 'text-white/85' : INK3}`}>{c.sub}</span>
+                                <span className="block max-w-[220px] truncate whitespace-nowrap text-sm font-semibold">{c.label}</span>
+                                <span className={`block max-w-[220px] truncate whitespace-nowrap text-xs ${on ? 'text-white/80' : INK3}`}>{c.sub}</span>
                             </span>
-                            <span className="ml-1.5 text-xl font-extrabold tabular-nums">{c.n}</span>
+                            <span className="ml-1.5 font-display text-xl font-bold tabular-nums">{c.n}</span>
                         </button>
                     );
                 })}
             </div>
 
-            <section aria-label="Pipeline flow" className={`${GLASS} px-[22px] py-5`}>
+            <section aria-label="Pipeline flow" className={`${GLASS} px-5 py-5`}>
                 <div className="mb-3 flex flex-wrap items-baseline gap-3">
                     <h2 className={`${H2} grow`}>Pipeline flow · {role ? role.title : 'All roles'}</h2>
                     <span className={`text-[13px] ${INK3}`}>{plural(total, 'person in the running', 'people in the running')}{rejectedTotal ? ` · ${rejectedTotal} rejected` : ''}</span>
@@ -76,7 +76,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                                     const [bg, fg] = stageFill(i);
                                     return (
                                         <div key={name} className="flex h-[62px] min-w-0 flex-col justify-center rounded-[16px] px-3.5 py-2" style={{ flex: `${Math.max(1, counts[i])} 1 92px`, background: bg, color: fg }}>
-                                            <div className="text-2xl font-extrabold leading-none tabular-nums">{counts[i]}</div>
+                                            <div className="text-2xl font-bold leading-none tabular-nums">{counts[i]}</div>
                                             <div className="mt-1 truncate text-[13px] font-bold leading-tight" title={name}>{name}</div>
                                         </div>
                                     );
@@ -85,7 +85,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                         </div>
                         <div className="mt-3.5 flex flex-wrap gap-x-[18px] gap-y-2">
                             {conv.map(c => (
-                                <span key={`${c.from}-${c.to}`} className={`text-[13px] ${INK3}`}>{c.from} to {c.to}: <b className="text-[#262626] dark:text-[#fafaf9]">{c.pct === null ? '—' : `${c.pct}%`}</b></span>
+                                <span key={`${c.from}-${c.to}`} className={`text-[13px] ${INK3}`}>{c.from} to {c.to}: <b className="text-text-primary">{c.pct === null ? '—' : `${c.pct}%`}</b></span>
                             ))}
                         </div>
                         <p className={`mb-0 mt-2 text-xs ${INK3}`}>The share of people who reached a stage and went on to the next one, rejected people included.</p>
@@ -97,7 +97,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
             </section>
 
             <div className="hub-split">
-                <section aria-label="Hiring pipeline by role" className={`${GLASS} min-w-0 flex-[1.6_1_520px] p-[22px]`}>
+                <section aria-label="Hiring pipeline by role" className={`${GLASS} min-w-0 flex-[1.6_1_520px] p-5`}>
                     <div className="mb-3.5 flex flex-wrap items-center gap-3">
                         <h2 className={`${H2} grow`}>Hiring pipeline by role</h2>
                         {columns.map((name, i) => (
@@ -116,7 +116,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                                     className={`flex items-center gap-3.5 rounded-2xl px-2 py-1.5 text-left ${ROW_HOVER} ${roleId !== 'all' && r.id !== roleId ? 'opacity-50' : ''}`}
                                 >
                                     <span className="block w-[145px] shrink-0">
-                                        <span className="block truncate font-extrabold">{r.title}</span>
+                                        <span className="block truncate font-bold">{r.title}</span>
                                         <span className={`block text-xs ${INK3}`}>{plural(r.inPipeline, 'person', 'people')} · {r.daysOpen} days open</span>
                                     </span>
                                     <span className="flex flex-1 gap-[3px]">
@@ -127,7 +127,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                                                 <span
                                                     key={i}
                                                     title={`${columns[i]}: ${n}`}
-                                                    className="flex h-8 items-center justify-center text-[13px] font-extrabold tabular-nums"
+                                                    className="flex h-8 items-center justify-center text-[13px] font-bold tabular-nums"
                                                     style={{
                                                         flex: `${Math.max(1, n)} 1 24px`,
                                                         // An empty column stays as a faint grey step, so the row keeps its shape.
@@ -150,7 +150,7 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                     </div>
                 </section>
 
-                <section aria-label="Open roles, by days open" className={`${GLASS} min-w-0 flex-[1_1_340px] p-[22px]`}>
+                <section aria-label="Open roles, by days open" className={`${GLASS} min-w-0 flex-[1_1_340px] p-5`}>
                     <div className="mb-2 flex flex-wrap items-baseline gap-2.5">
                         <h2 className={`${H2} grow`}>Open roles, by days open</h2>
                         <span className={`text-[13px] ${INK3}`}>{data.roles.length > aging.length ? `${aging.length} of ${data.roles.length} shown` : plural(data.roles.length, 'role', 'roles')}</span>
@@ -161,13 +161,13 @@ export default function HubPipeline({ data, onOpen }: { data: RecruitmentDashboa
                         const bar = r.ageing ? '#b91c1c' : tone === 'a' ? '#f5b81e' : '#20b7d6';
                         return (
                             <button key={r.id} type="button" onClick={() => setRoleId(r.id)} className={`flex w-full items-center gap-3 rounded-2xl p-2 text-left ${ROW_HOVER}`}>
-                                <span className={`w-14 shrink-0 rounded-[14px] py-[9px] text-center text-[13px] font-extrabold tabular-nums ${TONE[tone]}`}>{r.daysOpen}d</span>
+                                <span className={`w-14 shrink-0 rounded-[14px] py-[9px] text-center text-[13px] font-bold tabular-nums ${TONE[tone]}`}>{r.daysOpen}d</span>
                                 <span className="block min-w-0 flex-1">
-                                    <span className="flex gap-2"><span className="grow truncate font-extrabold">{r.title}</span><span className={`shrink-0 text-xs font-extrabold ${r.ageing ? 'text-[#b91c1c] dark:text-[#fca5a5]' : INK3}`}>{r.ageing ? `${r.daysOpen - r.targetDays} days late` : `${r.targetDays - r.daysOpen} days left`}</span></span>
+                                    <span className="flex gap-2"><span className="grow truncate font-bold">{r.title}</span><span className={`shrink-0 text-xs font-bold ${r.ageing ? 'text-[#b91c1c] dark:text-[#fca5a5]' : INK3}`}>{r.ageing ? `${r.daysOpen - r.targetDays} days late` : `${r.targetDays - r.daysOpen} days left`}</span></span>
                                     <span className={`block truncate text-xs ${INK3}`}>{r.nextAction}</span>
                                     <span className={`relative mt-1.5 block h-2 rounded ${TRACK}`}>
                                         <span className="block h-2 rounded" style={{ width: `${Math.min(100, (r.daysOpen / maxDays) * 100)}%`, background: bar }} />
-                                        <span aria-hidden className="absolute -top-[3px] h-3.5 w-0.5 rounded-sm bg-[#262626] dark:bg-[#fafaf9]" style={{ left: `${Math.min(100, (r.targetDays / maxDays) * 100)}%` }} />
+                                        <span aria-hidden className="absolute -top-[3px] h-3.5 w-0.5 rounded-sm bg-text-primary" style={{ left: `${Math.min(100, (r.targetDays / maxDays) * 100)}%` }} />
                                     </span>
                                 </span>
                             </button>

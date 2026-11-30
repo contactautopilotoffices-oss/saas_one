@@ -141,8 +141,10 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.keyboard.press('Escape');
    await page.getByRole('dialog').waitFor({state:'hidden'});
    await page.getByRole('tab',{name:'Overview',exact:true}).click();
-   await page.getByRole('region',{name:'Daily briefing',exact:true}).waitFor();
-   assert.equal(await page.getByRole('region',{name:'Daily briefing',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+   // Owner 2026-11-30: ECHO's strip is the briefing on Home; the Hub's own card is gone.
+   await page.getByRole('region',{name:'ECHO briefing',exact:true}).waitFor();
+   assert.equal(await page.getByRole('region',{name:'ECHO briefing',exact:true}).evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');
+   assert.equal(await page.getByRole('region',{name:'Daily briefing',exact:true}).count(),0);
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`home fits ${width}px`);
    if (screenshots) await page.screenshot({path:`${screenshots}/home-${width}.png`,fullPage:true});
    await page.locator('#recruitment-nav-positions').click();
@@ -172,7 +174,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    for(const id of ['search','requisitions','pipeline','offers','candidates','resumes','email','outreach','sheets','dashboard','settings']) {
     await page.locator(`#recruitment-nav-${id}`).click();
     await page.locator(`[data-recruitment-screen="${id}"]`).waitFor();
-    assert.deepEqual(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>({color:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage})),{color:'rgb(244, 244, 245)',image:'none'},`${id} uses a neutral light grey canvas`);
+    assert.deepEqual(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>({color:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage})),{color:'rgb(241, 244, 248)',image:'none'},`${id} uses a neutral light grey canvas`);
     assert.equal(await page.locator(`#recruitment-nav-${id}`).getAttribute('aria-current'),'page');
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${id} fits ${width}px`);
     const screen=page.locator(`[data-recruitment-screen="${id}"]`);

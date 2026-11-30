@@ -1,19 +1,22 @@
 'use client';
 
-import React, { Activity, useCallback, useEffect, useState } from 'react';
+import React, { Activity, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { motion } from 'framer-motion';
 import {
-    ArrowLeft, BadgeIndianRupee, BarChart3, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
+    ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
     Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Sparkles, Users, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
 import RecruitmentHub, { HubTabs, type HubTab } from './RecruitmentHub';
+import EchoAssistant from './EchoAssistant';
+import type { EchoNav } from '@/backend/lib/candidates/assistant-types';
 import { useTheme } from '@/frontend/context/ThemeContext';
 import { api, qs } from '@/frontend/components/candidates/api';
-import { BTN_SECONDARY, Spinner } from '@/frontend/components/candidates/ui';
+import { BTN_SECONDARY, EASE_PATIENT, Spinner } from '@/frontend/components/candidates/ui';
 import RecruitmentDashboardView from '@/frontend/components/candidates/RecruitmentDashboardView';
 import OffersView from '@/frontend/components/candidates/OffersView';
 import { AuditLog } from '@/frontend/components/candidates/PrivacyControls';
@@ -22,29 +25,41 @@ import RequisitionsView from '../RequisitionsView';
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
- * Business Development opens the CRM. It has its own chrome (design "21 · Hub"): a glass rail on the left with Home and
- * every recruitment screen, and "Autopilot" at the foot to go back to the app. Home is the Hub; the other rail items
- * are the existing Recruitment views, unchanged. The open item is kept in ?view= so a refresh or a shared link lands
- * on the same screen.
+ * Business Development opens the CRM. It has its own chrome: a sidebar on the left with Home and every recruitment
+ * screen, and "Autopilot" at the foot to go back to the app. Home is the Hub; the other sidebar items are the existing
+ * Recruitment views, unchanged. The open item is kept in ?view= so a refresh or a shared link lands on the same screen.
+ *
+ * Revamp (owner 2026-11-30, after the reference reels): the sidebar is fixed to the left edge, grouped (Find, Hire,
+ * Reach, Data, Setup), with a white pill that slides to the open item, and it collapses to an icon rail from its own
+ * button (remembered in this browser). "Search people or roles" lives at its top, with Ctrl+K as a shortcut.
  */
 
 type WorkspaceView = 'home' | RecruitmentView;
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean };
 
-const RAIL: Array<{ id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'home', label: 'Home', icon: LayoutDashboard },
-    { id: 'search', label: 'Search', icon: Search },
-    { id: 'requisitions', label: 'Requests', icon: ClipboardList },
-    { id: 'positions', label: 'Positions', icon: FolderKanban },
-    { id: 'pipeline', label: 'Pipeline', icon: Layers },
-    { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
-    { id: 'candidates', label: 'Candidates', icon: Users },
-    { id: 'resumes', label: 'Resumes', icon: FileText },
-    { id: 'email', label: 'Email', icon: Mail },
-    { id: 'outreach', label: 'Outreach', icon: Send },
-    { id: 'sheets', label: 'Sheets', icon: FileSpreadsheet },
-    { id: 'dashboard', label: 'Reports', icon: BarChart3 },
-    { id: 'settings', label: 'Settings', icon: Settings2 },
+interface RailItem { id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }
+const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
+    { title: null, items: [{ id: 'home', label: 'Home', icon: LayoutDashboard }] },
+    { title: 'Find', items: [
+        { id: 'search', label: 'Search', icon: Search },
+        { id: 'candidates', label: 'Candidates', icon: Users },
+        { id: 'resumes', label: 'Resumes', icon: FileText },
+    ] },
+    { title: 'Hire', items: [
+        { id: 'requisitions', label: 'Requests', icon: ClipboardList },
+        { id: 'positions', label: 'Positions', icon: FolderKanban },
+        { id: 'pipeline', label: 'Pipeline', icon: Layers },
+        { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
+    ] },
+    { title: 'Reach', items: [
+        { id: 'email', label: 'Email', icon: Mail },
+        { id: 'outreach', label: 'Outreach', icon: Send },
+    ] },
+    { title: 'Data', items: [
+        { id: 'sheets', label: 'Sheets', icon: FileSpreadsheet },
+        { id: 'dashboard', label: 'Reports', icon: BarChart3 },
+    ] },
+    { title: 'Setup', items: [{ id: 'settings', label: 'Settings', icon: Settings2 }] },
 ];
 
 const TITLES: Record<WorkspaceView, string> = {
@@ -71,6 +86,24 @@ const DESCRIPTIONS: Record<WorkspaceView, string> = {
 
 const isView = (v: string | null): v is RecruitmentView => !!v && (RECRUITMENT_VIEW_IDS as readonly string[]).includes(v);
 
+/**
+ * Whether the sidebar is collapsed to its icon rail, remembered in this browser. Read as an external store, so the
+ * server renders it open and the browser takes over without a mismatch.
+ */
+const RAIL_STORE = 'recruitment-rail-collapsed';
+const railListeners = new Set<() => void>();
+const readCollapsed = () => { try { return localStorage.getItem(RAIL_STORE) === '1'; } catch { return false; } };
+const subscribeRail = (listener: () => void) => { railListeners.add(listener); return () => { railListeners.delete(listener); }; };
+const writeCollapsed = (on: boolean) => {
+    try { localStorage.setItem(RAIL_STORE, on ? '1' : '0'); } catch { /* a remembered state is only a convenience */ }
+    railListeners.forEach(listener => listener());
+};
+
+/** The sidebar's rows: the open one gets the sliding white pill and teal text; the rest are quiet. */
+const RAIL_ROW = 'group relative flex h-10 shrink-0 items-center gap-3 rounded-xl px-[11px] text-left text-sm font-medium transition-colors duration-200 md:w-full';
+const RAIL_ROW_OFF = 'text-text-secondary hover:bg-[#171b22]/[.05] hover:text-text-primary dark:hover:bg-white/[.07]';
+const RAIL_ROW_ON = 'font-semibold text-primary-dark dark:text-primary';
+
 export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const searchParams = useSearchParams();
     const { user, membership } = useAuth();
@@ -80,6 +113,8 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
     const [importRefreshes, setImportRefreshes] = useState({ resumes: 0, sheets: 0 });
     const [accessState, setAccessState] = useState<{ orgId: string; access: Access | null; error: string } | null>(null);
+    const collapsed = useSyncExternalStore(subscribeRail, readCollapsed, () => false);
+    const toggleRail = () => writeCollapsed(!collapsed);
     useEffect(() => {
         const ctrl = new AbortController();
         void api<Access>(`/api/recruitment/access${qs({ orgId })}`, { signal: ctrl.signal, timeoutMs: 15_000 }).then(res => {
@@ -108,12 +143,29 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         if (url.href !== window.location.href) window.history.replaceState(null, '', url);
     }, []);
 
+    // Ctrl+K (⌘K on a Mac) opens Search, as the sidebar's search box says.
+    useEffect(() => {
+        const onKey = (e: KeyboardEvent) => {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); go('search'); document.getElementById('cand-keywords')?.focus({ preventScroll: false }); }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [go]);
+
     // Back to the app: the HR logins' home is the HR console, everyone else's (Tech, admins) the dashboard.
     // Same role source as the shared sidebar.
     const role = (user?.user_metadata?.role || membership?.org_role || membership?.properties?.[0]?.role || 'employee').toLowerCase();
     const appHref = `/${orgId}${HR_SIDEBAR_ROLES.includes(role) ? '/hr-tickets' : '/dashboard'}`;
 
-    const firstName = ((user?.user_metadata?.full_name as string | undefined) || user?.email?.split('@')[0] || '').split(' ')[0];
+    // ECHO (owner 2026-11-30): its drawer sits in this row beside the page, and it opens screens through `go`.
+    const [echoSlot, setEchoSlot] = useState<HTMLDivElement | null>(null);
+    const [echoPosition, setEchoPosition] = useState<string | undefined>();
+    const openFromEcho = useCallback((nav: EchoNav) => {
+        if (nav.view === 'interviews' || nav.view === 'scorecards') { setTab(nav.view === 'interviews' ? 'interviews' : 'overview'); go('home'); }
+        else go(nav.view);
+        if (nav.positionId) setEchoPosition(nav.positionId);
+    }, [go]);
+
     const today = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
 
     if (accessState?.orgId !== orgId) return <div className="p-5"><Spinner /></div>;
@@ -121,104 +173,167 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         <p role="alert">{accessState.error || 'Recruitment is unavailable for this account.'}</p>
         <button type="button" className={BTN_SECONDARY} onClick={() => { setAccessState(null); setAccessAttempt(n => n + 1); }}>Try again</button>
     </div>;
-    if (!access.hr) {
-        const section = view === 'offers' && access.reports ? 'offers' : view === 'requisitions' && (access.requests || access.reports)
+    // Owner 2026-11-30 (Phase 4): managers, department heads and approvers (anyone without the HR role) get the same
+    // sidebar and header as HR, with only the screens their access allows: the hiring requests, and for the people
+    // who see reports, the reports and offer approvals. The screens themselves are the ones they had before.
+    const restricted = !access.hr;
+    const section: WorkspaceView | 'audit' = !restricted ? view
+        : view === 'offers' && access.reports ? 'offers' : view === 'requisitions' && (access.requests || access.reports)
             ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
-        return <main className="mx-auto max-w-6xl space-y-4 p-5">
-            <Link href={appHref} className={BTN_SECONDARY}><ArrowLeft className="h-4 w-4" />Back to dashboard</Link>
-            <nav aria-label="Recruitment sections" className="flex flex-wrap gap-2">
-                {access.reports && <><button type="button" className={BTN_SECONDARY} onClick={() => go('dashboard')}>Reports</button>
-                    <button type="button" className={BTN_SECONDARY} onClick={() => go('offers')}>Offer approvals</button></>}
-                {(access.requests || access.reports) && <button type="button" className={BTN_SECONDARY} onClick={() => go('requisitions')}>Hiring requests</button>}
-                {refreshButton}
-            </nav>
-            <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
-            {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
-            {section === 'offers' && <OffersView orgId={orgId} />}
-            {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} /><HiringManagerCandidates orgId={orgId} /></>}
-            {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p>No recruitment workspace is assigned to this account.</p>)}
-            </Activity>
-        </main>;
-    }
+    const shown: WorkspaceView = section === 'audit' ? 'home' : section;
+    const railGroups: typeof RAIL_GROUPS = restricted
+        ? [
+            ...((access.requests || access.reports) ? [{ title: 'Hire', items: [{ id: 'requisitions' as const, label: 'Hiring requests', icon: ClipboardList }] }] : []),
+            ...(access.reports ? [{ title: 'Insight', items: [{ id: 'dashboard' as const, label: 'Reports', icon: BarChart3 }, { id: 'offers' as const, label: 'Offer approvals', icon: BadgeIndianRupee }] }] : []),
+        ]
+        : RAIL_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
+    const title = section === 'audit' ? 'Recruitment' : TITLES[shown];
+    const description = section === 'audit' ? 'Your recruitment activity.' : shown === 'home' ? today : DESCRIPTIONS[shown];
+    const canRaise = !restricted || access.requests || access.reports;
+
+    /** A label in the sidebar: hidden (and out of the way) once the rail is collapsed, on md and up. */
+    const label = (text: React.ReactNode, extra = '') => (
+        <span className={`min-w-0 truncate transition-opacity duration-200 ${collapsed ? 'md:pointer-events-none md:opacity-0' : ''} ${extra}`}>{text}</span>
+    );
 
     return (
         // data-recruitment-workspace switches on the workspace skin in app/globals.css (neutral surface tokens, this page only).
-        <div data-recruitment-workspace="" className="relative isolate flex min-h-[calc(100dvh/var(--app-zoom,1))] flex-col overflow-hidden bg-background text-text-primary md:flex-row">
+        // On md and up the page itself does not scroll: <main> does, so the sidebar stays put and sticky panels inside
+        // (Search's filters, the quick view, ECHO's drawer) rest against the top of the page, whatever <body> sets.
+        <div data-recruitment-workspace="" className="relative isolate flex min-h-[calc(100dvh/var(--app-zoom,1))] flex-col bg-background text-text-primary md:h-[calc(100dvh/var(--app-zoom,1))] md:flex-row md:overflow-hidden">
             <a href="#recruitment-main" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-xl focus:bg-white focus:p-3 focus:text-stone-700">Skip to recruitment content</a>
 
+            {/* The sidebar: fixed to the left edge on md and up (sticky to the top of the window, the full height), a
+                scrolling row of pills on phones. */}
             <nav
                 aria-label="Recruitment sections"
-                className="relative z-10 m-3 flex shrink-0 gap-0.5 overflow-x-auto rounded-[26px] border border-white/95 bg-surface p-2 shadow-[0_14px_38px_rgba(45,45,40,.1)] backdrop-blur-[26px] md:sticky md:top-4 md:m-4 md:max-h-[calc(100dvh/var(--app-zoom,1)-2rem)] md:w-[88px] md:flex-col md:overflow-y-auto md:overflow-x-hidden md:px-2 md:py-3 dark:border-white/[.13] dark:bg-surface dark:shadow-[0_14px_38px_rgba(0,0,0,.45)]"
+                data-collapsed={collapsed ? '' : undefined}
+                style={{ '--rail-w': collapsed ? '72px' : '248px' } as React.CSSProperties}
+                className="relative z-20 flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-surface px-3 py-2 md:h-full md:w-[var(--rail-w)] md:flex-col md:gap-0 md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:px-3 md:py-4 md:transition-[width] md:duration-300 md:ease-[var(--w-ease-patient)] motion-reduce:transition-none"
             >
-                <div className="hidden justify-center pb-2.5 pt-0.5 md:flex">
-                    <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#087f9c] text-white"><Sparkles className="h-5 w-5" aria-hidden /></span>
+                {/* Brand and the collapse button */}
+                <div className="relative mb-4 hidden h-10 items-center gap-2.5 pl-1 md:flex">
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-primary text-white shadow-[0_4px_12px_rgba(8,127,156,.3)] transition-opacity duration-200 ${collapsed ? 'opacity-0' : ''}`} aria-hidden><Sparkles className="h-[18px] w-[18px]" /></span>
+                    <span className={`flex min-w-0 flex-col leading-tight transition-opacity duration-200 ${collapsed ? 'pointer-events-none opacity-0' : ''}`}>
+                        <span className="truncate text-[15px] font-bold tracking-[-0.01em]">Autopilot</span>
+                        <span className="truncate text-xs text-text-secondary">Recruitment</span>
+                    </span>
+                    <button
+                        type="button"
+                        onClick={toggleRail}
+                        aria-expanded={!collapsed}
+                        aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        style={{ left: collapsed ? 4 : 186 }}
+                        className="absolute top-0.5 z-10 flex h-9 w-9 items-center justify-center rounded-[11px] border border-border bg-surface text-text-secondary transition-[left,background-color,color,box-shadow] duration-300 ease-[var(--w-ease-patient)] hover:bg-primary/10 hover:text-primary-dark hover:shadow-[var(--w-shadow-hover)] motion-reduce:transition-none dark:hover:text-primary"
+                    >
+                        <ChevronsLeft className={`h-[18px] w-[18px] transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} aria-hidden />
+                    </button>
                 </div>
-                {RAIL.filter(item => item.id !== 'settings' || access.configure).map(({ id, label, icon: Icon }) => {
-                    const on = view === id;
+
+                {/* Search people or roles: opens the Search screen (HR only: the others have no Search). */}
+                {!restricted && (
+                <button
+                    type="button"
+                    onClick={() => { go('search'); document.getElementById('cand-keywords')?.focus({ preventScroll: false }); }}
+                    aria-label="Search people or roles (Ctrl+K)"
+                    title="Search people or roles (Ctrl+K)"
+                    className={`${RAIL_ROW} ${RAIL_ROW_OFF} mb-3 hidden border border-border bg-surface-elevated hover:bg-surface md:flex`}
+                >
+                    <Search className="h-[17px] w-[17px] shrink-0 text-text-tertiary" aria-hidden />
+                    {label('Search people or roles', 'flex-1 text-[13px] font-normal text-text-secondary')}
+                    {label(<kbd className="rounded-md bg-surface px-1.5 py-0.5 font-sans text-[11px] font-semibold text-text-secondary ring-1 ring-inset ring-border">Ctrl K</kbd>, 'shrink-0')}
+                </button>
+                )}
+
+                {railGroups.map(group => {
+                    const items = group.items;
                     return (
-                        <button
-                            key={id}
-                            id={`recruitment-nav-${id}`}
-                            type="button"
-                            onClick={() => go(id)}
-                            aria-current={on ? 'page' : undefined}
-                            className={`flex min-h-[54px] min-w-[68px] shrink-0 flex-col items-center justify-center gap-[3px] rounded-[18px] px-0.5 py-2 text-[11px] font-bold transition-[background-color,color,transform] duration-200 md:min-w-0 ${on
-                                ? 'bg-[#087f9c] text-white shadow-[0_10px_24px_rgba(53,53,53,.25)]'
-                                : 'text-[#575757] hover:-translate-y-0.5 hover:bg-[#262626]/5 hover:text-[#262626] dark:text-[#d6d3d1] dark:hover:bg-white/[.07] dark:hover:text-white'}`}
-                        >
-                            <Icon className="h-[19px] w-[19px]" aria-hidden />
-                            <span>{label}</span>
-                        </button>
+                        <React.Fragment key={group.title ?? 'top'}>
+                            {group.title && (
+                                <div className="relative hidden h-7 shrink-0 md:block" aria-hidden>
+                                    <span className={`absolute bottom-1 left-3 text-[11px] font-semibold uppercase tracking-[.06em] text-text-tertiary transition-opacity duration-200 ${collapsed ? 'opacity-0' : ''}`}>{group.title}</span>
+                                    <span className={`absolute left-3 right-3 top-3 h-px bg-border transition-opacity duration-200 ${collapsed ? '' : 'opacity-0'}`} />
+                                </div>
+                            )}
+                            {items.map(({ id, label: text, icon: Icon }) => {
+                                const on = shown === id;
+                                return (
+                                    <button
+                                        key={id}
+                                        id={`recruitment-nav-${id}`}
+                                        type="button"
+                                        onClick={() => go(id)}
+                                        aria-current={on ? 'page' : undefined}
+                                        title={collapsed ? text : undefined}
+                                        className={`${RAIL_ROW} ${on ? RAIL_ROW_ON : RAIL_ROW_OFF}`}
+                                    >
+                                        {on && (
+                                            <motion.span
+                                                layoutId="recruitment-rail-pill"
+                                                transition={{ duration: 0.4, ease: EASE_PATIENT }}
+                                                className="absolute inset-0 rounded-xl bg-surface shadow-[0_1px_2px_rgba(16,24,40,.06),0_4px_12px_rgba(16,24,40,.08)] ring-1 ring-inset ring-border-subtle dark:bg-white/[.09] dark:ring-white/10"
+                                                aria-hidden
+                                            />
+                                        )}
+                                        <Icon className="relative h-[19px] w-[19px] shrink-0" aria-hidden />
+                                        {label(text, 'relative')}
+                                    </button>
+                                );
+                            })}
+                        </React.Fragment>
                     );
                 })}
+
                 <div className="hidden min-h-3 grow md:block" />
                 {/* Back to the app, the way the CRM's switch goes back to the FMS. */}
                 <Link
                     href={appHref}
-                    title="Back to the Autopilot app"
-                    className="flex min-h-[54px] min-w-[68px] shrink-0 flex-col items-center justify-center gap-[3px] rounded-[18px] px-0.5 py-2 text-[11px] font-bold text-[#575757] transition-[background-color,color,transform] duration-200 hover:-translate-y-0.5 hover:bg-[#262626]/5 hover:text-[#262626] md:min-w-0 dark:text-[#d6d3d1] dark:hover:bg-white/[.07] dark:hover:text-white"
+                    title={restricted ? 'Back to the dashboard' : 'Back to the Autopilot app'}
+                    className={`${RAIL_ROW} ${RAIL_ROW_OFF} md:mt-2 md:border-t md:border-border md:pt-2`}
                 >
-                    <ArrowLeft className="h-[19px] w-[19px]" aria-hidden />
-                    <span>Autopilot</span>
+                    <ArrowLeft className="h-[19px] w-[19px] shrink-0" aria-hidden />
+                    {label(restricted ? 'Back to dashboard' : 'Autopilot')}
                 </Link>
             </nav>
 
-            <main id="recruitment-main" className="relative z-0 flex min-w-0 flex-1 flex-col gap-4 px-3 pb-7 md:py-[18px] md:pl-1 md:pr-6">
+            <main id="recruitment-main" className="relative z-0 flex min-w-0 flex-1 flex-col gap-4 px-3 pb-7 pt-3 md:min-h-0 md:overflow-y-auto md:px-6 md:py-5 md:[--panel-sticky-top:1rem]">
                 <header className="recruitment-header flex flex-wrap items-center gap-2">
                     <div className="mr-1 shrink-0">
-                        <h1 className="m-0 font-display text-2xl font-extrabold tracking-[-0.03em]">{TITLES[view]}</h1>
-                        <p className="m-0 mt-1 text-sm text-text-secondary">{view === 'home' ? today : DESCRIPTIONS[view]}</p>
+                        <h1 className="m-0 font-display text-2xl font-extrabold tracking-[-0.03em]">{title}</h1>
+                        <p className="m-0 mt-1 text-sm text-text-secondary">{description}</p>
                     </div>
-                    {view === 'home' && <HubTabs tab={tab} setTab={setTab} />}
+                    {!restricted && view === 'home' && <HubTabs tab={tab} setTab={setTab} />}
                     <div className="grow" />
                     {refreshButton}
-                    {view !== 'search' && (
-                        <button
-                            type="button"
-                            onClick={() => go('search')}
-                            aria-label="Search people or roles"
-                            className="flex min-h-11 items-center gap-2.5 rounded-full border border-white/95 bg-surface px-4 text-left text-sm text-[#737373] backdrop-blur-[24px] transition-colors hover:text-[#262626] sm:w-[205px] dark:border-white/[.13] dark:bg-surface dark:text-[#a8a29e] dark:hover:text-white"
-                        >
-                            <Search className="h-[17px] w-[17px] shrink-0" aria-hidden /><span className="hidden sm:inline">Search people or roles</span>
-                        </button>
-                    )}
-                    <div role="group" aria-label="Color theme" className="flex rounded-full border border-white/95 bg-surface p-1 dark:border-white/10 dark:bg-white/10">
-                        <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary'}`}><Sun className="h-5 w-5" aria-hidden /></button>
-                        <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-full ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary'}`}><Moon className="h-5 w-5" aria-hidden /></button>
+                    <div role="group" aria-label="Color theme" className="flex rounded-xl border border-border bg-surface p-1">
+                        <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary hover:text-text-primary'}`}><Sun className="h-[18px] w-[18px]" aria-hidden /></button>
+                        <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary'}`}><Moon className="h-[18px] w-[18px]" aria-hidden /></button>
                     </div>
-                    {view !== 'requisitions' && (
+                    {canRaise && shown !== 'requisitions' && (
                         <button type="button"
                             onClick={() => go('requisitions')}
-                            className="recruitment-primary inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-primary bg-[#353535] px-[18px] text-sm font-bold text-white shadow-[0_10px_24px_rgba(53,53,53,.22)] transition-transform hover:-translate-y-0.5 active:scale-[.96]"
+                            className="recruitment-primary inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-white"
                         >
                             <Plus className="h-4 w-4" aria-hidden />Hiring request
                         </button>
                     )}
                 </header>
 
-                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} firstName={firstName} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
+                {restricted ? (
+                    // The screens a manager, department head or approver had before, in the same shell as HR's.
+                    <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
+                        {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
+                        {section === 'offers' && <OffersView orgId={orgId} />}
+                        {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} /><HiringManagerCandidates orgId={orgId} /></>}
+                        {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p className="text-sm text-text-secondary">No recruitment workspace is assigned to this account.</p>)}
+                    </Activity>
+                ) : (<>
+                {user?.id && <EchoAssistant key={`${orgId}:${user.id}`} orgId={orgId} userId={user.id} showStrip={view === 'home'} drawerSlot={echoSlot} onNavigate={openFromEcho} />}
 
-                {/* Every other rail item is the existing Recruitment view. Kept mounted once opened, so going Home and
+                {view === 'home' && <Activity mode={refreshingView === 'home' ? 'hidden' : 'visible'}><RecruitmentHub orgId={orgId} onOpen={go} tab={tab} setTab={setTab} /></Activity>}
+
+                {/* Every other sidebar item is the existing Recruitment view. Kept mounted once opened, so going Home and
                     back never loses a search or an upload in progress. */}
                 <div data-recruitment-views="" className="min-w-0">
                     <CandidateSearchTab
@@ -227,13 +342,16 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         collapseStyle="chevron"
                         view={view === 'home' ? null : view}
                         onViewChange={go}
-                        initialPositionId={searchParams?.get('position') ?? undefined}
+                        initialPositionId={echoPosition ?? searchParams?.get('position') ?? undefined}
                         refreshingView={isView(refreshingView) ? refreshingView : null}
                         importRefreshes={importRefreshes}
                         hideTabs
                     />
                 </div>
+                </>)}
             </main>
+            {/* ECHO's drawer lands here, a third column beside the page. */}
+            <div ref={setEchoSlot} className="contents" />
         </div>
     );
 }

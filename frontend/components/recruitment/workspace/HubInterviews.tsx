@@ -8,7 +8,7 @@ import { api, qs } from '@/frontend/components/candidates/api';
 import { onInterviewUpdate, updateInterview } from '@/frontend/components/candidates/interview-updates';
 import { Spinner } from '@/frontend/components/candidates/ui';
 import type { RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
-import { BTN, GLASS, H2, INK2, INK3, plural, ROW_HOVER, TONE, TRACK, type Tone } from './hub-ui';
+import { BTN, GLASS, H2, INK2, INK3, plural, ROW_HOVER, TONE, type Tone } from './hub-ui';
 
 /*
  * The Hub's Interviews tab (owner 2026-11-25): the interviews on a calendar in India time, as one day, one week
@@ -67,9 +67,9 @@ const roundLine = (iv: CalendarInterview) => [iv.round ?? 'Interview', iv.positi
 const fullLabel = (iv: CalendarInterview) => `${iv.candidateName}, ${dayLabel(new Date(iv.at).getTime(), { weekday: 'short', day: 'numeric', month: 'short' })} ${time(iv.at)}, ${roundLine(iv)}, ${modeOf(iv.mode).label}, ${INTERVIEW_STATUS_LABELS[iv.status]}`;
 
 // Local finishing touches: a visible keyboard focus ring, and no movement for people who ask for less of it.
-const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#353535]';
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
 const CALM = 'motion-reduce:transition-none motion-reduce:hover:translate-y-0 motion-reduce:hover:scale-100';
-const LINE = 'border-[#262626]/10 dark:border-white/[.14]';
+const LINE = 'border-border';
 const PAST = 'bg-[repeating-linear-gradient(135deg,rgba(38,38,38,.04)_0_6px,transparent_6px_12px)] dark:bg-[repeating-linear-gradient(135deg,rgba(255,255,255,.04)_0_6px,transparent_6px_12px)]';
 const VIEWS: Array<{ key: CalView; label: string }> = [{ key: 'day', label: 'Day' }, { key: 'week', label: 'Week' }, { key: 'month', label: 'Month' }];
 
@@ -206,27 +206,27 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
             aria-pressed={picked === iv.id}
             aria-label={fullLabel(iv)}
             title={fullLabel(iv)}
-            className={`absolute flex overflow-hidden rounded-xl border-l-[3px] border-current px-2 py-1.5 text-left text-xs leading-tight shadow-[0_4px_12px_rgba(45,45,40,.08)] transition-transform hover:z-20 hover:scale-[1.02] ${CALM} ${FOCUS} ${TONE[toneOf(iv)]} ${picked === iv.id ? 'z-20 ring-2 ring-[#353535]' : ''} ${iv.status === 'done' ? 'opacity-70' : ''} ${wide ? 'items-center gap-3' : 'flex-col'}`}
+            className={`absolute flex overflow-hidden rounded-xl border-l-[3px] border-current px-2 py-1.5 text-left text-xs leading-tight shadow-[0_4px_12px_rgba(45,45,40,.08)] transition-transform hover:z-20 hover:scale-[1.02] ${CALM} ${FOCUS} ${TONE[toneOf(iv)]} ${picked === iv.id ? 'z-20 ring-2 ring-primary' : ''} ${iv.status === 'done' ? 'opacity-70' : ''} ${wide ? 'items-center gap-3' : 'flex-col'}`}
             style={{ top: top + 2, height: ROW - 4, left: `calc(${(lane / lanes) * 100}% + 3px)`, width: `calc(${100 / lanes}% - 6px)` }}
         >
             {wide ? (
                 <>
-                    <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/75 text-[11px] font-extrabold dark:bg-white/15">{initials(iv.candidateName)}</span>
+                    <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/75 text-[11px] font-bold dark:bg-white/15">{initials(iv.candidateName)}</span>
                     <span className="block min-w-0 flex-1">
-                        <span className="block truncate text-[13px] font-extrabold">{iv.candidateName}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</span>
+                        <span className="block truncate text-[13px] font-bold">{iv.candidateName}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</span>
                         <span className="block truncate opacity-90">{roundLine(iv)}</span>
                         <span className="flex min-w-0 items-center gap-1 opacity-90"><Users className="h-3 w-3 shrink-0" aria-hidden /><span className="truncate">{iv.panel.length ? iv.panel.join(', ') : 'Panel not set'}</span></span>
                     </span>
                     <span className="hidden min-w-0 max-w-[40%] shrink-0 flex-col items-end text-right sm:flex">
-                        <span className="font-extrabold tabular-nums">{time(iv.at)}</span>
+                        <span className="font-bold tabular-nums">{time(iv.at)}</span>
                         <span className="flex max-w-full items-center gap-1 opacity-90">{modeOf(iv.mode).key === 'in_person' ? <MapPin className="h-3 w-3 shrink-0" aria-hidden /> : <Video className="h-3 w-3 shrink-0" aria-hidden />}<span className="truncate">{[modeOf(iv.mode).label, iv.venue].filter(Boolean).join(' · ')}</span></span>
                     </span>
                 </>
             ) : (
                 <>
                     <span className="flex min-w-0 items-center gap-1.5">
-                        <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/75 text-[9px] font-extrabold dark:bg-white/15">{initials(iv.candidateName)}</span>
-                        <span className="truncate font-extrabold">{iv.candidateName}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</span>
+                        <span aria-hidden className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/75 text-[9px] font-bold dark:bg-white/15">{initials(iv.candidateName)}</span>
+                        <span className="truncate font-bold">{iv.candidateName}{iv.status !== 'scheduled' && ` · ${INTERVIEW_STATUS_LABELS[iv.status]}`}</span>
                     </span>
                     <span className="mt-0.5 block truncate opacity-90">{roundLine(iv)}</span>
                     <span className="mt-auto block truncate font-bold tabular-nums opacity-90">{time(iv.at)}</span>
@@ -242,7 +242,7 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                     <span className={`self-end text-xs font-bold ${INK3}`}>Time</span>
                     {days.map(d => (
                         <span key={d} className="px-1 text-center text-[12px] font-bold">
-                            <span className={`inline-block rounded-full px-2.5 py-1 ${d === today ? 'bg-[#353535]/10 text-[#353535] ring-1 ring-[#353535]/30 dark:text-[#d6d3cd]' : d < today ? INK3 : ''}`}>
+                            <span className={`inline-block rounded-full px-2.5 py-1 ${d === today ? 'bg-primary/10 text-primary-dark ring-1 ring-primary/30 dark:text-primary' : d < today ? INK3 : ''}`}>
                                 {view === 'day' ? `${dayLabel(d, { weekday: 'long' })}, ${dayLabel(d, { day: '2-digit', month: 'long' })}` : `${dayLabel(d, { weekday: 'long' })}, ${dayLabel(d, { day: '2-digit' })}`}
                             </span>
                         </span>
@@ -251,11 +251,11 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                 <div className="relative grid" style={{ gridTemplateColumns: `64px repeat(${days.length}, minmax(0, 1fr))`, height: hours.length * ROW }}>
                     <div className="relative">
                         {hours.map((h, i) => <span key={h} className={`absolute left-0 text-[11px] ${INK3}`} style={{ top: i * ROW + 2 }}>{hourLabel(h)}</span>)}
-                        {showNow && <span className={`absolute left-0 z-30 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${TONE.c}`} style={{ top: nowTop }}>{time(now)}</span>}
+                        {showNow && <span className={`absolute left-0 z-30 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${TONE.c}`} style={{ top: nowTop }}>{time(now)}</span>}
                     </div>
                     {days.map(d => (
-                        <div key={d} className={`relative border-l ${LINE} ${d < today ? PAST : d === today ? 'bg-[#353535]/[.04]' : ''}`}>
-                            {hours.map((h, i) => <span key={h} aria-hidden className="absolute inset-x-0 border-t border-dashed border-[#262626]/[.07] dark:border-white/[.08]" style={{ top: i * ROW }} />)}
+                        <div key={d} className={`relative border-l ${LINE} ${d < today ? PAST : d === today ? 'bg-primary/[.04]' : ''}`}>
+                            {hours.map((h, i) => <span key={h} aria-hidden className="absolute inset-x-0 border-t border-dashed border-border-subtle" style={{ top: i * ROW }} />)}
                             {d === today && showNow && <span aria-hidden className={`absolute inset-x-0 top-0 ${PAST}`} style={{ height: nowTop }} />}
                             {d === today && showNow && (
                                 <span aria-hidden className="absolute inset-x-0 z-10 h-0.5 bg-[#b91c1c]" style={{ top: nowTop }}>
@@ -286,12 +286,12 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                         const inMonth = ist(d).getUTCMonth() === monthMonth;
                         const dateText = dayLabel(d, { weekday: 'long', day: 'numeric', month: 'long' });
                         return (
-                            <div key={d} className={`flex min-h-[116px] min-w-0 flex-col gap-1 border-b border-r ${LINE} p-1.5 ${d < today ? PAST : d === today ? 'bg-[#353535]/[.04]' : ''} ${inMonth ? '' : 'opacity-50'}`}>
+                            <div key={d} className={`flex min-h-[116px] min-w-0 flex-col gap-1 border-b border-r ${LINE} p-1.5 ${d < today ? PAST : d === today ? 'bg-primary/[.04]' : ''} ${inMonth ? '' : 'opacity-50'}`}>
                                 <button
                                     type="button"
                                     onClick={() => openDay(d)}
                                     aria-label={`Open ${dateText} in the day view`}
-                                    className={`flex h-7 min-w-7 items-center justify-center self-start rounded-full px-1.5 text-xs font-extrabold tabular-nums ${FOCUS} ${d === today ? 'bg-[#353535] text-white' : `${ROW_HOVER} ${inMonth ? '' : INK3}`}`}
+                                    className={`flex h-7 min-w-7 items-center justify-center self-start rounded-full px-1.5 text-xs font-bold tabular-nums ${FOCUS} ${d === today ? 'bg-primary text-white' : `${ROW_HOVER} ${inMonth ? '' : INK3}`}`}
                                 >
                                     {dayLabel(d, { day: 'numeric' })}
                                 </button>
@@ -303,9 +303,9 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                                         aria-pressed={picked === iv.id}
                                         aria-label={fullLabel(iv)}
                                         title={fullLabel(iv)}
-                                        className={`flex w-full min-w-0 items-center gap-1 rounded-md border-l-[3px] border-current px-1.5 py-0.5 text-left text-[11px] leading-tight ${FOCUS} ${TONE[toneOf(iv)]} ${picked === iv.id ? 'ring-2 ring-[#353535]' : ''} ${iv.status === 'done' ? 'opacity-70' : ''}`}
+                                        className={`flex w-full min-w-0 items-center gap-1 rounded-md border-l-[3px] border-current px-1.5 py-0.5 text-left text-[11px] leading-tight ${FOCUS} ${TONE[toneOf(iv)]} ${picked === iv.id ? 'ring-2 ring-primary' : ''} ${iv.status === 'done' ? 'opacity-70' : ''}`}
                                     >
-                                        <span className="shrink-0 font-extrabold tabular-nums">{time(iv.at)}</span>
+                                        <span className="shrink-0 font-bold tabular-nums">{time(iv.at)}</span>
                                         <span className="truncate">{iv.candidateName}</span>
                                     </button>
                                 ))}
@@ -333,11 +333,11 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
     return (
         <div className="flex flex-col gap-3">
             <div className="hub-split">
-                <section aria-label="Next interview" className="hub-interview-hero rounded-[26px] p-5 text-white">
+                <section aria-label="Next interview" className="hub-interview-hero rounded-[20px] p-5 text-white">
                     <p className="flex items-center gap-2 text-sm font-bold"><Clock3 className="size-4" aria-hidden />{next ? `Next up at ${time(next.at)}` : 'Next interview'}</p>
                     <div className="my-4 flex items-center gap-3">
-                        {next && <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white text-xl font-extrabold text-primary-dark">{initials(next.candidateName)}</span>}
-                        <div><h2 className="text-2xl font-extrabold">{next?.candidateName ?? 'No more interviews today'}</h2>{next && <p className="text-sm text-cyan-100">{[next.round, next.positionTitle].filter(Boolean).join(' · ')}</p>}</div>
+                        {next && <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white text-xl font-bold text-primary-dark">{initials(next.candidateName)}</span>}
+                        <div><h2 className="text-2xl font-bold">{next?.candidateName ?? 'No more interviews today'}</h2>{next && <p className="text-sm text-cyan-100">{[next.round, next.positionTitle].filter(Boolean).join(' · ')}</p>}</div>
                     </div>
                     <div className="flex flex-wrap gap-2">
                         {nextInterview?.joinPath && <a href={nextInterview.joinPath} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-bold text-primary-dark"><Video className="size-4" aria-hidden />Join the call</a>}
@@ -351,7 +351,7 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                     <div className="mt-3 flex items-end justify-between gap-1">
                         {week.map(day => {
                             const date = Date.parse(day.date + 'T00:00:00+05:30');
-                            return <button key={day.date} type="button" onClick={() => { openDay(date); setCalendarOpen(true); }} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1 rounded-lg py-1 text-xs font-bold hover:bg-primary/10" aria-label={`${dayLabel(date, { weekday: 'long' })}: ${plural(day.count, 'interview', 'interviews')}`}><span>{day.count}</span><span aria-hidden className={`w-3/5 max-w-8 rounded-md ${date === today ? 'bg-[#087f9c]' : 'bg-[#20b7d6]/40'}`} style={{ height: Math.max(3, day.count / peak * 68) }} /><span>{dayLabel(date, { weekday: 'short' })}</span></button>;
+                            return <button key={day.date} type="button" onClick={() => { openDay(date); setCalendarOpen(true); }} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1 rounded-lg py-1 text-xs font-bold hover:bg-primary/10" aria-label={`${dayLabel(date, { weekday: 'long' })}: ${plural(day.count, 'interview', 'interviews')}`}><span>{day.count}</span><span aria-hidden className={`w-3/5 max-w-8 rounded-md ${date === today ? 'bg-[#087f9c]' : 'bg-primary/25'}`} style={{ height: Math.max(3, day.count / peak * 68) }} /><span>{dayLabel(date, { weekday: 'short' })}</span></button>;
                         })}
                     </div>
                 </section>
@@ -371,18 +371,18 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                 </section>
             </div>
             <details open={calendarOpen} onToggle={event => setCalendarOpen(event.currentTarget.open)}>
-                <summary className="w-fit cursor-pointer rounded-full bg-white px-4 py-2.5 text-sm font-bold dark:bg-white/10">Interview calendar</summary>
+                <summary className="inline-flex w-fit cursor-pointer items-center gap-2 rounded-xl border border-border bg-surface px-4 py-2.5 text-sm font-semibold transition-colors hover:bg-surface-elevated">Interview calendar</summary>
                 {calendarOpen && <div className="mt-3 space-y-3">
-            <section aria-label="Interview calendar" className={`${GLASS} p-[22px]`}>
+            <section aria-label="Interview calendar" className={`${GLASS} p-5`}>
                 <div className="mb-3 grid grid-cols-1 items-center gap-3 md:grid-cols-[1fr_auto_1fr]">
-                    <div role="group" aria-label="Calendar view" className={`inline-flex justify-self-start rounded-full p-1 ${TRACK}`}>
+                    <div role="group" aria-label="Calendar view" className="inline-flex justify-self-start rounded-xl bg-muted p-1">
                         {VIEWS.map(v => (
                             <button
                                 key={v.key}
                                 type="button"
                                 aria-pressed={view === v.key}
                                 onClick={() => setView(v.key)}
-                                className={`min-h-9 rounded-full px-4 text-sm font-bold transition-colors motion-reduce:transition-none ${FOCUS} ${view === v.key ? 'bg-[#353535] text-white shadow-[0_6px_16px_rgba(53,53,53,.22)]' : INK2}`}
+                                className={`min-h-9 rounded-[9px] px-4 text-sm font-semibold transition-colors motion-reduce:transition-none ${FOCUS} ${view === v.key ? 'bg-surface text-primary-dark shadow-[0_1px_3px_rgba(16,24,40,.1)] dark:text-primary' : INK2}`}
                             >
                                 {v.label}
                             </button>
@@ -416,13 +416,13 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
             </section>
 
             <div className="flex flex-wrap items-stretch gap-4">
-                <section aria-label="Interview details" className={`${GLASS} min-w-0 flex-[1.2_1_380px] p-[22px]`}>
+                <section aria-label="Interview details" className={`${GLASS} min-w-0 flex-[1.2_1_380px] p-5`}>
                     {notice && <p role={notice.error ? 'alert' : 'status'} className={`mb-2 text-sm font-semibold ${notice.error ? 'text-error' : 'text-text-primary'}`}>{notice.text}</p>}
                     {sel ? (
                         <>
                             <div className="mb-1 flex flex-wrap items-center gap-2">
                                 <h2 className={`${H2} grow`}>{sel.candidateName}</h2>
-                                <span className={`rounded-full px-3 py-1 text-xs font-extrabold ${TONE[sel.status === 'no_show' ? 'c' : sel.status === 'done' ? 'v' : 'b']}`}>{INTERVIEW_STATUS_LABELS[sel.status]}</span>
+                                <span className={`rounded-full px-3 py-1 text-xs font-bold ${TONE[sel.status === 'no_show' ? 'c' : sel.status === 'done' ? 'v' : 'b']}`}>{INTERVIEW_STATUS_LABELS[sel.status]}</span>
                             </div>
                             <p className={`m-0 text-[13px] ${INK2}`}>{roundLine(sel)}</p>
                             <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -448,11 +448,11 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                             <div className="flex flex-col gap-1">
                                 {upcoming.map(iv => (
                                     <button key={iv.id} type="button" onClick={() => setPicked(iv.id)} className={`flex items-center gap-3 rounded-2xl p-2 text-left ${ROW_HOVER} ${FOCUS}`}>
-                                        <span className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-[14px] text-[11px] font-extrabold leading-tight ${TONE[modeOf(iv.mode).tone]}`}>
+                                        <span className={`flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-[14px] text-[11px] font-bold leading-tight ${TONE[modeOf(iv.mode).tone]}`}>
                                             <span>{dayLabel(new Date(iv.at).getTime(), { day: 'numeric' })}</span><span>{dayLabel(new Date(iv.at).getTime(), { month: 'short' })}</span>
                                         </span>
-                                        <span className="block min-w-0 flex-1"><span className="block truncate font-extrabold">{iv.candidateName}</span><span className={`block truncate text-xs ${INK3}`}>{[iv.round ?? 'Interview', iv.positionTitle, iv.panel.length ? `with ${iv.panel.join(', ')}` : null].filter(Boolean).join(' · ')}</span></span>
-                                        <span className="shrink-0 font-extrabold tabular-nums">{time(iv.at)}</span>
+                                        <span className="block min-w-0 flex-1"><span className="block truncate font-bold">{iv.candidateName}</span><span className={`block truncate text-xs ${INK3}`}>{[iv.round ?? 'Interview', iv.positionTitle, iv.panel.length ? `with ${iv.panel.join(', ')}` : null].filter(Boolean).join(' · ')}</span></span>
+                                        <span className="shrink-0 font-bold tabular-nums">{time(iv.at)}</span>
                                     </button>
                                 ))}
                             </div>

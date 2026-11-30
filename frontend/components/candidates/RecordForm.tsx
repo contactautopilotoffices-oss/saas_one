@@ -11,6 +11,7 @@ import {
 import { api, qs } from './api';
 import { formatDateTime, monthsToParts, partsToMonths } from './format';
 import { BTN_PRIMARY, BTN_SECONDARY, Drawer, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
+import { FormGroup, K_FORM_LABEL } from './page-kit';
 
 /**
  * Add / edit one record. The same drawer is opened from the Candidates table ("Add candidate", "Edit") and from a
@@ -135,7 +136,7 @@ function Field({ label, htmlFor, error, hint, children, className = '' }: {
 }) {
     return (
         <div className={`min-w-0 ${className}`}>
-            <label htmlFor={htmlFor} className={`${LABEL} mb-1.5 block`}>{label}</label>
+            <label htmlFor={htmlFor} className={`${K_FORM_LABEL} mb-1.5 block`}>{label}</label>
             {children}
             {error ? <p className="mt-1 text-xs font-medium text-error">{error}</p> : hint ? <p className="mt-1 text-xs text-text-tertiary">{hint}</p> : null}
         </div>
@@ -147,7 +148,7 @@ function ExpField({ id, label, years, months, onYears, onMonths, error }: {
 }) {
     return (
         <fieldset className="min-w-0">
-            <legend className={`${LABEL} mb-1.5`}>{label}</legend>
+            <legend className={`${K_FORM_LABEL} mb-1.5`}>{label}</legend>
             <div className="grid grid-cols-2 gap-x-2 gap-y-2">
                 <div className="relative">
                     <input id={`${id}-y`} inputMode="numeric" type="number" min={0} max={60} step={1} value={years} onChange={e => onYears(e.target.value)}
@@ -201,13 +202,9 @@ function ChipsField({ id, values, onChange, placeholder, max }: { id: string; va
     );
 }
 
+/** Phase 4 (owner 2026-11-30): each block of the form on the shared light well under its heading, like the other Recruitment forms. */
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
-    return (
-        <section className="space-y-4">
-            <h3 className="font-display text-sm font-semibold text-text-primary">{title}</h3>
-            {children}
-        </section>
-    );
+    return <FormGroup title={title}><div className="space-y-4">{children}</div></FormGroup>;
 }
 
 interface FormProps {
@@ -330,7 +327,7 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved, initialInput, d
                 </>
             }
         >
-            <form id={formId} onSubmit={submit} noValidate className="space-y-8">
+            <form id={formId} onSubmit={submit} noValidate className="space-y-4">
                 {serverError && <p role="alert" className="rounded-xl border-l-2 border-error bg-surface-elevated px-3 py-2.5 text-sm text-text-primary">{serverError}</p>}
 
                 {record && (
@@ -349,9 +346,9 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved, initialInput, d
                     }} className="block w-full text-sm"/>
                     <p className="text-xs text-text-secondary">PDF or Word, up to 15 MB. The resume is saved to this candidate and parsed in the background.</p>
                 </Section>}
-                <fieldset disabled={saving || !!savedCandidate} className="space-y-8">
+                <fieldset disabled={saving || !!savedCandidate} className="space-y-4">
                 <Section title="Person">
-                    <div className={`${WELL} flex gap-2.5 px-3 py-2.5 text-xs leading-relaxed text-text-secondary`}>
+                    <div className="flex gap-2.5 rounded-xl bg-surface px-3 py-2.5 text-xs leading-relaxed text-text-secondary ring-1 ring-inset ring-border-subtle">
                         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden />
                         <p>Name, email, phone, organisation, designation, location and total experience are shared by every record of the same person. Changing them here changes them on all of that person’s records.</p>
                     </div>
@@ -429,7 +426,7 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved, initialInput, d
 
                 {withResumeFields && (
                     <Section title="Education and skills">
-                        <div className={`${WELL} flex gap-2.5 px-3 py-2.5 text-xs leading-relaxed text-text-secondary`}>
+                        <div className="flex gap-2.5 rounded-xl bg-surface px-3 py-2.5 text-xs leading-relaxed text-text-secondary ring-1 ring-inset ring-border-subtle">
                             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden />
                             <p>These are filled in from the resume when one is read. Correct anything that is wrong: a resume read later only fills what is still empty, so your changes stay.</p>
                         </div>

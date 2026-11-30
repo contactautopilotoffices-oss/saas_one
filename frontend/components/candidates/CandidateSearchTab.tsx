@@ -107,6 +107,12 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
     const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number } | null>(
         initialPositionId ? { positionId: initialPositionId, nonce: 1 } : null,
     );
+    // Owner 2026-11-30: the host can name another position later (ECHO opening a role); same update-during-render as above.
+    const [hostPosition, setHostPosition] = useState(initialPositionId);
+    if (initialPositionId !== hostPosition) {
+        setHostPosition(initialPositionId);
+        if (initialPositionId) setPipelineRequest(r => ({ positionId: initialPositionId, nonce: (r?.nonce ?? 0) + 1 }));
+    }
 
     const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
         setToast(t => ({ message, type, id: (t?.id ?? 0) + 1 }));

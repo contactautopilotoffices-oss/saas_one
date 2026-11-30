@@ -11,6 +11,7 @@ import {
 import { withReason } from '@/backend/lib/candidates/stage-list';
 import { api, qs } from './api';
 import { formatDate, formatInr } from './format';
+import { Timeline, TimelineItem, type TimelineTone } from './drawer-kit';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
 
 /*
@@ -160,6 +161,11 @@ const ACTION_LABEL: Record<CandidateAction['action'], string> = {
     removed_from_position: 'Removed from position', call_logged: 'Call', field_edit: 'Details edited', outreach_sent: 'WhatsApp sent',
     duplicate_flagged: 'Already in the database',
 };
+/** The dot colour of each entry on the timeline (Phase 4, owner 2026-11-30). */
+const ACTION_TONE: Partial<Record<CandidateAction['action'], TimelineTone>> = {
+    status_change: 'primary', stage_change: 'primary', blacklist: 'danger', unblacklist: 'success', resume_attached: 'violet', resume_marked: 'violet',
+    added_to_position: 'success', removed_from_position: 'amber', call_logged: 'primary', outreach_sent: 'violet', duplicate_flagged: 'amber',
+};
 
 const statusLabel = (value: string | null) => (value && value in STATUS_LABELS ? STATUS_LABELS[value as RecordStatus] : value ?? '');
 
@@ -250,10 +256,10 @@ const NOTE_LABEL: Record<string, string> = { interview: 'Interview scheduled', f
 const labelOf = (a: CandidateAction) => (a.action === 'remark' && typeof a.meta.kind === 'string' && a.meta.kind in NOTE_LABEL ? NOTE_LABEL[a.meta.kind] : ACTION_LABEL[a.action] ?? a.action);
 
 export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: string; record: CandidateRecord; nonce: number; onAdd: () => void }) {
-    const { notify } = useUi();
     const [state, setState] = useState<{ id: string; remarks: CandidateAction[] } | null>(null);
     const [formatted, setFormatted] = useState<Record<string, RemarkBullet[]>>({});
-    const [busy, setBusy] = useState<string | null>(null);
+    /** The remarks the automatic formatting has finished with, well or not; the rest still show "Formatting…". */
+    const [settled, setSettled] = useState<Record<string, true>>({});
     const path = `/api/candidates/${encodeURIComponent(record.id)}/actions`;
     useEffect(() => {
         const ctrl = new AbortController();
@@ -263,20 +269,20 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
         return () => ctrl.abort();
     }, [orgId, path, nonce]);
 
+    // Owner 2026-11-30: every plain remark shown here is formatted by itself, with no "Format with AI" button to press.
+    // The original text stays on screen while the AI works and stays for good if the formatting is unavailable.
     useEffect(()=>{
       if(state?.id!==path)return;
       const ctrl=new AbortController();
-      const notes=state.remarks.filter(n=>typeof n.meta.source==='string'&&n.remark&&!Array.isArray(n.meta.bullets)).slice(0,4);
-      void Promise.allSettled(notes.map(async note=>{const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});if(!ctrl.signal.aborted&&r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));}));
+      const notes=state.remarks.slice(0,4).filter(n=>n.remark&&!n.toValue&&!n.meta.kind&&!(Array.isArray(n.meta.bullets)&&n.meta.bullets.length));
+      void Promise.allSettled(notes.map(async note=>{
+        const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});
+        if(ctrl.signal.aborted)return;
+        if(r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));
+        setSettled(all=>({...all,[note.id]:true}));
+      }));
       return()=>ctrl.abort();
     },[state,path,orgId]);
-    const format = async (id: string) => {
-        setBusy(id);
-        const res = await api<{ bullets: RemarkBullet[] }>(path, { json: { orgId, formatRemarkId: id } });
-        setBusy(null);
-        if (!res.ok || !res.data.bullets.length) { notify(res.ok ? 'AI formatting is unavailable. The original remark is shown.' : res.error, 'info'); return; }
-        setFormatted(all => ({ ...all, [id]: res.data.bullets }));
-    };
 
     const remarks = state?.id === path ? state.remarks : [];
     return (
@@ -305,7 +311,7 @@ export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: strin
                                 {bullets.map((bullet, i) => <li key={i} className="break-words"><strong>{bullet.label}:</strong> {bullet.value}</li>)}
                             </ul> : <>
                                 <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
-                                {!feedback && <button type="button" disabled={!!busy} onClick={() => void format(note.id)} className="mt-1 text-xs font-semibold text-accent underline-offset-2 hover:underline">{busy === note.id ? 'Formatting…' : 'Format with AI'}</button>}
+                                {!feedback && !settled[note.id] && <p className="mt-1 text-xs font-semibold text-accent" aria-live="polite">Formatting…</p>}
                             </>}
                         </div>;
                     })}
@@ -389,18 +395,13 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
             ) : actions.length === 0 ? (
                 <p className="mt-3 text-sm text-text-tertiary">{position && onlyPosition ? `Nothing filed under ${position.title} yet. Stage moves, interviews, feedback and remarks typed here show here; Everything shows the rest.` : 'No history yet. Status changes, remarks and blacklisting appear here from now on.'}</p>
             ) : (
-                <ol className="mt-3 space-y-3 border-l-2 border-border-subtle pl-3.5">
+                <Timeline className="mt-3">
                     {actions.map(a => (
-                        <li key={a.id} className="text-sm">
-                            <p className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="font-semibold text-text-primary">{labelOf(a)}</span>
-                                <span className="text-xs text-text-tertiary">{formatDate(a.at)}{a.byName ? ` · ${a.byName}` : ''}</span>
-                            </p>
+                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={labelOf(a)} when={`${formatDate(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
                             <p className="text-text-primary">{describe(a)}</p>
-                            {a.remark && <p className="mt-0.5 whitespace-pre-wrap break-words text-text-secondary">“{a.remark}”</p>}
-                        </li>
+                        </TimelineItem>
                     ))}
-                </ol>
+                </Timeline>
             )}
         </section>
     );

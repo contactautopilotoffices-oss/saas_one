@@ -43,7 +43,9 @@ export type AiJob =
     // Owner 2026-11-24: a candidate's assignment scored against the JD, for HR only (backend/lib/candidates/assignment-score.ts)
     | 'candidate_assignment_score'
     // Owner 2026-11-25: a position's own screening questions drafted from its JD; HR edits and saves (backend/lib/candidates/screening-questions.ts)
-    | 'candidate_screening_questions' | 'candidate_dashboard_brief' | 'candidate_mail_triage' | 'candidate_mail_profile';
+    | 'candidate_screening_questions' | 'candidate_dashboard_brief' | 'candidate_mail_triage' | 'candidate_mail_profile'
+    // Owner 2026-11-30: ECHO, the Recruitment assistant (backend/lib/candidates/assistant.ts): picking the tool, then interview questions
+    | 'candidate_assistant_route' | 'candidate_assistant_answer';
 
 export type Capability = 'chat' | 'vision' | 'speech';
 export type Provider = 'anthropic' | 'engy' | 'groq' | 'gemini' | 'groq_speech' | 'openai' | 'sarvam';
@@ -167,6 +169,10 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'candidate_mail_triage', label: 'Recruitment inbox priorities and replies', hint: 'Flags important emails and drafts replies for HR review', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
     { key: 'candidate_mail_profile', label: 'Candidate profiles from email', hint: 'Extracts candidate details into drafts for HR review before publishing', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
     { key: 'candidate_dashboard_brief', label: 'Recruitment dashboard briefing', hint: 'Summarises current personal or team work. Counts come from database facts; no messages or decisions are made', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
+    // A wrong pick only shows the recruiter a read they did not ask for, so the fast tier first (doctrine L10).
+    { key: 'candidate_assistant_route', label: 'ECHO: reading the request', hint: 'Works out which one of ECHO\'s fixed actions a typed or spoken request is for. It reads nothing from candidate records and changes nothing', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_FIX_DEFAULT },
+    // Questions an interviewer may put to a real person: the mid tier first.
+    { key: 'candidate_assistant_answer', label: 'ECHO: interview questions', hint: 'Suggests interview questions from the job description, the resume and the recruiter\'s notes. Quotes are checked against the record before they are shown', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SCREENING_DEFAULT },
     { key: 'candidate_screening_questions', label: 'Drafting screening questions', hint: 'Drafts a position\'s own screening questions from its job description, when HR presses the button. HR edits and saves them; nothing reaches a candidate before that. The standard questions (experience, city, notice, salary) are not drafted: they are always asked', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SCREENING_DEFAULT },
     { key: 'candidate_extract', label: 'Reading resumes', hint: 'Reads education, industry, skills and employers out of each uploaded resume into the candidate\'s empty fields; one call per resume. A scanned PDF is typed out first by the Claude model in this list', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_EXTRACT_DEFAULT },
     { key: 'call_transcribe', label: 'Calls: speech to text', hint: 'Turns an uploaded screening-call recording into a transcript with time stamps. The first model that answers is used; the rest are backups', group: 'Candidate Search', needs: 'speech', providers: ['sarvam', 'groq_speech'], defaults: CALL_TRANSCRIBE_DEFAULT },

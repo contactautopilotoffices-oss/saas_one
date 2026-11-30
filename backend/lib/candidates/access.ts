@@ -36,10 +36,12 @@ export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRol
 
 export function canActAtApprovalLevel(roles: CandidateRoleFacts | null, level: string): boolean {
   if (!roles?.orgRoles.length) return false;
+  // Callers separately require the named department-head assignment.
+  if (level === "hod") return true;
   if (roles.orgRoles.every(role => ["tech", "org_admin", "org_super_admin", "system_admin"].includes(role.toLowerCase()))) return false;
   if (level === "hr_head") return resolveCandidateAccess(roles, "configure");
   if (level === "director") return roles.orgRoles.some(role => role.toLowerCase() === "director");
-  return level === "hod" || level === "hiring_manager";
+  return level === "hiring_manager";
 }
 
 export async function candidateRoleFacts(

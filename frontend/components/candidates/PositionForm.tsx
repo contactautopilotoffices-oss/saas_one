@@ -12,7 +12,8 @@ import {
     type EmploymentType, type JdDetail, type JdSummary, type Position, type PositionDraft, type PositionPriority, type PositionReadResponse,
 } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, Spinner, useUi } from './ui';
+import { FormGroup, K_FORM_LABEL } from './page-kit';
 
 /*
  * Create / Edit position (owner 2026-11-16: "a job record, not only a saved search; no approvals for now"). The form
@@ -103,7 +104,7 @@ function fromSeed(seed: PositionSeed | undefined): FormState {
 
 const field = (label: string, id: string, input: React.ReactNode, hint?: string) => (
     <div className="min-w-0">
-        <label htmlFor={id} className={LABEL}>{label}{hint ? <span className="text-text-tertiary"> · {hint}</span> : null}</label>
+        <label htmlFor={id} className={K_FORM_LABEL}>{label}{hint ? <span className="font-medium normal-case tracking-normal text-text-tertiary"> · {hint}</span> : null}</label>
         <div className="mt-1.5">{input}</div>
     </div>
 );
@@ -227,18 +228,13 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
             <div className="space-y-5">
                 {position && <LastChanged orgId={orgId} table="candidate_positions" id={position.id}/>}
                 {/* 1. The job description */}
-                <section className={`${WELL} px-4 py-3`} aria-label="Job description">
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <div>
-                            <p className="text-sm font-semibold text-text-primary">Job description</p>
-                            <p className="text-xs text-text-secondary">{f.jdText ? `${f.jdFileName ?? 'Pasted text'} · ${f.jdText.length.toLocaleString('en-IN')} characters` : 'None yet. Paste or upload it and the AI fills the form.'}</p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+                {/* Phase 4 (owner 2026-11-30): the four parts of the form as numbered groups on light wells, like the hiring request. */}
+                <FormGroup step={1} title="Job description" hint={f.jdText ? `${f.jdFileName ?? 'Pasted text'} · ${f.jdText.length.toLocaleString('en-IN')} characters` : 'none yet: paste or upload it and the AI fills the form'}>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
                             <input ref={fileRef} type="file" accept={JD_FILE_TYPES} className="sr-only" aria-label="Upload a job description" onChange={e => { const file = e.target.files?.[0]; if (file) { setLink(null); void fillFrom(file); } }} />
                             <button type="button" onClick={() => setPicking(p => !p)} aria-expanded={picking} disabled={reading || busy} className={BTN_SECONDARY}><BookOpen className="h-4 w-4" />From the library</button>
                             <button type="button" onClick={() => fileRef.current?.click()} disabled={reading || busy} className={BTN_SECONDARY}>{reading ? <Spinner /> : <FileUp className="h-4 w-4" />}Upload a JD</button>
                             <button type="button" onClick={() => setJdOpen(o => !o)} disabled={reading || busy} className={BTN_GHOST}>{jdOpen ? 'Hide the text' : f.jdText ? 'Show the text' : 'Paste a JD'}</button>
-                        </div>
                     </div>
                     {jdOpen && (
                         <div className="mt-3 space-y-2">
@@ -273,12 +269,11 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                         </label>
                     ) : null}
                     {position && <LastChanged orgId={orgId} table="candidate_positions" id={position.id}/>}
-            {notice && <p role="status" className="mt-2 text-xs text-text-secondary">{notice}</p>}
-                </section>
+                    {notice && <p role="status" className="mt-2 text-xs text-text-secondary">{notice}</p>}
+                </FormGroup>
 
                 {/* 2. Basics */}
-                <section aria-label="Basics" className="space-y-3">
-                    <p className={LABEL}>Basics</p>
+                <FormGroup step={2} title="Basics"><div className="space-y-3">
                     {field('Title', 'pos-title', <input id="pos-title" value={f.title} onChange={e => set('title', e.target.value)} placeholder="e.g. Assistant Manager – Business Development" className={INPUT} autoFocus={!f.title} />, 'required')}
                     <div className="grid gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
                         {field('Department', 'pos-department', <input id="pos-department" value={f.department} onChange={e => set('department', e.target.value)} placeholder="e.g. Business Development" className={INPUT} />)}
@@ -299,14 +294,10 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                         ))}
                         {field('Target to fill', 'pos-target', <input id="pos-target" type="number" min={1} max={365} value={f.targetDays} onChange={e => set('targetDays', e.target.value)} className={INPUT} />, 'days')}
                     </div>
-                </section>
+                </div></FormGroup>
 
                 {/* 3. Requirements */}
-                <section aria-label="Requirements" className="space-y-3">
-                    <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                        <p className={LABEL}>Requirements</p>
-                        <p className="text-xs text-text-tertiary">These become the search: must-haves are starred, the rest are nice-to-haves.</p>
-                    </div>
+                <FormGroup step={3} title="Requirements" hint="these become the search: must-haves are starred, the rest are nice-to-haves"><div className="space-y-3">
                     <div className="grid gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
                         {field('Experience from', 'pos-exp-min', <input id="pos-exp-min" type="number" min={0} max={50} step={0.5} value={f.expMin} onChange={e => set('expMin', e.target.value)} className={INPUT} />, 'years')}
                         {field('to', 'pos-exp-max', <input id="pos-exp-max" type="number" min={0} max={50} step={0.5} value={f.expMax} onChange={e => set('expMax', e.target.value)} className={INPUT} />, 'years')}
@@ -318,7 +309,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
 
                     <div>
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                            <p className={LABEL}>Must-have skills <span className="text-text-tertiary">· {mustCount} {mustCount === 1 ? 'group' : 'groups'}</span></p>
+                            <p className={K_FORM_LABEL}>Must-have skills <span className="font-medium normal-case tracking-normal text-text-tertiary">· {mustCount} {mustCount === 1 ? 'group' : 'groups'}</span></p>
                             <p className="text-xs text-text-tertiary">One line per requirement; put the other spellings after a slash: <span className="font-medium text-text-secondary">MEP / HVAC / VRF</span></p>
                         </div>
                         <ul className="mt-1.5 space-y-1.5">
@@ -335,14 +326,14 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                         {field('Nice-to-have skills', 'pos-nice', <textarea id="pos-nice" rows={2} value={f.niceToHaves} onChange={e => set('niceToHaves', e.target.value)} placeholder="Comma-separated: negotiation, proposals, channel partners" className={`${INPUT} h-auto min-h-[60px] resize-y py-2`} />, 'comma-separated')}
                         {field('Tools & software', 'pos-tools', <textarea id="pos-tools" rows={2} value={f.tools} onChange={e => set('tools', e.target.value)} placeholder="Comma-separated: CRM, Excel, PowerPoint" className={`${INPUT} h-auto min-h-[60px] resize-y py-2`} />, 'comma-separated')}
                     </div>
-                </section>
+                </div></FormGroup>
 
                 {/* 4. Summary */}
-                <section aria-label="Summary">
+                <FormGroup step={4} title="Interview plan and summary"><div className="space-y-3">
                     {field('Required interview rounds (one per line, in order)', 'pos-rounds', <textarea id="pos-rounds" rows={3} value={roundPlan} onChange={e => setRoundPlan(e.target.value)} placeholder={'Manager\nFunctional\nHR\nDirector'} className={`${INPUT} h-auto`} />)}
-                    <p className="mb-3 text-xs text-text-secondary">Every configured round and its panel feedback must finish before selection. With no plan, all recorded interviews must finish with feedback.</p>
+                    <p className="text-xs text-text-secondary">Every configured round and its panel feedback must finish before selection. With no plan, all recorded interviews must finish with feedback.</p>
                     {field('Summary', 'pos-summary', <textarea id="pos-summary" rows={3} value={f.summary} onChange={e => set('summary', e.target.value)} maxLength={2000} placeholder="The role in two or three sentences, for the recruiter and the hiring manager" className={`${INPUT} h-auto min-h-[80px] resize-y py-2.5 leading-relaxed`} />, 'shown on the position')}
-                </section>
+                </div></FormGroup>
             </div>
         </Dialog>
     );

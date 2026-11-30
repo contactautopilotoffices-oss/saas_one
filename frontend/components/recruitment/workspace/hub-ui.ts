@@ -1,13 +1,18 @@
 // Shared surfaces and stage colors for the recruitment hub.
+//
+// Revamp (owner 2026-11-30, after the reference reels): the hub's panels are plain white cards with a hairline and a
+// soft shadow (no glass or blur), 20 px corners, teal as the one action colour. The stage colours stay.
 
-export const GLASS = 'relative rounded-[26px] border border-border bg-surface shadow-[0_14px_38px_rgba(45,45,40,.1)] backdrop-blur-[26px] dark:border-white/[.13] dark:bg-surface dark:shadow-[0_14px_38px_rgba(0,0,0,.45)]';
+export const GLASS = 'relative rounded-[20px] border border-border-subtle bg-surface shadow-[var(--w-shadow)]';
 export const INK2 = 'text-text-secondary';
 export const INK3 = 'text-text-tertiary';
-export const H2 = 'm-0 text-lg font-extrabold tracking-[-0.01em]';
-export const ROW_HOVER = 'hover:bg-[#262626]/5 dark:hover:bg-white/[.07]';
-export const TRACK = 'bg-[#262626]/10 dark:bg-white/[.14]';
-export const BTN = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-border bg-surface px-[18px] text-sm font-bold transition-transform hover:-translate-y-0.5 active:scale-[.96] dark:border-white/[.13] dark:bg-surface';
-export const BTN_PRI = 'recruitment-primary inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-[#353535] bg-[#353535] px-[18px] text-sm font-bold text-white shadow-[0_10px_24px_rgba(53,53,53,.22)] transition-transform hover:-translate-y-0.5 active:scale-[.96]';
+export const H2 = 'm-0 font-display text-[17px] font-bold tracking-[-0.01em] text-text-primary';
+export const ROW_HOVER = 'transition-colors hover:bg-surface-elevated';
+export const TRACK = 'bg-border-subtle';
+export const BTN = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 text-sm font-semibold text-text-primary transition-[background-color,transform,box-shadow] duration-200 hover:-translate-y-px hover:bg-surface-elevated active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0';
+export const BTN_PRI = 'recruitment-primary inline-flex min-h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white transition-[background-color,transform,box-shadow] duration-200 hover:-translate-y-px active:scale-[.98] disabled:cursor-not-allowed disabled:opacity-50';
+/** The small uppercase label above a group of things. */
+export const EYEBROW = 'text-[11px] font-semibold uppercase tracking-[.05em] text-text-secondary';
 
 export const TONE = {
     v: 'bg-[#f0eaff] text-[#5b21b6] dark:bg-purple-900/40 dark:text-purple-200',

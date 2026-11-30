@@ -21,7 +21,7 @@
  * Who the approvers are, the CTC level and the target days are set in the Tech dashboard's HR Configs tab (owner
  * 2026-11-20: "move this Hiring request approvals section to the tech login in HR configs tab"; the Tech team and admins
  * change them; organization_settings.recruitment_config), never in code. The HR Head is picked from the HR team, the
- * Director from directors and org super admins, with Tech users eligible for either (approverPools). Nothing here sends anything: every
+ * Director from active Directors; approverPools follows the same role checks as approval. Nothing here sends anything: every
  * change hands an event to `deps.notify` (the routes pass requisition-notify.ts; tests pass a recorder).
  *
  * Access is the caller's job (the routes' requireOrgMember); everything here runs with the service role.
@@ -393,10 +393,9 @@ export interface PickablePerson { id: string; name: string; department: string |
 
 export const HR_ROLES: readonly string[] = ["hr", "hr_head", "hr_manager", "hr_ops"];
 export const DIRECTOR_ROLES: readonly string[] = ["org_super_admin", "director"];
-const isHrDepartment = (d: string | null | undefined) => /^(hr|human\s*resources?)\b/i.test((d ?? "").trim());
 
 /**
- * HR Head and backup come from HR or Tech. Director and backup come from directors, org super admins or Tech.
+ * Approver choices use the same active role requirements as the decision API.
  * `people` is the Task Manager's list; `roles` the organisation's active roles by person;
  * `names` fills in someone with the role who is not on the Task Manager's list.
  */
@@ -413,12 +412,12 @@ export function approverPools(
     const role = (roleOf.get(id) ?? [])[0] ?? null;
     return { id, name: p?.name ?? names.get(id) ?? "Unnamed", department: p?.department ?? null, role };
   };
-  const has = (id: string, list: readonly string[]) => (roleOf.get(id) ?? []).some((r) => list.includes(r));
+  const eligible = (id: string, level: string) => canActAtApprovalLevel({ isMasterAdmin: false, orgRoles: roleOf.get(id) ?? [] }, level);
   const ids = new Set([...people.map((p) => p.id), ...roles.map((r) => r.userId)]);
   const sort = (list: PickablePerson[]) => list.sort((a, b) => a.name.localeCompare(b.name));
   return {
-    hr: sort([...ids].filter((id) => isHrDepartment(byId.get(id)?.department) || has(id, [...HR_ROLES, "tech"])).map(person)),
-    directors: sort([...ids].filter((id) => has(id, [...DIRECTOR_ROLES, "tech"])).map(person)),
+    hr: sort([...ids].filter((id) => eligible(id, "hr_head")).map(person)),
+    directors: sort([...ids].filter((id) => eligible(id, "director")).map(person)),
   };
 }
 
@@ -427,7 +426,7 @@ export async function activeRoles(client: SupabaseClient, orgId: string): Promis
   const { data, error } = await client.from("organization_memberships").select("user_id, role, is_active").eq("organization_id", orgId).limit(5000);
   if (error) fail("load the people", error);
   const roles = ((data ?? []) as { user_id: string | null; role: string | null; is_active: boolean | null }[])
-    .filter((r) => r.user_id && r.role && r.is_active !== false).map((r) => ({ userId: r.user_id as string, role: r.role as string }));
+    .filter((r) => r.user_id && r.role && r.is_active === true).map((r) => ({ userId: r.user_id as string, role: r.role as string }));
   return { roles, names: await namesOf(client, [...new Set(roles.map((r) => r.userId))]) };
 }
 
@@ -580,10 +579,10 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
     const check = (label: string, wanted: string | null | undefined, was: string | null, pool: PickablePerson[], who: string) => {
       if (wanted && wanted !== was && !pool.some((p) => p.id === wanted)) throw new CandidateActionError(400, `The ${label} must be ${who}.`);
     };
-    check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "someone in HR or Tech");
-    check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "someone in HR or Tech");
-    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "a Director, org super admin, or Tech team member");
-    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "a Director, org super admin, or Tech team member");
+    check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "an active HR Head or HR Manager");
+    check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "an active HR Head or HR Manager");
+    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "an active Director");
+    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "an active Director");
   }
   const next: RecruitmentConfig = {
     hrHead: { userId: parsed.data.hrHead?.userId === undefined ? current.hrHead.userId : parsed.data.hrHead.userId, backupUserId: parsed.data.hrHead?.backupUserId === undefined ? current.hrHead.backupUserId : parsed.data.hrHead.backupUserId },
@@ -660,14 +659,12 @@ function levelAfterHod(c: RecruitmentConfig, raisedBy: unknown, headId: string |
  * at their level; anyone else (an active member) raises and follows their own.
  */
 export async function requisitionAccess(client: SupabaseClient, userId: string, orgId: string): Promise<RequisitionAccess & { config: RecruitmentConfig; member: boolean }> {
-  const [userRow, orgRows, config] = await Promise.all([
-    client.from("users").select("is_master_admin").eq("id", userId).maybeSingle(),
-    client.from("organization_memberships").select("role, is_active").eq("user_id", userId).eq("organization_id", orgId),
-    loadRecruitmentConfig(client, orgId),
+  const [facts, config] = await Promise.all([
+    candidateRoleFacts(userId, orgId, client), loadRecruitmentConfig(client, orgId),
   ]);
-  const isMaster = Boolean((userRow.data as { is_master_admin?: boolean } | null)?.is_master_admin);
-  const roles = ((orgRows.data ?? []) as { role: string | null; is_active: boolean | null }[]).filter((r) => r.is_active !== false).map((r) => (r.role ?? "").toLowerCase());
-  const facts = { isMasterAdmin: isMaster, orgRoles: roles };
+  if (!facts) throw new CandidateActionError(503, "Could not verify recruitment roles. Try again.");
+  const isMaster = facts.isMasterAdmin;
+  const roles = facts.orgRoles.map(role => role.toLowerCase());
   const seesAll = resolveCandidateAccess(facts, "reports");
   const headOf = departmentsHeadedBy(config, userId);
   // Owner 2026-11-24: a department head decides first on their departments' requests.
@@ -1133,7 +1130,7 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   const steppingIn = level === "hod" && by.id !== row.current_approver_id;
   const acting: RequisitionLevel = steppingIn ? "hr_head" : level;
   if (!canActAtApprovalLevel(await candidateRoleFacts(by.id, orgId, client), acting)) {
-    throw new CandidateActionError(403, "Your active recruitment role cannot approve at this step.");
+    throw new CandidateActionError(403, `Your active organisation role cannot approve as ${APPROVAL_LEVEL_LABELS[acting]}. Ask Tech to check your organisation role and HR Configs, or use an authorised approver account.`);
   }
   const noted = (text: string | null) => (steppingIn ? [text, `Decided in place of the department head (no decision in ${config.outreach.requisitionTiming.hodDecisionHours} working hours).`].filter(Boolean).join(" ") : text);
 
@@ -1368,7 +1365,7 @@ export function canDecide(requisition: Requisition, userId: string, access: Requ
   if (!(requisition.status === "submitted" || requisition.status === "on_hold") || requisition.currentLevel === null || requisition.raisedBy === userId) return false;
   // Owner 2026-11-24: at the department head's level, the head it waits on; after 48 h, the HR Head too.
   if (requisition.currentLevel === "hod") {
-    return requisition.currentApproverId === userId || (access.approverLevels.includes("hr_head") && hoursAtLevel(requisition.levelEnteredAt, now, access.holidays) >= (access.hodDecisionHours ?? HOD_DECISION_HOURS));
+    return (requisition.currentApproverId === userId && access.approverLevels.includes("hod")) || (access.approverLevels.includes("hr_head") && hoursAtLevel(requisition.levelEnteredAt, now, access.holidays) >= (access.hodDecisionHours ?? HOD_DECISION_HOURS));
   }
   return access.approverLevels.includes(requisition.currentLevel);
 }

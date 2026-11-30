@@ -19,8 +19,8 @@ interface Person { id: string; name: string; department: string | null; role: st
 interface Pools { hr: Person[]; directors: Person[] }
 type Slot = 'hrHead' | 'director';
 const SLOTS: { id: Slot; label: string; hint: string; pool: keyof Pools; from: string }[] = [
-    { id: 'hrHead', label: 'HR Head', hint: 'Reviews every request first and ticks whether the role is in the approved plan.', pool: 'hr', from: 'HR or Tech' },
-    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level; told about in-plan approvals.', pool: 'directors', from: 'Directors, org super admins, or Tech' },
+    { id: 'hrHead', label: 'HR Head', hint: 'Reviews every request first and ticks whether the role is in the approved plan.', pool: 'hr', from: 'active HR Heads or HR Managers' },
+    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level; told about in-plan approvals.', pool: 'directors', from: 'active Directors' },
 ];
 const EMPTY: RecruitmentConfig = { hrHead: { userId: null, backupUserId: null }, director: { userId: null, backupUserId: null }, directorCtcLevel: null, targetDays: 21, raisers: { roles: [], userIds: [] }, departmentHeads: [], rejectionReasons: [], offerLetter: "", hierarchy: [], outreach: DEFAULT_OUTREACH };
 
@@ -95,6 +95,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
                         {people.map(p => <option key={p.id} value={p.id}>{p.name}{p.department ? ` · ${p.department}` : p.role ? ` · ${p.role.replace(/_/g, ' ')}` : ''}</option>)}
                     </select>
                 ) : <p id={id} className="mt-1 text-sm font-semibold text-text-primary">{nameOf(config[slot][key])}</p>}
+                {config[slot][key] && !people.some(p => p.id === config[slot][key]) && <p role="status" className="mt-1 text-xs text-error">This account has no eligible active role for this approval step. Ask Tech to select an authorised approver or check the account’s organisation role.</p>}
             </div>
         );
     };

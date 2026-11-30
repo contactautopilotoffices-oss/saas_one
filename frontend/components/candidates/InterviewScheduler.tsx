@@ -15,6 +15,7 @@ import { CandidateOffers } from './OffersView';
 import { REMARK_MAX } from './Remarks';
 import { StageOptions } from './stage-ui';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
+import { FormGroup, K_FORM_LABEL } from './page-kit';
 
 // The Meeting Assistant's call and recorder, loaded only when opened (they bring the video library with them).
 const VideoCall = dynamic(() => import('@/frontend/components/task-manager/meetings/VideoCall'), { ssr: false });
@@ -162,14 +163,17 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         );
     }
 
+    // Phase 4 (owner 2026-11-30): the scheduler as a white card of three groups (when and how · who · the invite), the same
+    // shape as the other Recruitment forms. Every field, rule and button is the one from before.
     return (
-        <div className={`${WELL} mt-3 px-3 py-3`}>
-            <p className="flex items-center gap-x-2 text-sm font-semibold text-text-primary"><CalendarClock className="h-4 w-4 text-text-tertiary" aria-hidden />Schedule an interview</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                <label className="block text-xs font-medium text-text-secondary">Round
+        <div className="mt-3 space-y-3 rounded-2xl bg-surface px-4 py-4 ring-1 ring-inset ring-border-subtle">
+            <p className="flex items-center gap-x-2 text-[15px] font-semibold text-text-primary"><CalendarClock className="h-4 w-4 text-primary" aria-hidden />Schedule an interview</p>
+            <FormGroup step={1} title="When and how">
+            <div className="grid gap-2 sm:grid-cols-2">
+                <label className="block"><span className={K_FORM_LABEL}>Round</span>
                     {position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}><option value="">Choose the planned round</option>{position.interviewRounds.map(r => <option key={r}>{r}</option>)}</select> : <input value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />}
                 </label>
-                <label className="block text-xs font-medium text-text-secondary">When (India time)
+                <label className="block"><span className={K_FORM_LABEL}>When (India time)</span>
                     <input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1`} />
                 </label>
             </div>
@@ -187,18 +191,20 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                     : 'No video call. When it starts, press “Record interview” in the candidate’s Interviews tab; the notes show there after.'}
             </p>
             {mode === 'in_person' && (
-                <label className="mt-2 block text-xs font-medium text-text-secondary">Where
+                <label className="mt-2 block"><span className={K_FORM_LABEL}>Where</span>
                     <input value={venue} onChange={e => setVenue(e.target.value)} maxLength={200} placeholder="e.g. Autopilot Offices, 3rd floor meeting room, Vadodara" className={`${INPUT} mt-1`} />
                 </label>
             )}
+            </FormGroup>
 
-            <div className="mt-2">
-                <p className="text-xs font-medium text-text-secondary">Interviewers {picked.size > 0 && <span className="text-text-tertiary">· {picked.size} picked</span>}</p>
+            <FormGroup step={2} title="Who" hint={picked.size > 0 ? `${picked.size} picked` : 'up to 10 interviewers'}>
+            <div>
+                <p className={K_FORM_LABEL}>Interviewers</p>
                 {picked.size > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1.5">
                         {[...picked].map(id => {
                             const p = people?.find(x => x.id === id);
-                            return <button key={id} type="button" onClick={() => setPicked(s => { const n = new Set(s); n.delete(id); return n; })} className="inline-flex h-7 items-center gap-x-1 rounded-full bg-surface px-2.5 text-xs font-semibold text-text-primary ring-1 ring-inset ring-border hover:ring-error" aria-label={`Remove ${p?.name ?? 'interviewer'}`}>{p?.name ?? '…'}<X className="h-3 w-3" aria-hidden /></button>;
+                            return <button key={id} type="button" onClick={() => setPicked(s => { const n = new Set(s); n.delete(id); return n; })} className="inline-flex h-7 items-center gap-x-1 rounded-full bg-surface px-2.5 text-xs font-semibold text-text-primary ring-1 ring-inset ring-border-subtle hover:ring-error" aria-label={`Remove ${p?.name ?? 'interviewer'}`}>{p?.name ?? '…'}<X className="h-3 w-3" aria-hidden /></button>;
                         })}
                     </div>
                 )}
@@ -231,11 +237,14 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                 <p className="text-xs text-text-tertiary">Checks the candidate and selected panel against bookings in this application, during working days, 9 am–7 pm IST. External calendars are not connected.</p>
                 <div className="flex flex-wrap gap-2">{slots.map(slot => <button key={slot} type="button" className={BTN_GHOST} onClick={() => { setAt(slot); setSlots([]); }}>{interviewWhen(slot)}</button>)}</div>
             </div>
-            <label className="mt-2 block text-xs font-medium text-text-secondary">Note (optional, for the interviewers and the history)
+            </FormGroup>
+
+            <FormGroup step={3} title="The invite">
+            <label className="block"><span className={K_FORM_LABEL}>Note <span className="font-medium normal-case tracking-normal text-text-tertiary">· optional, for the interviewers and the history</span></span>
                 <input value={note} onChange={e => setNote(e.target.value)} maxLength={REMARK_MAX} placeholder="What this round should check" className={`${INPUT} mt-1`} />
             </label>
             {choices.length > 0 && (
-                <label className="mt-2 block text-xs font-medium text-text-secondary">Also move to (optional)
+                <label className="mt-2 block"><span className={K_FORM_LABEL}>Also move to <span className="font-medium normal-case tracking-normal text-text-tertiary">· optional</span></span>
                     <select value={moveTo} onChange={e => setMoveTo(e.target.value)} className={`${INPUT} mt-1`}>
                         <option value="">Keep at {findStage(stages, member.stage)?.name ?? 'this stage'}</option>
                         <StageOptions groups={choices} />
@@ -244,8 +253,8 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             )}
 
             <fieldset className="mt-3">
-                <legend className="text-xs font-medium text-text-secondary">Send the invite</legend>
-                <div className="mt-1 space-y-1">
+                <legend className={K_FORM_LABEL}>Send the invite</legend>
+                <div className="mt-1.5 space-y-1">
                     <label className={`flex items-center gap-x-2 text-sm ${canWhatsApp ? 'text-text-primary' : 'text-text-tertiary'}`}>
                         <input type="checkbox" checked={toWhatsApp && canWhatsApp} disabled={!canWhatsApp} onChange={e => setToWhatsApp(e.target.checked)} className="h-4 w-4 accent-primary" />
                         {first} on WhatsApp{!canWhatsApp && <span className="text-xs">· {record.blacklisted ? 'blacklisted' : 'no mobile number'}</span>}
@@ -261,8 +270,9 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                 </div>
                 <p className="mt-1 text-xs text-text-tertiary">You also get the link to copy or share on WhatsApp once it is scheduled.</p>
             </fieldset>
+            </FormGroup>
 
-            <div className="mt-3 flex justify-end gap-x-2">
+            <div className="flex justify-end gap-x-2">
                 <button type="button" onClick={onCancel} disabled={busy} className={BTN_GHOST}>Cancel</button>
                 <button type="button" onClick={() => void save()} disabled={busy || !at || !round.trim() || (mode === 'in_person' && !venue.trim())} className={BTN_PRIMARY}>{busy && <Spinner />}Schedule interview</button>
             </div>
@@ -502,7 +512,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
     return (
         <div className="mt-2.5 border-t border-border-subtle pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
-                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${status === 'done' ? 'bg-green-50 text-green-800' : status === 'scheduled' ? 'bg-stone-50 text-stone-800' : 'bg-slate-100 text-slate-700'}`}>{INTERVIEW_STATUS_LABELS[status]}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${status === 'done' ? 'bg-green-50 text-green-800' : status === 'scheduled' ? 'bg-surface-elevated text-text-secondary' : 'bg-muted text-slate-700'}`}>{INTERVIEW_STATUS_LABELS[status]}</span>
                 {i.statusReason && <span className="text-xs text-text-secondary">“{i.statusReason}”</span>}
                 {/* Owner 2026-11-24: the candidate's answer on their interview page */}
                 {status === 'scheduled' && i.rsvp && <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${i.rsvp === 'yes' ? 'bg-green-50 text-green-800' : 'bg-rose-50 text-rose-800'}`} title={i.rsvpNote ?? undefined}>{i.rsvp === 'yes' ? 'Confirmed' : `Cannot attend${i.rsvpNote ? `: ${i.rsvpNote}` : ''}`}</span>}
