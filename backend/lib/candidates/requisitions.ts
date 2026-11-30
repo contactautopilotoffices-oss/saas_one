@@ -436,7 +436,7 @@ export function approverPools(
 /** The organisation's active roles by person, and the names of those people (for approverPools). */
 export async function activeRoles(client: SupabaseClient, orgId: string): Promise<{ roles: { userId: string; role: string }[]; names: Map<string, string | null> }> {
   const rows = await allRows<{ user_id: string | null; role: string | null }>((from, to) => client.from("organization_memberships")
-    .select("user_id, role").eq("organization_id", orgId).eq("is_active", true).order("id").range(from, to))
+    .select("user_id, role").eq("organization_id", orgId).eq("is_active", true).order("user_id").range(from, to))
     .catch(error => fail("load the people", error));
   const roles = rows.flatMap(r => r.user_id && r.role ? [{ userId: r.user_id, role: r.role }] : []);
   const ids = [...new Set(roles.map(r => r.userId))];
