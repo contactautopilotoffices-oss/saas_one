@@ -10,6 +10,7 @@ import {
     NON_CREDIT_WARNINGS,
     CREDIT_ASSUMPTIONS,
     MAX_CSV_ROWS,
+    CUSTOM_MAX,
     type OutreachBand,
     type CsvParseResult,
 } from '@/frontend/lib/crm/abmOutreach';
@@ -62,6 +63,7 @@ export default function LaunchAbmCampaign() {
     const [propertyId, setPropertyId] = React.useState('');
     const [targetArea, setTargetArea] = React.useState('');
     const [band, setBand] = React.useState<OutreachBand | ''>('');
+    const [customCount, setCustomCount] = React.useState('');
 
     // 'oppora' = scrape leads (spends credits). 'csv' = bring your own file.
     const [leadSource, setLeadSource] = React.useState<'oppora' | 'csv'>('oppora');
@@ -71,6 +73,7 @@ export default function LaunchAbmCampaign() {
     const [csvError, setCsvError] = React.useState<string | null>(null);
     const fileRef = React.useRef<HTMLInputElement | null>(null);
 
+    const [showHelp, setShowHelp] = React.useState(false);
     const [confirming, setConfirming] = React.useState(false);
     const [submitting, setSubmitting] = React.useState(false);
     const [submitError, setSubmitError] = React.useState<string | null>(null);
@@ -98,11 +101,17 @@ export default function LaunchAbmCampaign() {
     React.useEffect(() => { load(); }, [load]);
 
     const usingCsv = leadSource === 'csv';
+    const customNum = customCount.trim() === '' ? null : Number(customCount);
+    const customValid =
+        band !== 'custom' ||
+        (customNum !== null && Number.isInteger(customNum) && customNum >= 1 && customNum <= CUSTOM_MAX);
     // A CSV spends no Oppora credits, so no estimate is shown for it.
-    const estimate = !usingCsv && band ? estimateCredits(band) : null;
+    const estimate = !usingCsv && band ? estimateCredits(band, customNum) : null;
     const csvReady = usingCsv && (csvParsed?.leads.length || 0) > 0;
     const canSubmit =
-        campaignName.trim().length > 0 && !submitting && (usingCsv ? csvReady : band !== '');
+        campaignName.trim().length > 0 &&
+        !submitting &&
+        (usingCsv ? csvReady : band !== '' && customValid);
 
     function handleFile(file: File | undefined) {
         setCsvError(null);
@@ -155,6 +164,7 @@ export default function LaunchAbmCampaign() {
                     target_area: targetArea.trim() || undefined,
                     lead_source: leadSource,
                     outreach_band: usingCsv ? undefined : band,
+                    outreach_custom: !usingCsv && band === 'custom' ? customNum : undefined,
                     csv_rows: usingCsv ? csvRows : undefined,
                     csv_filename: usingCsv ? csvName : undefined,
                 }),
@@ -167,6 +177,7 @@ export default function LaunchAbmCampaign() {
             setJustQueued(body.request);
             setConfirming(false);
             setIntent(''); setCampaignName(''); setPropertyId(''); setTargetArea(''); setBand('');
+            setCustomCount('');
             setCsvRows([]); setCsvParsed(null); setCsvName(''); setCsvError(null);
             if (fileRef.current) fileRef.current.value = '';
             load();
@@ -203,7 +214,43 @@ export default function LaunchAbmCampaign() {
                 <div className="px-5 py-3.5 border-b border-border flex items-center gap-2">
                     <Rocket className="w-4 h-4 text-violet-500" />
                     <h2 className="text-sm font-black text-text-primary">Launch an ABM campaign</h2>
+                    <button
+                        type="button"
+                        onClick={() => setShowHelp((v) => !v)}
+                        aria-expanded={showHelp}
+                        aria-label="What is ABM?"
+                        className="ml-auto w-5 h-5 rounded-full border border-border text-text-tertiary hover:text-text-primary hover:border-text-tertiary transition-colors inline-flex items-center justify-center text-[11px] font-black"
+                    >
+                        i
+                    </button>
                 </div>
+
+                {showHelp && (
+                    <div className="px-5 py-4 border-b border-border bg-surface-elevated text-xs text-text-secondary space-y-2">
+                        <p>
+                            <span className="font-bold text-text-primary">ABM, account-based marketing,</span> is
+                            outbound aimed at a named list of companies rather than at whoever fills in a form.
+                            You pick the companies, it finds the decision makers, and it works them across
+                            several channels on a fixed schedule.
+                        </p>
+                        <p>
+                            <span className="font-bold text-text-primary">The 8-day sequence:</span> day 1 a
+                            LinkedIn connection request, day 2 a WhatsApp intro, day 3 onward a LinkedIn message
+                            once the invite is accepted, days 4 to 5 a phone call, day 6 a follow-up on both
+                            channels, day 8 a final message, then the lead is parked for 60 days. A reply on any
+                            channel stops every channel immediately.
+                        </p>
+                        <p>
+                            <span className="font-bold text-text-primary">This page</span> is where you start one
+                            and watch it. The table below shows every person being contacted, how far through the
+                            sequence they are, which channels have been used, and who replied.
+                        </p>
+                        <p className="text-text-tertiary">
+                            Nobody on the Do Not Contact list is ever messaged, and a refusal adds them to it
+                            permanently.
+                        </p>
+                    </div>
+                )}
 
                 {!ready && (
                     <div className="px-5 py-4 bg-amber-50 dark:bg-amber-950/20 border-b border-border flex gap-3">
@@ -286,6 +333,10 @@ export default function LaunchAbmCampaign() {
                                 maxLength={120}
                                 className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30"
                             />
+                            <p className="text-[11px] text-text-tertiary mt-1">
+                                Just a label for this run. Target wherever you like; the area and property
+                                fields below are what actually scope it.
+                            </p>
                             <div className="flex gap-1.5 mt-1.5">
                                 {PRESETS.map((p) => (
                                     <button
@@ -349,7 +400,29 @@ export default function LaunchAbmCampaign() {
                                     {OUTREACH_BANDS.map((b) => (
                                         <option key={b.value} value={b.value}>{b.label}</option>
                                     ))}
+                                    <option value="custom">Custom number…</option>
                                 </select>
+                                {band === 'custom' && (
+                                    <div className="mt-2">
+                                        <input
+                                            type="number"
+                                            min={1}
+                                            max={CUSTOM_MAX}
+                                            step={1}
+                                            value={customCount}
+                                            onChange={(e) => { setCustomCount(e.target.value); setConfirming(false); }}
+                                            placeholder={`Exact number, 1 to ${CUSTOM_MAX}`}
+                                            className={`w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/30 ${
+                                                customValid ? 'border-border' : 'border-rose-400'
+                                            }`}
+                                        />
+                                        {!customValid && (
+                                            <p className="text-[11px] text-rose-500 mt-1">
+                                                Enter a whole number between 1 and {CUSTOM_MAX}.
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         ) : (
                             <div>

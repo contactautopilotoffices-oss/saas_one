@@ -46,9 +46,11 @@ create table if not exists abm_campaign_requests (
 
   -- How many people to reach. Band is what the user picked; min/max are the
   -- numbers it resolved to, stored so a later band rename cannot rewrite history.
-  -- 'csv' means the size came from the uploaded file, not from a chosen range,
-  -- in which case min and max are both the usable row count.
-  outreach_band        text not null check (outreach_band in ('1-35','35-50','50-100','csv')),
+  -- 'csv'    = the size came from the uploaded file, not a chosen range
+  -- 'custom' = the user typed an exact figure
+  -- In both of those, min and max are the same number.
+  outreach_band        text not null
+                         check (outreach_band in ('1-35','35-50','50-100','csv','custom')),
   outreach_min         int  not null check (outreach_min >= 1),
   outreach_max         int  not null check (outreach_max >= outreach_min),
 
