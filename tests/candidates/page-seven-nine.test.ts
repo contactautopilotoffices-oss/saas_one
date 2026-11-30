@@ -14,7 +14,9 @@ import { pgliteSupabase } from './pglite-supabase';
 const org='11111111-1111-4111-8111-111111111111', user='22222222-2222-4222-8222-222222222222';
 
 it('requires business approval roles even for system administrators',()=>{
-  for(const role of ['tech','org_admin','org_super_admin','system_admin']) for(const level of ['hod','hiring_manager','hr_head','director']) assert.equal(canActAtApprovalLevel({isMasterAdmin:true,orgRoles:[role]},level),false);
+  assert.equal(canActAtApprovalLevel({isMasterAdmin:false,orgRoles:['tech']},'hod'),true);
+  assert.equal(canActAtApprovalLevel({isMasterAdmin:true,orgRoles:[]},'hod'),false);
+  for(const role of ['tech','org_admin','org_super_admin','system_admin']) for(const level of ['hiring_manager','hr_head','director']) assert.equal(canActAtApprovalLevel({isMasterAdmin:true,orgRoles:[role]},level),false);
   assert.equal(canActAtApprovalLevel({isMasterAdmin:true,orgRoles:['tech','hr_head']},'hr_head'),true);
   assert.equal(canActAtApprovalLevel({isMasterAdmin:false,orgRoles:['director']},'director'),true);
 });
