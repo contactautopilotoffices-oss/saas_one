@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
+import { canApproveRequisitionAtLevel, getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
 import { defaultNotifyDeps, mobilityText, requisitionNotifier, type LinkSummary } from "@/backend/lib/candidates/requisition-notify";
@@ -69,7 +69,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!peek || !summary || !level) {
     return html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
-  const denied = await requireAssignedReviewer(request, peek, level);
+  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
   if (denied) return denied;
   return html(decisionPage(summary, level, null, "", ""));
 }
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!peek || !summary || !level) {
     return html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
-  const denied = await requireAssignedReviewer(request, peek, level);
+  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
   if (denied) return denied;
   // Read and check the answer before the link is burned: a missing reason costs a re-render, not the link.
   let decision = "";

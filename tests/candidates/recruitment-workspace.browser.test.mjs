@@ -49,6 +49,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     {id:'interview-1',candidateName:'Asha Rao',round:'First round',at:`${today}T10:00:00+05:30`},
     {id:'interview-2',candidateName:'Priya Shah',round:'Final round',at:`${today}T12:00:00+05:30`},
    ].map(iv=>({...iv,applicationId:candidate.id,positionTitle:position.title,mode:'online',status:'scheduled',joinPath:'/meet/example',panel:[],canManage:true}));
+   const scheduled={id:'history-1',followUpId:'interview-1',positionId:position.id,positionTitle:position.title,round:'First round',
+    at:`${today}T10:00`,mode:'online',status:'scheduled',scorecards:[],interviewerIds:[],joinUrl:'/meet/example'};
    let accessReads=0, summaryReads=0, pipelineReads=0, pendingDrop;
    await page.route('**/api/**',async route=>{
     const url=route.request().url();
@@ -75,14 +77,22 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/resumes?')) body={files:[],total:0};
     else if(url.includes('/recruiters?')) body={people:[]};
     else if(url.includes('/dashboard?')) body={activeCandidates:2,interviewWeek:[{date:today,count:2}],spotlight:[{record:candidate,position,column:'Screening',member:{id:'member-1',score:null}},{record:{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'},position,column:'Interview',member:{id:'member-2',score:{overall:4,scorecards:1,rounds:[{round:'HR',overall:4,scorecards:1}]}}}],roles:[{...position,recruiterName:null,ageing:false,byColumn:[1,0],rejectedByColumn:[0,0],nextAction:'Review screening candidates'}],funnel:[{column:'Screening',count:1,rejected:0},{column:'Interview',count:0,rejected:0}],sources:[{source:'Referral',count:1}],today:{interviews:interviews.filter(iv=>iv.status!=='cancelled'),scorecardsPending:[],waiting:[],offersAwaiting:[]},metrics:null};
-    else if(url.includes('/interviews?')) body={interviews:interviews.filter(iv=>iv.status!=='cancelled')};
+    else if(url.includes('/interviews?people=organization') || url.includes('&people=organization')) body={people:[{id:'panel-1',name:'Vikram Desai',department:'Operations'}]};
+    else if(url.includes('/interviews?')) body={interviews:url.includes('candidateId=')?[scheduled]:interviews.filter(iv=>iv.status!=='cancelled')};
     else if(url.endsWith('/interviews/follow-up')) {
-     const {id,status}=route.request().postDataJSON();
-     interviews.find(iv=>iv.id===id).status=status;
-     body={status,told:0};
+     const {id,status,interviewerId}=route.request().postDataJSON();
+     if (interviewerId) {
+      scheduled.interviewerIds=[interviewerId];
+      scheduled.scorecards=[{id:'scorecard-1',panelName:'Vikram Desai',submittedAt:null}];
+      body={sent:{to:'interviewer',channel:'email',name:'Vikram Desai',ok:true,note:null}};
+     } else {
+      interviews.find(iv=>iv.id===id).status=status;
+      body={status,told:0};
+     }
     }
     else if(url.includes('/offers?')) body=url.includes('handovers=')?{handovers:[]}:{offers:[offer,{...offer,id:'offer-2',candidateName:'Priya Shah',canDecide:false}]};
     else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
+    else if(new URL(url).pathname==='/api/candidates/candidate-1') body={record:candidate};
     else if(url.includes('/sheets?')) body={sheets:[]};
     else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
@@ -116,6 +126,16 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     const lineup=page.getByRole('region',{name:"Today's line-up"});
     const details=page.getByRole('region',{name:'Interview details'});
     await lineup.getByRole('button',{name:/Asha Rao/}).click();
+    await details.getByRole('button',{name:'Open interviews & scorecards'}).click();
+    const profile=page.getByRole('dialog');
+    await profile.getByRole('button',{name:'Add interviewer',exact:true}).click();
+    await profile.getByLabel('Interviewer',{exact:true}).selectOption('panel-1');
+    const add=page.waitForRequest(req=>req.url().endsWith('/interviews/follow-up') && req.method()==='PATCH');
+    await profile.getByRole('button',{name:'Add and send invite',exact:true}).click();
+    assert.deepEqual((await add).postDataJSON(),{orgId:'test-org',id:'interview-1',interviewerId:'panel-1'});
+    await profile.getByText('Vikram Desai',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await profile.waitFor({state:'hidden'});
     await details.getByRole('button',{name:'Mark done'}).click();
     await details.getByText('Done',{exact:true}).waitFor();
     assert.equal(await details.getByRole('link',{name:'Join the call'}).count(),0);

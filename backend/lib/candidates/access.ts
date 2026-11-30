@@ -44,6 +44,11 @@ export function canActAtApprovalLevel(roles: CandidateRoleFacts | null, level: s
   return level === "hiring_manager";
 }
 
+export function canApproveRequisitionAtLevel(roles: CandidateRoleFacts | null, level: string): boolean {
+  return canActAtApprovalLevel(roles, level) || ((level === "hr_head" || level === "director") &&
+    Boolean(roles && (resolveCandidateAccess(roles, "hr") || roles.orgRoles.some(role => role.toLowerCase() === "tech"))));
+}
+
 export async function candidateRoleFacts(
   userId: string,
   organizationId: string,

@@ -479,13 +479,21 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
     const [at, setAt] = useState(i.at);
     const [reason, setReason] = useState('');
     const [manualCopy, setManualCopy] = useState<{ id: string; url: string } | null>(null);
+    const [adding, setAdding] = useState(false);
+    const [people, setPeople] = useState<Person[] | null>(null);
+    const [selected, setSelected] = useState('');
     if (!i.followUpId) return null;
     const status = i.status ?? 'scheduled';
-    const share = async (scorecardId: string, action: 'copy' | 'email') => {
+    const share = async (scorecardId: string, action: 'copy' | 'email' | 'invite') => {
         setBusy(true);
         try {
-            const res = await api<{ url?: string; email?: string }>('/api/candidates/interviews/follow-up', { json: { orgId, scorecardId, action } });
+            const res = await api<{ url?: string; email?: string; sent?: InterviewSend }>('/api/candidates/interviews/follow-up', { json: { orgId, scorecardId, action } });
             if (!res.ok) { notify(res.error, 'error'); return; }
+            if (res.data.sent) {
+                const sent = res.data.sent;
+                notify(sent.ok ? `Invite and scorecard sent to ${sent.name}` : sent.note ?? 'The invite could not be sent.', sent.ok ? 'success' : 'error');
+                return;
+            }
             if (res.data.url) {
                 try {
                     await navigator.clipboard.writeText(res.data.url);
@@ -507,8 +515,31 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
         setMoving(false); setReason('');
         onChanged(res.data.status ? { status: res.data.status, statusReason: typeof json.reason === 'string' ? json.reason : null } : {});
     };
+    const openAdd = async () => {
+        setAdding(true);
+        setMoving(false);
+        setSelected('');
+        if (people) return;
+        const res = await api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization' })}`);
+        if (res.ok) setPeople(res.data.people);
+        else { setAdding(false); notify(res.error, 'error'); }
+    };
+    const add = async () => {
+        if (!selected || busy) return;
+        setBusy(true);
+        try {
+            const res = await updateInterview(orgId, i.followUpId!, { interviewerId: selected });
+            if (!res.ok) { notify(res.error, 'error'); return; }
+            const sent = res.data.sent;
+            if (sent?.ok) notify(`${sent.name} added. Invite and scorecard sent.`, 'success');
+            else notify(`${sent?.name ?? 'Interviewer'} added. ${sent?.note ?? 'Invite delivery could not be confirmed.'} Use Resend invite on their scorecard.`, 'error');
+            setAdding(false);
+            onChanged({});
+        } finally { setBusy(false); }
+    };
     const cards = i.scorecards ?? [];
     const submitted = cards.filter(c => c.submittedAt);
+    const available = people?.filter(person => !i.interviewerIds?.includes(person.id));
     return (
         <div className="mt-2.5 border-t border-border-subtle pt-2.5">
             <div className="flex flex-wrap items-center gap-2">
@@ -520,7 +551,8 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                     <span className="ml-auto flex flex-wrap gap-1">
                         <button type="button" onClick={() => void patch({ status: 'done' }, 'Marked done')} disabled={busy} className={`${BTN_GHOST} h-8`}><Check className="h-4 w-4" />Done</button>
                         <button type="button" onClick={() => void patch({ status: 'no_show' }, 'Marked no-show')} disabled={busy} className={`${BTN_GHOST} h-8`}>No-show</button>
-                        <button type="button" onClick={() => setMoving(m => !m)} disabled={busy} className={`${BTN_GHOST} h-8`}><CalendarClock className="h-4 w-4" />Reschedule</button>
+                        <button type="button" onClick={() => { setAdding(false); setMoving(m => !m); }} disabled={busy} className={`${BTN_GHOST} h-8`}><CalendarClock className="h-4 w-4" />Reschedule</button>
+                        <button type="button" onClick={() => adding ? setAdding(false) : void openAdd()} disabled={busy} aria-expanded={adding} className={`${BTN_GHOST} h-8`}>Add interviewer</button>
                         <button type="button" onClick={() => { if (window.confirm('Cancel this interview and notify the candidate and panel?')) void patch({ status: 'cancelled', reason: reason || undefined }, 'Cancelled'); }} disabled={busy} className={`${BTN_GHOST} h-8 text-error`}><X className="h-4 w-4" />Cancel interview</button>
                     </span>
                 )}
@@ -530,6 +562,17 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                     <label className="text-xs text-text-secondary">New time (IST)<input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1 h-9`} /></label>
                     <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Why (optional)<input value={reason} onChange={e => setReason(e.target.value)} maxLength={300} className={`${INPUT} mt-1 h-9`} /></label>
                     <button type="button" onClick={() => void patch({ reschedule: at, reason: reason || undefined }, 'Moved')} disabled={busy || !at} className={BTN_PRIMARY}>{busy && <Spinner />}Move and tell everyone</button>
+                </div>
+            )}
+            {status === 'scheduled' && adding && (
+                <div className={`${WELL} mt-2 flex flex-wrap items-end gap-2 px-3 py-2.5`}>
+                    <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Interviewer
+                        <select aria-label="Interviewer" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy || !available?.length} className={`${INPUT} mt-1 h-9`}>
+                            <option value="">{!available ? 'Loading interviewers…' : available.length ? 'Choose an interviewer' : 'No additional interviewers'}</option>
+                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.department ? ` · ${person.department}` : ''}</option>)}
+                        </select>
+                    </label>
+                    <button type="button" onClick={() => void add()} disabled={busy || !selected} className={BTN_PRIMARY}>{busy && <Spinner />}Add and send invite</button>
                 </div>
             )}
             {cards.length > 0 && (
@@ -544,6 +587,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                                     {(status === 'scheduled' || status === 'done') && <span className="ml-2 inline-flex flex-wrap gap-1">
                                         <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'copy')}>Copy scorecard link</button>
                                         <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'email')}>Resend by email</button>
+                                        {status === 'scheduled' && <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'invite')}>Resend invite</button>}
                                     </span>}
                                     {manualCopy?.id === c.id && <input readOnly value={manualCopy.url} aria-label={`Scorecard link for ${c.panelName ?? 'interviewer'}`} onFocus={e => e.currentTarget.select()} className={`${INPUT} mt-1 w-full`} />}
                                 </>}

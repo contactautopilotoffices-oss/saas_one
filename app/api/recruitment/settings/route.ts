@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { loadRecruitmentConfig, mayConfigureApprovals, saveRecruitmentConfig } from "@/backend/lib/candidates/requisitions";
+import { loadHiringRequestConfig, mayConfigureApprovals, saveRecruitmentConfig } from "@/backend/lib/candidates/requisitions";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireOrgMember } from "../_lib/auth";
 import { loadApproverPools } from "../_lib/people";
@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   const auth = await requireOrgMember(new URL(request.url).searchParams.get("orgId"));
   if (auth.error) return auth.error;
   try {
-    const [config, canConfigure, pools] = await Promise.all([loadRecruitmentConfig(auth.admin, auth.orgId), mayConfigureApprovals(auth.admin, auth.user.id, auth.orgId), loadApproverPools(auth.admin, auth.orgId)]);
+    const [config, canConfigure, pools] = await Promise.all([loadHiringRequestConfig(auth.admin, auth.orgId), mayConfigureApprovals(auth.admin, auth.user.id, auth.orgId), loadApproverPools(auth.admin, auth.orgId)]);
     const set = new Set([config.hrHead.userId, config.hrHead.backupUserId, config.director.userId, config.director.backupUserId].filter(Boolean));
     const only = (list: typeof pools.hr) => (canConfigure ? list : list.filter((p) => set.has(p.id)));
     return NextResponse.json({ config, canConfigure, pools: { hr: only(pools.hr), directors: only(pools.directors) } });

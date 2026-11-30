@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { canApproveRequisitionAtLevel } from "@/backend/lib/candidates/access";
 import { activeRoles, approverPools, hierarchyFromEmployees, resolveHierarchy, type PickablePerson } from "@/backend/lib/candidates/requisitions";
 import type { RecruitmentConfig, RequisitionHierarchy } from "@/backend/lib/candidates/types";
 
@@ -51,7 +52,7 @@ export async function taskManagerPeople(): Promise<{ id: string; name: string; d
 }
 
 /** The HR Head and Director pools (approverPools), from the Task Manager's people and the organisation's roles. */
-export async function loadApproverPools(client: SupabaseClient, orgId: string): Promise<{ hr: PickablePerson[]; directors: PickablePerson[] }> {
+export async function loadApproverPools(client: SupabaseClient, orgId: string, eligibleRole = canApproveRequisitionAtLevel): Promise<{ hr: PickablePerson[]; directors: PickablePerson[] }> {
   const [people, { roles, names }] = await Promise.all([taskManagerPeople(), activeRoles(client, orgId)]);
-  return approverPools(people, roles, names);
+  return approverPools(people, roles, names, eligibleRole);
 }
