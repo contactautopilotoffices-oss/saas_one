@@ -92,7 +92,7 @@ export function stagesFor(r: RequestDetail): Stage[] {
             key: 'sequence',
             label: 'Sequence running',
             state: 'todo',
-            note: 'The 8-day cadence is driven by a separate Make scenario on an hourly schedule. Nothing is messaged until that scenario is switched on and valid.',
+            note: 'The 8-day cadence runs hourly from this app on the production site. The first WhatsApp goes out on day 2, so nobody is messaged on the day they are imported.',
         },
     ];
 }
