@@ -60,16 +60,9 @@ function OwnerPill({ step }: { step: CadenceStep }) {
             </span>
         );
     }
-    if (step.owner === 'automatic') {
-        return (
-            <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900">
-                <Bot className="w-3 h-3" /> Auto
-            </span>
-        );
-    }
     return (
-        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded border border-slate-400 text-slate-700 dark:border-slate-500 dark:text-slate-200">
-            By hand
+        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900">
+            <Bot className="w-3 h-3" /> Auto
         </span>
     );
 }

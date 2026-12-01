@@ -59,6 +59,31 @@ export async function loadCampaignOwners(organizationId?: string): Promise<Map<s
     return owners;
 }
 
+/**
+ * The campaign names one organization has launched.
+ *
+ * Used to separate organizations when the ABM database has no
+ * organization_id column of its own: a lead belongs to whichever organization
+ * launched the campaign it came in on. The campaign requests live in this
+ * app's database, which is properly tenant-scoped, so the separation holds
+ * without any change to the ABM database. Lower-cased for comparison; the
+ * original spellings are returned for use in a query filter.
+ */
+export async function loadOrgCampaignNames(organizationId: string): Promise<string[]> {
+    const { data, error } = await supabaseAdmin
+        .from('abm_campaign_requests')
+        .select('campaign_name')
+        .eq('organization_id', organizationId)
+        .limit(2000);
+    if (error || !data) return [];
+    const names = new Set<string>();
+    for (const r of data as { campaign_name: string | null }[]) {
+        const n = (r.campaign_name || '').trim();
+        if (n) names.add(n);
+    }
+    return Array.from(names);
+}
+
 export function ownerFor(owners: Map<string, CampaignOwner>, campaign: string | null): CampaignOwner | null {
     return owners.get((campaign || '').trim().toLowerCase()) ?? null;
 }

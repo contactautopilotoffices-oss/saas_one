@@ -9,6 +9,7 @@ import AbmAccountsPanel, { type AbmAccount } from '@/frontend/components/crm/Abm
 import AbmRepliesPanel from '@/frontend/components/crm/AbmRepliesPanel';
 import AbmCallsPanel from '@/frontend/components/crm/AbmCallsPanel';
 import AbmCadencePlaybook from '@/frontend/components/crm/AbmCadencePlaybook';
+import AbmMessagesPanel from '@/frontend/components/crm/AbmMessagesPanel';
 import { isTestLead } from '@/frontend/components/crm/AbmOutreachPanel';
 
 /**
@@ -280,6 +281,8 @@ where organization_id is null;`}
             {/* Shown in every state: the rules and the launch form do not
                 depend on the lead data having loaded. */}
             <AbmCadencePlaybook />
+
+            <AbmMessagesPanel people={people as AbmPerson[]} />
 
             <div id="abm-launch" className="scroll-mt-6">
                 <LaunchAbmCampaign />

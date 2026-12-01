@@ -92,7 +92,7 @@ export function stagesFor(r: RequestDetail): Stage[] {
             key: 'sequence',
             label: 'Sequence running',
             state: 'todo',
-            note: 'The 8-day cadence runs hourly from this app on the production site. The first WhatsApp goes out on day 2, so nobody is messaged on the day they are imported.',
+            note: 'LinkedIn runs through an Oppora sequence launched by Find & run, starting with the connection request on day 1. WhatsApp is sent hourly by this app from day 2. The phone call on day 4 or 5 is the only manual step.',
         },
     ];
 }

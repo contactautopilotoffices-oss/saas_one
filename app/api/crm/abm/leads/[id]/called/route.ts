@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { getAbmClient, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 import { isCallOutcome } from '@/frontend/lib/crm/abmCadence';
+import { loadOrgCampaignNames } from '@/backend/lib/crm/abmCallNotify';
 
 /**
  * POST /api/crm/abm/leads/[id]/called — log that a call was made.
@@ -37,8 +38,7 @@ export async function POST(
     }
 
     // Confirm the lead is one this organization may touch before writing.
-    // A database that predates organization_id cannot be scoped, which the
-    // tracker already warns about; the same fallback applies here.
+    // A database that predates organization_id is scoped by campaign instead.
     let found = await abm
         .from('abm_leads')
         .select('id, called_at')
@@ -46,7 +46,15 @@ export async function POST(
         .eq('organization_id', access.organizationId)
         .maybeSingle();
     if (found.error && isMissingColumnError(found.error)) {
-        found = await abm.from('abm_leads').select('id, called_at').eq('id', id).maybeSingle();
+        // No organization column: the lead must belong to a campaign this
+        // organization launched, the same rule the tracker reads by.
+        const mine = (await loadOrgCampaignNames(access.organizationId)).map((n) => n.toLowerCase());
+        const byId = await abm.from('abm_leads').select('id, called_at, campaign').eq('id', id).maybeSingle();
+        const campaign = ((byId.data as { campaign?: string | null } | null)?.campaign || '').trim().toLowerCase();
+        if (!byId.error && byId.data && !mine.includes(campaign)) {
+            return NextResponse.json({ error: 'No such lead' }, { status: 404 });
+        }
+        found = byId;
     }
     if (found.error) {
         console.error('[crm/abm/called] read failed:', found.error.message);
