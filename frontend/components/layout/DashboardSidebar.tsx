@@ -379,6 +379,8 @@ export default function DashboardSidebar({
                 caption={caption}
                 quickActions={quickActions}
                 items={items}
+                // HR logins always called their first section "HR Operations"
+                sectionLabels={isHrRole ? { core: 'HR Operations' } : undefined}
                 accountItems={accountItems}
                 user={{
                     name: user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User',

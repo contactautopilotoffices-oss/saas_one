@@ -1,32 +1,31 @@
 /**
  * Unified app shell (owner 2026-11-30): "the sidebar content should differ but the UI should be the same" for every
- * login. One look for every sidebar row, and one fixed set of module groups so a module (Petty Cash, Requests, ...) is
- * always in the same place with the same colour dot, whichever role is signed in. See docs/UNIFIED_APP_SHELL_PLAN.md.
+ * login. Owner 2026-12-01: "use this existing sidebar style UI, icons, feature names and create for all other roles":
+ * every sidebar now looks like the Super Admin console's (OrgAdminDashboard before the shell): Quick Actions tiles,
+ * then CORE OPERATIONS / MANAGEMENT HUB / SYSTEM & PERSONAL sections, solid primary pill on the active row.
+ * Callers still tag each module with a group; the group decides its section and its order inside the section.
  */
 
 export type ShellGroupId = 'home' | 'work' | 'ops' | 'util' | 'fin' | 'people' | 'insights' | 'admin';
+export type ShellSectionId = 'core' | 'hub' | 'personal';
 
-/** Always shown in this order. A group with no visible items is not shown. */
-export const SHELL_GROUPS: ReadonlyArray<{ id: ShellGroupId; label: string; dot: string }> = [
-    { id: 'home', label: 'Home', dot: 'bg-slate-400' },
-    { id: 'work', label: 'Work', dot: 'bg-sky-500' },
-    { id: 'ops', label: 'Operations', dot: 'bg-teal-500' },
-    { id: 'util', label: 'Utilities', dot: 'bg-amber-500' },
-    { id: 'fin', label: 'Finance & Purchase', dot: 'bg-lime-600' },
-    { id: 'people', label: 'People', dot: 'bg-violet-500' },
-    { id: 'insights', label: 'Insights & AI', dot: 'bg-pink-500' },
-    { id: 'admin', label: 'Admin', dot: 'bg-slate-600' },
+export const SHELL_SECTIONS: ReadonlyArray<{ id: ShellSectionId; label: string; groups: ShellGroupId[] }> = [
+    // Same order as the Super Admin console: Dashboard, the org-wide views, then the daily work.
+    { id: 'core', label: 'Core Operations', groups: ['home', 'insights', 'work'] },
+    // Starts with Petty Cash / Property / User Management, like the Super Admin console's Management Hub.
+    { id: 'hub', label: 'Management Hub', groups: ['fin', 'admin', 'people', 'ops', 'util'] },
+    { id: 'personal', label: 'System & Personal', groups: [] },
 ];
 
-/** One sidebar row. Links that render themselves (Petty Cash, Hiring requests) use the same strings.
- *  Owner 2026-12-01 ("sidebar UI is not good"): denser rows, a plain tint for the active row, muted icons. */
+/** Modules the Super Admin console listed under System & Personal, whatever group a console gives them. */
+export const PERSONAL_LABELS = new Set(['Task Manager', 'AI Automation', 'AI Agent', 'HR & Grievances', 'My Grievances', 'Grievances', 'Grievances & Tickets']);
+
+/** One sidebar row, the Super Admin console's. Links that render themselves (Petty Cash, Hiring requests) use it too. */
 export function shellItemClass(active: boolean, rail = false): string {
     return [
-        'group relative flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left font-body text-[13px] leading-none transition-colors',
+        'w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-left',
         rail ? 'lg:justify-center lg:px-0' : '',
-        active
-            ? 'bg-primary/12 font-semibold text-primary [&>svg]:text-primary'
-            : 'font-medium text-text-secondary hover:bg-muted hover:text-text-primary [&>svg]:text-text-tertiary hover:[&>svg]:text-text-secondary',
+        active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary',
     ].join(' ');
 }
 
@@ -35,4 +34,23 @@ export function shellLabelClass(rail = false): string {
     return `min-w-0 flex-1 truncate ${rail ? 'lg:sr-only' : ''}`;
 }
 
-export const SHELL_ICON_CLASS = 'h-4 w-4 shrink-0';
+export const SHELL_ICON_CLASS = 'w-4 h-4 shrink-0';
+
+/** Section heading: "| CORE OPERATIONS". */
+export const SHELL_SECTION_HEADING = 'text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2';
+
+/** Quick-action tiles in order: New (solid primary), then emerald, then slate, as on the Super Admin console. */
+export const SHELL_TILE_LOOKS = [
+    {
+        tile: 'bg-primary text-text-inverse border-primary shadow-sm hover:brightness-110',
+        icon: 'bg-white/20 text-white',
+    },
+    {
+        tile: 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-300 shadow-2xs',
+        icon: 'bg-emerald-200/80 text-emerald-800',
+    },
+    {
+        tile: 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200 shadow-2xs',
+        icon: 'bg-slate-200 text-slate-700',
+    },
+] as const;
