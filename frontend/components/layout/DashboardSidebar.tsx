@@ -355,7 +355,9 @@ export default function DashboardSidebar({
     }
 
     const caption = (() => {
-        if (['hr', 'hr_head'].includes(rawRole)) return 'HR HQ Console';
+        // Owner 2026-12-01: HR logins are simply "HR", the HR head's "HR Head" (under the logo and as the first section).
+        if (rawRole === 'hr_head') return 'HR Head';
+        if (isHrRole) return 'HR';
         if (['org_super_admin', 'director'].includes(rawRole)) return 'Super Admin Console';
         if (rawRole === 'bd_admin' || showBdChrome) return 'BD Command Center';
         if (rawRole === 'bd_rep' || isBDRole) return 'CRM Dashboard';
@@ -379,8 +381,8 @@ export default function DashboardSidebar({
                 caption={caption}
                 quickActions={quickActions}
                 items={items}
-                // HR logins always called their first section "HR Operations"
-                sectionLabels={isHrRole ? { core: 'HR Operations' } : undefined}
+                // Owner 2026-12-01: the HR logins' first section carries the same name as the console ("HR" / "HR Head")
+                sectionLabels={isHrRole ? { core: caption } : undefined}
                 accountItems={accountItems}
                 user={{
                     name: user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User',
