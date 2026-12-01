@@ -54,8 +54,8 @@ export async function runPratikshaPilot({ preview = false, now = new Date() } = 
         id,ticket_number,title,status,internal,priority,created_at,raised_by,assigned_to,
         sla_hours,sla_started,sla_deadline,sla_paused,sla_pause_reason,sla_breached,
         work_paused,work_pause_reason,needs_vendor_procurement,vendor_procurement_status,
-        vendor_procurement_note,vendor_tagged_at,assigned_procurement_user_id,
-        material_requests(id,status,assignee_uid,created_at)
+        vendor_procurement_note,vendor_tagged_at,vendor_tagged_by,assigned_procurement_user_id,
+        material_requests(id,status,assignee_uid,requested_by,items,created_at)
     `).eq('property_id', pilot.propertyId).or(`organization_id.eq.${pilot.organizationId},organization_id.is.null`)
         .in('ticket_number', [pilot.doorTicket, pilot.materialTicket]);
     if (tickets.error) throw tickets.error;
@@ -63,8 +63,8 @@ export async function runPratikshaPilot({ preview = false, now = new Date() } = 
         throw new Error('Expected two unique SS Plaza pilot tickets.');
     }
     const rows = tickets.data.map(ticket => ({ ...ticket, ticket_comments: [], ticket_activity_log: [] })) as unknown as PilotTicket[];
-    const owners = [...new Set(rows.flatMap(row => [row.assigned_to, row.assigned_procurement_user_id,
-        ...row.material_requests.map(request => request.assignee_uid)]).filter((id): id is string => Boolean(id)))];
+    const owners = [...new Set(rows.flatMap(row => [row.assigned_to, row.assigned_procurement_user_id, row.vendor_tagged_by,
+        ...row.material_requests.flatMap(request => [request.assignee_uid, request.requested_by])]).filter((id): id is string => Boolean(id)))];
     const [people, saved] = await Promise.all([
         owners.length ? db.from('users').select('id,full_name').in('id', owners) : null,
         preview ? null : db.from('pratiksha_ticket_reviews').select('ticket_id,review')

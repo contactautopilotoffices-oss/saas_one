@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { reviewTicket, type TicketReviewInput } from '@/backend/lib/agents/pratikshaTickets';
+import { assessmentNote, reviewTicket, type TicketReviewInput } from '@/backend/lib/agents/pratikshaTickets';
 
 const now = Date.parse('2026-11-28T09:00:00Z');
 const ticket: TicketReviewInput = {
@@ -11,7 +11,8 @@ const ticket: TicketReviewInput = {
     needs_vendor_procurement: false, vendor_procurement_status: null, vendor_procurement_note: null,
     assigned_procurement_user_id: null, material_requests: [], ticket_comments: [], ticket_activity_log: [],
 };
-const names = new Map([['mst', 'Technician'], ['vendor-owner', 'Procurement lead'], ['material-owner', 'Material buyer']]);
+const names = new Map([['mst', 'Technician'], ['vendor-owner', 'Vidya Pawar'], ['vendor-tagger', 'Shreedhar SP'],
+    ['material-owner', 'Material buyer'], ['material-requester', 'Anil Jena']]);
 
 test('classifies recorded clocks without guessing applicability or a missing deadline', () => {
     const review = (fields: Partial<TicketReviewInput>) => reviewTicket({ ...ticket, ...fields }, names, now);
@@ -31,18 +32,46 @@ test('keeps vendor and materials owners visible and ignores cleared material req
         sla_paused: true,
         needs_vendor_procurement: true,
         vendor_procurement_status: 'vendor_requested',
+        vendor_tagged_by: 'vendor-tagger',
         assigned_procurement_user_id: 'vendor-owner',
         material_requests: [
-            { id: '1', status: 'ordered', assignee_uid: 'material-owner' },
+            { id: '1', status: 'ordered', assignee_uid: 'material-owner', requested_by: 'material-requester', items: [{ name: 'Door closer' }] },
             { id: '2', status: 'cancelled', assignee_uid: 'material-owner' },
         ],
     }, names, now);
     assert.equal(outcome.sla.label, 'Clock paused');
     assert.deepEqual(outcome.blockers, [
-        { label: 'Vendor arrangement pending', owner: 'Procurement lead' },
-        { label: 'Materials · ordered', owner: 'Material buyer' },
+        { label: 'Vendor arrangement · vendor requested', owner: 'Vidya Pawar', reportedBy: 'Vendor need tagged or updated by Shreedhar SP', source: 'ticket:ticket' },
+        { label: 'Material request 1 · ordered · Door closer', owner: 'Material buyer', reportedBy: 'Requested by Anil Jena', source: 'material_request:1' },
     ]);
-    assert.match(outcome.followUp, /blocker owner/);
+    assert.match(outcome.reason, /vendor requested.*Shreedhar SP.*Responsible: Vidya Pawar.*Door closer.*Requested by Anil Jena.*Responsible: Material buyer/);
+    assert.match(outcome.followUp, /vendor owner for visit ETA.*material owner for delivery ETA/);
+    const note = assessmentNote(outcome, { reason: outcome.reason, question: outcome.followUp, sourceIds: [] });
+    assert.deepEqual(note.evidence, [{ source: 'ticket:ticket' }, { source: 'material_request:1' }]);
+});
+
+test('assessment note names the recorded blocker once and cites ticket evidence', () => {
+    const outcome = reviewTicket({ ...ticket, needs_vendor_procurement: true,
+        vendor_procurement_status: 'pending_vendor', vendor_procurement_note: 'Painting vendor needed',
+        vendor_tagged_by: 'vendor-tagger',
+        assigned_procurement_user_id: 'vendor-owner',
+        ticket_comments: [{ id: 'comment-1', comment: 'Painting work required', created_at: '2026-11-28T08:30:00Z', is_internal: false }],
+    }, names, now);
+    const result = assessmentNote(outcome, { reason: outcome.reason, question: outcome.followUp,
+        sourceIds: [], error: 'Model unavailable' });
+    assert.match(result.body, /pending vendor.*tagged or updated by Shreedhar SP.*Responsible: Vidya Pawar.*Painting vendor needed/);
+    assert.match(result.body, /Ask Vidya Pawar whether the vendor is confirmed/);
+    assert.match(result.body, /Latest ticket comment: Painting work required/);
+    assert.equal(result.body.split('Open blocker:').length, 2);
+    assert.deepEqual(result.evidence, [{ source: 'ticket:ticket' }, { source: 'comment:comment-1' }]);
+});
+
+test('does not guess the person who recorded a vendor need', () => {
+    const outcome = reviewTicket({ ...ticket, needs_vendor_procurement: true,
+        vendor_procurement_status: 'vendor_requested', vendor_tagged_by: null,
+        assigned_procurement_user_id: 'vendor-owner',
+    }, names, now);
+    assert.match(outcome.reason, /Vendor tagger not recorded.*Responsible: Vidya Pawar/);
 });
 
 test('shows validation as a next step and does not turn an old deadline into a new warning', () => {

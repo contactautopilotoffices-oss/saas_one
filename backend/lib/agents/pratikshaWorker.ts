@@ -6,7 +6,7 @@ import { NotificationService } from '@/backend/services/NotificationService';
 import { finishRun, startRun } from './runtime';
 import { mailEvidence } from './pratikshaPilot';
 import { decidePratiksha, nextPratikshaCheck, pratikshaFingerprint } from './pratikshaAgent';
-import { reviewTicket, type TicketReviewInput } from './pratikshaTickets';
+import { assessmentNote, reviewTicket, type TicketReviewInput } from './pratikshaTickets';
 
 type Config = { property_id: string; organization_id: string; mode: 'off' | 'review' | 'live'; push_enabled: boolean; follow_up_minutes: number; stale_hours: number; max_push_per_ticket: number; updated_at: string };
 type Due = { ticket_id: string; organization_id: string; property_id: string };
@@ -14,8 +14,8 @@ type Ticket = TicketReviewInput & { property_id: string; organization_id: string
 
 const fields = `id,ticket_number,title,description,status,internal,priority,created_at,updated_at,property_id,organization_id,category_id,resolution_notes,raised_by,assigned_to,
     sla_hours,sla_started,sla_deadline,sla_paused,sla_pause_reason,sla_breached,work_paused,work_pause_reason,
-    needs_vendor_procurement,vendor_procurement_status,vendor_procurement_note,assigned_procurement_user_id,
-    material_requests(id,status,assignee_uid),ticket_comments(id,comment,created_at,is_internal),ticket_activity_log(id,action,new_value,created_at)`;
+    needs_vendor_procurement,vendor_procurement_status,vendor_procurement_note,vendor_tagged_by,assigned_procurement_user_id,
+    material_requests(id,status,assignee_uid,requested_by,items),ticket_comments(id,comment,created_at,is_internal),ticket_activity_log(id,action,new_value,created_at)`;
 
 async function note(row: Due, eventKey: string, agentKey: 'pratiksha' | 'ira', kind: string, body: string, evidence: unknown[] = []) {
     const saved = await db.from('pratiksha_ticket_notes').upsert({ organization_id: row.organization_id, property_id: row.property_id,
@@ -90,8 +90,8 @@ export async function reviewPratikshaTicket(row: Due, now = new Date()) {
     const ticket = ticketResult.data ? { ...(ticketResult.data as unknown as Ticket), organization_id: row.organization_id } : null;
     if (!config || config.mode === 'off' || !agent || !['shadow', 'live'].includes(agent.status) || !ticket
         || ['resolved', 'closed', 'completed'].includes(ticket.status)) return;
-    const ownerIds = [...new Set([ticket.assigned_to, ticket.assigned_procurement_user_id, ticket.raised_by,
-        ...ticket.material_requests.map(request => request.assignee_uid)].filter((id): id is string => Boolean(id)))];
+    const ownerIds = [...new Set([ticket.assigned_to, ticket.assigned_procurement_user_id, ticket.vendor_tagged_by, ticket.raised_by,
+        ...ticket.material_requests.flatMap(request => [request.assignee_uid, request.requested_by])].filter((id): id is string => Boolean(id)))];
     const people = ownerIds.length ? await db.from('users').select('id,full_name').in('id', ownerIds) : null;
     if (people?.error) throw people.error;
     const names = new Map((people?.data ?? []).map(person => [person.id, person.full_name] as const));
@@ -99,11 +99,15 @@ export async function reviewPratikshaTicket(row: Due, now = new Date()) {
     const sources = [
         { id: `ticket:${ticket.id}`, text: JSON.stringify({ status: ticket.status, slaDeadline: ticket.sla_deadline,
             slaPaused: ticket.sla_paused, workPaused: ticket.work_paused, vendorStatus: ticket.vendor_procurement_status,
-            materialRequests: ticket.material_requests.map(request => ({ id: request.id, status: request.status })) }) },
+            vendorNote: ticket.vendor_procurement_note, vendorTaggedBy: ticket.vendor_tagged_by,
+            vendorOwner: ticket.assigned_procurement_user_id }) },
+        ...ticket.material_requests.map(request => ({ id: `material_request:${request.id}`, text: JSON.stringify({
+            status: request.status, items: request.items, requestedBy: request.requested_by, assignee: request.assignee_uid,
+        }) })),
         ...ticket.ticket_comments.map(comment => ({ id: `comment:${comment.id}`, text: comment.comment.slice(0, 500) })),
         ...ticket.ticket_activity_log.map(event => ({ id: `activity:${event.id}`, text: `${event.action}: ${event.new_value ?? ''}`.slice(0, 300) })),
     ];
-    const hasDependency = review.blockers.some(blocker => /Vendor|Materials/.test(blocker.label));
+    const hasDependency = review.blockers.some(blocker => /Vendor|Material request/.test(blocker.label));
     const modelName = (agent.model_config as { model?: string } | null)?.model
         || await (await import('@/task-manager/ai/AiModelSettings')).chainFor('brain_turn').then(chain => chain[0] ?? null).catch(() => null);
     const priorPushes = pushesResult.data ?? [];
@@ -142,9 +146,8 @@ export async function reviewPratikshaTicket(row: Due, now = new Date()) {
         .eq('property_id', row.property_id).maybeSingle();
     if (currentConfig.error) throw currentConfig.error;
     if (!currentConfig.data || currentConfig.data.mode === 'off') return;
-    await note(row, `assessment:${ticket.id}:${fingerprint}`, 'pratiksha', 'assessment',
-        `${review.reason} ${decision.reason} Next: ${decision.question || review.followUp}${decision.error ? ` AI review unavailable: ${decision.error}` : ''}`,
-        decision.sourceIds.map(id => ({ source: id })));
+    const assessment = assessmentNote(review, decision);
+    await note(row, `assessment:v2:${ticket.id}:${fingerprint}`, 'pratiksha', 'assessment', assessment.body, assessment.evidence);
 
     let iraReports: string[] = [];
     if (decision.action === 'ira' && hasDependency) {
