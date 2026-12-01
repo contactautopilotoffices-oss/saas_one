@@ -805,6 +805,27 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         };
     }, [tickets, isDirectlyAssignedToMe, isCurrentlyAssignedToMe, isGrievance, isHRQuery, isConfidential, checkIsMyRaised, reporteeUserIds, employeesList, isTicketAssignedToUser]);
 
+    const isAssignedToHrEmployee = React.useCallback((t: any) => {
+        if (!t) return false;
+        const uid = t.assigned_to_user_id || t.assigned_to_id;
+        const email = (t.assigned_to?.email || t.assigned_to_details?.email || t.assigned_to_email || '').toLowerCase().trim();
+        const emp = employeesList.find(e =>
+            (uid && (e.user_id === uid || e.id === uid)) ||
+            (email && e.email?.toLowerCase().trim() === email)
+        );
+        if (emp?.is_hr_authority || emp?.is_hr_manager_authority) return true;
+        const hrPattern = /(?:^|[^a-z])hr(?:[^a-z]|$)|human\s*resource/i;
+        return [
+            emp?.app_role,
+            emp?.role,
+            emp?.department,
+            emp?.designation,
+            t.assigned_to_details?.app_role,
+            t.assigned_to_details?.department,
+            t.assigned_to_details?.designation,
+        ].some(val => typeof val === 'string' && hrPattern.test(val));
+    }, [employeesList]);
+
     // Filter tickets based on UI search, scope, type, and status filters
     const filteredTickets = tickets.filter(t => {
         if (selectedPropertyId && selectedPropertyId !== 'all') {
@@ -886,6 +907,9 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         if (statusFilter === 'overdue') {
             const isOverdue = Boolean(t.sla_due_at && new Date(t.sla_due_at) < new Date() && !['resolved', 'closed'].includes(t.status));
             if (!isOverdue) return false;
+        } else if (statusFilter === 'pending_on_hr') {
+            if (['resolved', 'closed', 'pending_acknowledgement', 'cancelled', 'awaiting_employee_response'].includes(t.status)) return false;
+            if (!isAssignedToHrEmployee(t)) return false;
         } else if (statusFilter === 'pending') {
             if (['resolved', 'closed'].includes(t.status)) return false;
         } else if (statusFilter !== 'all' && t.status !== statusFilter) {
@@ -2237,6 +2261,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                             >
                                 <option value="all">All Statuses</option>
                                 <option value="pending">⏳ Pending Action Tickets (Active)</option>
+                                <option value="pending_on_hr">Pending on HR (Action Required)</option>
                                 <option value="new">New</option>
                                 <option value="pending_acknowledgement">Pending Acknowledgement</option>
                                 <option value="resolved">Resolved</option>
