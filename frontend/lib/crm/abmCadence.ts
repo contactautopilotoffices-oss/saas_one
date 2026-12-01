@@ -22,7 +22,7 @@ export interface CadenceStep {
     title: string;
     detail: string;
     /** Who does it. "you" is the step a BD person is accountable for. */
-    owner: 'automatic' | 'you' | 'manual';
+    owner: 'automatic' | 'you';
     ownerNote: string;
 }
 
@@ -33,37 +33,37 @@ export const CADENCE_STEPS: CadenceStep[] = [
         day: '1', from: 1, to: 1, channel: 'linkedin',
         title: 'LinkedIn connection request',
         detail: 'A short, no-pitch invite so the name is familiar before any message lands.',
-        owner: 'manual', ownerNote: 'Sent from LinkedIn by hand for now',
+        owner: 'automatic', ownerNote: 'Sent by Oppora from the connected LinkedIn account',
     },
     {
         day: '2', from: 2, to: 2, channel: 'whatsapp',
         title: 'WhatsApp introduction',
         detail: 'First message. Goes only to HOT and WARM leads with a valid Indian mobile number.',
-        owner: 'automatic', ownerNote: 'Sent by the system, checked hourly',
+        owner: 'automatic', ownerNote: 'Sent by the system through AiSensy, checked hourly',
     },
     {
         day: '3+', from: 3, to: 3, channel: 'linkedin',
         title: 'LinkedIn message',
         detail: 'Only once the connection request has been accepted. Never sent to someone who has not accepted.',
-        owner: 'manual', ownerNote: 'Sent from LinkedIn by hand for now',
+        owner: 'automatic', ownerNote: 'Sent by Oppora once the invite is accepted',
     },
     {
         day: '4–5', from: 4, to: 5, channel: 'call',
         title: 'Phone call',
-        detail: 'Every HOT lead gets a call inside this two-day window. This is the one step a person must do.',
+        detail: 'Every HOT lead gets a call inside this two-day window. This is the only step done by a person; everything else sends itself.',
         owner: 'you', ownerNote: 'The BD person who launched the campaign',
     },
     {
         day: '6', from: 6, to: 6, channel: 'whatsapp',
         title: 'Follow-up',
         detail: 'A second WhatsApp, and a LinkedIn follow-up for accepted connections. Sent only if the intro went out.',
-        owner: 'automatic', ownerNote: 'WhatsApp is automatic',
+        owner: 'automatic', ownerNote: 'WhatsApp by the system, LinkedIn by Oppora',
     },
     {
         day: '8', from: 8, to: 8, channel: 'whatsapp',
         title: 'Final message',
         detail: 'The last touch on both channels. Sent only if the follow-up went out.',
-        owner: 'automatic', ownerNote: 'WhatsApp is automatic',
+        owner: 'automatic', ownerNote: 'WhatsApp by the system, LinkedIn by Oppora',
     },
     {
         day: '9', from: 9, to: 9, channel: 'system',
@@ -129,12 +129,16 @@ export const HOW_TO_STEPS: { title: string; body: string }[] = [
         body: 'Fill in the form below: name it, pick the property, then either let Oppora find decision makers or upload your own CSV.',
     },
     {
+        title: 'Check the messages',
+        body: 'Open Messages to read exactly what goes out on LinkedIn and WhatsApp, pick an icebreaker, and see how each one looks on the other person\'s screen.',
+    },
+    {
         title: 'Press Find & run',
-        body: 'This imports the leads and starts day 1 for each of them. Duplicates and Do Not Contact matches are dropped automatically.',
+        body: 'This imports the leads, starts day 1 for each of them, and launches their LinkedIn sequence in Oppora. Duplicates and Do Not Contact matches are dropped automatically.',
     },
     {
         title: 'Let the sequence work',
-        body: 'WhatsApp messages go out on days 2, 6 and 8 without anyone touching anything. Check "Outreach by person" to see progress.',
+        body: 'LinkedIn and WhatsApp both send themselves: the connection request on day 1, messages on days 2, 3, 6 and 8. Nobody has to press anything.',
     },
     {
         title: 'Act on "Calls to make"',

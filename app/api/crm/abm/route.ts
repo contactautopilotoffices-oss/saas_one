@@ -3,7 +3,7 @@ import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm
 import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
-import { loadCampaignOwners, ownerFor } from '@/backend/lib/crm/abmCallNotify';
+import { loadCampaignOwners, loadOrgCampaignNames, ownerFor } from '@/backend/lib/crm/abmCallNotify';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -154,45 +154,39 @@ export async function GET(request: NextRequest) {
     // 20261126000001_abm_outbound_system migration); without this filter a CRM
     // admin of one org would read every org's ABM leads. Rows imported before
     // org wiring have a null organization_id and stay invisible until backfilled.
-    const buildLeadQuery = (scoped: boolean) => {
+    const buildLeadQuery = (scoped: boolean, onlyCampaigns?: string[]) => {
         let q = abm.from('abm_leads').select(LEAD_COLUMNS).limit(MAX_LEADS);
         if (scoped) q = q.eq('organization_id', access.organizationId);
+        // An empty list must match nothing, not everything.
+        if (onlyCampaigns) q = q.in('campaign', onlyCampaigns.length ? onlyCampaigns : ['__no_campaign__']);
         if (campaign) q = q.eq('campaign', campaign);
         return q;
     };
 
-    let tenantScoped = true;
+    const tenantScoped = true;
+    let scopedBy: 'organization_id' | 'campaign' = 'organization_id';
     let unassigned = 0;
     let leadsRes = await buildLeadQuery(true);
 
-    // The standalone ABM project predates organization_id. Rather than showing
-    // a red error, fall back to an unscoped read and SAY SO in the response, so
-    // the UI can warn that these rows are not filtered by organization. The
-    // caller is already restricted to CRM admins.
+    // The standalone ABM project predates organization_id. Organizations are
+    // still kept apart, by campaign instead: a lead is shown only to the
+    // organization that launched the campaign it came in on. Campaign requests
+    // live in this app's own database, which is tenant-scoped, so nothing in
+    // the ABM database has to change for the separation to hold.
     if (leadsRes.error && isMissingColumnError(leadsRes.error)) {
-        tenantScoped = false;
-        leadsRes = await buildLeadQuery(false);
+        scopedBy = 'campaign';
+        const mine = await loadOrgCampaignNames(access.organizationId);
+        leadsRes = await buildLeadQuery(false, mine);
     }
 
-    // How much does unscoped actually matter? With a single organization on
-    // this deployment, "not filtered by organization" filters out nothing and
-    // is a footnote. With several, it means one org can read another's leads,
-    // which is worth shouting about. Let the UI pitch it accordingly instead
-    // of always sounding like a fault.
-    let orgCount = 1;
-    if (!tenantScoped) {
-        const { count } = await supabaseAdmin
-            .from('organizations')
-            .select('id', { count: 'exact', head: true });
-        orgCount = count ?? 1;
-    }
+    const orgCount = 1;
 
     // The trap right after applying the port migration: the column exists, so
     // scoping switches on, but every existing lead still has organization_id
     // null and the page goes blank. Count those rather than let it look like
     // the data vanished. They are NOT returned: showing another org's rows is
     // exactly what the scoping is for.
-    if (tenantScoped && !leadsRes.error && (leadsRes.data?.length ?? 0) === 0) {
+    if (scopedBy === 'organization_id' && !leadsRes.error && (leadsRes.data?.length ?? 0) === 0) {
         const { count } = await abm
             .from('abm_leads')
             .select('id', { count: 'exact', head: true })
@@ -200,13 +194,14 @@ export async function GET(request: NextRequest) {
         unassigned = count ?? 0;
     }
 
-    let funnelRes = await abm
+    const funnelRes = await abm
         .from('v_abm_funnel')
         .select('*')
         .eq('organization_id', access.organizationId);
-    if (funnelRes.error && isMissingColumnError(funnelRes.error)) {
-        funnelRes = await abm.from('v_abm_funnel').select('*');
-    }
+    // The funnel view cannot be filtered by campaign, so in campaign-scoped
+    // mode it is left empty rather than leak another organization's counts.
+    // The page computes its own totals from the scoped leads.
+    const funnelUnscopable = Boolean(funnelRes.error && isMissingColumnError(funnelRes.error));
 
     if (leadsRes.error) {
         // The ABM tables not existing yet is a setup state, not a failure.
@@ -227,7 +222,7 @@ export async function GET(request: NextRequest) {
             { status: 502 }
         );
     }
-    if (funnelRes.error) {
+    if (funnelRes.error && !funnelUnscopable) {
         console.error('[crm/abm] funnel read failed:', funnelRes.error.message);
     }
 
@@ -378,6 +373,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
         configured: true,
         tenant_scoped: tenantScoped,
+        scoped_by: scopedBy,
         organization_count: orgCount,
         unassigned_leads: unassigned,
         organization_id: access.organizationId,

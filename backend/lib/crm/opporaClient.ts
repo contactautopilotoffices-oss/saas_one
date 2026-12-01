@@ -167,3 +167,45 @@ export function toolText(result: unknown): string {
     if (!Array.isArray(content)) return '';
     return content.filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n');
 }
+
+/**
+ * Open one session and run several tools on it.
+ *
+ * Each callOpporaTool() pays for a fresh handshake. A job that makes eight
+ * calls in a row, like building and launching a LinkedIn sequence, should
+ * shake hands once. `call` returns the tool's text payload, or an error.
+ */
+export async function openOpporaSession(): Promise<
+    | { ok: true; call: (name: string, args: Record<string, unknown>, timeoutMs?: number) => Promise<OpporaResult<string>> }
+    | { ok: false; error: string }
+> {
+    const key = process.env.OPPORA_API_KEY;
+    if (!key) return { ok: false, error: 'OPPORA_API_KEY is not set on this deployment' };
+
+    const session = new Session(process.env.OPPORA_MCP_URL || DEFAULT_URL, key);
+    try {
+        const failed = await session.initialize();
+        if (failed) return { ok: false, error: failed };
+    } catch (e) {
+        return { ok: false, error: e instanceof Error ? e.message : 'Could not reach Oppora' };
+    }
+
+    return {
+        ok: true,
+        call: async (name, args, timeoutMs) => {
+            try {
+                const out = await session.callTool(name, args, timeoutMs);
+                if (!out.ok) return { ok: false, error: out.error, detail: out.detail };
+                const text = toolText(out.result);
+                // Oppora reports a tool-level failure inside a successful
+                // JSON-RPC reply, as isError plus an "error:" line.
+                if ((out.result as { isError?: boolean } | null)?.isError) {
+                    return { ok: false, error: `Oppora refused ${name}`, detail: text.slice(0, 500) };
+                }
+                return { ok: true, data: text };
+            } catch (e) {
+                return { ok: false, error: e instanceof Error ? e.message : 'Could not reach Oppora' };
+            }
+        },
+    };
+}

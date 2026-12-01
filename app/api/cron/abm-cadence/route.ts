@@ -3,6 +3,7 @@ import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backe
 import { sendWhatsapp, isAisensyConfigured } from '@/backend/lib/crm/aisensy';
 import { notifyAbmCallsDue, type CallForNotify } from '@/backend/lib/crm/abmCallNotify';
 import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
+import { icebreakerFor } from '@/frontend/lib/crm/abmMessages';
 
 /**
  * GET /api/cron/abm-cadence — the 8-day WhatsApp cadence, hourly.
@@ -43,7 +44,9 @@ const TOUCHES = [
         view: 'v_abm_due_wa_intro',
         touch: 'wa_intro',
         campaign: 'abm_intro_v1',
-        params: (l: DueLead) => [l.first_name || 'there', l.company || 'your company', l.why_now || ''],
+        // The third variable completes "{company} is ...". It must never be
+        // empty: an empty one sends a sentence that ends "is ." to a real person.
+        params: (l: DueLead) => [l.first_name || 'there', l.company || 'your company', icebreakerFor(l.why_now, null)],
     },
     {
         view: 'v_abm_due_wa_followup',

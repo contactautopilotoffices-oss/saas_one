@@ -45,7 +45,9 @@ export type AiJob =
     // Owner 2026-11-25: a position's own screening questions drafted from its JD; HR edits and saves (backend/lib/candidates/screening-questions.ts)
     | 'candidate_screening_questions' | 'candidate_dashboard_brief' | 'candidate_mail_triage' | 'candidate_mail_profile'
     // Owner 2026-11-30: ECHO, the Recruitment assistant (backend/lib/candidates/assistant.ts): picking the tool, then interview questions
-    | 'candidate_assistant_route' | 'candidate_assistant_answer';
+    | 'candidate_assistant_route' | 'candidate_assistant_answer'
+    // 2026-12-01: ABM tracker writing help (app/api/crm/abm/assist/route.ts): the campaign brief and icebreaker suggestions
+    | 'abm_assist';
 
 export type Capability = 'chat' | 'vision' | 'speech';
 export type Provider = 'anthropic' | 'engy' | 'groq' | 'gemini' | 'groq_speech' | 'openai' | 'sarvam';
@@ -203,6 +205,8 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'ticket_category_suggest', label: 'Suggesting ticket categories', hint: 'Only when a Tech person presses "Suggest categories" in Brain → Categories & SLAs: reads the tickets that fit the categories badly and suggests categories to add, merge or rename. Nothing changes until a person accepts a suggestion', group: 'Tickets', needs: 'chat', providers: CHAT_PROVIDERS, defaults: ['anthropic:claude-sonnet-5-5', 'gemini-3.8-flash', 'gemini-2.5-flash', 'glm-5.3-flash'] },
     { key: 'admin_chatbot', label: 'Master admin chatbot', hint: 'Turns a master admin\'s question into a read-only database query and words the result', group: 'Admin', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
     { key: 'coaching_feedback', label: 'Call coaching feedback', hint: 'Scores a recorded sales call and writes the coaching notes', group: 'CRM', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
+    // 2026-12-01: only when a CRM admin presses "Write it for me" or "Suggest icebreakers" on the ABM tracker. A person reads and picks; nothing is sent by this job.
+    { key: 'abm_assist', label: 'ABM writing help', hint: 'Drafts the one-line campaign brief and suggests icebreakers on the ABM tracker. A person picks or edits the result; this job sends nothing', group: 'CRM', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-haiku-5-5'], single: true },
     { key: 'mailbox_digest', label: 'Purchase mailbox digest', hint: 'Sorts purchase mailbox threads for the daily digest (only when the digest\'s AI step is switched on)', group: 'Procurement', needs: 'chat', providers: ['openai'], defaults: ['openai:gpt-5.6-terra'], single: true, defaultEnv: 'MAILBOX_DIGEST_MODEL', defaultPrefix: 'openai:' },
     { key: 'satej_fast', label: 'Satej: quick steps', hint: 'Procurement assistant: the short, frequent steps (reading replies, small decisions)', group: 'Procurement', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'SATEJ_MODEL_FAST' },
     // `defaults` is empty on purpose: with nothing saved these two use the shared model (COUNCIL_MODEL), which is only known at run time.

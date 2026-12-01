@@ -5,7 +5,10 @@ import { isMissingTableError } from '@/backend/lib/crm/abmClient';
 import { runScenario, abmIntakeScenarioId, isMakeConfigured, abmIntakeWebhook, postToWebhook } from '@/backend/lib/crm/makeClient';
 import { discoverLeads, enrichPhones } from '@/backend/lib/crm/opporaDiscovery';
 import { isOpporaConfigured } from '@/backend/lib/crm/opporaClient';
+import { enrolInLinkedinSequence, type LinkedinEnrolment } from '@/backend/lib/crm/opporaLinkedin';
 import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
+import { loadAbmMessageSettings } from '@/backend/lib/crm/abmMessageSettings';
+import { icebreakerFor } from '@/frontend/lib/crm/abmMessages';
 
 /**
  * POST /api/crm/abm/campaigns/[id]/run — hand a queued request to Make.
@@ -18,10 +21,14 @@ import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
  * abm_intake() on the ABM database. That de-duplicates, blocks anyone on the
  * DNC list, and starts each lead's 8-day clock.
  *
- * CSV requests only. An Oppora request has no leads attached: discovering
- * them is a separate step this app does not perform, and firing intake with
- * an empty list would mark the request done having imported nobody.
+ * An Oppora request first finds its leads and their phone numbers. Either
+ * kind then also enrols everyone with a LinkedIn URL in an Oppora sequence
+ * and launches it, which is the LinkedIn half of the cadence.
  */
+
+// Discovery, phone lookups and building a sequence are a dozen calls to a
+// third party; the default time limit is too short for a large campaign.
+export const maxDuration = 300;
 
 export async function POST(
     request: NextRequest,
@@ -158,7 +165,18 @@ export async function POST(
     // database forever receiving nothing while the cadence reported success.
     // These people were deliberately uploaded or searched for, which is what
     // WARM means; a CSV can still say HOT or COLD per row.
-    const scored = leads.map((l) => ({ ...l, score: l.score || 'WARM' }));
+    //
+    // why_now is the icebreaker. It completes "{company} is ..." in the
+    // WhatsApp introduction, so a lead without one would receive a sentence
+    // ending "is ." A lead keeps its own if the CSV gave it one; otherwise it
+    // gets the icebreaker this organization chose in the Messages section,
+    // or the safe default.
+    const messages = await loadAbmMessageSettings(access.organizationId);
+    const scored = leads.map((l) => ({
+        ...l,
+        score: l.score || 'WARM',
+        why_now: icebreakerFor(l.why_now, messages.icebreaker),
+    }));
 
     const payload = {
         campaign: req.campaign_name,
@@ -187,15 +205,44 @@ export async function POST(
         );
     }
 
+    // The LinkedIn half of the cadence. Oppora runs it on its own timers, so
+    // the leads are enrolled in a sequence there and it is launched now: the
+    // connection request on day 1, a message once accepted, then the day 6
+    // and day 8 follow-ups. This sends real invites from the LinkedIn account
+    // connected in Oppora, which is why it sits behind this button.
+    //
+    // A failure here is reported, not fatal: intake has already succeeded and
+    // WhatsApp will run regardless.
+    let linkedin: LinkedinEnrolment | null = null;
+    if (isOpporaConfigured()) {
+        linkedin = await enrolInLinkedinSequence({
+            campaignName: req.campaign_name,
+            area: req.target_property_name || req.target_area || null,
+            leads: scored,
+            overrides: messages.linkedin,
+            icebreaker: messages.icebreaker,
+        });
+        if (!linkedin.ok) {
+            console.error('[crm/abm/run] LinkedIn enrolment failed at', linkedin.step, linkedin.error, linkedin.detail || '');
+        }
+    } else {
+        linkedin = { ok: false, step: 'connect', error: 'OPPORA_API_KEY is not set, so LinkedIn outreach was not started' };
+    }
+
+    const linkedinNote = linkedin.ok
+        ? `LinkedIn sequence launched for ${linkedin.enrolled} ${linkedin.enrolled === 1 ? 'person' : 'people'}`
+        : `LinkedIn not started: ${linkedin.error}`;
+
     const { data: updated } = await supabaseAdmin
         .from('abm_campaign_requests')
         .update({
             status: 'running',
-            status_detail: result.executionId ? `Make execution ${result.executionId}` : 'Queued in Make',
+            status_detail: `${result.executionId ? `Make execution ${result.executionId}` : 'Imported through Make'}. ${linkedinNote}`.slice(0, 500),
             result: {
                 make_execution_id: result.executionId ?? null,
                 leads_sent: leads.length,
                 ...(discovery ? { oppora: discovery } : {}),
+                linkedin,
             },
         })
         .eq('id', req.id)
@@ -207,6 +254,7 @@ export async function POST(
         leads_sent: leads.length,
         execution_id: result.executionId ?? null,
         discovery,
+        linkedin,
         request: updated ?? null,
     });
 }
