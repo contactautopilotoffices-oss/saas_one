@@ -21,13 +21,20 @@ export interface TicketReviewInput {
     needs_vendor_procurement: boolean | null;
     vendor_procurement_status: string | null;
     vendor_procurement_note: string | null;
+    vendor_tagged_by?: string | null;
     assigned_procurement_user_id: string | null;
-    material_requests: { id: string; status: string | null; assignee_uid: string | null }[];
+    material_requests: { id: string; status: string | null; assignee_uid: string | null; requested_by?: string | null; items?: unknown }[];
     ticket_comments: { id: string; comment: string; created_at: string; is_internal: boolean | null }[];
     ticket_activity_log: { id: string; action: string; new_value: string | null; created_at: string }[];
 }
 
 const CLEARED_MATERIAL_STATES = new Set(['delivered', 'rejected', 'cancelled']);
+
+function materialNames(items: unknown) {
+    if (!Array.isArray(items)) return '';
+    return items.flatMap(item => item && typeof item === 'object' && 'name' in item && typeof item.name === 'string'
+        ? [item.name.trim().slice(0, 80)] : []).filter(Boolean).slice(0, 3).join(', ');
+}
 
 function recordedSla(ticket: TicketReviewInput, now: number) {
     const deadline = Date.parse(ticket.sla_deadline ?? '');
@@ -51,15 +58,19 @@ export function reviewTicket(ticket: TicketReviewInput, names: ReadonlyMap<strin
     const waitingMaterials = ticket.material_requests.filter(request => !CLEARED_MATERIAL_STATES.has(request.status ?? ''));
     const waitingVendor = ticket.needs_vendor_procurement && ticket.vendor_procurement_status !== 'vendor_arranged';
     const sla = recordedSla(ticket, now);
-    const blockers = waitingMaterials.map(request => ({
-        label: `Materials · ${(request.status || 'status missing').replaceAll('_', ' ')}`,
+    const blockers: { label: string; owner: string; reportedBy?: string; source: string }[] = waitingMaterials.map(request => ({
+        label: `Material request ${request.id.slice(0, 8)} · ${(request.status || 'status missing').replaceAll('_', ' ')}${materialNames(request.items) ? ` · ${materialNames(request.items)}` : ''}`,
         owner: request.assignee_uid ? names.get(request.assignee_uid) ?? 'Assigned procurement contact' : 'Procurement owner unverified',
+        reportedBy: request.requested_by ? `Requested by ${names.get(request.requested_by) ?? 'user unverified'}` : 'Requester not recorded',
+        source: `material_request:${request.id}`,
     }));
     if (waitingVendor) blockers.unshift({
-        label: 'Vendor arrangement pending',
+        label: `Vendor arrangement · ${(ticket.vendor_procurement_status || 'status missing').replaceAll('_', ' ')}`,
         owner: (ticket.assigned_procurement_user_id && names.get(ticket.assigned_procurement_user_id)) || 'Procurement owner unverified',
+        reportedBy: ticket.vendor_tagged_by ? `Vendor need tagged or updated by ${names.get(ticket.vendor_tagged_by) ?? 'user unverified'}` : 'Vendor tagger not recorded',
+        source: `ticket:${ticket.id}`,
     });
-    if (ticket.work_paused) blockers.push({ label: ticket.work_pause_reason || 'Work paused · reason missing', owner: assignee });
+    if (ticket.work_paused) blockers.push({ label: ticket.work_pause_reason || 'Work paused · reason missing', owner: assignee, source: `ticket:${ticket.id}` });
 
     let reason = 'Work is still open. No current blocker is recorded.';
     let owner = assignee;
@@ -70,9 +81,15 @@ export function reviewTicket(ticket: TicketReviewInput, names: ReadonlyMap<strin
         owner = eligibleRequester || 'Eligible tenant · verify recipient';
         followUp = 'Check for tenant approval or rejection.';
     } else if (blockers.length) {
-        reason = waitingVendor || waitingMaterials.length ? 'A linked dependency is still open.' : 'The assignee paused work.';
+        reason = `Open blocker: ${blockers.map(blocker => `${blocker.label}. ${blocker.reportedBy ? `${blocker.reportedBy}. ` : ''}Responsible: ${blocker.owner}.`).join(' ')}`;
+        if (waitingVendor && ticket.vendor_procurement_note?.trim()) reason += ` Vendor note: ${ticket.vendor_procurement_note.trim().slice(0, 180)}.`;
+        if (ticket.sla_paused) reason += ` SLA paused: ${ticket.sla_pause_reason?.trim().slice(0, 180) || 'reason not recorded'}.`;
         owner = [...new Set(blockers.map(blocker => blocker.owner))].join(', ');
-        followUp = 'Ask the blocker owner for an update and recheck the ticket and SLA after it changes.';
+        followUp = waitingVendor && waitingMaterials.length
+            ? 'Ask the vendor owner for visit ETA and the material owner for delivery ETA; record both updates on the ticket.'
+            : waitingVendor ? `Ask ${blockers[0].owner} whether the vendor is confirmed and when the visit is expected; update the ticket.`
+                : waitingMaterials.length ? `Ask ${owner} for material status and delivery ETA; update the ticket.`
+                    : `Ask ${assignee} what is needed to resume work.`;
     } else if (ticket.sla_paused) {
         reason = 'The SLA is paused and no active vendor or material dependency is recorded.';
         followUp = ticket.assigned_to ? 'Check the pause reason with the ticket owner.' : 'Verify the property escalation contact and ask who owns the pause.';
@@ -108,3 +125,15 @@ export function reviewTicket(ticket: TicketReviewInput, names: ReadonlyMap<strin
 }
 
 export type PratikshaTicketReview = ReturnType<typeof reviewTicket>;
+
+export function assessmentNote(review: PratikshaTicketReview, decision: { error?: string }) {
+    const latestComment = review.comments[0];
+    const body = [review.reason, !review.blockers.length ? `Responsible: ${review.owner}.` : null, `SLA: ${review.sla.label}.`,
+        latestComment ? `Latest ticket comment: ${latestComment.comment.slice(0, 240)}` : null,
+        `Next: ${review.followUp}`,
+        decision.error ? `AI decision unavailable: ${decision.error}` : null,
+    ].filter(Boolean).join(' ');
+    const sources = new Set([`ticket:${review.id}`, ...review.blockers.map(blocker => blocker.source),
+        ...(latestComment ? [`comment:${latestComment.id}`] : [])]);
+    return { body, evidence: [...sources].map(source => ({ source })) };
+}

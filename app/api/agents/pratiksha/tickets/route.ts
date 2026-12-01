@@ -10,8 +10,8 @@ const TICKET_FIELDS = `
     id,property_id,ticket_number,title,status,internal,priority,created_at,raised_by,assigned_to,
     sla_hours,sla_started,sla_deadline,sla_paused,sla_pause_reason,sla_breached,
     work_paused,work_pause_reason,needs_vendor_procurement,vendor_procurement_status,
-    vendor_procurement_note,assigned_procurement_user_id,
-    material_requests(id,status,assignee_uid),
+    vendor_procurement_note,vendor_tagged_by,assigned_procurement_user_id,
+    material_requests(id,status,assignee_uid,requested_by,items),
     ticket_comments(id,comment,created_at,is_internal),
     ticket_activity_log(id,action,new_value,created_at)
 `;
@@ -70,7 +70,8 @@ export async function GET(request: NextRequest) {
     const rows = tickets.data as unknown as (TicketReviewInput & { property_id: string })[];
     const requesterIds = [...new Set(rows.flatMap(ticket => ticket.status === 'pending_validation' && ticket.raised_by ? [ticket.raised_by] : []))];
     const ownerIds = [...new Set(rows.flatMap(ticket => [
-        ticket.assigned_to, ticket.assigned_procurement_user_id, ...ticket.material_requests.map(request => request.assignee_uid),
+        ticket.assigned_to, ticket.assigned_procurement_user_id, ticket.vendor_tagged_by,
+        ...ticket.material_requests.flatMap(request => [request.assignee_uid, request.requested_by]),
     ]).filter((id): id is string => Boolean(id)).concat(requesterIds))];
     const [people, validators] = await Promise.all([
         ownerIds.length ? supabaseAdmin.from('users').select('id,full_name').in('id', ownerIds) : null,

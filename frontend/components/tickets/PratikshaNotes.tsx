@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 type Note = { id: string; agent_key: string; kind: string; body: string; evidence: { source?: string; messageId?: string }[]; created_at: string };
-type Response = { mode: string; checkedAt: string | null; current: { reason?: string; decision?: { action: string; reason: string }; nextCheckAt?: string; sla?: { label: string }; owner?: string } | null; notes: Note[]; outreach: { id: string; status: string; message: string; created_at: string }[] };
+type Response = { mode: string; checkedAt: string | null; current: { reason?: string; decision?: { action: string; reason: string }; nextCheckAt?: string; sla?: { label: string }; owner?: string; followUp?: string; blockers?: { label: string; owner: string; reportedBy?: string; source: string }[]; vendorNote?: string | null; comments?: { id: string; comment: string; created_at: string }[] } | null; notes: Note[]; outreach: { id: string; status: string; message: string; created_at: string }[] };
 
 export default function PratikshaNotes({ ticketId, orgId, initiallyOpen = false }: { ticketId: string; orgId: string; initiallyOpen?: boolean }) {
     const [open, setOpen] = useState(initiallyOpen);
@@ -38,6 +38,10 @@ export default function PratikshaNotes({ ticketId, orgId, initiallyOpen = false 
                     {data.current && <div className="mt-4 rounded-xl border border-teal-500/20 bg-teal-500/5 p-4 text-sm">
                         <strong>Current assessment</strong><p className="mt-1">{data.current.reason}</p>
                         <p className="mt-2">SLA: {data.current.sla?.label ?? 'Unverified'} · Responsible: {data.current.owner ?? 'Unverified'}</p>
+                        {!!data.current.blockers?.length && <ul className="mt-2 list-disc pl-5">{data.current.blockers.map((blocker, index) => <li key={index}>{blocker.label} · {blocker.reportedBy} · Responsible: {blocker.owner} · Source: {blocker.source}</li>)}</ul>}
+                        {data.current.vendorNote && <p className="mt-2">Vendor request: {data.current.vendorNote}</p>}
+                        {data.current.comments?.[0] && <p className="mt-2">Latest ticket comment: {data.current.comments[0].comment}</p>}
+                        {data.current.followUp && <p className="mt-2">Next follow-up: {data.current.followUp}</p>}
                         <p>Next check: {data.current.nextCheckAt ? new Date(data.current.nextCheckAt).toLocaleString('en-IN') : 'Not scheduled'}</p>
                     </div>}
                     {data.outreach.some(item => item.status === 'ambiguous') && <p role="status" className="mt-3 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-300">A push outcome needs review. Pratiksha will not resend it automatically.</p>}
