@@ -153,7 +153,7 @@ function TicketReview({ ticket, background }: { ticket: PratikshaTicketReview & 
                 <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${styles[ticket.sla.tone]}`}>{ticket.sla.label}</span>
             </div>
             {background && <p className="mt-3 rounded-lg bg-teal-500/10 p-3 text-sm text-foreground">Pratiksha: {background.reason} · Next check {background.nextCheckAt ? formatDate(background.nextCheckAt) : 'not scheduled'}. {background.decision?.error && 'AI review needs attention.'}</p>}
-            <Link className="mt-2 inline-block text-sm font-semibold text-teal-600 hover:underline dark:text-teal-300" href={`/tickets/${encodeURIComponent(ticket.id)}?pratiksha=1`}>Open Pratiksha notes</Link>
+            <Link className="mt-2 inline-block text-sm font-semibold text-teal-600 hover:underline dark:text-teal-300" href={`/tickets/${encodeURIComponent(ticket.id)}`}>Open ticket</Link>
 
             <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <div><dt className="font-medium text-foreground">Why it’s open</dt><dd className="text-text-secondary">{ticket.reason}</dd></div>
