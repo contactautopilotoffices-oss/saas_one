@@ -9,6 +9,10 @@ export async function GET(request: NextRequest) {
         const organizationId = searchParams.get('organization_id') || searchParams.get('organizationId');
         const propertyId = searchParams.get('property_id') || searchParams.get('propertyId');
         const floorTag = searchParams.get('floor_tag') || searchParams.get('floorTag');
+        const budgetMonthParam = searchParams.get('budget_month') ?? searchParams.get('month');
+        const budgetYearParam = searchParams.get('budget_year') ?? searchParams.get('year');
+        const budgetMonth = budgetMonthParam !== null ? Number(budgetMonthParam) : null;
+        const budgetYear = budgetYearParam !== null ? Number(budgetYearParam) : null;
 
         if (!organizationId) {
             // Every organisation's budgets: master admins only.
@@ -54,7 +58,26 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: error.message, budgets: [] }, { status: 500 });
         }
 
-        return NextResponse.json({ budgets: data || [] });
+        const rows = data || [];
+        if (budgetMonth !== null && budgetYear !== null && !Number.isNaN(budgetMonth) && !Number.isNaN(budgetYear)) {
+            // Prefer exact (budget_year, budget_month) row; fall back to default (0, 0) per property+floor.
+            const merged = new Map<string, any>();
+            for (const r of rows) {
+                if ((r.budget_year ?? 0) === 0 && (r.budget_month ?? 0) === 0) {
+                    const k = `${r.organization_id}_${r.property_id}_${(r.floor_tag || 'All Floors').toLowerCase()}`;
+                    merged.set(k, { ...r, is_fallback: budgetMonth !== 0 || budgetYear !== 0 });
+                }
+            }
+            for (const r of rows) {
+                if (r.budget_year === budgetYear && r.budget_month === budgetMonth) {
+                    const k = `${r.organization_id}_${r.property_id}_${(r.floor_tag || 'All Floors').toLowerCase()}`;
+                    merged.set(k, { ...r, is_fallback: false });
+                }
+            }
+            return NextResponse.json({ budgets: Array.from(merged.values()) });
+        }
+
+        return NextResponse.json({ budgets: rows });
     } catch (err: any) {
         console.error('[Requisition Budgets GET Server Error]:', err);
         return NextResponse.json({ error: 'Internal server error', budgets: [] }, { status: 500 });
@@ -86,14 +109,18 @@ export async function POST(request: NextRequest) {
             const floorTag = (b.floor_tag || 'All Floors').trim();
             const orgId = b.organization_id;
             const propId = b.property_id;
+            const bMonth = Number.isInteger(Number(b.budget_month)) ? Number(b.budget_month) : 0;
+            const bYear = Number.isInteger(Number(b.budget_year)) ? Number(b.budget_year) : 0;
 
             if (!orgId || !propId) continue;
 
-            const key = `${orgId}_${propId}_${floorTag.toLowerCase()}`;
+            const key = `${orgId}_${propId}_${floorTag.toLowerCase()}_${bYear}_${bMonth}`;
             deduplicatedMap.set(key, {
                 organization_id: orgId,
                 property_id: propId,
                 floor_tag: floorTag,
+                budget_month: bMonth,
+                budget_year: bYear,
                 site_name: b.site_name || b.property_name || '',
                 hk_budget: hkBudget,
                 beverage_budget: beverageBudget,
@@ -123,7 +150,7 @@ export async function POST(request: NextRequest) {
 
         const { data, error } = await adminSupabase
             .from('property_monthly_requisition_budgets')
-            .upsert(upsertRows, { onConflict: 'organization_id,property_id,floor_tag' })
+            .upsert(upsertRows, { onConflict: 'organization_id,property_id,floor_tag,budget_year,budget_month' })
             .select(`
                 *,
                 property:properties!property_id(id, name, address, city)

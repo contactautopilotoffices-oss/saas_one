@@ -333,9 +333,12 @@ export async function POST(request: NextRequest) {
                 .eq('is_active', true);
 
             if (budgetData && budgetData.length > 0) {
-                const floorMatch = budgetData.find((b: any) => b.floor_tag === floorTag);
-                const allFloorsMatch = budgetData.find((b: any) => b.floor_tag === 'All Floors');
-                const matchedBudget = floorMatch || allFloorsMatch || budgetData[0];
+                const exactPeriod = budgetData.filter((b: any) => b.budget_year === requisitionYear && b.budget_month === requisitionMonth);
+                const fallbackPeriod = budgetData.filter((b: any) => (b.budget_year ?? 0) === 0 && (b.budget_month ?? 0) === 0);
+                const pool = exactPeriod.length > 0 ? exactPeriod : fallbackPeriod.length > 0 ? fallbackPeriod : budgetData;
+                const floorMatch = pool.find((b: any) => b.floor_tag === floorTag);
+                const allFloorsMatch = pool.find((b: any) => b.floor_tag === 'All Floors');
+                const matchedBudget = floorMatch || allFloorsMatch || pool[0];
 
                 if (matchedBudget) {
                     budgetFound = true;

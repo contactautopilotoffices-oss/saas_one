@@ -6,7 +6,7 @@ import {
     Settings, List, ShoppingCart, 
     FileText, FileSpreadsheet,
     DollarSign, IndianRupee, Layers,
-    Sparkles, RefreshCw, ClipboardList, FileCheck2, Boxes
+    Sparkles, RefreshCw, ClipboardList, FileCheck2, Boxes, Truck
 } from 'lucide-react';
 import ProcurementAdminSettings from './ProcurementAdminSettings';
 import ProcurementRequestList from './ProcurementRequestList';
@@ -17,6 +17,7 @@ import SitePricingAdminTab from './SitePricingAdminTab';
 import PropertyBudgetsTab from './PropertyBudgetsTab';
 import ProcurementFeedbackTab from './ProcurementFeedbackTab';
 import ProcurementTasksTab from './ProcurementTasksTab';
+import RequisitionVendorsTab from './RequisitionVendorsTab';
 import StockSettingsPanel from '../stock/StockSettingsPanel';
 import { SHOW_LEGACY_PER_PROPERTY_CONTROLS } from './procurementFeatureFlags';
 import FinanceOverview from '../accounts/FinanceOverview';
@@ -24,7 +25,7 @@ import InvoiceControl from '../invoices/InvoiceControl';
 import AccountsDashboard from '../accounts/AccountsDashboard';
 import { useAuth } from '@/frontend/context/AuthContext';
 
-type TabType = 'orders' | 'tasks' | 'payment-tracker' | 'invoices' | 'requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'catalog' | 'stock-settings' | 'po-generator' | 'settings';
+type TabType = 'orders' | 'tasks' | 'payment-tracker' | 'invoices' | 'requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'catalog' | 'stock-settings' | 'po-generator' | 'settings';
 
 function ProcurementModuleSkeleton() {
     return (
@@ -168,8 +169,8 @@ export default function ProcurementModule({
             let tabParam = urlParams.get('procurement_tab') || urlParams.get('subtab') || urlParams.get('tab');
             if (tabParam === 'monthly-requisitions') tabParam = 'requisitions';
             if (tabParam === 'urgency-tracker') tabParam = 'payment-tracker';
-            const linkableTabs = ['orders', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'catalog', 'stock-settings', 'po-generator', 'settings'];
-            if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-budgets', 'site-pricing');
+            const linkableTabs = ['orders', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'catalog', 'stock-settings', 'po-generator', 'settings'];
+            if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-pricing');
             if (tabParam && linkableTabs.includes(tabParam)) {
                 setActiveTab(tabParam as TabType);
             }
@@ -184,8 +185,9 @@ export default function ProcurementModule({
         { id: 'requisitions', label: 'Monthly Requisitions', icon: FileSpreadsheet, show: true, count: 0 },
         { id: 'monthly-feedback', label: 'Monthly Feedback', icon: FileText, show: true, count: 0 },
         // Per-property budgets & rates — superseded by the standard item master (see procurementFeatureFlags)
-        { id: 'site-budgets', label: 'Property Budgets', icon: IndianRupee, show: SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing, count: 0 },
+        { id: 'site-budgets', label: 'Property Budgets', icon: IndianRupee, show: canManageCatalogAndPricing, count: 0 },
         { id: 'site-pricing', label: 'Site Pricing & Aliases', icon: DollarSign, show: SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing, count: 0 },
+        { id: 'requisition-vendors', label: 'Requisition Vendors', icon: Truck, show: canManageCatalogAndPricing, count: 0 },
         { id: 'catalog', label: 'Manage Items Master', icon: ShoppingCart, show: canManageCatalogAndPricing, count: 0 },
         { id: 'stock-settings', label: 'Stock Settings', icon: Boxes, show: canManageCatalogAndPricing, count: 0 },
         { id: 'po-generator', label: 'PO Generator', icon: FileText, show: canManageCatalogAndPricing || userRole === 'org_admin', count: 0 },
@@ -283,8 +285,12 @@ export default function ProcurementModule({
                     />
                 )}
 
-                {activeTab === 'site-budgets' && SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing && (
+                {activeTab === 'site-budgets' && canManageCatalogAndPricing && (
                     <PropertyBudgetsTab user={user} organizationId={orgId || ''} properties={properties} />
+                )}
+
+                {activeTab === 'requisition-vendors' && canManageCatalogAndPricing && orgId && (
+                    <RequisitionVendorsTab organizationId={orgId} />
                 )}
 
                 {activeTab === 'site-pricing' && SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing && (

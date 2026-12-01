@@ -5,6 +5,8 @@ import { WhatsAppEventProcessor } from '@/backend/services/WhatsAppEventProcesso
 import { EmailService } from '@/backend/services/EmailService';
 import { EmailRecipientResolver } from '@/backend/services/EmailRecipientResolver';
 import { requisitionNotes, prepareBulkApproval, approvalBatchSummary, batchWhatsAppOptions } from '@/backend/lib/procurement/requisition-approval.mjs';
+import { buildCumulativeSummary } from '@/backend/lib/procurement/cumulativeSummary';
+import { generateCumulativeApprovalWorkbook } from '@/backend/lib/excel/requisitionExcelGenerator';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const submitterRoles = ['procurement', 'purchase_manager', 'purchase_executive', 'org_super_admin', 'ops_super_admin', 'master_admin'];
@@ -71,6 +73,7 @@ export async function POST(request: NextRequest) {
         catch { return NextResponse.json({ error: 'A selected requisition has an invalid estimated amount. Correct it before submitting.' }, { status: 400 }); }
         let fileUrl = '', fileName = '';
         const quoteFile = form.get('quote_file') as File | null;
+        const autoAttachCumulative = String(form.get('auto_attach_cumulative') || '') === 'true';
         if (quoteFile && quoteFile.size > 0) {
             const path = organizationId + '/bulk_quotes/' + batchId + '_' + quoteFile.name.replace(/[^a-zA-Z0-9._-]/g, '_');
             const { data, error } = await admin.storage.from('procurement_requisitions')
@@ -78,6 +81,24 @@ export async function POST(request: NextRequest) {
             if (error || !data) throw error || new Error('Quotation upload failed');
             fileUrl = admin.storage.from('procurement_requisitions').getPublicUrl(data.path).data.publicUrl;
             fileName = quoteFile.name;
+        } else if (autoAttachCumulative) {
+            const targetMonth = records[0]?.requisition_month || (new Date().getMonth() + 1);
+            const targetYear = records[0]?.requisition_year || new Date().getFullYear();
+            const { data: budgets } = await admin
+                .from('property_monthly_requisition_budgets')
+                .select('*')
+                .eq('organization_id', organizationId)
+                .eq('is_active', true);
+            const { rows: summaryRows, totals } = buildCumulativeSummary(records, budgets || [], targetMonth, targetYear);
+            const monthName = new Date(targetYear, targetMonth - 1, 1).toLocaleString('en-US', { month: 'long' });
+            const buffer = await generateCumulativeApprovalWorkbook(summaryRows, totals, { monthName, year: targetYear });
+            const generatedName = `Cumulative_Approval_Sheet_${monthName}_${targetYear}.xlsx`;
+            const path = `${organizationId}/bulk_quotes/${batchId}_${generatedName}`;
+            const { data, error } = await admin.storage.from('procurement_requisitions')
+                .upload(path, buffer, { contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', upsert: false });
+            if (error || !data) throw error || new Error('Cumulative sheet upload failed');
+            fileUrl = admin.storage.from('procurement_requisitions').getPublicUrl(data.path).data.publicUrl;
+            fileName = generatedName;
         }
         const approverInfo = { id: targetApproverId, name: approver.full_name || 'Approver', email: approver.email || '',
             phone: approver.phone || '', assigned_at: timestamp, status: 'pending' };

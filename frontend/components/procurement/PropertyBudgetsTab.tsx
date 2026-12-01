@@ -16,6 +16,9 @@ export interface PropertyBudgetItem {
     property_location?: string;
     floor_tag: string;
     site_name: string;
+    budget_month?: number;
+    budget_year?: number;
+    is_fallback?: boolean;
     hk_budget: number;
     beverage_budget: number;
     total_budget: number;
@@ -23,6 +26,22 @@ export interface PropertyBudgetItem {
     is_new?: boolean;
     is_modified?: boolean;
 }
+
+const MONTH_OPTIONS = [
+    { value: 0, label: 'Default (Fallback)' },
+    { value: 1, label: 'January' },
+    { value: 2, label: 'February' },
+    { value: 3, label: 'March' },
+    { value: 4, label: 'April' },
+    { value: 5, label: 'May' },
+    { value: 6, label: 'June' },
+    { value: 7, label: 'July' },
+    { value: 8, label: 'August' },
+    { value: 9, label: 'September' },
+    { value: 10, label: 'October' },
+    { value: 11, label: 'November' },
+    { value: 12, label: 'December' }
+];
 
 interface PropertyBudgetsTabProps {
     user: any;
@@ -59,6 +78,8 @@ export default function PropertyBudgetsTab({
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [isSaving, setIsSaving] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
+    const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
+    const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
     const [selectedPropertyFilter, setSelectedPropertyFilter] = useState<string>('all');
     const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -109,8 +130,11 @@ export default function PropertyBudgetsTab({
                 setNewPropertyId(resolvedProps[0].id);
             }
 
-            // 2. Fetch configured budgets from API
-            const res = await fetch(`/api/procurement/requisitions/budgets?organization_id=${organizationId}`);
+            const effMonth = selectedMonth;
+            const effYear = selectedMonth === 0 ? 0 : selectedYear;
+
+            // 2. Fetch configured budgets from API for selected month & year
+            const res = await fetch(`/api/procurement/requisitions/budgets?organization_id=${organizationId}&budget_month=${effMonth}&budget_year=${effYear}`);
             const data = await res.json();
             const existingBudgets: any[] = data.budgets || [];
 
@@ -122,13 +146,16 @@ export default function PropertyBudgetsTab({
                 const key = `${b.property_id}_${b.floor_tag}`;
                 const prop = resolvedProps.find(p => p.id === b.property_id) || b.property;
                 budgetMap.set(key, {
-                    id: b.id,
+                    id: b.is_fallback ? undefined : b.id,
                     organization_id: b.organization_id || organizationId,
                     property_id: b.property_id,
                     property_name: prop?.name || b.property?.name || 'Property',
                     property_location: prop?.location || prop?.address || b.property?.address || '',
                     floor_tag: b.floor_tag || 'All Floors',
                     site_name: b.site_name || prop?.name || 'Site',
+                    budget_month: effMonth,
+                    budget_year: effYear,
+                    is_fallback: Boolean(b.is_fallback),
                     hk_budget: Number(b.hk_budget) || 0,
                     beverage_budget: Number(b.beverage_budget) || 0,
                     total_budget: Number(b.total_budget) || ((Number(b.hk_budget) || 0) + (Number(b.beverage_budget) || 0)),
@@ -166,7 +193,7 @@ export default function PropertyBudgetsTab({
         } finally {
             setIsLoading(false);
         }
-    }, [organizationId, properties, newPropertyId]);
+    }, [organizationId, properties, newPropertyId, selectedMonth, selectedYear]);
 
     useEffect(() => {
         fetchBudgetsAndProperties();
@@ -262,11 +289,15 @@ export default function PropertyBudgetsTab({
 
     const handleSaveAll = async () => {
         setIsSaving(true);
+        const effMonth = selectedMonth;
+        const effYear = selectedMonth === 0 ? 0 : selectedYear;
         try {
             const payload = budgets.map(b => ({
                 organization_id: organizationId,
                 property_id: b.property_id,
                 floor_tag: b.floor_tag || 'All Floors',
+                budget_month: effMonth,
+                budget_year: effYear,
                 site_name: b.site_name || b.property_name || '',
                 hk_budget: Number(b.hk_budget) || 0,
                 beverage_budget: Number(b.beverage_budget) || 0,
@@ -294,12 +325,15 @@ export default function PropertyBudgetsTab({
                     return {
                         ...b,
                         id: saved?.id || b.id,
+                        budget_month: effMonth,
+                        budget_year: effYear,
+                        is_fallback: false,
                         is_modified: false,
                         is_new: false
                     };
                 }));
             } else {
-                setBudgets(prev => prev.map(b => ({ ...b, is_modified: false, is_new: false })));
+                setBudgets(prev => prev.map(b => ({ ...b, is_fallback: false, is_modified: false, is_new: false })));
             }
 
             showNotification('✅ All Property Monthly Requisition Budgets saved instantly!', 'success');
@@ -453,6 +487,28 @@ export default function PropertyBudgetsTab({
                             className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
                         />
                     </div>
+
+                    <select
+                        value={selectedMonth}
+                        onChange={e => setSelectedMonth(Number(e.target.value))}
+                        className="py-2.5 px-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                    >
+                        {MONTH_OPTIONS.map(m => (
+                            <option key={m.value} value={m.value}>{m.label}</option>
+                        ))}
+                    </select>
+
+                    {selectedMonth !== 0 && (
+                        <select
+                            value={selectedYear}
+                            onChange={e => setSelectedYear(Number(e.target.value))}
+                            className="py-2.5 px-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                        >
+                            {[2026, 2027, 2028].map(y => (
+                                <option key={y} value={y}>{y}</option>
+                            ))}
+                        </select>
+                    )}
 
                     <select
                         value={selectedPropertyFilter}
@@ -675,6 +731,15 @@ export default function PropertyBudgetsTab({
                                                         {item.property_location && (
                                                             <span className="block text-[11px] text-slate-400 font-medium px-2 truncate">
                                                                 {item.property_location}
+                                                            </span>
+                                                        )}
+                                                        {selectedMonth !== 0 && (
+                                                            <span className={`inline-block mt-0.5 ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                                                item.is_fallback
+                                                                    ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                                                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                            }`}>
+                                                                {item.is_fallback ? 'Default Fallback' : `${MONTH_OPTIONS.find(m => m.value === selectedMonth)?.label.slice(0, 3)} ${selectedYear}`}
                                                             </span>
                                                         )}
                                                     </div>

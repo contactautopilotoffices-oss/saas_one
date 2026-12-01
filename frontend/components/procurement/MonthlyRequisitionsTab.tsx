@@ -18,6 +18,8 @@ import { siteVendorQuotation, siteEstimatedAmount, fileRevision, quoteBatchId, R
 
 import PropertyBudgetManagerModal from './PropertyBudgetManagerModal';
 import BulkApproverUploadModal from './BulkApproverUploadModal';
+import CumulativeApprovalSheet from './CumulativeApprovalSheet';
+import VendorDispatchPanel from './VendorDispatchPanel';
 import ReplaceComparisonFileModal, { type ReplaceableUpload } from './ReplaceComparisonFileModal';
 import MonthlyFeedbackFormModal from './MonthlyFeedbackFormModal';
 import DeliveryChallanModal from './DeliveryChallanModal';
@@ -150,6 +152,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [isExportingAll, setIsExportingAll] = useState<boolean>(false);
     const [showBulkApprovalModal, setShowBulkApprovalModal] = useState<boolean>(false);
+    const [showCumulativeSheet, setShowCumulativeSheet] = useState<boolean>(false);
+    const [showVendorDispatch, setShowVendorDispatch] = useState<boolean>(false);
     // Replace Comparison File: opened from a row (target set) or from the toolbar (picker).
     const [showReplaceModal, setShowReplaceModal] = useState<boolean>(false);
     const [replaceTarget, setReplaceTarget] = useState<ReplaceableUpload | null>(null);
@@ -587,6 +591,30 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                     {(isProcurementRole || isSuperAdmin) && (
                         <>
                             <button
+                                onClick={() => setShowCumulativeSheet(v => !v)}
+                                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                                    showCumulativeSheet
+                                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
+                                }`}
+                                title="View cumulative Budget vs PI sheet for approver"
+                            >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span>Cumulative Sheet</span>
+                            </button>
+                            <button
+                                onClick={() => setShowVendorDispatch(v => !v)}
+                                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                                    showVendorDispatch
+                                        ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 border-sky-300 dark:border-sky-700'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
+                                }`}
+                                title="View approved requisitions grouped by vendor and dispatch via Email/WhatsApp"
+                            >
+                                <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                <span>Vendor Dispatch</span>
+                            </button>
+                            <button
                                 onClick={() => setShowBulkApprovalModal(true)}
                                 className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
                                 title="Upload vendor quote and assign approver for multiple properties in 1 click"
@@ -677,6 +705,21 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                     )}
                 </div>
             </div>
+
+            {showCumulativeSheet && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
+                <CumulativeApprovalSheet
+                    organizationId={approverOrganizationId}
+                    onSendForApproval={() => setShowBulkApprovalModal(true)}
+                    onClose={() => setShowCumulativeSheet(false)}
+                />
+            )}
+
+            {showVendorDispatch && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
+                <VendorDispatchPanel
+                    organizationId={approverOrganizationId}
+                    onClose={() => setShowVendorDispatch(false)}
+                />
+            )}
 
             {/* Segmented Status Tabs Bar */}
             <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl overflow-x-auto scrollbar-hide text-xs font-semibold">
