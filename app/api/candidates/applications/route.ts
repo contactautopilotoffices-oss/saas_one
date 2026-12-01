@@ -20,7 +20,9 @@ export async function GET(request: Request) {
   try {
     const resume = params.get("resume");
     if (resume) return NextResponse.json({ url: await applicationResumeUrl(auth.admin, auth.orgId, resume) });
-    return NextResponse.json(await listApplications(auth.admin, auth.orgId, { positionId: params.get("positionId"), page: Number(params.get("page") || 1) }));
+    return NextResponse.json(await listApplications(auth.admin, auth.orgId, {
+      positionId: params.get("positionId"), candidateId: params.get("candidateId"), page: Number(params.get("page") || 1),
+    }), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return errorResponse(error, "Couldn't load the applications");
   }

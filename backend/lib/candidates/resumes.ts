@@ -949,8 +949,10 @@ export async function resumeReadingStopped(client: SupabaseClient, orgId: string
 /** Removes the stored file and its row (a file uploaded by mistake). Not undoable; the file can be uploaded again. */
 export async function deleteResumeFile(client: SupabaseClient, storage: ResumeStorage, orgId: string, id: unknown): Promise<void> {
   const row = await getRow(client, orgId, id, false);
-  const { error: rmErr } = await storage.remove([row.storage_path]);
-  if (rmErr && !/not found/i.test(rmErr.message)) fail("delete the resume", rmErr);
+  if (!row.storage_path.startsWith(`applications/${orgId}/`)) {
+    const { error: rmErr } = await storage.remove([row.storage_path]);
+    if (rmErr && !/not found/i.test(rmErr.message)) fail("delete the resume", rmErr);
+  }
   const { error } = await client.from(TABLE).delete().eq("id", row.id).eq("organization_id", orgId);
   if (error) fail("delete the resume", error);
 }
@@ -965,7 +967,7 @@ export async function deleteResumeFiles(client: SupabaseClient, storage: ResumeS
   if (error) fail("delete the resumes", error);
   const rows = (data ?? []) as unknown as Pick<ResumeRow, "id" | "storage_path" | "status">[];
   if (!rows.length) return { deleted: 0 };
-  const paths = rows.filter((r) => r.status !== "rejected").map((r) => r.storage_path); // 'other' files still have bytes
+  const paths = rows.filter(r => r.status !== 'rejected' && !r.storage_path.startsWith(`applications/${orgId}/`)).map(r => r.storage_path);
   if (paths.length) {
     const { error: rmErr } = await storage.remove(paths);
     if (rmErr && !/not found/i.test(rmErr.message)) fail("delete the resumes", rmErr);

@@ -2,7 +2,7 @@ import { joiningMessage } from "@/backend/lib/candidates/hiring";
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { attachOfferPdf, changeJoiningDate, decideOffer, defaultFlowDeps, editBreakup, editLetter, logContact, offerPdfDownload, recordJoining, recordResponse, releaseOffer, staffOfferPdf } from "@/backend/lib/candidates/hiring";
+import { attachOfferPdf, changeJoiningDate, decideOffer, defaultFlowDeps, editBreakup, editLetter, logContact, offerPdfDownload, recordJoining, recordResponse, releaseOffer, sendFinalOfferEmail, staffOfferPdf } from "@/backend/lib/candidates/hiring";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionResource, UUID } from "../../_lib/auth";
 
@@ -12,12 +12,15 @@ type Params = { params: Promise<{ id: string }> };
 const missing = () => NextResponse.json({ error: "Not found." }, { status: 404 });
 
 export async function GET(request: Request, { params }: Params) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
+  const query = new URL(request.url).searchParams;
+  const final = query.get("document") === "offer-letter";
+  const auth = await requireCandidateAccess(query.get("orgId"), final ? "hr" : "workspace");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return missing();
   try {
-    const file = await staffOfferPdf(auth.admin, auth.orgId, id);
+    if (final) await requirePositionResource(auth, "recruitment_offers", id);
+    const file = await staffOfferPdf(auth.admin, auth.orgId, id, final);
     return file ? offerPdfDownload(file) : missing();
   } catch (error) {
     return errorResponse(error, "Couldn't open the offer letter");
@@ -25,7 +28,8 @@ export async function GET(request: Request, { params }: Params) {
 }
 
 export async function POST(request: Request, { params }: Params) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"), "hr");
+  const query = new URL(request.url).searchParams;
+  const auth = await requireCandidateAccess(query.get("orgId"), "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return missing();
@@ -38,7 +42,7 @@ export async function POST(request: Request, { params }: Params) {
   }
   try {
     await requirePositionResource(auth, "recruitment_offers", id);
-    const offer = await attachOfferPdf(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), id, file.name, Buffer.from(await file.arrayBuffer()));
+    const offer = await attachOfferPdf(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), id, file.name, Buffer.from(await file.arrayBuffer()), query.get("document") === "offer-letter");
     return NextResponse.json({ offer });
   } catch (error) {
     return errorResponse(error, "Couldn't attach the offer letter");
@@ -69,6 +73,7 @@ export async function PATCH(request: Request, { params }: Params) {
     const by = await actorFor(auth.admin, auth.user);
     const deps = defaultFlowDeps(auth.orgId);
     const a = body.action;
+    if (a === 'email_offer_letter') return NextResponse.json(await sendFinalOfferEmail(auth.admin, auth.orgId, by, id, body, deps));
     if(a==='joining_message')return NextResponse.json(await joiningMessage(auth.admin,auth.orgId,by,id,body,deps));
     const offer =
       a === "decide" ? await decideOffer(auth.admin, auth.orgId, by, id, { decision: body.decision, reason: body.reason, approvalRevision: body.approvalRevision, expectedLevel: body.expectedLevel }, deps)

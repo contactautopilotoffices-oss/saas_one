@@ -33,8 +33,8 @@ export async function POST(request: Request) {
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
-    await recordHiringManagerDecision(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body);
-    return NextResponse.json({ ok: true });
+    const result = await recordHiringManagerDecision(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body);
+    return NextResponse.json({ ok: true, ...result });
   } catch (error) {
     return errorResponse(error, "Couldn't save the hiring manager review");
   }

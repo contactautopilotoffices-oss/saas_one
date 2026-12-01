@@ -59,13 +59,14 @@ function writeDraft(key: string, f: FormState | null) {
 
 interface FormState {
     roleTitle: string; location: string; positions: string; requestType: 'new' | 'replacement'; replacingName: string;
-    budgetMin: string; budgetMax: string; requiredSkills: string; minExperience: string; maxExperience: string; qualification: string; targetJoiningDate: string; justification: string; reportingManager: string;
+    budgetMin: string; budgetMax: string; requiredSkills: string; goodToHaveSkills: string; jdText: string; minExperience: string; maxExperience: string; qualification: string; targetJoiningDate: string; justification: string; reportingManager: string;
     roleIsNew: boolean; internalMobility: '' | 'yes' | 'no'; requestedInPlan: '' | 'yes' | 'no'; removeJd: boolean;
 }
-const EMPTY_FORM: FormState = { roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
+const EMPTY_FORM: FormState = { roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', goodToHaveSkills: '', jdText: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
 const toForm = (r: Requisition): FormState => ({
     roleTitle: r.roleTitle, location: r.location ?? '', positions: String(r.positions), requestType: r.requestType, replacingName: r.replacingName ?? '',
     budgetMin: toLakhs(r.budgetMinCtc), budgetMax: toLakhs(r.budgetMaxCtc), requiredSkills: r.requiredSkills.join(', '), minExperience: r.minExperienceYears === null ? '' : String(r.minExperienceYears),
+    goodToHaveSkills: r.goodToHaveSkills?.join(', ') ?? '', jdText: r.jdText ?? '',
     maxExperience: r.maxExperienceYears == null ? '' : String(r.maxExperienceYears),
     qualification: r.qualification ?? '', targetJoiningDate: r.targetJoiningDate ?? '', justification: r.justification ?? '', reportingManager: r.reportingManager ?? '',
     roleIsNew: r.roleIsNew, internalMobility: r.internalMobility === true ? 'yes' : r.internalMobility === false ? 'no' : '',
@@ -75,6 +76,7 @@ const toBody = (f: FormState) => ({
     roleTitle: f.roleTitle.trim(), location: f.location.trim() || null, positions: num(f.positions) ?? 1, requestType: f.requestType,
     replacingName: f.replacingName.trim() || null, budgetMinCtc: fromLakhs(f.budgetMin), budgetMaxCtc: fromLakhs(f.budgetMax),
     requiredSkills: f.requiredSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean), minExperienceYears: num(f.minExperience), maxExperienceYears: num(f.maxExperience), qualification: f.qualification.trim() || null,
+    goodToHaveSkills: f.goodToHaveSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean),
     targetJoiningDate: f.targetJoiningDate || null, justification: f.justification.trim() || null, reportingManager: f.reportingManager.trim() || null,
     roleIsNew: f.roleIsNew, internalMobility: f.internalMobility === 'yes' ? true : f.internalMobility === 'no' ? false : null,
     requestedInPlan: f.requestedInPlan === '' ? null : f.requestedInPlan === 'yes', removeJd: f.removeJd,
@@ -315,7 +317,8 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
-        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit };
+        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit,
+            jdText: f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
         if (body.budgetMinCtc !== null && body.budgetMaxCtc !== null && body.budgetMinCtc > body.budgetMaxCtc) { notify("The budget band's minimum is above its maximum.", 'error'); return; }
         if (body.minExperienceYears !== null && body.maxExperienceYears !== null && body.minExperienceYears > body.maxExperienceYears) { notify('Maximum experience must be at least the minimum.', 'error'); return; }
         const payload = jd ? new FormData() : null;
@@ -332,6 +335,20 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
         onSaved(res.data.requisition);
     };
 
+    const [generating, setGenerating] = useState(false);
+    async function generateJd() {
+        if (generating || !f.roleTitle.trim()) return;
+        setGenerating(true);
+        const draft = f.jdText;
+        const res = await api<{ jdText: string }>('/api/recruitment/requisitions/generate-jd', { json: { ...toBody(f), orgId, department } });
+        setGenerating(false);
+        if (res.ok) {
+            setF(s => s.jdText === draft ? { ...s, jdText: res.data.jdText } : s);
+            notify('JD draft generated. Review it before submitting.', 'success');
+        } else if (res.noAccess) reportError(res);
+        else notify(res.error, 'error');
+    }
+
     // Revamp (owner 2026-11-30): small uppercase labels over 10 px fields, the requirement block on a light well.
     const field = (label: string, id: string, input: React.ReactNode, hint?: string) => (
         <div className="min-w-0">
@@ -340,14 +357,14 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
         </div>
     );
     return (
-        <Dialog open={open} onClose={() => { if (!busy) onClose(); }} labelId="req-form-title" size="xl"
+        <Dialog open={open} onClose={() => { if (!busy && !generating) onClose(); }} labelId="req-form-title" size="xl"
             title={editing ? `Edit request${requisition.requisitionNo ? ` · ${requisition.requisitionNo}` : ''}` : 'Raise a hiring request'}
             description="Reviewed by the department head, then the HR Head. Out-of-plan roles, or ones above the CTC level, also go to the Director."
             footer={<>
                 {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
-                <button type="button" onClick={cancel} disabled={!!busy} className={K_BTN_GHOST}>Cancel</button>
-                <button type="button" onClick={() => void save(false)} disabled={!!busy || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>
-                <button type="button" onClick={() => void save(true)} disabled={!!busy || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}Submit for approval</button>
+                <button type="button" onClick={cancel} disabled={!!busy || generating} className={K_BTN_GHOST}>Cancel</button>
+                <button type="button" onClick={() => void save(false)} disabled={!!busy || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>
+                <button type="button" onClick={() => void save(true)} disabled={!!busy || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}Submit for approval</button>
             </>}
         >
             <div className="space-y-5">
@@ -384,6 +401,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                     {field('Budget band, minimum', 'req-bmin', <input id="req-bmin" type="number" min={0} step={0.5} value={f.budgetMin} onChange={e => set('budgetMin', e.target.value)} placeholder="e.g. 4" className={INPUT} />, 'LPA, CTC')}
                     {field('Budget band, maximum', 'req-bmax', <input id="req-bmax" type="number" min={0} step={0.5} value={f.budgetMax} onChange={e => set('budgetMax', e.target.value)} placeholder="e.g. 6" className={INPUT} />, 'LPA, CTC · required')}
                     {field('Required skills', 'req-skills', <input id="req-skills" value={f.requiredSkills} onChange={e => set('requiredSkills', e.target.value)} placeholder="MEP, BMS, HVAC" className={INPUT} />, 'comma-separated')}
+                    {field('Good-to-have skills', 'req-preferred-skills', <input id="req-preferred-skills" value={f.goodToHaveSkills} onChange={e => set('goodToHaveSkills', e.target.value)} placeholder="Excel, vendor management" className={INPUT} />, 'comma-separated')}
                     <fieldset className="grid min-w-0 grid-cols-2 gap-2"><legend className={K_LABEL}>Experience (years)</legend>
                         {field('Minimum', 'req-exp', <input id="req-exp" type="number" min={0} max={50} step={0.5} value={f.minExperience} onChange={e => set('minExperience', e.target.value)} placeholder="0" className={INPUT} />)}
                         {field('Maximum', 'req-exp-max', <input id="req-exp-max" type="number" min={0} max={50} step={0.5} value={f.maxExperience} onChange={e => set('maxExperience', e.target.value)} placeholder="1" className={INPUT} />)}
@@ -391,7 +409,10 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                     {field('Qualification', 'req-qual', <input id="req-qual" value={f.qualification} onChange={e => set('qualification', e.target.value)} maxLength={200} placeholder="e.g. B.E. Electrical" className={INPUT} />)}
                     {field('Target joining date', 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />)}
                 </div></FormGroup>
-                <FormGroup step={3} title="Job description" hint="optional PDF, saved with the request"><div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
+                <FormGroup step={3} title="Job description"><div className="space-y-3">
+                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={6} className={K_AREA} />)}
+                    <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
+                    <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
                     <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
                     <p className="mt-1 text-xs text-text-secondary">Optional, up to 4 MB. The PDF is saved with this request.</p>
                     <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
@@ -403,7 +424,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                         set('removeJd', false);
                     }} />
                     {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
-                </div></FormGroup>
+                </div></div></FormGroup>
                 <FormGroup step={4} title="Why this role" hint="what the approvers read first"><div className="grid gap-4">
                 {field('Justification', 'req-why', <textarea id="req-why" rows={4} value={f.justification} onChange={e => set('justification', e.target.value)} maxLength={4000} placeholder="Why the role is needed now: the work, the site, what happens without it" className={`${K_AREA} min-h-[100px]`} />, 'required to submit')}
                 {planAutomatic ? <p className="text-sm text-text-secondary">Plan status is calculated automatically from the configured headcount plan when submitted and checked again on approval.</p> : field('Headcount plan', 'req-plan', <select id="req-plan" value={f.requestedInPlan} onChange={e => set('requestedInPlan', e.target.value as FormState['requestedInPlan'])} className={INPUT}><option value="">Choose plan status…</option><option value="yes">In plan</option><option value="no">Out of plan</option></select>, 'required to submit')}
@@ -482,6 +503,8 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         ['Location', r.location],
         ['Required skills', r.requiredSkills.join(', ')], ['Experience', experienceText(r.minExperienceYears, r.maxExperienceYears)],
         ['Job description PDF', r.jdFileName && <a className="break-all font-semibold text-primary underline" href={`/api/recruitment/requisitions/${r.id}${qs({ orgId, jd: true })}`}>{r.jdFileName}</a>],
+        ['Job description', r.jdText && <details><summary className="cursor-pointer font-semibold text-primary">Read job description</summary><p className="mt-2 whitespace-pre-wrap break-words">{r.jdText}</p></details>],
+        ['Good-to-have skills', r.goodToHaveSkills?.join(', ')],
         ['Qualification', r.qualification], ['Target joining', r.targetJoiningDate ? formatDate(r.targetJoiningDate) : null], ['Reporting manager', r.reportingManager],
         ['Internal mobility', r.internalMobility === true ? 'Yes: someone internal may be eligible' : r.internalMobility === false ? 'No: hire from outside' : null],
         ...(r.roleIsNew ? [['New designation', <StatusPill key="new" tone="amber">Raised under “Others”</StatusPill>] as [string, React.ReactNode]] : []),

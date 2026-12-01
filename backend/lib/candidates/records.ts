@@ -39,6 +39,7 @@ export interface RecordRow {
   total_exp_months: number | null;
   role: string | null;
   candidate_source: string | null;
+  has_job_application?: boolean;
   sourcing_date: string | null;
   relevant_exp_months: number | null;
   notice_period_days: number | null;
@@ -71,15 +72,17 @@ export interface RecordRow {
   resume_summary?: string | null;
 }
 
-export const RECORD_COLUMNS =
+const BASE_RECORD_COLUMNS =
   "id, organization_id, candidate_id, sheet_id, sheet_name, source_row, full_name, email, phone, current_organization, " +
   "current_designation, location, total_exp_months, role, candidate_source, sourcing_date, relevant_exp_months, " +
   "notice_period_days, current_inhand, expected_inhand, remark, status, indexed, created_at, updated_at, deleted_at, sheet_live, " +
   "alternate_phone, state, willing_to_relocate, certifications, date_of_birth, last_working_day, current_ctc, expected_ctc, legacy_notes, last_contacted_at, incomplete, updated_by_name";
-const LEGACY_RECORD_COLUMNS=RECORD_COLUMNS.split(", alternate_phone")[0];
+export const RECORD_COLUMNS = `${BASE_RECORD_COLUMNS}, has_job_application`;
+const LEGACY_RECORD_COLUMNS=BASE_RECORD_COLUMNS.split(", alternate_phone")[0];
 /** Older views lack the additional profile fields; keep their existing read contract. */
 export async function readRecordColumns<T extends {error:{message?:string;code?:string}|null}>(run:(columns:string)=>PromiseLike<T>):Promise<T>{
-  const result=await run(RECORD_COLUMNS);
+  let result=await run(RECORD_COLUMNS);
+  if (['42703', 'PGRST204'].includes(result.error?.code ?? '') && /has_job_application/.test(result.error?.message ?? '')) result=await run(BASE_RECORD_COLUMNS);
   return result.error?.code==='42703' && /alternate_phone|willing_to_relocate|certifications|date_of_birth|last_working_day|current_ctc|expected_ctc|legacy_notes|last_contacted_at|incomplete|updated_by_name|\bstate\b/.test(result.error.message??'') ? run(LEGACY_RECORD_COLUMNS) : result;
 }
 
@@ -113,6 +116,7 @@ export function toRecord(row: RecordRow): CandidateRecord {
     totalExpMonths: row.total_exp_months,
     role: row.role,
     candidateSource: row.candidate_source,
+    hasJobApplication: row.has_job_application,
     sourcingDate: row.sourcing_date,
     relevantExpMonths: row.relevant_exp_months,
     noticePeriodDays: row.notice_period_days,

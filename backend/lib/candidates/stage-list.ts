@@ -80,6 +80,13 @@ export const STAGE_COLUMN_MAX = 40;
 /** WhatsApp refuses a template parameter much longer than this; it is the editable middle of the message. */
 export const STAGE_MESSAGE_MAX = 400;
 export const MAX_STAGES = 60;
+export const CANDIDATE_APPROVAL_STAGES = ['pending_approval', 'approval_granted', 'salary_pending', 'salary_completed'] as const;
+
+export function canManuallyMoveStage(from: string, to: string): boolean {
+  if (to === 'approval_granted' || to === 'salary_pending') return false;
+  if (to === 'salary_completed') return from === 'salary_pending';
+  return to !== 'offer' || !CANDIDATE_APPROVAL_STAGES.some(stage => stage === from);
+}
 
 const REJECT_TEXT = "After careful review, we will not be moving forward with your application for this role. We will keep your profile with us and reach out when a suitable role opens up. We wish you the very best.";
 
@@ -112,8 +119,11 @@ export const DEFAULT_STAGES: readonly StageDef[] = [
   }),
   s("final_select", "Final round select", "Final", "progress", "green"),
   s("final_reject", "Final round reject", "Final", "rejected", "red", { whatsapp: true, message: REJECT_TEXT }),
-  s("salary_pending", "Salary discussion pending", "Salary discussion", "progress", "teal"),
-  s("offer", "Offer", "Offer", "progress", "violet"),
+  s("pending_approval", "Pending Approval", "Approval", "progress", "amber"),
+  s("approval_granted", "Approval Granted", "Approval", "progress", "green"),
+  s("salary_pending", "Salary Discussion Pending", "Salary discussion", "progress", "teal"),
+  s("salary_completed", "Salary Discussion Completed", "Salary discussion", "progress", "green"),
+  s("offer", "Offer Letter", "Offer Letter", "progress", "violet"),
   s("joined", "Joined", "Joined", "progress", "green"),
   s("feedback_pending", "L1/L2/L3 Feedback Pending", null, "out", "amber"),
   s("backout", "Backout", null, "out", "grey"),

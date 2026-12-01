@@ -1,19 +1,90 @@
 'use client';
-import React,{useEffect,useState} from 'react';
-import {api,qs} from './api';
-import {BTN_SECONDARY,INPUT} from './ui';
-interface Data {sources?:{field:string;value:unknown;source:string;source_ref:string;created_at:string;state:string}[];fields:Record<string,unknown>;conflicts:{id:string;field:string;value:unknown;current:unknown;source:string;created_at:string}[];resumes:{id:string;url:string;state:string;error:string|null;file_id:string|null}[]}
-const fieldLabel=(key:string)=>key.replace(/^custom:/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
-const display=(v:unknown)=>Array.isArray(v)?v.join(', '):v===null||v===undefined?'Empty':typeof v==='object'?JSON.stringify(v):String(v);
-export default function SourceProfile({orgId,id}:{orgId:string;id:string}) {
-  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[nonce,setNonce]=useState(0),[busy,setBusy]=useState(false),[q,setQ]=useState('');
-  useEffect(()=>{const ctrl=new AbortController();void api<Data>(`/api/candidates/${encodeURIComponent(id)}/enrichment${qs({orgId})}`,{signal:ctrl.signal}).then(r=>{if(ctrl.signal.aborted)return;if(r.ok){setData({fields:r.data.fields??{},conflicts:r.data.conflicts??[],resumes:r.data.resumes??[],sources:r.data.sources??[]});setError('');}else setError(r.error);});return()=>ctrl.abort();},[orgId,id,nonce]);
-  useEffect(()=>{const timer=setInterval(()=>setNonce(n=>n+1),30000);return()=>clearInterval(timer);},[]);
-  const act=async(input:Record<string,unknown>)=>{setBusy(true);const r=await api(`/api/candidates/${encodeURIComponent(id)}/enrichment`,{json:{orgId,...input}});setBusy(false);if(!r.ok)setError(r.error);else setNonce(n=>n+1);};
-  const connect=async()=>{const tab=window.open('','_blank');if(!tab){setError('Allow pop-ups to connect Google Drive.');return;}tab.opener=null;setBusy(true);const r=await api<{url:string}>('/api/candidates/providers',{json:{orgId,provider:'google_drive',action:'connect'}});setBusy(false);if(r.ok)tab.location.href=r.data.url;else{tab.close();setError(r.error);}};
-  return <section className="space-y-3 py-4 text-sm" aria-label="Information from all sources"><h3 className="font-semibold">Information from all sources</h3>{error&&<p role="alert" className="text-error">{error}</p>}
-    {data&&<><details><summary className="cursor-pointer">Additional fields · {Object.keys(data.fields).length}</summary><label className="sr-only" htmlFor={`source-search-${id}`}>Find profile field</label><input id={`source-search-${id}`} className={`${INPUT} my-2`} value={q} onChange={e=>setQ(e.target.value)} placeholder="Find a field or value"/><dl className="max-h-80 space-y-3 overflow-y-auto">{Object.entries(data.fields).filter(([k,v])=>(k+' '+display(v)).toLowerCase().includes(q.toLowerCase())).map(([key,value])=><div key={key}><dt className="break-words text-xs text-text-secondary">{fieldLabel(key)}</dt><dd className="whitespace-pre-wrap break-words">{display(value)}</dd><dd className="text-xs text-text-tertiary">{data.sources?.filter(s=>s.field===`custom:${key}`&&s.state==='accepted'&&JSON.stringify(s.value)===JSON.stringify(value)).slice(0,2).map(s=>`${s.source} · ${new Date(s.created_at).toLocaleDateString('en-IN')}`).join(' / ')}</dd></div>)}</dl></details>
-    {!!data.conflicts.length&&<details open><summary className="cursor-pointer font-semibold">Values needing review · {data.conflicts.length}</summary><div className="mt-3 max-h-96 space-y-4 overflow-y-auto">{data.conflicts.map(c=><div key={c.id} className="space-y-1 border-t border-border pt-2"><p className="break-words font-medium">{fieldLabel(c.field)}</p><p className="break-words">Current: {display(c.current)}</p><p className="break-words">From {c.source}: {display(c.value)}</p><p className="text-xs text-text-secondary">{new Date(c.created_at).toLocaleString('en-IN')}</p><div className="flex flex-wrap gap-2"><button disabled={busy} className={BTN_SECONDARY} onClick={()=>void act({id:c.id,expected:c.current,accept:true})}>Use source value</button><button disabled={busy} className={BTN_SECONDARY} onClick={()=>void act({id:c.id,expected:c.current,accept:false})}>Keep current</button></div></div>)}</div></details>}
-    {!!data.resumes.length&&<details open><summary className="cursor-pointer">Linked resume imports · {data.resumes.length}</summary><button className={`${BTN_SECONDARY} my-2`} disabled={busy} onClick={()=>void connect()}>Connect Google Drive</button><ul className="space-y-2">{data.resumes.map(r=><li key={r.id} className="space-y-1"><a href={r.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">Original resume</a><span> · {r.state}</span>{r.error&&<p className="text-error">{r.error}</p>}{r.file_id&&<a className="block text-primary underline" href={`/api/candidates/resumes/${encodeURIComponent(r.file_id)}${qs({orgId,inline:'1'})}`} target="_blank" rel="noopener noreferrer">Open stored resume</a>}{r.state==='failed'&&<button disabled={busy} className={BTN_SECONDARY} onClick={()=>void act({action:'retry-resume',id:r.id})}>Retry import</button>}</li>)}</ul></details>}</>}
-  </section>;
+
+import { useEffect, useState } from 'react';
+import { api, qs } from './api';
+import { BTN_SECONDARY, CARD } from './ui';
+
+interface Data {
+    conflicts: { id: string; field: string; value: unknown; current: unknown }[];
+    resumes: { id: string; url: string; state: string; error: string | null; file_id: string | null }[];
+}
+
+const fieldLabel = (key: string) => key.replace(/^custom:/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+const display = (value: unknown) => Array.isArray(value) ? value.join(', ') : value == null ? 'Empty' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+
+export default function SourceProfile({ orgId, id, section }: { orgId: string; id: string; section: 'profile' | 'resume' }) {
+    const [data, setData] = useState<Data | null>(null);
+    const [error, setError] = useState('');
+    const [nonce, setNonce] = useState(0);
+    const [busy, setBusy] = useState(false);
+    const path = `/api/candidates/${encodeURIComponent(id)}/enrichment`;
+    useEffect(() => {
+        const controller = new AbortController();
+        void api<Data>(`${path}${qs({ orgId })}`, { signal: controller.signal }).then(result => {
+            if (controller.signal.aborted) return;
+            if (result.ok) {
+                setData(result.data);
+                setError('');
+            } else setError(result.error);
+        });
+        return () => controller.abort();
+    }, [path, orgId, nonce]);
+
+    const act = async (input: Record<string, unknown>) => {
+        setBusy(true);
+        const result = await api(path, { json: { orgId, ...input } });
+        setBusy(false);
+        if (result.ok) setNonce(n => n + 1);
+        else setError(result.error);
+    };
+    const connect = async () => {
+        const tab = window.open('', '_blank');
+        if (!tab) { setError('Allow pop-ups to connect Google Drive.'); return; }
+        tab.opener = null;
+        setBusy(true);
+        const result = await api<{ url: string }>('/api/candidates/providers', { json: { orgId, provider: 'google_drive', action: 'connect' } });
+        setBusy(false);
+        if (result.ok) tab.location.href = result.data.url;
+        else { tab.close(); setError(result.error); }
+    };
+
+    const conflicts = data?.conflicts.filter(c => !c.field.startsWith('custom:')) ?? [];
+    const resumes = data?.resumes ?? [];
+    if (!error && (section === 'profile' ? !conflicts.length : !resumes.length)) return null;
+
+    return (
+        <section className={`${CARD} space-y-3 px-4 py-3 text-sm`}>
+            {error && <p role="alert" className="text-error">{error}</p>}
+            {section === 'profile' && !!conflicts.length && (
+                <details>
+                    <summary className="cursor-pointer font-semibold">Candidate details to review</summary>
+                    <ul className="mt-2 space-y-3">
+                        {conflicts.map(item => <li key={item.id} className="space-y-1 border-t border-border pt-2">
+                            <p className="font-medium">{fieldLabel(item.field)}</p>
+                            <p className="break-words">Current value · {display(item.current)}</p>
+                            <p className="break-words">Proposed value · {display(item.value)}</p>
+                            <div className="flex flex-wrap gap-2">
+                                <button type="button" disabled={busy} className={BTN_SECONDARY} onClick={() => void act({ id: item.id, expected: item.current, accept: true })}>Use proposed value</button>
+                                <button type="button" disabled={busy} className={BTN_SECONDARY} onClick={() => void act({ id: item.id, expected: item.current, accept: false })}>Keep current value</button>
+                            </div>
+                        </li>)}
+                    </ul>
+                </details>
+            )}
+            {section === 'resume' && !!resumes.length && (
+                <details>
+                    <summary className="cursor-pointer font-semibold">Linked resume imports</summary>
+                    <button type="button" className={`${BTN_SECONDARY} my-2`} disabled={busy} onClick={() => void connect()}>Connect Google Drive</button>
+                    <ul className="space-y-2">
+                        {resumes.map(resume => <li key={resume.id} className="space-y-1">
+                            <a href={resume.url} target="_blank" rel="noopener noreferrer" className="text-primary underline">Original resume</a><span> · {resume.state}</span>
+                            {resume.error && <p className="text-error">{resume.error}</p>}
+                            {resume.file_id && <a className="block text-primary underline" href={`/api/candidates/resumes/${encodeURIComponent(resume.file_id)}${qs({ orgId, inline: '1' })}`} target="_blank" rel="noopener noreferrer">Open stored resume</a>}
+                            {resume.state === 'failed' && <button type="button" disabled={busy} className={BTN_SECONDARY} onClick={() => void act({ action: 'retry-resume', id: resume.id })}>Retry import</button>}
+                        </li>)}
+                    </ul>
+                </details>
+            )}
+        </section>
+    );
 }

@@ -20,7 +20,7 @@ export interface MessageEntry {
 
 const KIND_WORDS: Record<string, string> = {
   shortlisted: "Shortlisted", not_shortlisted: "Not shortlisted", status_update: "Status update", interview: "Interview invite",
-  assignment: "Assignment", documents_request: "Documents request", offer_letter: "Letter of intent",
+  assignment: "Assignment", documents_request: "Documents request", offer_letter: "Letter of intent", final_offer_letter: "Offer letter",
 };
 
 export async function candidateMessages(client: SupabaseClient, orgId: string, candidateId: string): Promise<MessageEntry[]> {

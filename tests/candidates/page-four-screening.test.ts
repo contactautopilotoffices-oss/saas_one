@@ -12,7 +12,7 @@ import { saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions
 import { freshDb } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
-it("requires a recruiter review, stores annual CTC separately, and keeps chasing answered questionnaires until reviewed", async () => {
+it("warns about missing screening notes without blocking progress and preserves pay when saving a note", async () => {
   const db = await freshDb();
   const org = "11111111-1111-4111-8111-111111111111";
   const user = "22222222-2222-4222-8222-222222222222";
@@ -29,44 +29,55 @@ it("requires a recruiter review, stores annual CTC separately, and keeps chasing
     await saveRecruitmentConfig(client, org, { hrHead: { userId: user } });
     const position = await createPosition(client, org, by, { title: "Engineer" });
     await db.query("update candidate_positions set recruiter_id=$1,created_at='2026-11-20T00:00:00Z' where id=$2", [user, position.id]);
-    const { record } = await createRecord(client, org, user, { fullName: "Candidate", currentInhand: 40000, expectedInhand: 50000 });
+    const { record } = await createRecord(client, org, user, { fullName: "Candidate", currentInhand: 40000, expectedInhand: 50000, currentAnnualCtc: 600000, expectedAnnualCtc: 750000 });
     await addMembers(client, org, by, position.id, [record.id]);
     const [member] = await listMembers(client, org, position.id);
     await moveMember(client, org, by, position.id, member.id, "screening_pending", null);
     await db.query("update candidate_applications set created_at='2026-11-20T00:00:00Z' where id=$1", [record.id]);
     await db.query("update candidate_position_members set stage_changed_at='2026-11-20T00:00:00Z' where id=$1", [member.id]);
     await db.query("insert into recruitment_screenings(organization_id,candidate_id,position_id,member_id,status,answered_at) values ($1,$2,$3,$4,'answered',$5)", [org, record.candidateId, position.id, member.id, now]);
-    await assert.rejects(moveMember(client, org, by, position.id, member.id, "l1_pending", null), /Complete the screening review/);
-    await moveMember(client, org, by, position.id, member.id, "on_hold", "Waiting");
-    await assert.rejects(moveMember(client, org, by, position.id, member.id, "l1_pending", null), /Complete the screening review/);
+    const advanced = await moveMember(client, org, by, position.id, member.id, "l1_pending", null);
+    assert.equal(advanced.stage, "l1_pending");
+    assert.equal(advanced.screeningNoteMissing, true);
+    assert.equal((await moveMember(client, org, by, position.id, member.id, "on_hold", "Waiting")).screeningNoteMissing, undefined);
+    assert.equal((await moveMember(client, org, by, position.id, member.id, "l1_pending", null)).screeningNoteMissing, true);
     await moveMember(client, org, by, position.id, member.id, "screening_pending", "Resume screening");
     await db.query("update candidate_position_members set stage_changed_at='2026-11-20T00:00:00Z' where id=$1", [member.id]);
     assert.equal((await recruitmentDashboard(client, org, now)).today.waiting.length, 1);
-    await assert.rejects(scheduleInterview(client, org, by, { applicationId: record.id, positionId: position.id, round: "L1", mode: "in_person", at: "2026-11-26T10:00" }, { now: () => now } as InterviewDeps), /Complete the screening review/);
+    const interviewDeps: InterviewDeps = {
+      appUrl: "https://app.test", now: () => now,
+      async createMeeting() { assert.fail("An in-person interview does not need a video meeting"); },
+      async people() { return []; },
+      async sendWhatsApp() { assert.fail("No WhatsApp invite was requested"); },
+      async sendEmail() { assert.fail("No email invite was requested"); },
+    };
+    const scheduled = await scheduleInterview(client, org, by, {
+      applicationId: record.id, positionId: position.id, round: "L1", mode: "in_person", at: "2026-11-26T10:00",
+    }, interviewDeps);
+    assert.equal(scheduled.interview.round, "L1");
+    assert.equal(scheduled.screeningNoteMissing, true);
     const subjects: string[] = [];
     const deps = { appUrl: "https://app.test", async sendEmail(_to: string, subject: string) { subjects.push(subject); } };
     await runRecruitmentFollowups(client, org, deps, now);
     assert.ok(subjects.some(s => s.startsWith("Screening overdue")), "an answer alone does not complete the recruiter's screening");
-    await assert.rejects(completeScreeningReview(client, org, by, member.id, { note: " ", currentAnnualCtc: null, expectedAnnualCtc: null }), { status: 400 });
-    await assert.rejects(completeScreeningReview(client, org, by, member.id, { note: "Reviewed", currentAnnualCtc: -1, expectedAnnualCtc: null }), { status: 400 });
-    await assert.rejects(completeScreeningReview(client, user, by, member.id, { note: "Reviewed", currentAnnualCtc: null, expectedAnnualCtc: null }), { status: 404 });
-    await completeScreeningReview(client, org, by, member.id, { note: "Reviewed the questionnaire and phone screening", currentAnnualCtc: 600000, expectedAnnualCtc: 750000 });
+    await assert.rejects(completeScreeningReview(client, org, by, member.id, { note: " " }), { status: 400 });
+    await assert.rejects(completeScreeningReview(client, user, by, member.id, { note: "Reviewed" }), { status: 404 });
+    await completeScreeningReview(client, org, by, member.id, { note: "Reviewed the questionnaire and phone screening" });
     const review = (await screeningViews(client, org, record.candidateId)).views[0].review!;
-    assert.equal(review.currentAnnualCtc, 600000);
-    assert.equal(review.expectedAnnualCtc, 750000);
+    assert.equal(review.note, "Reviewed the questionnaire and phone screening");
     assert.equal(review.byName, "Recruiter");
-    assert.equal((await getRecord(client, org, record.id)).currentInhand, 40000, "annual CTC never overwrites take-home pay");
-    assert.equal((await getRecord(client, org, record.id)).expectedInhand, 50000);
+    const saved = await getRecord(client, org, record.id);
+    assert.deepEqual([saved.currentAnnualCtc, saved.expectedAnnualCtc, saved.currentInhand, saved.expectedInhand], [600000, 750000, 40000, 50000]);
     assert.equal((await screeningReviews(client, user)).size, 0);
     subjects.length = 0;
     await runRecruitmentFollowups(client, org, deps, new Date("2026-11-26T09:00:00+05:30"));
     assert.equal(subjects.some(s => s.startsWith("Screening overdue")), false);
     assert.equal((await recruitmentDashboard(client, org, now)).today.waiting.length, 0, "reviewed candidates leave the overdue screening list");
-    await moveMember(client, org, by, position.id, member.id, "l1_pending", null);
+    assert.equal((await moveMember(client, org, by, position.id, member.id, "l1_pending", null)).screeningNoteMissing, undefined);
     const other = await createPosition(client, org, by, { title: "Another role" });
     await addMembers(client, org, by, other.id, [record.id]);
     const [otherMember] = await listMembers(client, org, other.id);
-    await assert.rejects(moveMember(client, org, by, other.id, otherMember.id, "l1_pending", null), /Complete the screening review/);
-    await moveMember(client, org, by, other.id, otherMember.id, "screening_reject", "Not suitable", "sourced");
+    assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "l1_pending", null)).screeningNoteMissing, true);
+    assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "screening_reject", "Not suitable", "l1_pending")).screeningNoteMissing, undefined);
   } finally { await db.close(); }
 });

@@ -153,8 +153,9 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
     const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setF(s => ({ ...s, [key]: value }));
     const editing = !!position;
     const approval = position?.approvedRequest;
+    const approved = approval?.scope ?? position;
     const approvedScope = position && approval ? {
-        title: position.title, department: str(position.department), location: str(position.location),
+        title: approved?.title ?? position.title, department: str(approved?.department), location: str(approved?.location),
     } : null;
     const title = approvedScope?.title ?? f.title;
 
@@ -177,21 +178,21 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
             location: approvedScope?.location ?? (filled.location || s.location),
             designation: filled.designation || s.designation, employmentType: filled.employmentType || s.employmentType,
             openings: approval ? (Number(s.openings) >= 1 && Number(s.openings) <= approval.openings ? s.openings : str(position?.openings)) : d.openings ? filled.openings : s.openings,
-            education: approval?.hasEducation ? s.education : filled.education || s.education,
+            education: approval?.hasEducation ? str(approval.education ?? position?.education) : filled.education || s.education,
             budgetMin: approval?.hasBudget ? s.budgetMin : filled.budgetMin || s.budgetMin,
             budgetMax: approval?.hasBudget ? s.budgetMax : filled.budgetMax || s.budgetMax,
             summary: filled.summary || s.summary,
-            expMin: hasExperience && !approval?.hasExperience ? filled.expMin : s.expMin,
-            expMax: hasExperience && !approval?.hasExperience ? filled.expMax : s.expMax,
+            expMin: approval?.hasExperience && approval.expMinYears !== undefined ? str(approval.expMinYears) : hasExperience && !approval?.hasExperience ? filled.expMin : s.expMin,
+            expMax: approval?.hasExperience && approval.expMaxYears !== undefined ? str(approval.expMaxYears) : hasExperience && !approval?.hasExperience ? filled.expMax : s.expMax,
             noticeMax: filled.noticeMax || s.noticeMax,
-            mustHaves: !approval?.hasSkills && filled.mustHaves.length ? filled.mustHaves : s.mustHaves,
-            niceToHaves: approval?.hasSkills ? [...new Set([...list(s.niceToHaves), ...d.niceToHaves])].join(', ') : filled.niceToHaves || s.niceToHaves,
+            mustHaves: approval?.hasSkills && approval.requiredSkills?.length ? approval.requiredSkills : !approval?.hasSkills && filled.mustHaves.length ? filled.mustHaves : s.mustHaves,
+            niceToHaves: approval ? [...new Set([...(approval.goodToHaveSkills ?? []), ...list(s.niceToHaves), ...d.niceToHaves])].join(', ') : filled.niceToHaves || s.niceToHaves,
             tools: filled.tools || s.tools,
             prefer: approval ? approvedPositionPreferences(d.prefer, approval) : d.prefer,
             jdText: d.jdText, jdFileName: d.jdFileName ?? s.jdFileName,
         }));
         const notices = res.data.notices.filter(note => !approval?.hasExperience || !note.includes('Check the experience range.'));
-        setNotice(notices.join(' ') || (res.data.aiParsed ? 'Filled in from the JD. Check every field before saving.' : ''));
+        setNotice(notices.join(' ') || (res.data.aiParsed ? approval ? 'Filled in from the JD. Approved requisition details were kept.' : 'Filled in from the JD. Check every field before saving.' : ''));
         setJdOpen(false);
         if (res.data.aiParsed) notify('Filled in from the JD. Check every field.', 'success');
     };
@@ -206,8 +207,8 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
         const filters = filtersFromDraft(d);
         const body = {
             interviewRounds: roundPlan.split('\n').map(s => s.trim()).filter(Boolean),
-            orgId, title: d.title, department: d.department, location: d.location, designation: d.designation, employmentType: d.employmentType,
-            openings: d.openings ?? 1, hiringManager: d.hiringManager, priority: d.priority, targetDays: d.targetDays ?? 21,
+            orgId, ...(!approvedScope ? { title: d.title, department: d.department, location: d.location } : {}), designation: d.designation, employmentType: d.employmentType,
+            ...(!approval || (d.openings ?? 1) !== position?.openings ? { openings: d.openings ?? 1 } : {}), hiringManager: d.hiringManager, priority: d.priority, targetDays: d.targetDays ?? 21,
             education: d.education, budgetMinInhand: d.budgetMinInhand, budgetMaxInhand: d.budgetMaxInhand, summary: d.summary,
             jdText: d.jdText || undefined, jdFileName: d.jdFileName, filters: approval ? approvedPositionFilters(filters) : filters, prefer: preferFromDraft(d),
         };

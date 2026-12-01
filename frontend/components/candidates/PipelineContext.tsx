@@ -1,17 +1,18 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Check, CircleHelp, Star, X } from 'lucide-react';
+import { Briefcase, Check, CircleHelp, Info, Star, X } from 'lucide-react';
 import { positionFit, type FitVerdict } from '@/backend/lib/candidates/position-fit';
-import { boardColumns, findStage, nextRoundStage, reasonNeeded, rejectStageFor, stageGroups, unlistedStage, withReason, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, findStage, nextRoundStage, reasonNeeded, rejectStageFor, stageGroups, unlistedStage, withReason, type StageDef } from '@/backend/lib/candidates/stage-list';
 import type { CandidateRecord, Interview, Position, PositionMember, Stage, StageNotification } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { formatDate } from './format';
+import { ReadMore } from './CandidateOverview';
 import { ScheduleInterviewForm } from './InterviewScheduler';
 import { OutreachBody } from './OutreachPanel';
 import { BTN_DANGER_FILLED, REMARK_MAX } from './Remarks';
 import { StageChip, StageOptions, useRejectionReasons, useStages } from './stage-ui';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, Spinner, Tag, useUi, WELL } from './ui';
 
 /*
  * The candidate's panel opened from the Pipeline tab (owner 2026-11-17). The panel knows the position it was opened
@@ -82,11 +83,12 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
         const why = need === 'reject' ? withReason(reason, remark) : remark.trim() || null;
         if ((target.needsRemark || need === 'back') && !why) return;
         setBusy(true);
-        const res = await api<{ notification?: StageNotification | null; screening?: { status: string; note: string | null } | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, expectedStage: member.stage, ...(why ? { remark: why } : {}) } });
+        const res = await api<{ member: PositionMember; notification?: StageNotification | null; screening?: { status: string; note: string | null } | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, expectedStage: member.stage, ...(why ? { remark: why } : {}) } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
-        notify(`${record.fullName} → ${target.name}`, 'success');
+        if (res.data.member?.screeningNoteMissing) notify(`${record.fullName} moved to ${target.name}. Screening note hasn’t been saved.`, 'info');
+        else if (res.data.screening?.note) notify(res.data.screening.note, 'error');
+        else notify(`${record.fullName} → ${target.name}`, 'success');
         onHistory();
         ctx.onMoved();
         setForm(res.data.notification && !record.blacklisted ? { kind: 'told', stage, notification: res.data.notification } : null);
@@ -125,7 +127,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
                 <select id="pipe-move" value="" disabled={busy} onChange={e => { if (e.target.value) open({ kind: 'move', stage: e.target.value as Stage }); }}
                     className="h-9 shrink-0 cursor-pointer rounded-xl border border-primary bg-surface px-3 text-[13px] font-bold text-text-primary outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60">
                     <option value="">Move stage…</option>
-                    <StageOptions groups={stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage) })).filter(g => g.stages.length)} />
+                    <StageOptions groups={stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && canManuallyMoveStage(member.stage, x.key)) })).filter(g => g.stages.length)} />
                 </select>
             </div>
             {member.remark && <p className="mt-1.5 text-xs italic text-text-secondary">“{member.remark}”</p>}
@@ -149,7 +151,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
 
             <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-3">
                 {quick('Schedule interview', { kind: 'interview' })}
-                {next && quick(`Next: ${next.name}`, { kind: 'move', stage: next.key })}
+                {next && canManuallyMoveStage(member.stage, next.key) && quick(`Next: ${next.name}`, { kind: 'move', stage: next.key })}
                 {reject && reject.key !== member.stage && quick(`Reject${reject.name.toLowerCase() === 'rejected' ? '' : ` (${reject.name})`}`, { kind: 'move', stage: reject.key })}
                 {quick('Add feedback', { kind: 'feedback' })}
                 <button type="button" onClick={() => open({ kind: 'remove' })} aria-expanded={form?.kind === 'remove'} className="ml-auto inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold text-error hover:bg-error/[.08]">Remove from position</button>
@@ -188,7 +190,12 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
 
             {form?.kind === 'interview' && (
                 <ScheduleInterviewForm orgId={orgId} record={record} position={position} member={member} stages={stages} onCancel={() => setForm(null)}
-                    onSaved={moved => { onHistory(); ctx.onMoved(); notify(moved ? `Interview scheduled; ${first} moved to ${moved}` : 'Interview scheduled', 'success'); }} />
+                    onSaved={(moved, noteMissing) => {
+                        onHistory();
+                        ctx.onMoved();
+                        const message = moved ? `Interview scheduled · ${first} moved to ${moved}.` : 'Interview scheduled.';
+                        notify(noteMissing ? `${message} Screening note hasn’t been saved.` : message, noteMissing ? 'info' : 'success');
+                    }} />
             )}
 
             {form?.kind === 'feedback' && (
@@ -224,7 +231,7 @@ function FeedbackForm({ orgId, record, position, stages, onCancel, onSaved }: { 
         });
         return () => ctrl.abort();
     }, [orgId, record.candidateId, position.id]);
-    const configured = stages.filter(stage => stage.kind === 'progress' && !stage.hidden && stage.column && !['sourced', 'offer', 'joined', 'salary_pending'].includes(stage.key))
+    const configured = stages.filter(stage => stage.kind === 'progress' && !stage.hidden && stage.column && !['sourced', 'offer', 'joined', ...CANDIDATE_APPROVAL_STAGES].includes(stage.key))
         .map(stage => stage.column!.split(' · ')[0].trim().slice(0, 60));
     const rounds = [...new Set([...(interviewRounds ?? []), ...configured])];
     const [rating, setRating] = useState(0);
@@ -287,34 +294,63 @@ const VERDICT_ICON: Record<FitVerdict, React.ReactNode> = {
     off: <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-warning/15 text-amber-800"><X className="h-3 w-3" /></span>,
     unknown: <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-surface-elevated text-text-tertiary"><CircleHelp className="h-3 w-3" /></span>,
 };
-const VERDICT_WORD: Record<FitVerdict, string> = { meets: 'Meets', off: 'Outside', unknown: 'Not known' };
+const VERDICT_WORD: Record<FitVerdict, string> = { meets: 'Meets', off: 'Doesn’t meet', unknown: 'Not recorded' };
+const VERDICT_TONE = { meets: 'success', off: 'warn', unknown: 'neutral' } as const;
 
 /** How the person compares with the position: experience, notice, expected pay, location; must-haves to check. */
 export function PositionFitCard({ record, position }: { record: CandidateRecord; position: Position }) {
     const fit = positionFit(record, position);
+    const missing = fit.checks.length - fit.known;
+    const preferredLocations = record.extras?.preferredLocations?.join(', ');
     return (
-        <section className={`${CARD} px-4 py-3`} aria-label={`Fit for ${position.title}`}>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2">
-                <p className={LABEL}>Fit for {position.title}</p>
-                {fit.checks.length > 0 && <span className="text-xs text-text-secondary">{fit.met} of {fit.checks.length} met{fit.known < fit.checks.length ? ` · ${fit.checks.length - fit.known} not known` : ''}</span>}
+        <section className={`${CARD} @container space-y-3 px-4 py-4 @lg:px-5`} aria-label={`Job fit for ${position.title}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <span className="rounded-xl bg-primary/10 p-2.5 text-primary"><Briefcase className="h-5 w-5" aria-hidden /></span>
+                    <div className="min-w-0">
+                        <h3 className="text-base font-semibold">Job fit</h3>
+                        <div className="text-sm text-text-secondary"><ReadMore label="position title" text={position.title} /></div>
+                    </div>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-1.5">
+                    {fit.known > 0 && <Tag tone={fit.met === fit.known && !missing ? 'success' : 'info'}>{fit.met} of {fit.known} checked requirements met</Tag>}
+                    {missing > 0 && <Tag>{missing} not recorded</Tag>}
+                </div>
             </div>
             {fit.checks.length === 0 ? (
-                <p className="mt-1.5 text-sm text-text-tertiary">This position has no experience, notice, budget or location set. Edit the position to compare.</p>
+                <p className="text-sm text-text-secondary">Set experience, notice period, salary budget, or location on this job to compare.</p>
             ) : (
-                <ul className="mt-2 space-y-1.5">
+                <ul className="divide-y divide-border-subtle border-y border-border-subtle">
                     {fit.checks.map(c => (
-                        <li key={c.key} className="flex items-start gap-x-2 text-sm">
-                            <span className="mt-0.5">{VERDICT_ICON[c.verdict]}</span>
-                            <span className="sr-only">{VERDICT_WORD[c.verdict]}: </span>
-                            <span className="min-w-0"><span className="font-semibold text-text-primary">{c.label}</span> <span className="text-text-secondary">{c.detail}</span></span>
+                        <li key={c.key} className="grid grid-cols-2 items-start gap-x-3 gap-y-2 py-3 text-sm @lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+                            <p className="flex min-w-0 items-center gap-1.5 font-semibold"><span aria-hidden>{VERDICT_ICON[c.verdict]}</span>{c.label}</p>
+                            <div className="order-2 justify-self-end @lg:order-4"><Tag tone={VERDICT_TONE[c.verdict]}>{VERDICT_WORD[c.verdict]}</Tag></div>
+                            <div className="order-3 min-w-0 @lg:order-2">
+                                <p className="text-xs text-text-secondary">{c.key === 'salary' ? 'Job budget' : 'Job requirement'}</p>
+                                <ReadMore label={`${c.label} requirement`} text={c.requirement} />
+                            </div>
+                            <div className="order-4 min-w-0 @lg:order-3">
+                                <p className="text-xs text-text-secondary">{c.key === 'location' ? 'Candidate’s current city' : 'Candidate'}</p>
+                                <ReadMore label={`${c.label} on the candidate profile`} text={c.candidate ?? 'Not recorded'} />
+                                {c.key === 'location' && preferredLocations && <div className="mt-1 text-xs text-text-secondary">
+                                    <p className="font-medium">Preferred locations</p>
+                                    <ReadMore label="preferred locations for job fit" text={preferredLocations} />
+                                </div>}
+                            </div>
                         </li>
                     ))}
                 </ul>
             )}
             {(fit.mustHaves.length > 0 || fit.education) && (
-                <p className="mt-2 text-xs text-text-secondary">
-                    Check in the resume: {[...fit.mustHaves, ...(fit.education ? [`education: ${fit.education}`] : [])].join(' · ')}
-                </p>
+                <div className="flex items-start gap-2 rounded-xl bg-primary/8 px-3 py-3 text-sm">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden />
+                    <div className="min-w-0 space-y-1">
+                        <p className="font-semibold">Verify in résumé</p>
+                        <p className="text-xs text-text-secondary">Review these job requirements manually.</p>
+                        {fit.mustHaves.length > 0 && <ReadMore label="skills to verify in the résumé" text={fit.mustHaves.join(' · ')} />}
+                        {fit.education && <ReadMore label="education to verify in the résumé" text={`Education: ${fit.education}`} />}
+                    </div>
+                </div>
             )}
         </section>
     );

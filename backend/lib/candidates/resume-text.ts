@@ -315,8 +315,11 @@ export async function saveResumeText(
   const { verdict, reason } = row.keep_as_resume ? { verdict: "resume" as ResumeVerdict, reason: null } : looksLikeResume(text, contacts);
   if (verdict === "reject") {
     // Owner 2026-11-10: not a resume -> the bytes go, the row stays (status 'rejected') so the file is not uploaded again.
-    const { error: rmErr } = await storage.remove([row.storage_path]);
-    if (rmErr && !/not found/i.test(rmErr.message)) throw rmErr;
+    // The submission owns its attachment even when the résumé classifier rejects it.
+    if (!row.storage_path.startsWith(`applications/${orgId}/`)) {
+      const { error: rmErr } = await storage.remove([row.storage_path]);
+      if (rmErr && !/not found/i.test(rmErr.message)) throw rmErr;
+    }
     const { error: rejErr } = await update({
       status: "rejected", text_status: "ready", text_error: reason, resume_text: null, emails: contacts.emails, phones: contacts.phones,
       candidate_id: null, match_reason: null, matched_at: null, extract_status: "skipped",

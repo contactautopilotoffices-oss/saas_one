@@ -17,6 +17,7 @@ import { formatCount, formatDate, formatDateShort, formatInr, formatMonths, form
 import RecordForm from './RecordForm';
 import IdentityReview from './IdentityReview';
 import { BlacklistedTag, RemarkDialog, statusNeedsRemark } from './Remarks';
+import { JobApplicationTag } from './ResultCard';
 import { EmptyState, initials, LABEL, NUM_SM, Spinner, Toggle, useUi } from './ui';
 
 type BlacklistFilter = 'hide' | 'only' | 'all';
@@ -383,6 +384,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                                         </div>
                                         <span className="flex flex-col items-end gap-1">
                                             <StatusPill status={r.status} />
+                                            {r.hasJobApplication && <JobApplicationTag />}
                                             {r.blacklisted && <BlacklistedTag />}
                                         </span>
                                     </div>
@@ -442,7 +444,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                                             <td className={`${NUM_SM} whitespace-nowrap px-3 py-2 text-right text-text-primary`}>{formatMonths(r.relevantExpMonths)}</td>
                                             <td className={`${NUM_SM} whitespace-nowrap px-3 py-2 text-right text-text-primary`}>{formatNotice(r.noticePeriodDays)}</td>
                                             <td className={`${NUM_SM} whitespace-nowrap px-3 py-2 text-right text-text-primary`}>{formatInr(r.expectedInhand)}</td>
-                                            <td className="px-3 py-2"><span className="flex flex-wrap items-center gap-1"><StatusPill status={r.status} />{r.blacklisted && <BlacklistedTag />}</span></td>
+                                            <td className="px-3 py-2"><span className="flex flex-wrap items-center gap-1"><StatusPill status={r.status} />{r.hasJobApplication && <JobApplicationTag />}{r.blacklisted && <BlacklistedTag />}</span></td>
                                             <td className="max-w-[170px] px-3 py-2">
                                                 <p className="truncate" title={originLabel(r)}><SourceCell r={r} /></p>
                                                 {r.hasResume !== undefined && (

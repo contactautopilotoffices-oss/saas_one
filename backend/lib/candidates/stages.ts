@@ -16,7 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Actor } from "./actions";
 import { CandidateActionError } from "./records";
 import {
-  DEFAULT_STAGES, describeChanges, LEGACY_STAGES, parseStageList, StageListError, toStageKind, unlistedStage,
+  CANDIDATE_APPROVAL_STAGES, DEFAULT_STAGES, describeChanges, LEGACY_STAGES, parseStageList, StageListError, toStageKind, unlistedStage,
   type Stage, type StageDef, type StageList, type StageTone,
 } from "./stage-list";
 
@@ -166,6 +166,10 @@ export async function saveStages(client: SupabaseClient, orgId: string, by: Acto
     if (stage.key !== null && !currentKeys.has(stage.key)) throw new CandidateActionError(400, `"${stage.name}" is no longer on the list. Reload and try again.`);
   }
   const keptKeys = new Set(wanted.map((x) => x.key).filter((k): k is string => k !== null));
+  const workflowKeys = [...CANDIDATE_APPROVAL_STAGES, "offer"];
+  if (current.stages.some(s => workflowKeys.includes(s.key) && !wanted.some(w => w.key === s.key && !w.hidden && w.kind === 'progress'))) {
+    throw new CandidateActionError(400, 'Keep the approval, salary discussion and offer letter stages visible and active.');
+  }
   const blocked = current.stages.filter((x) => !keptKeys.has(x.key) && (current.counts?.[x.key] ?? 0) > 0);
   if (blocked.length) {
     const names = blocked.map((x) => `${x.name} (${current.counts?.[x.key]} ${current.counts?.[x.key] === 1 ? "person" : "people"})`).join(", ");

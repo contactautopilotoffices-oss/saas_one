@@ -5,7 +5,7 @@ import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, re
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useReducedMotion } from 'framer-motion';
 import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Plus, Send, UserPlus, X } from 'lucide-react';
-import { boardColumns, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { boardColumns, canManuallyMoveStage, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { DEFAULT_OUTREACH, stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import { recordOrigin, type CandidateRecord, type Position, type PositionMember, type Stage, type StageNotification } from '@/backend/lib/candidates/types';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
@@ -21,6 +21,7 @@ import RecordForm from './RecordForm';
 import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
 import SourcingDialog from './SourcingDialog';
 import { RemarkDialog } from './Remarks';
+import { JobApplicationTag } from './ResultCard';
 import { retryStages, StageChip, StageOptions, stagesFailed, TONE_CHIP, TONE_DOT, useRejectionReasons, useStages } from './stage-ui';
 import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD,  EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
 
@@ -189,6 +190,7 @@ const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy
                     {/* Owner 2026-11-25: the panel's rating, and a referral, at a glance on the card. */}
                     <ScoreTag score={member.score} />
                     {isReferral(r) && <Tag tone="info" icon={UserPlus} title={`Source: ${r?.candidateSource}`}>Referral</Tag>}
+                    {r?.hasJobApplication && <JobApplicationTag />}
                     {r?.hasResume === true && <Tag tone="success">Resume</Tag>}
                     {r?.hasResume === false && <Tag tone="warn">No resume</Tag>}
                     {member.stageChangedByName && <span className="min-w-0 max-w-full truncate text-xs text-text-secondary" title={`Moved here by ${member.stageChangedByName}`}>{member.stageChangedByName}</span>}
@@ -333,6 +335,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     };
 
     const move = async (member: PositionMember, stageKey: Stage, remark: string | null = null) => {
+        if (!canManuallyMoveStage(member.stage, stageKey)) return;
         const stage = findStage(stageList?.stages ?? [], stageKey);
         if (!stage || stage.hidden || stageKey === member.stage || !position || busy) return;
         // Owner 2026-11-21 (spec): a reason to reject or to move back a round, as for a stage that needs a remark.
@@ -355,7 +358,8 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         const saved = res.data.member;
         const record = saved.record ? { ...saved.record, hasResume: saved.record.hasResume ?? member.record?.hasResume } : null;
         setMembers(current => current?.id === position.id ? { id: current.id, list: [{ ...saved, record, score: member.score }, ...current.list.filter(m => m.id !== member.id)] } : current);
-        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
+        if (res.data.member.screeningNoteMissing) notify(`${record?.fullName ?? 'Candidate'} moved to ${stage.name}. Screening note hasn’t been saved.`, 'info');
+        else if (res.data.screening?.note) notify(res.data.screening.note, 'error');
         else notify(`${record?.fullName ?? 'Candidate'} → ${stage.name}`, 'success');
         if (res.data.notification && record && !record.blacklisted) {
             setOutreach({ record, positionId: position.id, positionTitle: position.title, stage, remark, notification: res.data.notification });
@@ -641,11 +645,11 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                         const r = m.record;
                                         return (
                                             <tr key={m.id} className="hover:bg-surface-elevated">
-                                                <td className="px-4 py-2"><button type="button" disabled={!r} onClick={() => openMember(m, (list ?? []).map(x => x.id), 'this position')} className="font-semibold text-text-primary underline-offset-2 hover:underline disabled:no-underline">{r?.fullName ?? 'Record removed'}</button></td>
+                                                <td className="px-4 py-2"><div className="flex flex-wrap items-center gap-1"><button type="button" disabled={!r} onClick={() => openMember(m, (list ?? []).map(x => x.id), 'this position')} className="font-semibold text-text-primary underline-offset-2 hover:underline disabled:no-underline">{r?.fullName ?? 'Record removed'}</button>{r?.hasJobApplication && <JobApplicationTag />}</div></td>
                                                 <td className="max-w-[260px] truncate px-3 py-2 text-text-secondary">{r ? [r.currentDesignation, r.currentOrganization, r.location].filter(Boolean).join(' · ') : ''}</td>
                                                 <td className="px-3 py-2">
                                                     <select aria-label={`Stage of ${r?.fullName ?? 'candidate'}`} value={m.stage} disabled={busy} onChange={e => void move(m, e.target.value)} className="h-8 max-w-[240px] cursor-pointer rounded-lg border border-border bg-surface px-1.5 text-sm font-semibold text-text-primary outline-none focus:border-primary disabled:opacity-60">
-                                                        <StageOptions groups={groups} current={stageOf(m)} />
+                                                        <StageOptions groups={groups.map(g => ({ ...g, stages: g.stages.filter(s => s.key === m.stage || canManuallyMoveStage(m.stage, s.key)) })).filter(g => g.stages.length)} current={stageOf(m)} />
                                                     </select>
                                                 </td>
                                                 <td className="px-3 py-2">{m.score ? <ScoreTag score={m.score} /> : <span className="text-text-tertiary">—</span>}</td>
