@@ -127,6 +127,7 @@ export const CSV_COLUMNS: Record<string, string[]> = {
     company_domain: ['company_domain', 'domain', 'website'],
     target_area: ['target_area', 'area', 'location', 'city'],
     industry: ['industry', 'sector'],
+    score: ['score', 'lead_score', 'priority'],
 };
 
 /**
@@ -151,18 +152,19 @@ export const CSV_FIELD_GUIDE: {
     { field: 'company_domain', need: 'optional', note: 'Used by the Do Not Contact check to block a whole company.' },
     { field: 'target_area', need: 'optional', note: 'Andheri East, MIDC, Marol. Shown as a column in the tracker.' },
     { field: 'industry', need: 'optional', note: 'Shown under the company name.' },
+    { field: 'score', need: 'optional', note: 'HOT, WARM or COLD. Missing or invalid becomes WARM: COLD leads are excluded from every WhatsApp queue, so a silent COLD default would mean nobody gets messaged.' },
 ];
 
 /** A ready-to-fill template, so nobody has to guess the header spelling. */
 export function csvTemplate(): string {
     const headers = [
         'first_name', 'last_name', 'company', 'designation',
-        'phone', 'email', 'linkedin_url', 'company_domain', 'target_area', 'industry',
+        'phone', 'email', 'linkedin_url', 'company_domain', 'target_area', 'industry', 'score',
     ];
     const example = [
         'Asha', 'Mehta', 'Orgful Technologies', 'Founder',
         '9812345670', 'asha@orgful.com', 'https://www.linkedin.com/in/ashamehta',
-        'orgful.com', 'Andheri East', 'SaaS',
+        'orgful.com', 'Andheri East', 'SaaS', 'HOT',
     ];
     return `${headers.join(',')}\n${example.join(',')}\n`;
 }
@@ -178,6 +180,8 @@ export interface CsvLead {
     company_domain?: string;
     target_area?: string;
     industry?: string;
+    /** HOT | WARM | COLD. The WhatsApp queues only serve HOT and WARM. */
+    score?: string;
 }
 
 export interface CsvParseResult {
@@ -248,6 +252,10 @@ export function normaliseCsvRows(rows: Record<string, unknown>[]): CsvParseResul
             company_domain: pick(row, 'company_domain') || undefined,
             target_area: pick(row, 'target_area') || undefined,
             industry: pick(row, 'industry') || undefined,
+            score: (() => {
+                const v = pick(row, 'score').toUpperCase();
+                return v === 'HOT' || v === 'WARM' || v === 'COLD' ? v : undefined;
+            })(),
         });
     });
 
