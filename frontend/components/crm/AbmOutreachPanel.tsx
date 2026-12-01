@@ -1,7 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Inbox, Search, FlaskConical, Phone, Mail, Linkedin } from 'lucide-react';
+import { Inbox, Search, FlaskConical, Phone, Mail, Linkedin, PhoneCall, UserRound } from 'lucide-react';
+import type { CallStatus } from '@/frontend/lib/crm/abmCadence';
 
 /**
  * "Outreach by person" — who is being contacted and how far along they are.
@@ -32,6 +33,14 @@ export interface AbmPerson {
     replied_at: string | null;
     reply_intent: string | null;
     stopped: boolean;
+    /** The number itself, for whoever owes the call. */
+    phone?: string | null;
+    called_at?: string | null;
+    /** Whether a call is owed, coming up, missed or done. */
+    call?: CallStatus;
+    /** The BD person who launched this lead's campaign. */
+    owner_name?: string | null;
+    owned_by_me?: boolean;
 }
 
 const TOUCH_STEPS = [
@@ -176,6 +185,7 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                             <tr className="text-[11px] text-text-secondary uppercase tracking-wider bg-surface-elevated/60">
                                 <th className="text-left font-bold py-2.5 px-4">Person</th>
                                 <th className="text-left font-bold py-2.5 px-4">Company</th>
+                                <th className="text-left font-bold py-2.5 px-4">Owner</th>
                                 <th className="text-left font-bold py-2.5 px-4">Reachable</th>
                                 <th className="text-left font-bold py-2.5 px-4">8-day progress</th>
                                 <th className="text-right font-bold py-2.5 px-4">Day</th>
@@ -208,6 +218,13 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                             <span className="block text-xs text-text-secondary">{p.target_area}</span>
                                         )}
                                     </td>
+                                    <td className="py-3 px-4 text-xs text-text-primary whitespace-nowrap">
+                                        {p.owned_by_me ? (
+                                            <span className="inline-flex items-center gap-1 font-black text-orange-700 dark:text-orange-300">
+                                                <UserRound className="w-3 h-3" /> You
+                                            </span>
+                                        ) : p.owner_name || <span className="text-text-secondary">Unassigned</span>}
+                                    </td>
                                     <td className="py-3 px-4">
                                         {p.has_phone || p.has_email || p.has_linkedin ? (
                                             <span className="flex items-center gap-1.5 text-text-secondary">
@@ -221,20 +238,39 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                     </td>
                                     <td className="py-3 px-4">
                                         <span className="flex items-center gap-1">
-                                            {TOUCH_STEPS.map((s) => (
-                                                <span
-                                                    key={s.key}
-                                                    title={`${s.label}: ${p.touches[s.key] ? 'sent' : 'not yet'}`}
-                                                    className={`w-6 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center transition-colors ${
-                                                        p.touches[s.key]
-                                                            ? 'bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-sm shadow-emerald-500/25'
-                                                            : 'bg-surface-elevated text-text-secondary border border-border'
-                                                    }`}
-                                                >
-                                                    {s.short}
-                                                </span>
-                                            ))}
+                                            {TOUCH_STEPS.map((s) => {
+                                                const done = p.touches[s.key];
+                                                // The call step carries its own urgency: owed now, or missed.
+                                                const callState = s.key === 'called' && !done ? p.call?.state : undefined;
+                                                const tone = done
+                                                    ? 'bg-gradient-to-br from-emerald-400 to-teal-500 text-white shadow-sm shadow-emerald-500/25'
+                                                    : callState === 'due'
+                                                        ? 'bg-orange-600 text-white ring-2 ring-orange-300 dark:ring-orange-800 animate-pulse motion-reduce:animate-none'
+                                                        : callState === 'missed'
+                                                            ? 'bg-rose-600 text-white'
+                                                            : 'bg-surface-elevated text-text-secondary border border-border';
+                                                const state = done ? 'done' : callState === 'due' ? 'call owed now' : callState === 'missed' ? 'window missed' : 'not yet';
+                                                return (
+                                                    <span
+                                                        key={s.key}
+                                                        title={`${s.label}: ${state}`}
+                                                        className={`w-6 h-5 rounded-md text-[10px] font-black inline-flex items-center justify-center transition-colors ${tone}`}
+                                                    >
+                                                        {s.short}
+                                                    </span>
+                                                );
+                                            })}
                                         </span>
+                                        {p.call?.state === 'due' && (
+                                            <span className="mt-1 flex items-center gap-1 text-[11px] font-black text-orange-700 dark:text-orange-300">
+                                                <PhoneCall className="w-3 h-3" /> Call owed now
+                                            </span>
+                                        )}
+                                        {p.call?.state === 'missed' && (
+                                            <span className="mt-1 block text-[11px] font-black text-rose-600 dark:text-rose-400">
+                                                Call window missed
+                                            </span>
+                                        )}
                                     </td>
                                     <td className="py-3 px-4 text-right text-text-primary tabular-nums">
                                         {p.day === null ? '—' : p.day > 8 ? (

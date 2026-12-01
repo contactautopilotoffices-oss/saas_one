@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 import { sendWhatsapp, isAisensyConfigured } from '@/backend/lib/crm/aisensy';
+import { notifyAbmCallsDue, type CallForNotify } from '@/backend/lib/crm/abmCallNotify';
+import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
 
 /**
  * GET /api/cron/abm-cadence — the 8-day WhatsApp cadence, hourly.
@@ -60,6 +62,48 @@ const TOUCHES = [
 /** Never message more than this in one run, whatever the queues say. */
 const MAX_PER_RUN = 50;
 
+/**
+ * Notify the campaign owner about every call that is owed right now: anyone
+ * who replied, and HOT leads on day 4 or 5. Uses the same callStatus() the
+ * tracker page uses, so the alert and the "Call now" flag cannot disagree.
+ */
+async function alertCallsDue(abm: NonNullable<ReturnType<typeof getAbmClient>>) {
+    const { data, error } = await abm
+        .from('abm_leads')
+        .select('id, first_name, last_name, company, designation, phone, campaign, score, stage, sequence_start, replied_at, called_at')
+        .is('called_at', null)
+        .not('phone', 'is', null)
+        .or('replied_at.not.is.null,score.eq.HOT')
+        .limit(500);
+    if (error) return { due: 0, notified: 0, error: error.message };
+
+    type Row = {
+        id: string; first_name: string | null; last_name: string | null; company: string | null;
+        designation: string | null; phone: string | null; campaign: string | null; score: string | null;
+        stage: string | null; sequence_start: string | null; replied_at: string | null; called_at: string | null;
+    };
+
+    const due: CallForNotify[] = [];
+    for (const l of (data || []) as unknown as Row[]) {
+        // Schema-test rows are not real prospects; nobody should be paged for them.
+        if (/^(selftest|test)[_-]?/i.test(l.campaign || '')) continue;
+        const status = callStatus({
+            score: l.score, stage: l.stage, day: sequenceDay(l.sequence_start),
+            has_phone: Boolean(l.phone), replied_at: l.replied_at, called_at: l.called_at,
+        });
+        if (status?.state !== 'due') continue;
+        due.push({
+            id: l.id, first_name: l.first_name, last_name: l.last_name, company: l.company,
+            designation: l.designation, phone: l.phone, campaign: l.campaign,
+            reason: status.reason, daysLeft: status.daysLeft,
+        });
+    }
+
+    const out = await notifyAbmCallsDue(due);
+    if (out.error) console.error('[cron/abm-cadence] call alerts failed:', out.error);
+    return { due: due.length, ...out };
+}
+
 export async function GET(request: NextRequest) {
     const authHeader = request.headers.get('authorization');
     if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
@@ -68,8 +112,13 @@ export async function GET(request: NextRequest) {
 
     const abm = getAbmClient();
     if (!abm) return NextResponse.json({ ok: true, skipped: 'ABM is not configured on this deployment' });
+
+    // Call alerts first, and independent of WhatsApp: a call is owed whether
+    // or not AiSensy is configured, and it is the one step only a person can do.
+    const calls = await alertCallsDue(abm);
+
     if (!isAisensyConfigured()) {
-        return NextResponse.json({ ok: true, skipped: 'AISENSY_API_KEY is not set, so nothing can be sent' });
+        return NextResponse.json({ ok: true, calls, skipped: 'AISENSY_API_KEY is not set, so nothing can be sent' });
     }
 
     const summary = {
@@ -147,5 +196,5 @@ export async function GET(request: NextRequest) {
         }
     }
 
-    return NextResponse.json({ ok: true, ...summary });
+    return NextResponse.json({ ok: true, calls, ...summary });
 }
