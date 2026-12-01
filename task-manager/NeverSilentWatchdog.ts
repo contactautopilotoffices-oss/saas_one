@@ -85,7 +85,8 @@ export async function defaultWatchdogIO(): Promise<WatchdogIO> {
     return {
         async listOverdue(olderThan, newerThan) {
             const { data, error } = await table().select('id, message_id, phone, phone_key, received_at')
-                .in('route', ['task_import', 'smart_chat', 'task_router']).is('replied_at', null).is('apology_sent_at', null)
+                // 'brain' (2026-11-14): a message the Unified Brain took and could not answer gets the same apology
+                .in('route', ['task_import', 'smart_chat', 'task_router', 'brain']).is('replied_at', null).is('apology_sent_at', null)
                 .lt('received_at', olderThan).gte('received_at', newerThan)
                 .order('received_at', { ascending: true }).limit(200);
             if (error) throw error;
@@ -141,5 +142,9 @@ export async function runBotHousekeeping(): Promise<{ watchdog: WatchdogResult |
     } catch (err) { console.warn('[BotHousekeeping] watchdog skipped:', err instanceof Error ? err.message : err); }
     try { const { runPhase5Housekeeping } = await import('./BotLearningHousekeeping'); out.phase5 = await runPhase5Housekeeping(); }
     catch (err) { console.warn('[BotHousekeeping] Phase 5 skipped:', err instanceof Error ? err.message : err); }
+    // 2026-11-19: carry on a ticket sorting rules test that was cut short (backend/lib/ticketing/sortRulesStore.ts).
+    // Only continues runs already started (daily cron or the button); never drafts, never makes rules live.
+    try { const { dailyRulesStep } = await import('@/backend/lib/ticketing/sortRulesStore'); await dailyRulesStep(new Date(), 15_000, { startNew: false }); }
+    catch (err) { console.warn('[BotHousekeeping] ticket rules step skipped:', err instanceof Error ? err.message : err); }
     return out;
 }

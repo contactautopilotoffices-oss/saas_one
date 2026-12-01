@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { NotificationService } from '@/backend/services/NotificationService';
+import { getAllConfiguredAssigneeIds, getLevelAssigneeIds, getLevelAssigneeCandidates, getTicketPropertyId } from '@/backend/lib/hr/levelAssignees';
+import { resolveCaller, isCallerError, forbidden } from '@/backend/lib/auth/callerAccess';
+import { inTicketOrg, mayActOnHrTicket } from '@/backend/lib/auth/hrTicketAccess';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -46,12 +49,15 @@ async function resolveOwnerTypeUserId(ownerType: string | undefined, ticket: any
     return null;
 }
 
+/** GET /api/hr/tickets/{id} One HR ticket with its comments and history, if the signed-in caller may open it. Anonymous tickets stay anonymous. */
 export async function GET(
     request: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
     try {
         const { id } = await params;
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
         const { data: ticket, error } = await supabaseAdmin
             .from('hr_tickets')
             .select(`
@@ -76,9 +82,10 @@ export async function GET(
         if (error || !ticket) {
             return NextResponse.json({ success: false, error: 'Ticket not found' }, { status: 404 });
         }
+        if (!(await inTicketOrg(caller, ticket))) return forbidden('Forbidden: no access to this HR ticket');
 
-        const { searchParams } = new URL(request.url);
-        const reqUserId = searchParams.get('userId');
+        // The signed-in caller, never a ?userId= from the URL.
+        const reqUserId: string | null = caller.userId;
         const orgSuperAdminRoles = ['org_super_admin', 'master_admin', 'super_admin'];
         const hrRoles = ['hr', 'hr_head', 'hr_manager', 'hr_ops'];
 
@@ -148,16 +155,9 @@ export async function GET(
                 .maybeSingle();
 
             const configObj = orgSettings?.notification_matrix?.hr_escalation_config || orgSettings?.hr_escalation_config || {};
-            let flowAssigneesConfig = configObj.flow_assignees || {};
-            while (flowAssigneesConfig && flowAssigneesConfig.flow_assignees) {
-                flowAssigneesConfig = flowAssigneesConfig.flow_assignees;
-            }
             const tType = ticket.ticket_type || ticket.category?.ticket_type || '';
-            const configAssigneesForType = new Set<string>();
-            const flowObj = flowAssigneesConfig[tType] || {};
-            Object.values(flowObj).forEach((val: any) => {
-                if (Array.isArray(val)) val.forEach((id: string) => configAssigneesForType.add(id));
-            });
+            // Anyone configured in this ticket type's chain (default people or any property rule) can open it
+            const configAssigneesForType = getAllConfiguredAssigneeIds(configObj, tType);
             if (reqUserId && (configAssigneesForType.has(reqUserId) || (myProfile?.id && configAssigneesForType.has(myProfile.id)))) {
                 isDesignatedAdminConfigAssignee = true;
             }
@@ -213,8 +213,58 @@ export async function GET(
             }
         }
 
+        // Resolve past level assignees from audit logs & assigned_history so historical steps show the actual handlers
+        const pastLevelAssigneeIds: Record<number, string> = {};
+        const createdLog = (ticket.audit_logs || []).find((l: any) => l.action === 'CREATED');
+        if (createdLog?.new_values?.assigned_to) {
+            pastLevelAssigneeIds[1] = createdLog.new_values.assigned_to;
+        } else if (Array.isArray(ticket.assigned_history) && ticket.assigned_history.length > 0) {
+            pastLevelAssigneeIds[1] = ticket.assigned_history[0];
+        }
+
+        for (const log of (ticket.audit_logs || [])) {
+            const act = (log.action || '').toUpperCase();
+            if (act.includes('ESCALAT')) {
+                const lvl = Number(log.new_values?.level || log.new_values?.current_level || act.match(/L(\d+)/)?.[1]);
+                const assignedId = log.new_values?.assigned_to || log.new_values?.assigned_to_user_id;
+                if (lvl && assignedId) {
+                    pastLevelAssigneeIds[lvl] = assignedId;
+                }
+                const oldLvl = Number(log.old_values?.level || log.old_values?.current_level);
+                const oldAssigned = log.old_values?.assigned_to || log.old_values?.assigned_to_user_id;
+                if (oldLvl && oldAssigned && !pastLevelAssigneeIds[oldLvl]) {
+                    pastLevelAssigneeIds[oldLvl] = oldAssigned;
+                }
+            }
+        }
+
+        if (ticket.current_level && ticket.assigned_to_user_id) {
+            pastLevelAssigneeIds[ticket.current_level] = ticket.assigned_to_user_id;
+        }
+
+        const historyUserMap = new Map<string, string>();
+        const neededUserIds = Array.from(new Set(Object.values(pastLevelAssigneeIds).filter(Boolean)));
+        if (neededUserIds.length > 0) {
+            try {
+                const { data: histUsers } = await supabaseAdmin
+                    .from('users')
+                    .select('id, full_name, email')
+                    .in('id', neededUserIds);
+                (histUsers || []).forEach(u => {
+                    historyUserMap.set(u.id, u.full_name || u.email || 'Handler');
+                });
+            } catch (err) {
+                console.warn('Error fetching history users for escalation flow:', err);
+            }
+        }
+
         // Resolve names for each escalation level authority
-        let l1Name = ticket.assigned_to?.full_name || ticket.assigned_to?.email || 'L1 Manager';
+        let l1Name = 'L1 Manager';
+        if (ticket.current_level === 1 && ticket.assigned_to) {
+            l1Name = ticket.assigned_to.full_name || ticket.assigned_to.email || l1Name;
+        } else if (pastLevelAssigneeIds[1] && historyUserMap.has(pastLevelAssigneeIds[1])) {
+            l1Name = historyUserMap.get(pastLevelAssigneeIds[1])!;
+        }
         let l2Name = 'HR Ops';
         let l3Name = 'HR Head';
         let l4Name = 'Director';
@@ -300,7 +350,7 @@ export async function GET(
         };
 
         // Build dynamic escalation flow array for any category/ticket type level count
-        let flowAssigneesConfig: any = {};
+        let escalationConfig: any = {};
         let flowLevelsConfig: any = {};
         let manualEscalationConfig: any = {};
         try {
@@ -318,10 +368,7 @@ export async function GET(
                 .maybeSingle();
 
             const configObj = orgSettings?.notification_matrix?.hr_escalation_config || orgSettings?.hr_escalation_config || {};
-            flowAssigneesConfig = configObj.flow_assignees || {};
-            while (flowAssigneesConfig && flowAssigneesConfig.flow_assignees) {
-                flowAssigneesConfig = flowAssigneesConfig.flow_assignees;
-            }
+            escalationConfig = configObj;
             flowLevelsConfig = configObj.flow_levels || {};
             manualEscalationConfig = configObj.manual_escalation || {};
         } catch (e) {
@@ -345,10 +392,22 @@ export async function GET(
         const escalationFlow: Array<{ level: number; label: string; assignee: string }> = [];
         for (let i = 1; i <= totalLevelsCount; i++) {
             let assigneeName = '';
-            const stepAssignees = flowAssigneesConfig[tType]?.[String(i)] || flowAssigneesConfig[tType]?.[i];
-            
-            // 1. Dynamic check: Are specific user(s) assigned in Admin Config for this level?
-            if (Array.isArray(stepAssignees) && stepAssignees.length > 0) {
+            // A. If this is the active level currently being handled:
+            if (i === ticket.current_level && ticket.assigned_to?.full_name) {
+                assigneeName = ticket.assigned_to.full_name;
+            }
+
+            // B. If this is a past completed level, retrieve the actual handler from audit history:
+            if (!assigneeName && i < ticket.current_level) {
+                const pastUid = pastLevelAssigneeIds[i];
+                if (pastUid && historyUserMap.has(pastUid)) {
+                    assigneeName = historyUserMap.get(pastUid)!;
+                }
+            }
+
+            // C. Dynamic check: Are specific user(s) assigned in Admin Config for this level?
+            const stepAssignees = getLevelAssigneeIds(escalationConfig, tType, i, getTicketPropertyId(ticket));
+            if (!assigneeName && Array.isArray(stepAssignees) && stepAssignees.length > 0) {
                 const filterOr = stepAssignees.map((id: string) => `id.eq.${id},user_id.eq.${id}`).join(',');
                 const { data: targetProfs } = await supabaseAdmin
                     .from('employee_profiles')
@@ -365,7 +424,7 @@ export async function GET(
                 }
             }
 
-            // 2. If not explicitly assigned, check the designated ownerType from Admin Config
+            // D. If not explicitly assigned, check the designated ownerType from Admin Config / default role
             if (!assigneeName) {
                 const currentLevelMeta = (customFlowLevels || []).find((l: any) => l.level === i);
                 const ownerType = currentLevelMeta?.ownerType;
@@ -383,7 +442,7 @@ export async function GET(
                 }
             }
 
-            // 3. Fallback to ticket.assigned_to ONLY if no assignee was resolved from admin config
+            // E. Fallback to ticket.assigned_to ONLY if this is the active current level
             if (!assigneeName && ticket.current_level === i && ticket.assigned_to?.full_name) {
                 assigneeName = ticket.assigned_to.full_name;
             }
@@ -499,8 +558,7 @@ export async function GET(
         // hr_tickets.assigned_to_user_id can only hold the primary handler, so the full roster is resolved
         // here and returned as assigned_level_users for the detail view to render.
         try {
-            const curLevelAssignees = flowAssigneesConfig[tType]?.[String(ticket.current_level || 1)]
-                || flowAssigneesConfig[tType]?.[ticket.current_level || 1];
+            const curLevelAssignees = getLevelAssigneeIds(escalationConfig, tType, ticket.current_level || 1, getTicketPropertyId(ticket));
 
             const levelUsers: any[] = [];
             if (Array.isArray(curLevelAssignees) && curLevelAssignees.length > 0) {
@@ -512,6 +570,7 @@ export async function GET(
 
                 (levelProfiles || []).forEach((lp: any) => {
                     const resolvedId = lp.user_id || lp.id;
+                    if (resolvedId && (resolvedId === ticket.raised_by_user_id || lp.id === ticket.raised_by_user_id)) return;
                     if (levelUsers.some(lu => lu.id === resolvedId)) return;
                     levelUsers.push({
                         id: resolvedId,
@@ -703,7 +762,12 @@ export async function PATCH(
 ) {
     try {
         const { id } = await params;
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
         const body = await request.json();
+        // The acting person is always the signed-in caller, never a value from the request body.
+        body.actor_user_id = caller.userId;
+        if (body.resolved_by_user_id) body.resolved_by_user_id = caller.userId;
         const { status, assigned_to_user_id, current_level, actor_user_id, priority, escalate, escalation_reason, resolution_note, resolved_by_user_id, action, acknowledgement_note } = body;
 
         const { data: existing, error: fetchErr } = await supabaseAdmin
@@ -714,6 +778,12 @@ export async function PATCH(
 
         if (fetchErr || !existing) {
             return NextResponse.json({ success: false, error: 'Ticket not found' }, { status: 404 });
+        }
+        if (!(await inTicketOrg(caller, existing))) return forbidden('Forbidden: no access to this HR ticket');
+        {
+            const confOrAnon = Boolean(existing.is_confidential) || Boolean(existing.is_anonymous)
+                || ['confidential_feedback', 'confidential', 'anonymous_feedback'].includes(existing.ticket_type);
+            if (!confOrAnon && !(await mayActOnHrTicket(caller, existing))) return forbidden('Forbidden: you cannot update this HR ticket');
         }
 
         const cleanUuid = (val: any): string | null => {
@@ -760,7 +830,51 @@ export async function PATCH(
         const updates: any = { updated_at: new Date().toISOString() };
         if (status) updates.status = status;
         if (priority) updates.priority = priority;
-        if (cleanUuid(assigned_to_user_id)) updates.assigned_to_user_id = cleanUuid(assigned_to_user_id);
+        if (cleanUuid(assigned_to_user_id)) {
+            const targetUserId = cleanUuid(assigned_to_user_id)!;
+            if (targetUserId === existing.raised_by_user_id) {
+                return NextResponse.json({ success: false, error: 'Cannot assign ticket to the employee who raised it.' }, { status: 400 });
+            }
+
+            // Ticket assignment must strictly follow Admin Config
+            const tType = existing.ticket_type || 'grievance';
+            let configObj: any = {};
+            try {
+                const { data: orgSettings } = await supabaseAdmin
+                    .from('organization_settings')
+                    .select('hr_escalation_config, notification_matrix')
+                    .eq('organization_id', existing.organization_id)
+                    .maybeSingle();
+                configObj = orgSettings?.notification_matrix?.hr_escalation_config || orgSettings?.hr_escalation_config || {};
+            } catch (cfgErr) {
+                console.warn('Could not read admin escalation config on PATCH ticket assignment:', cfgErr);
+            }
+
+            const configuredIds = getAllConfiguredAssigneeIds(configObj, tType);
+            let isConfigured = configuredIds.has(targetUserId);
+
+            if (!isConfigured) {
+                // Check if target user holds an Admin Config designated authority
+                const { data: targetProfile } = await supabaseAdmin
+                    .from('employee_profiles')
+                    .select('is_hr_authority, is_hr_manager_authority, is_director_authority')
+                    .eq('user_id', targetUserId)
+                    .maybeSingle();
+
+                if (targetProfile?.is_hr_authority || targetProfile?.is_hr_manager_authority || targetProfile?.is_director_authority) {
+                    isConfigured = true;
+                }
+            }
+
+            if (!isConfigured) {
+                return NextResponse.json({
+                    success: false,
+                    error: 'Ticket can only be assigned to a designated handler configured in Admin Config.'
+                }, { status: 400 });
+            }
+
+            updates.assigned_to_user_id = targetUserId;
+        }
         if (resolution_note !== undefined) updates.resolution_note = resolution_note;
 
         const currentSnapshot = existing.employee_snapshot || {};
@@ -948,32 +1062,32 @@ export async function PATCH(
 
             // Resolve next level owner: Admin Config step assignees first, then the level's configured owner type
             let nextAssigneeId: string | null = null;
-            let flowAssigneesConfig = configObj.flow_assignees || {};
-            while (flowAssigneesConfig && flowAssigneesConfig.flow_assignees) {
-                flowAssigneesConfig = flowAssigneesConfig.flow_assignees;
-            }
-            const levelCustomAssignees = flowAssigneesConfig[tType]?.[String(nextLevel)] || flowAssigneesConfig[tType]?.[nextLevel];
+            // Property-aware: Grievance / HR Query use the ticket property's people when a rule exists
+            const levelCustomAssignees = getLevelAssigneeCandidates(configObj, tType, nextLevel, getTicketPropertyId(existing));
 
-            if (Array.isArray(levelCustomAssignees) && levelCustomAssignees.length > 0) {
-                const firstEmpId = levelCustomAssignees[0];
-                const { data: targetProfile } = await supabaseAdmin
+            if (levelCustomAssignees.length > 0) {
+                const { data: matchedProfiles } = await supabaseAdmin
                     .from('employee_profiles')
-                    .select('user_id')
-                    .or(`id.eq.${firstEmpId},user_id.eq.${firstEmpId}`)
-                    .not('user_id', 'is', null)
-                    .limit(1)
-                    .maybeSingle();
+                    .select('id, user_id')
+                    .or(`id.in.(${levelCustomAssignees.join(',')}),user_id.in.(${levelCustomAssignees.join(',')})`);
 
-                if (targetProfile?.user_id) {
-                    nextAssigneeId = targetProfile.user_id;
-                } else {
-                    const { data: uRec } = await supabaseAdmin
-                        .from('users')
-                        .select('id')
-                        .eq('id', firstEmpId)
-                        .maybeSingle();
-                    if (uRec?.id) nextAssigneeId = uRec.id;
+                for (const targetId of levelCustomAssignees) {
+                    const prof = (matchedProfiles || []).find(p => p.id === targetId || p.user_id === targetId);
+                    let resolvedId = prof?.user_id;
+                    if (!resolvedId) {
+                        const { data: uRec } = await supabaseAdmin
+                            .from('users')
+                            .select('id')
+                            .eq('id', targetId)
+                            .maybeSingle();
+                        if (uRec?.id) resolvedId = uRec.id;
+                    }
+                    if (resolvedId && resolvedId !== existing.raised_by_user_id) {
+                        nextAssigneeId = resolvedId;
+                        break;
+                    }
                 }
+
             }
 
             if (!nextAssigneeId) {

@@ -29,7 +29,7 @@ const AddMemberModal = ({ isOpen, onClose, orgId, orgName, properties, fixedProp
     const [superTenantPropertyIds, setSuperTenantPropertyIds] = useState<string[]>([]);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const isOrgWideRole = ['org_super_admin', 'ops_super_admin', 'super_tenant', 'procurement', 'accounts', 'hr', 'hr_head', 'tech', 'it', 'design'].includes(role);
+    const isOrgWideRole = ['org_super_admin', 'ops_super_admin', 'super_tenant', 'procurement', 'accounts', 'hr', 'hr_head', 'tech', 'it', 'design', 'bd_rep', 'bd_admin'].includes(role);
 
     const SKILL_OPTIONS: Record<string, { code: string; label: string; icon: any }[]> = {
         mst: [
@@ -252,7 +252,6 @@ const AddMemberModal = ({ isOpen, onClose, orgId, orgName, properties, fixedProp
                                             <option value="staff">General Staff</option>
                                             <option value="soft_service_staff">Soft Service Staff</option>
                                             <option value="soft_service_supervisor">Soft Service Supervisor</option>
-                                            <option value="soft_service_manager">Soft Service Manager</option>
                                             <option value="mst">MST (Maintenance)</option>
                                             <option value="procurement">Procurement</option>
                                         </optgroup>
@@ -273,6 +272,11 @@ const AddMemberModal = ({ isOpen, onClose, orgId, orgName, properties, fixedProp
                                                 <option value="design">Design</option>
                                             </optgroup>
                                         )}
+
+                                        <optgroup label="Business Development">
+                                            <option value="bd_rep">BD Representative</option>
+                                            <option value="bd_admin">BD Admin</option>
+                                        </optgroup>
 
                                         <optgroup label="Human Resources">
                                             <option value="hr">HR Executive</option>

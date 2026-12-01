@@ -92,6 +92,10 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
             { code: 'technical', label: 'Technical', icon: Wrench },
             { code: 'soft_services', label: 'Soft Services', icon: Sparkles },
         ],
+        // Owner 2026-11-16: a supervisor needs the soft-service skill to join the soft-service assignment pool.
+        soft_service_supervisor: [
+            { code: 'soft_services', label: 'Soft Services', icon: Sparkles },
+        ],
     };
 
     const toggleSkill = (code: string) => {
@@ -139,7 +143,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
         // while the dashboard is still resolving its organization/property.
         invalidateUsersRequest();
         const requestId = usersRequestId.current;
-        if (!orgId && !propertyId) {
+        if (!orgId && (!propertyId || propertyId === 'all')) {
             shownCacheKey.current = null;
             setUsers([]);
             setLoadError(null);
@@ -147,7 +151,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
             return;
         }
 
-        const cacheKey = directoryCacheKey(authUserIdRef.current, orgId, propertyId);
+        const cacheKey = directoryCacheKey(authUserIdRef.current, orgId, propertyId === 'all' ? undefined : propertyId);
         const controller = new AbortController();
         usersAbortController.current = controller;
         if (!quiet) setLoadStatus('loading');
@@ -155,7 +159,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
 
         try {
             const params = new URLSearchParams();
-            if (propertyId) params.set('propertyId', propertyId);
+            if (propertyId && propertyId !== 'all') params.set('propertyId', propertyId);
             if (orgId) params.set('orgId', orgId);
 
             const response = await fetch(`/api/users/list?${params.toString()}`, { signal: controller.signal });
@@ -185,7 +189,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
     }, [orgId, propertyId, invalidateUsersRequest]);
 
     useEffect(() => {
-        const cacheKey = directoryCacheKey(authUserIdRef.current, orgId, propertyId);
+        const cacheKey = directoryCacheKey(authUserIdRef.current, orgId, propertyId === 'all' ? undefined : propertyId);
         let saved = cacheKey ? directoryCache.get(cacheKey) : undefined;
         if (saved && Date.now() - saved.at > DIRECTORY_CACHE_TTL_MS) {
             directoryCache.delete(cacheKey!);
@@ -618,8 +622,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
         if (lower === 'ops_super_admin' || lower === 'master_admin') return 'Ops Super Admin';
         if (lower === 'property_admin') return 'Property Admin';
         if (lower === 'mst') return 'MST (Technician)';
-        if (lower === 'soft_service_manager') return 'Soft Service Manager';
-        if (lower === 'soft_service_supervisor') return 'Soft Service Supervisor';
+        if (lower === 'soft_service_manager' || lower === 'soft_service_supervisor') return 'Soft Service Supervisor';
         if (lower === 'soft_service_staff' || lower === 'soft_services' || lower === 'soft_service') return 'Soft Service Staff';
         if (lower === 'staff') return 'Staff';
         if (lower === 'procurement' || lower === 'procurement_user') return 'Procurement';
@@ -1048,7 +1051,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
                                                         </div>
                                                     </div>
 
-                                                    {(editingRole === 'mst' || editingRole === 'staff') && (
+                                                    {SKILL_OPTIONS[editingRole] && (
                                                         <div className="space-y-2 pt-2 border-t border-slate-100">
                                                             <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest px-1">Selected Skills</p>
                                                             <div className="space-y-1">
@@ -1258,7 +1261,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
                                             <option value="staff">Staff</option>
                                             <option value="mst">MST</option>
                                             <option value="security">Security</option>
-                                            <option value="soft_service_manager">Soft Service Manager</option>
+                                            <option value="soft_service_manager">Soft Service Supervisor</option>
                                         </select>
                                     </div>
                                 </div>

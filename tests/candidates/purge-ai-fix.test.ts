@@ -9,7 +9,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
 
-import { AI_FIX_JSON_SCHEMA, applyFixes, convertValue, fixRowPrompt, proposeFixes } from "../../backend/lib/candidates/ai-fix";
+import { AI_FIX_JSON_SCHEMA, applyFixes, convertValue, discardRows, fixRowPrompt, proposeFixes } from "../../backend/lib/candidates/ai-fix";
 import { findLiveSheetByName, importSheet } from "../../backend/lib/candidates/import";
 import type { JsonCaller, JsonRequest } from "../../backend/lib/candidates/models";
 import { parseSheet } from "../../backend/lib/candidates/parse-sheet";
@@ -63,43 +63,27 @@ describe("permanent delete, clear all, bulk delete, AI fix", () => {
     await db.close();
   });
 
-  it("deletes a sheet permanently: its records and rows go, people with another record stay", async () => {
+  it("retains sheets and records when permanent deletion is requested", async () => {
     const a = await upload("A.xlsx", [AMIT, CHITER]);
     await upload("B.xlsx", [CHITER]);
+    await assert.rejects(purgeSheet(client, ORG, a.sheetId), /retained/);
     assert.equal(await count("candidates"), 2);
-
-    const result = await purgeSheet(client, ORG, a.sheetId);
-    assert.deepEqual(result, { sheets: 1, records: 2, people: 1 });
-    assert.equal((await q("select 1 from public.candidate_sheets where id = $1", [a.sheetId])).length, 0);
-    assert.equal((await q("select 1 from public.candidate_sheet_rows where sheet_id = $1", [a.sheetId])).length, 0);
-    const people = await q<{ full_name: string }>("select full_name from public.candidates where organization_id = $1", [ORG]);
-    assert.deepEqual(people.map((p) => p.full_name), ["Chiter Sain Singh"], "Amit had no other record; Chiter is in B");
+    assert.equal((await q("select id from candidate_sheets where id = $1", [a.sheetId])).length, 1);
+    assert.equal((await q("select id from candidate_sheet_rows where sheet_id = $1", [a.sheetId])).length, 2);
   });
 
-  it("refuses to delete a sheet that is still importing", async () => {
-    const [b] = (await listSheets(client, ORG, false)).sheets;
-    await q("update public.candidate_sheets set status = 'importing' where id = $1", [b.id]);
-    await assert.rejects(purgeSheet(client, ORG, b.id), /still importing/);
-    await q("update public.candidate_sheets set status = 'ready' where id = $1", [b.id]);
-  });
-
-  it("moves selected or all matching records to deleted, and purges only deleted records", async () => {
+  it("archives selected and matching records without allowing permanent deletion", async () => {
     await upload("C.xlsx", [AMIT, RAVI]);
     const ravi = await matchingRecordIds(client, ORG, { q: "ravi" }, 100);
     assert.equal(ravi.length, 1);
-
-    assert.equal(await purgeRecords(client, ORG, ravi).then((r) => r.records), 0, "a live record is not purged");
+    await assert.rejects(purgeRecords(client, ORG, ravi), /retained/);
     assert.equal(await deleteRecords(client, ORG, USER, ravi), 1);
-    assert.equal(await deleteRecords(client, ORG, USER, ravi), 0, "already deleted");
-
+    assert.equal(await deleteRecords(client, ORG, USER, ravi), 0);
+    await assert.rejects(purgeRecords(client, ORG, ravi), /retained/);
     const all = await matchingRecordIds(client, ORG, {}, 100);
-    assert.equal(all.length, (await listRecords(client, ORG, { pageSize: 100 })).total);
     assert.equal(await deleteRecords(client, ORG, USER, all), all.length);
     assert.equal((await listRecords(client, ORG, {})).total, 0);
-
-    const purged = await purgeRecords(client, ORG, ravi);
-    assert.deepEqual(purged, { records: 1, people: 1 });
-    assert.equal((await q("select 1 from public.candidates where full_name = 'Ravi Kumar'")).length, 0);
+    assert.equal((await q("select id from candidates where full_name = 'Ravi Kumar'")).length, 1);
   });
 
   it("lists the model job and keeps the JSON schema's fields in step with the allowed fields", () => {
@@ -225,6 +209,44 @@ describe("permanent delete, clear all, bulk delete, AI fix", () => {
     assert.match(log.error, /no model answered/);
   });
 
+  // Owner 2026-11-12: "mass discard means deleting those rows which the AI could not fix".
+  it("deletes flagged rows from View issues: the records move to deleted and the rows leave Needs review", async () => {
+    const f = await upload("F.xlsx", [YES, SHIFTED]);
+    assert.equal(f.rowsFlagged, 2);
+    const live = async () => (await listRecords(client, ORG, { sheetId: f.sheetId, pageSize: 100 })).total;
+    const flagged = async () => (await listSheets(client, ORG, false)).sheets.find((s) => s.id === f.sheetId)!.flaggedCount;
+    assert.equal(await live(), 2);
+
+    const first = await discardRows(client, { orgId: ORG, userId: USER, sheetId: f.sheetId, rowNumbers: [2, 99] });
+    assert.deepEqual(first, { deleted: 1, closed: 1, flaggedCount: 1 }, "row 99 does not exist and is ignored");
+    assert.equal(await live(), 1);
+    assert.equal(await flagged(), 1);
+    const rows = await sheetIssues(client, ORG, f.sheetId);
+    const row2 = rows.find((r) => r.rowNumber === 2)!;
+    assert.deepEqual(row2.issues, [], "nothing left to review on the deleted row");
+    // Owner 2026-11-16: "Already in the database" is a note about the person, not an issue; it stays as it is.
+    assert.ok(row2.fixed.filter((note) => !note.includes("Already in the database")).every((note) => /\(record deleted by HR\)$/.test(note)));
+    assert.ok(rows.find((r) => r.rowNumber === 3)!.issues.length > 0, "the other row is untouched");
+    const [gone] = await q<{ deleted_by: string | null; n: number }>(
+      "select max(deleted_by::text) as deleted_by, count(*)::int as n from public.candidate_applications where sheet_id = $1 and deleted_at is not null", [f.sheetId],
+    );
+    assert.deepEqual(gone, { deleted_by: USER, n: 1 }, "moved to deleted (restorable), not erased");
+
+    // Again on the same row: nothing more to do.
+    assert.deepEqual(await discardRows(client, { orgId: ORG, userId: USER, sheetId: f.sheetId, rowNumbers: [2] }), { deleted: 0, closed: 0, flaggedCount: 1 });
+
+    // A row whose record was deleted in the Candidates tab is closed too, so it does not stay stuck in Needs review.
+    const [left] = (await listRecords(client, ORG, { sheetId: f.sheetId, pageSize: 100 })).records;
+    await deleteRecords(client, ORG, USER, [left.id]);
+    assert.deepEqual(await discardRows(client, { orgId: ORG, userId: USER, sheetId: f.sheetId, rowNumbers: [3] }), { deleted: 0, closed: 1, flaggedCount: 0 });
+  });
+
+  it("deletes rows only in the caller's organisation", async () => {
+    const g = await upload("G.xlsx", [YES]);
+    await assert.rejects(discardRows(client, { orgId: OTHER_ORG, userId: USER, sheetId: g.sheetId, rowNumbers: [2] }));
+    assert.equal((await listRecords(client, ORG, { sheetId: g.sheetId, pageSize: 100 })).total, 1);
+  });
+
   it("shows email and phone to the model only when a problem is about them", async () => {
     const record = (await listRecords(client, ORG, { q: "noor" })).records[0];
     const base = { rowNumber: 2, applicationId: record.id, raw: { "Candidate Name": "Noor", "Email ID": "noor@@x", "Phone Number": "98" }, record };
@@ -233,17 +255,15 @@ describe("permanent delete, clear all, bulk delete, AI fix", () => {
     assert.doesNotMatch(fixRowPrompt("r1", { ...base, issues: ["Email \"noor@@x\" is not a valid address"] }), /Candidate Name|Noor\b/);
   });
 
-  it("clears all candidate data of one organisation only, keeping search history", async () => {
+  it("blocks clearing recruitment data and preserves both organisations", async () => {
     await upload("Other.xlsx", [AMIT], OTHER_ORG);
     await createRecord(client, ORG, USER, { fullName: "Hand Added", email: "hand@x.com" });
     await q("insert into public.candidate_search_logs (organization_id, query, top_n) values ($1, 'bms', 5)", [ORG]);
 
-    const result = await clearAllCandidateData(client, ORG);
-    assert.ok(result.sheets >= 3 && result.records > 0 && result.people > 0);
-    for (const table of ["candidate_sheets", "candidates", "candidate_applications", "candidate_fix_logs"]) {
-      assert.equal(await count(table), 0, table);
-    }
-    assert.equal((await q("select 1 from public.candidate_sheet_rows r join public.candidate_sheets s on s.id = r.sheet_id where s.organization_id = $1", [ORG])).length, 0);
+    const before = await count("candidate_applications");
+    await assert.rejects(clearAllCandidateData(client, ORG), /retained/);
+    assert.equal(await count("candidate_applications"), before);
+    assert.ok(await count("candidates") > 0);
     assert.equal(await count("candidate_search_logs"), 1, "search history is kept");
     assert.equal(await count("candidates", OTHER_ORG), 1, "another organisation is untouched");
   });

@@ -10,9 +10,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { JsonCaller } from "./models";
-import { comparePoolSize, EMBEDDING_MODEL, MAX_QUERY_LENGTH } from "./config";
+import { comparePoolSize, EMBEDDING_MODEL, MAX_QUERY_LENGTH, meaningIndexOn, RANK_POOL } from "./config";
 import { embedQuery } from "./embeddings";
-import { compact, parseQuery, searchTextFor, specChips, type SearchSpec } from "./query-spec";
+import { filterRecords } from "./filter-search";
+import { describeFilters, specFromFilters, type SearchFilters } from "./filters";
+import { compact, parseQuery, searchTextFor, specChips, type Preferences, type SearchSpec } from "./query-spec";
 import { CandidateActionError, getRecordRows, toRecord } from "./records";
 import { rerank } from "./rerank";
 import { TOP_N_MAX, TOP_N_MIN, type SearchResponse } from "./types";
@@ -67,7 +69,8 @@ export async function searchCandidates(
   const text = searchTextFor(spec, query);
   let embedding: number[] | null = null;
   try {
-    embedding = await (deps.embed ?? embedQuery)(spec.summary ? `${spec.summary}. ${text}` : text);
+    // With the index switched off (config.ts) the query is not embedded either: filters and words only.
+    if (deps.embed || meaningIndexOn()) embedding = await (deps.embed ?? embedQuery)(spec.summary ? `${spec.summary}. ${text}` : text);
   } catch (error) {
     // Owner 2026-11-03: HR is not told about the embedding service; the search still uses filters and keywords.
     console.warn("[candidates] query embedding failed", error instanceof Error ? error.message : error);
@@ -99,8 +102,11 @@ export async function searchCandidates(
   const hits = (data ?? []) as HybridRow[];
   const matchingCount = hits[0]?.matching_count ?? 0;
   const rows = await getRecordRows(client, orgId, hits.map((h) => h.application_id));
-  const byId = new Map(rows.map((row) => [row.id, toRecord(row)]));
-  const records = hits.map((h) => byId.get(h.application_id)).filter((r): r is NonNullable<typeof r> => Boolean(r));
+  const { eligibleCandidateIds } = await import("./candidate-consent");
+  const eligible = await eligibleCandidateIds(client, orgId, [...new Set(rows.map(row => row.candidate_id))]);
+  const byId = new Map(rows.filter(row => eligible.has(row.candidate_id)).map((row) => [row.id, toRecord(row)]));
+  const seen=new Set<string>();
+  const records = hits.map((h) => byId.get(h.application_id)).filter((r): r is NonNullable<typeof r> => {if(!r || seen.has(r.candidateId))return false;seen.add(r.candidateId);return true;});
   const retrievedAt = Date.now();
 
   // 3. Rank.
@@ -137,6 +143,63 @@ export async function searchCandidates(
     topN,
     matchingCount,
     comparedCount: records.length,
+    aiRanked,
+    notices,
+    searchId,
+  };
+}
+
+/**
+ * "Rank with AI" on the filter panel (owner 2026-11-06): the same ranking step as a plain-English search, on the records
+ * the filters matched, in the order HR sees them. No parse call and no embedding: the filters already say what is wanted.
+ */
+export async function rankFiltered(
+  client: SupabaseClient,
+  orgId: string,
+  userId: string,
+  filters: SearchFilters,
+  prefer: Preferences,
+  jobText: string,
+  deps: SearchDeps = {},
+): Promise<SearchResponse> {
+  const started = Date.now();
+  const notices: string[] = [];
+  const matched = await filterRecords(client, orgId, filters, 1, RANK_POOL, deps.today,true);
+  const retrievedAt = Date.now();
+
+  const spec = specFromFilters(filters, prefer);
+  const query = jobText.trim() || spec.summary;
+  const { results, aiRanked, model } = await rerank(query, spec, matched.records, TOP_N_MAX, deps.caller);
+  if (matched.records.length && !aiRanked) notices.push("AI ranking is unavailable right now. Please try again in a moment.");
+  if (matched.total > matched.records.length) notices.push(`AI compared the first ${matched.records.length} of ${matched.total} in the current order. Add a filter or change the sort to compare others.`);
+  const done = Date.now();
+
+  const searchId = await logSearch(client, {
+    organization_id: orgId,
+    user_id: userId,
+    query: query.slice(0, MAX_QUERY_LENGTH),
+    top_n: TOP_N_MAX,
+    spec,
+    matching_count: matched.total,
+    compared_count: matched.records.length,
+    result_ids: results.map((r) => r.record.id),
+    ai_parsed: false,
+    ai_ranked: aiRanked,
+    notices,
+    parse_ms: 0,
+    retrieve_ms: retrievedAt - started,
+    rerank_ms: done - retrievedAt,
+    total_ms: done - started,
+    parse_model: null,
+    rank_model: model,
+  });
+
+  return {
+    results,
+    understood: { summary: describeFilters(filters), chips: [] },
+    topN: TOP_N_MAX,
+    matchingCount: matched.total,
+    comparedCount: matched.records.length,
     aiRanked,
     notices,
     searchId,

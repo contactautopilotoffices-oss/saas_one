@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useParams } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import { Toast } from '@/frontend/components/ui/Toast';
-import { ClipboardCheck, LayoutGrid, History, FileBarChart, Settings, FlaskConical } from 'lucide-react';
+import { ClipboardCheck, LayoutGrid, History, FileBarChart, Settings, FlaskConical, Brain } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import SOPTemplateManager from './SOPTemplateManager';
 import SOPCompletionHistory from './SOPCompletionHistory';
@@ -13,18 +14,25 @@ import SOPCompletionDetail from './SOPCompletionDetail';
 import SOPReportSection from './SOPReportSection';
 import { SOPChecklistSettingsSection } from './SOPChecklistSettingsSection';
 import { SOPVisionTestingModal } from './SOPVisionTestingModal';
+import SOPAiLearningLoop from './SOPAiLearningLoop';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
+import { normalizeSopRole, resolveSopUserRole, type SopMembershipLike } from './resolveSopRole';
+
+export { resolveSopUserRole, type SopMembershipLike };
 
 interface SOPDashboardProps {
     propertyId?: string;
     propertyIds?: string[];
+    organizationId?: string;
     propertySelector?: React.ReactNode;
     headerRight?: React.ReactNode;
 }
 
-const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, propertySelector, headerRight }) => {
+const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, organizationId, propertySelector, headerRight }) => {
     const isMultiProperty = !!propertyIds && propertyIds.length > 0;
-    const { membership } = useAuth();
+    const { user, membership, isLoading: authLoading, isMembershipLoading } = useAuth();
+    const routeParams = useParams() as Record<string, string | string[] | undefined> | null;
+    const routeOrgId = typeof routeParams?.orgId === 'string' ? routeParams.orgId : undefined;
 
     // Parse initial view and parameters from URL or sessionStorage
     const initialParams = (() => {
@@ -33,7 +41,7 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
             const urlParams = new URLSearchParams(window.location.search);
             const explicitView = urlParams.get('view') || urlParams.get('sop_view') || (urlParams.get('tab') !== 'checklist' ? urlParams.get('tab') : null);
             const savedView = sessionStorage.getItem(`sop_active_view_${propertyId || 'global'}`);
-            const validViews = ['list', 'runner', 'history', 'detail', 'reports', 'settings'];
+            const validViews = ['list', 'runner', 'history', 'detail', 'reports', 'settings', 'learning'];
 
             const active = (explicitView && validViews.includes(explicitView))
                 ? explicitView
@@ -66,7 +74,7 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
         }
     })();
 
-    const [activeView, setActiveView] = useState<'list' | 'runner' | 'history' | 'detail' | 'reports' | 'settings'>(initialParams.view as any);
+    const [activeView, setActiveView] = useState<'list' | 'runner' | 'history' | 'detail' | 'reports' | 'settings' | 'learning'>(initialParams.view as any);
     const [returnView, setReturnView] = useState<'list' | 'history' | null>(null);
     const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(initialParams.templateId);
     const [selectedCompletionId, setSelectedCompletionId] = useState<string | null>(initialParams.completionId);
@@ -76,9 +84,15 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
     const [viewingPropertyId, setViewingPropertyId] = useState<string | null>(initialParams.propId);
     const [showVisionLab, setShowVisionLab] = useState(false);
 
-    // Sync active view and parameters to sessionStorage & URL so refreshing stays on the exact current view
+    const [isLoading, setIsLoading] = useState(true);
+    const [userRole, setUserRole] = useState<string>('');
+    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+    const [historyFilter, setHistoryFilter] = useState<'all' | 'due' | 'missed' | 'completed'>('all');
+    const { invalidateCache } = useDataCache();
+
+    // Sync active view and parameters to sessionStorage & URL once auth/role state settles
     useEffect(() => {
-        if (typeof window === 'undefined') return;
+        if (typeof window === 'undefined' || isLoading) return;
         try {
             sessionStorage.setItem(`sop_active_view_${propertyId || 'global'}`, activeView);
 
@@ -101,63 +115,50 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                     url.searchParams.delete('completionId');
                     url.searchParams.delete('completionDate');
                 }
-                window.history.replaceState(window.history.state, '', url.toString());
+                const nextUrl = url.toString();
+                if (nextUrl !== window.location.href) {
+                    window.history.replaceState(window.history.state, '', nextUrl);
+                }
             }
         } catch {}
-    }, [activeView, propertyId, selectedTemplateId, selectedCompletionId, selectedCompletionDate, viewingCompletionId, viewingCompletionTemplateId]);
-
-    const [isLoading, setIsLoading] = useState(true);
-    const [userRole, setUserRole] = useState<string>('');
-    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-    const [historyFilter, setHistoryFilter] = useState<'all' | 'due' | 'missed' | 'completed'>('all');
-    const { invalidateCache } = useDataCache();
+    }, [activeView, isLoading, propertyId, selectedTemplateId, selectedCompletionId, selectedCompletionDate, viewingCompletionId, viewingCompletionTemplateId]);
 
     useEffect(() => {
-        // Determine user role for this property
-        const fetchUserRole = async () => {
-            try {
-                if (propertyId) {
-                    const property = membership?.properties?.find(p => p.id === propertyId);
-                    if (property?.role) {
-                        setUserRole(property.role);
-                    } else if (membership?.org_role) {
-                        setUserRole(membership.org_role);
-                    } else {
-                        setUserRole('staff');
-                    }
-                } else if (isMultiProperty && propertyIds) {
-                    // Check if they are an admin on ANY of the properties being viewed
-                    const hasAdminRole = membership?.properties?.some(p => 
-                        propertyIds.includes(p.id) && 
-                        ['property_admin', 'org_admin', 'org_super_admin', 'master_admin', 'ops_super_admin'].includes(p.role?.toLowerCase() || '')
-                    );
-                    
-                    if (hasAdminRole) {
-                        setUserRole('property_admin');
-                    } else if (membership?.org_role) {
-                        setUserRole(membership.org_role);
-                    } else {
-                        setUserRole('staff');
-                    }
-                } else {
-                    setUserRole(membership?.org_role || 'staff');
-                }
-            } catch (err) {
-                console.error('Error fetching user role:', err);
-            } finally {
-                setIsLoading(false);
-            }
+        // Wait for auth & membership before falling back to 'staff' so admins aren't bounced to 'history'
+        if (authLoading || isMembershipLoading || (Boolean(user) && !membership)) {
+            setIsLoading(true);
+            return;
+        }
+        try {
+            const resolved = resolveSopUserRole({
+                membership,
+                propertyId,
+                propertyIds,
+                organizationId,
+                routeOrgId,
+            });
+            setUserRole(resolved.userRole);
+        } catch (err) {
+            console.error('Error fetching user role:', err);
+        } finally {
+            setIsLoading(false);
+        }
+    }, [propertyId, propertyIds, organizationId, routeOrgId, membership, authLoading, isMembershipLoading, user]);
+
+    const { normalizedUserRole, isAdmin, isOrgSuperAdmin } = (() => {
+        const resolved = resolveSopUserRole({
+            membership,
+            propertyId,
+            propertyIds,
+            organizationId,
+            routeOrgId,
+        });
+        return {
+            normalizedUserRole: userRole ? normalizeSopRole(userRole) : resolved.userRole,
+            isAdmin: resolved.isAdmin,
+            isOrgSuperAdmin: resolved.isOrgSuperAdmin,
         };
-
-        fetchUserRole();
-    }, [propertyId, propertyIds, membership, isMultiProperty]);
-
-    const isAdmin = ['property_admin', 'org_admin', 'org_super_admin', 'master_admin', 'ops_super_admin'].includes(userRole.toLowerCase());
-    const isOrgSuperAdmin = Boolean(
-        membership?.is_master_admin ||
-        (membership?.org_role && ['org_super_admin', 'master_admin', 'ops_super_admin'].includes(membership.org_role.toLowerCase())) ||
-        ['org_super_admin', 'master_admin', 'ops_super_admin'].includes((userRole || '').toLowerCase())
-    );
+    })();
 
     // Non-admin users should only be defaulted to history if currently on admin-only 'list' view
     useEffect(() => {
@@ -273,7 +274,7 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
 
                     {/* Right side: headerRight (notification bell etc) */}
                     <div className="flex items-center gap-2">
-                        {isAdmin && (activeView === 'list' || activeView === 'history' || activeView === 'reports' || activeView === 'settings') && (
+                        {isAdmin && (activeView === 'list' || activeView === 'history' || activeView === 'reports' || activeView === 'settings' || activeView === 'learning') && (
                             <div className="hidden md:flex bg-slate-100 p-0.5 rounded-lg border border-slate-200">
                                 <button
                                     onClick={() => setActiveView('list')}
@@ -303,6 +304,14 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                                     <Settings size={12} />
                                     Settings
                                 </button>
+                                <button
+                                    onClick={() => setActiveView('learning')}
+                                    className={`flex items-center gap-1.5 px-3 py-1 rounded-md text-[10px] font-black uppercase tracking-widest transition-all ${activeView === 'learning' ? 'bg-violet-600 text-white shadow-sm' : 'text-violet-700 hover:text-violet-900'}`}
+                                    title="SOP Checklist AI Learning Loop & Standing Prompt Memory"
+                                >
+                                    <Brain size={12} />
+                                    AI Learning Loop
+                                </button>
                                 {isOrgSuperAdmin && (
                                     <button
                                         onClick={() => setShowVisionLab(true)}
@@ -320,44 +329,51 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                 </div>
 
                 {/* Mobile View Toggle - Separate Row for accessibility */}
-                {isAdmin && (activeView === 'list' || activeView === 'history' || activeView === 'reports' || activeView === 'settings') && (
+                {isAdmin && (activeView === 'list' || activeView === 'history' || activeView === 'reports' || activeView === 'settings' || activeView === 'learning') && (
                     <div className="md:hidden px-3 pb-1">
-                        <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 w-full">
+                        <div className="flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 w-full overflow-x-auto">
                             <button
                                 onClick={() => setActiveView('list')}
-                                className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeView === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                                className={`flex-1 min-w-[65px] flex items-center justify-center gap-1 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'list' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
                             >
-                                <LayoutGrid size={12} />
+                                <LayoutGrid size={11} />
                                 Templates
                             </button>
                             <button
                                 onClick={() => setActiveView('history')}
-                                className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeView === 'history' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                                className={`flex-1 min-w-[60px] flex items-center justify-center gap-1 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'history' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
                             >
-                                <History size={12} />
+                                <History size={11} />
                                 History
                             </button>
                             <button
                                 onClick={() => setActiveView('reports')}
-                                className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeView === 'reports' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                                className={`flex-1 min-w-[60px] flex items-center justify-center gap-1 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'reports' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
                             >
-                                <FileBarChart size={12} />
+                                <FileBarChart size={11} />
                                 Reports
                             </button>
                             <button
                                 onClick={() => setActiveView('settings')}
-                                className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all ${activeView === 'settings' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
+                                className={`flex-1 min-w-[60px] flex items-center justify-center gap-1 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'settings' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'}`}
                             >
-                                <Settings size={12} />
+                                <Settings size={11} />
                                 Settings
+                            </button>
+                            <button
+                                onClick={() => setActiveView('learning')}
+                                className={`flex-1 min-w-[70px] flex items-center justify-center gap-1 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest transition-all ${activeView === 'learning' ? 'bg-violet-600 text-white shadow-sm' : 'text-violet-700 bg-violet-50/70'}`}
+                            >
+                                <Brain size={11} />
+                                Learning
                             </button>
                             {isOrgSuperAdmin && (
                                 <button
                                     onClick={() => setShowVisionLab(true)}
-                                    className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-[10px] font-black uppercase tracking-widest text-violet-700 bg-violet-50 transition-all border border-violet-200"
+                                    className="flex-1 min-w-[65px] flex items-center justify-center gap-1 py-2 rounded-lg text-[9px] font-black uppercase tracking-widest text-violet-700 bg-violet-50 transition-all border border-violet-200"
                                 >
-                                    <FlaskConical size={12} />
-                                    Vision Lab
+                                    <FlaskConical size={11} />
+                                    Vision
                                 </button>
                             )}
                         </div>
@@ -405,9 +421,11 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                                 )}
 
                                 {activeView === 'reports' && isAdmin && (
-                                    <SOPReportSection 
-                                        propertyId={propertyId!}
+                                    <SOPReportSection
+                                        propertyId={propertyId}
+                                        propertyIds={isMultiProperty ? propertyIds : undefined}
                                         isAdmin={isAdmin}
+                                        onViewRun={handleViewDetail}
                                     />
                                 )}
 
@@ -415,6 +433,21 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                                     <SOPChecklistSettingsSection 
                                         propertyId={propertyId}
                                         isAdmin={isAdmin}
+                                        isOrgSuperAdmin={isOrgSuperAdmin}
+                                    />
+                                )}
+
+                                {activeView === 'settings' && isAdmin && !propertyId && (
+                                    <div className="p-8 text-center text-slate-500">
+                                        <p className="text-sm font-semibold text-slate-700">Select a specific property</p>
+                                        <p className="text-xs text-slate-400 mt-1">Checklist settings are configured per property. Choose a property from the selector above.</p>
+                                    </div>
+                                )}
+
+                                {activeView === 'learning' && (
+                                    <SOPAiLearningLoop
+                                        propertyId={propertyId}
+                                        organizationId={organizationId}
                                         isOrgSuperAdmin={isOrgSuperAdmin}
                                     />
                                 )}

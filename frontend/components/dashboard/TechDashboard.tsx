@@ -1,19 +1,21 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-    Building2, ChevronDown, ClipboardList, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, LogOut,
-    Menu, Mic, Plus, ScanFace, Settings, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, X, Zap,
+    BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, LogOut,
+    Menu, Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, X, Zap,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
+import PanelToggle from '@/frontend/components/ui/PanelToggle';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
 import TabLoading from './TabLoading';
-import { isRequestsView, RequestsViewSwitcher, type RequestsView } from '@/frontend/components/tickets/RequestsWorkspace';
+import { isRequestsView, RequestsNewButton, RequestsViewSwitcher, type RequestsView } from '@/frontend/components/tickets/RequestsWorkspace';
 
 /**
  * Tech console (owner 2026-10-22): the Tech team's own dashboard. It is a separate copy, not the Super Admin console:
@@ -24,6 +26,8 @@ import { isRequestsView, RequestsViewSwitcher, type RequestsView } from '@/front
 const TaskManagerSuperuserDashboard = dynamic(() => import('@/frontend/components/task-manager/TaskManagerSuperuserDashboard'), { loading: TabLoading });
 const TaskManagerTestingDashboard = dynamic(() => import('@/frontend/components/task-manager/TaskManagerTestingDashboard'), { loading: TabLoading });
 const MeetingsTab = dynamic(() => import('@/frontend/components/task-manager/meetings/MeetingsTab'), { loading: TabLoading });
+// Owner 2026-11-17: Meeting Room = the booking screen HR, CRM, IT and Design use (property, then room and slot; no credits)
+const BookMeetingRoom = dynamic(() => import('@/app/(dashboard)/[orgId]/book-room/page'), { loading: TabLoading });
 const WaterDashboard = dynamic(() => import('@/frontend/components/water/WaterDashboard').then(m => m.WaterDashboard), { loading: TabLoading });
 const WaterAnalyticsDashboard = dynamic(() => import('@/frontend/components/water/WaterAnalyticsDashboard'), { loading: TabLoading });
 const DieselStaffDashboard = dynamic(() => import('../diesel/DieselStaffDashboard'), { loading: TabLoading });
@@ -37,21 +41,30 @@ const EscalationHierarchyBuilder = dynamic(() => import('@/frontend/components/e
 const PPMModule = dynamic(() => import('@/frontend/components/ppm/PPMModule'), { loading: TabLoading });
 // Owner 2026-10-29: the drive Tech shares with the Design team (the Design console has the same tab)
 const FilesTab = dynamic(() => import('@/frontend/components/files/FilesTab'), { loading: TabLoading });
-// Owner 2026-11-02: Candidate Search (HR candidate sheets, CRUD, AI search with a chosen top N); here for now
-const CandidateSearchTab = dynamic(() => import('@/frontend/components/candidates/CandidateSearchTab'), { loading: TabLoading });
 // Owner 2026-11-02: the Super Admin console's "New" ticket quick action
 const TicketCreateModal = dynamic(() => import('@/frontend/components/tickets/TicketCreateModal'), { loading: () => null });
 // Owner 2026-11-03: Requests = the Super Admin console's Requests tab (one shared component: List / Board / Flow Map,
 // tickets agent strip, every ticket of the organisation) and Settings (shared Settings screen, with Change password)
 const RequestsWorkspace = dynamic(() => import('@/frontend/components/tickets/RequestsWorkspace'), { loading: TabLoading });
 const SettingsView = dynamic(() => import('./SettingsView'), { loading: TabLoading });
+// Owner 2026-11-14: the Brain Console (Unified Brain control room), Tech only
+const BrainConsole = dynamic(() => import('@/frontend/components/brain/BrainConsole'), { loading: TabLoading });
+const HRTicketsContent = dynamic(() => import('@/frontend/components/hr/HRTicketsContent'), { loading: TabLoading });
+// Owner 2026-11-20: "create a new sidebar tab named something like HR configs in the tech dashboard"
+const RecruitmentRaiserSettings = dynamic(() => import('@/frontend/components/admin/RecruitmentRaiserSettings'), { loading: TabLoading });
+// Owner 2026-11-20: "move this Hiring request approvals section to the tech login in HR configs tab"
+const ApprovalSettings = dynamic(() => import('@/frontend/components/candidates/ApprovalSettings'), { loading: TabLoading });
+const HrModelSettings = dynamic(() => import('@/frontend/components/brain/ModelsScreen').then(m => m.HrModelSettings), { loading: TabLoading });
+const DepartmentHeadSettings = dynamic(() => import('@/frontend/components/admin/DepartmentHeadSettings'), { loading: TabLoading });
+// Owner 2026-11-24: the hiring request form's department → designations list
+const HierarchySettings = dynamic(() => import('@/frontend/components/admin/HierarchySettings'), { loading: TabLoading });
 
 type TechTab =
     | 'requests'
-    | 'tasks' | 'control_centre' | 'meetings' | 'vms_face' | 'files' | 'candidates'
+    | 'tasks' | 'control_centre' | 'brain' | 'meetings' | 'meeting_room' | 'vms_face' | 'files' | 'candidates' | 'hr_configs'
     | 'water_logger' | 'water' | 'diesel_logger' | 'diesel' | 'electricity_logger' | 'ppm'
     | 'org_progress' | 'org_efficiency' | 'visitors' | 'escalation'
-    | 'profile' | 'settings';
+    | 'profile' | 'settings' | 'grievance';
 
 interface NavItem { id: TechTab; label: string; icon: React.ComponentType<{ className?: string }> }
 
@@ -65,11 +78,15 @@ const NAV: Array<{ section: string; items: NavItem[] }> = [
         items: [
             { id: 'tasks', label: 'Task Manager', icon: ClipboardList },
             { id: 'control_centre', label: 'Control Centre', icon: FlaskConical },
+            { id: 'brain', label: 'Brain', icon: BrainCircuit },
             // Owner 2026-10-29: Meeting Assistant (record a meeting, review the task list, send the tasks)
             { id: 'meetings', label: 'Meeting Assistant', icon: Mic },
+            { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen },
             { id: 'vms_face', label: 'VMS Face (Testing)', icon: ScanFace },
             { id: 'files', label: 'Files', icon: FolderOpen },
-            { id: 'candidates', label: 'Candidate Search', icon: UserSearch },
+            { id: 'candidates', label: 'Recruitment', icon: UserSearch },
+            // Owner 2026-11-20: HR settings the Tech team owns (who can raise hiring requests)
+            { id: 'hr_configs', label: 'HR Configs', icon: SlidersHorizontal },
         ],
     },
     {
@@ -95,12 +112,30 @@ const NAV: Array<{ section: string; items: NavItem[] }> = [
     {
         section: 'Personal',
         items: [
+            { id: 'grievance', label: 'My Grievances', icon: ShieldCheck },
             { id: 'profile', label: 'Profile', icon: UserCircle },
             { id: 'settings', label: 'Settings', icon: Settings },
         ],
     },
 ];
 const ALL_TABS = NAV.flatMap(s => s.items);
+const SIDEBAR_STORE = 'tech-console-sidebar-collapsed';
+let sidebarNow: boolean | null = null;
+const sidebarWatchers = new Set<() => void>();
+function readSidebar(): boolean {
+    if (sidebarNow !== null) return sidebarNow;
+    try { sidebarNow = localStorage.getItem(SIDEBAR_STORE) === '1'; } catch { sidebarNow = false; }
+    return sidebarNow;
+}
+function watchSidebar(notify: () => void) {
+    sidebarWatchers.add(notify);
+    return () => { sidebarWatchers.delete(notify); };
+}
+function writeSidebar(collapsed: boolean) {
+    sidebarNow = collapsed;
+    try { localStorage.setItem(SIDEBAR_STORE, collapsed ? '1' : '0'); } catch { /* remembered for this visit only */ }
+    sidebarWatchers.forEach(notify => notify());
+}
 const DEFAULT_TAB: TechTab = 'tasks';
 const isTechTab = (v: string | null): v is TechTab => !!v && ALL_TABS.some(t => t.id === v);
 
@@ -136,11 +171,17 @@ export default function TechDashboard() {
     const [properties, setProperties] = useState<Property[]>([]);
     const [errorMsg, setErrorMsg] = useState('');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Owner 2026-11-06: on desktop the sidebar can shrink to icons (remembered per browser); phones keep the slide-in menu.
+    const sidebarCollapsed = useSyncExternalStore(watchSidebar, readSidebar, () => false);
     const [selectorOpen, setSelectorOpen] = useState(false);
     const [showSignOut, setShowSignOut] = useState(false);
     const [showTicketCreate, setShowTicketCreate] = useState(false);
     // Bumped when "New" creates a ticket, so the Requests list reloads.
     const [ticketsVersion, setTicketsVersion] = useState(0);
+
+    const toggleSidebar = () => writeSidebar(!sidebarCollapsed);
+    /** Hidden while the desktop sidebar is collapsed. */
+    const hideCollapsed = sidebarCollapsed ? 'lg:hidden' : '';
 
     useEffect(() => {
         if (!orgId) return;
@@ -164,7 +205,15 @@ export default function TechDashboard() {
         router.replace(`${window.location.pathname}?${next.toString()}`, { scroll: false });
     }, [router]);
 
-    const openTab = (tab: TechTab) => { setSidebarOpen(false); setQuery({ tab, view: null }); };
+    // Owner 2026-11-25: Recruitment (formerly Candidate Search) is its own workspace now; the tab and old links open it.
+    const openTab = (tab: TechTab) => {
+        setSidebarOpen(false);
+        if (tab === 'candidates') { router.push('/recruitment'); return; }
+        setQuery({ tab, view: null });
+    };
+    useEffect(() => {
+        if (tabParam === 'candidates') router.replace('/recruitment');
+    }, [tabParam, router]);
     const pickProperty = (id: string) => { setSelectorOpen(false); setQuery({ propertyId: id === 'all' ? null : id }); };
 
     const activeProperty = properties.find(p => p.id === selectedPropertyId) || null;
@@ -209,7 +258,9 @@ export default function TechDashboard() {
     const propertyFilter = selectedPropertyId === 'all' ? undefined : selectedPropertyId;
 
     return (
-        <div className="flex min-h-screen bg-background font-inter text-foreground">
+        // Owner 2026-11-07: the console scrolls inside <main> (h-dvh + overflow-hidden here), not the page. <body> has
+        // overflow-x: hidden app-wide, which stops position: sticky working against the page; inside <main> it works.
+        <div className="flex h-dvh overflow-hidden bg-background font-inter text-foreground">
             <AnimatePresence>
                 {sidebarOpen && (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
@@ -218,21 +269,23 @@ export default function TechDashboard() {
             </AnimatePresence>
 
             {/* Sidebar */}
-            <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-hidden border-r border-border bg-white transition-all duration-300 ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}`}>
+            <aside className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col overflow-hidden border-r border-border bg-white transition-all duration-300 ${sidebarCollapsed ? 'lg:w-20' : ''} ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}`}>
                 <button type="button" onClick={() => setSidebarOpen(false)} aria-label="Close menu" className="absolute right-4 top-4 rounded-lg p-2 hover:bg-surface-elevated lg:hidden">
                     <X className="h-5 w-5 text-text-secondary" />
                 </button>
                 <div className="flex shrink-0 flex-col items-center gap-1 p-5 pb-3">
-                    <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-10 w-auto object-contain" />
-                    <p className="text-[10px] font-black uppercase tracking-[0.2em] text-text-tertiary">Tech Console</p>
+                    <img src="/autopilot-logo-new.png" alt="Autopilot" className={`h-10 w-auto object-contain ${hideCollapsed}`} />
+                    <p className={`text-[10px] font-black uppercase tracking-[0.2em] text-text-tertiary ${hideCollapsed}`}>Tech Console</p>
+                    <PanelToggle collapsed={sidebarCollapsed} onToggle={toggleSidebar} label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                        className={`hidden lg:flex ${sidebarCollapsed ? '' : 'lg:absolute lg:right-3 lg:top-3'}`} />
                 </div>
-                <nav className="custom-scrollbar min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Tech console">
+                <nav className={`custom-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-4 ${sidebarCollapsed ? 'lg:px-3' : ''}`} aria-label="Tech console">
                     {/* Quick Actions: the Super Admin console's "New" ticket button (OrgAdminDashboard), same look */}
                     <div className="mb-6">
-                        <p className="mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
+                        <p className={`mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500 ${hideCollapsed}`}>
                             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />Quick Actions
                         </p>
-                        <div className="grid grid-cols-3 gap-2.5 px-4">
+                        <div className={`grid grid-cols-3 gap-2.5 px-4 ${sidebarCollapsed ? 'lg:grid-cols-1 lg:px-0' : ''}`}>
                             <button type="button" onClick={() => { setSidebarOpen(false); setShowTicketCreate(true); }} title="Create New Ticket"
                                 className="group flex min-h-[64px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-primary bg-primary p-2.5 text-text-inverse shadow-sm transition-all hover:brightness-110">
                                 <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/20 text-white transition-transform group-hover:scale-110">
@@ -244,7 +297,7 @@ export default function TechDashboard() {
                     </div>
                     {NAV.map(group => (
                         <div key={group.section} className="mb-6">
-                            <p className="mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500">
+                            <p className={`mb-3 flex items-center gap-2 px-4 text-[10px] font-black uppercase tracking-widest text-slate-500 ${hideCollapsed}`}>
                                 <span className="h-3 w-0.5 rounded-full bg-primary" />{group.section}
                             </p>
                             <div className="space-y-1">
@@ -252,26 +305,28 @@ export default function TechDashboard() {
                                     const Icon = item.icon;
                                     const on = activeTab === item.id;
                                     return (
-                                        <button key={item.id} type="button" onClick={() => openTab(item.id)} aria-current={on ? 'page' : undefined}
-                                            className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition-all duration-200 ${on ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}>
-                                            <Icon className="h-4 w-4" />{item.label}
+                                        <button key={item.id} type="button" onClick={() => openTab(item.id)} aria-current={on ? 'page' : undefined} aria-label={item.label} title={sidebarCollapsed ? item.label : undefined}
+                                            className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold transition-all duration-200 ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''} ${on ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}>
+                                            <Icon className="h-4 w-4 shrink-0" /><span className={hideCollapsed}>{item.label}</span>
                                         </button>
                                     );
                                 })}
                             </div>
                         </div>
                     ))}
+                    {/* Owner 2026-11-21: shown only to the people HR Configs picks */}
+                    <div className="mb-6"><HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} rail={sidebarCollapsed} /></div>
                 </nav>
                 <div className="shrink-0 border-t border-border p-4">
-                    <div className="mb-3 flex items-center gap-3 px-2">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-black text-slate-700">{fullName[0]?.toUpperCase()}</span>
-                        <span className="min-w-0">
+                    <div className={`mb-3 flex items-center gap-3 px-2 ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''}`}>
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-black text-slate-700" title={sidebarCollapsed ? fullName : undefined}>{fullName[0]?.toUpperCase()}</span>
+                        <span className={`min-w-0 ${hideCollapsed}`}>
                             <span className="block truncate text-sm font-bold text-text-primary">{fullName}</span>
                             <span className="block text-[10px] font-black uppercase tracking-widest text-text-tertiary">Access: Tech</span>
                         </span>
                     </div>
-                    <button type="button" onClick={() => setShowSignOut(true)} className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold text-rose-600 hover:bg-rose-50">
-                        <LogOut className="h-4 w-4" /> Sign out
+                    <button type="button" onClick={() => setShowSignOut(true)} aria-label="Sign out" title={sidebarCollapsed ? 'Sign out' : undefined} className={`flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-bold text-rose-600 hover:bg-rose-50 ${sidebarCollapsed ? 'lg:justify-center lg:px-0' : ''}`}>
+                        <LogOut className="h-4 w-4 shrink-0" /><span className={hideCollapsed}>Sign out</span>
                     </button>
                 </div>
             </aside>
@@ -291,7 +346,7 @@ export default function TechDashboard() {
             )}
 
             {/* Main */}
-            <main className="w-full min-w-0 flex-1 bg-white lg:ml-72">
+            <main id="main-scroll-container" className={`w-full min-w-0 flex-1 overflow-y-auto bg-white transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border/10 bg-white px-4 md:px-8">
                     <div className="flex min-w-0 items-center gap-3">
                         <button type="button" onClick={() => setSidebarOpen(true)} aria-label="Open menu" className="-ml-2 p-2 text-text-tertiary lg:hidden">
@@ -299,17 +354,21 @@ export default function TechDashboard() {
                         </button>
                         <h1 className="truncate font-display text-xl font-semibold tracking-tight text-text-primary md:text-2xl">{tabLabel}</h1>
                     </div>
-                    {activeTab !== 'tasks' && activeTab !== 'control_centre' && activeTab !== 'meetings' && activeTab !== 'files' && activeTab !== 'candidates' && activeTab !== 'profile' && activeTab !== 'settings' && (
+                    {activeTab !== 'tasks' && activeTab !== 'control_centre' && activeTab !== 'brain' && activeTab !== 'meetings' && activeTab !== 'meeting_room' && activeTab !== 'files' && activeTab !== 'candidates' && activeTab !== 'hr_configs' && activeTab !== 'profile' && activeTab !== 'settings' && activeTab !== 'grievance' && (
                         <div className="flex items-center gap-3">
-                            {propertySelector}
+                            {/* Owner 2026-11-15: on the Requests tab the property choice moves into the page below `lg`, and the
+                                header shows a New button on phones, so the "Requests" heading always has room. */}
+                            {activeTab === 'requests' ? <div className="hidden lg:block">{propertySelector}</div> : propertySelector}
+                            {activeTab === 'requests' && <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreate(true)} />}
                             {/* Requests view switcher: the Super Admin console's, shared */}
                             {activeTab === 'requests' && <RequestsViewSwitcher view={requestsView} onChange={view => setQuery({ view })} />}
                         </div>
                     )}
                 </header>
 
-                <div className="p-4 md:p-8">
-                    {errorMsg && <p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{errorMsg}</p>}
+                {/* Requests tab: the list sets its own 12px phone padding (RequestsWorkspace), so no side padding here below `lg`. */}
+                <div className={activeTab === 'requests' ? 'pt-3 pb-4 lg:p-8' : 'p-4 md:p-8'}>
+                    {errorMsg &&<p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{errorMsg}</p>}
 
                     {needsProperty && selectedPropertyId === 'all' ? (
                         <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -331,14 +390,18 @@ export default function TechDashboard() {
                                     onPropertyChange={pickProperty}
                                     showAgentPulse={true}
                                     onNewRequest={() => setShowTicketCreate(true)}
+                                    onViewChange={view => setQuery({ view })}
                                 />
                             )}
                             {activeTab === 'settings' && <SettingsView />}
+                            {activeTab === 'grievance' && org && <HRTicketsContent orgId={org.id} />}
                             {activeTab === 'tasks' && <TaskManagerSuperuserDashboard orgId={org?.id || ''} />}
                             {activeTab === 'control_centre' && <TaskManagerTestingDashboard orgId={org?.id || ''} />}
+                            {activeTab === 'brain' && org && <BrainConsole orgId={org.id} />}
+                            {activeTab === 'hr_configs' && org && <div className="mx-auto max-w-5xl space-y-6"><RecruitmentRaiserSettings organizationId={org.id} /><DepartmentHeadSettings organizationId={org.id} /><HierarchySettings organizationId={org.id} /><ApprovalSettings orgId={org.id} /><HrModelSettings orgId={org.id} /></div>}
                             {assistantOpened && <div className={activeTab === 'meetings' ? '' : 'hidden'}><MeetingsTab space="tech" /></div>}
+                            {activeTab === 'meeting_room' && <BookMeetingRoom />}
                             {activeTab === 'files' && org && <FilesTab orgId={org.id} team="tech" />}
-                            {activeTab === 'candidates' && org && <CandidateSearchTab orgId={org.id} />}
                             {activeTab === 'vms_face' && propertyFilter && org && <VMSFaceDashboard key={propertyFilter} orgId={org.id} propertyId={propertyFilter} propertyName={activeProperty?.name || ''} />}
                             {activeTab === 'water_logger' && propertyFilter && <WaterDashboard propertyId={propertyFilter} />}
                             {activeTab === 'water' && <WaterAnalyticsDashboard key="water-analytics-tab" propertyId={propertyFilter} orgId={org?.id} properties={properties} />}

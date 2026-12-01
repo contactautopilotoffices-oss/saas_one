@@ -1,0 +1,57 @@
+import { NextResponse } from "next/server";
+
+import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
+import { openRequisitionPosition } from "@/backend/lib/candidates/requisitions";
+import { listPositions } from "@/backend/lib/candidates/positions";
+
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+/** Positions (owner 2026-11-15). Query: orgId, status (open | closed | all; open by default). */
+export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const auth = await requireCandidateAccess(params.get("orgId"));
+  if (auth.error) return auth.error;
+  const status = params.get("status");
+  try {
+    const yours = params.get("scope") === "mine" && !resolveCandidateAccess(auth.roles, "configure");
+    if (params.get("view") === "picker") {
+      let picker = auth.admin.from("candidate_positions").select("id, title, location, openings")
+        .eq("organization_id", auth.orgId).is("deleted_at", null);
+      if (status !== "all") picker = picker.eq("status", status === "closed" ? "closed" : "open");
+      if (yours) picker = picker.or(`recruiter_id.eq.${auth.user.id},and(recruiter_id.is.null,created_by.eq.${auth.user.id})`);
+      const { data, error } = await picker.order("created_at", { ascending: false }).order("id").limit(200);
+      if (!error) return NextResponse.json({ positions: data });
+      if (!["42703", "PGRST204"].includes(error.code)) throw error;
+    }
+    return NextResponse.json({ positions: await listPositions(auth.admin, auth.orgId, status === "closed" || status === "all" ? status : "open", false, yours ? auth.user.id : undefined, params.get("view") !== "pipeline") });
+  } catch (error) {
+    return errorResponse(error, "Couldn't load the positions");
+  }
+}
+
+/**
+ * Save a job description as a position: { orgId, title, location?, department?, jdText?, jdFileName?, filters?, prefer?,
+ * targetDays?, jdLibrary? }. jdLibrary (owner 2026-11-17): { jdId?, version?, save? }, the library JD it came from, or
+ * save its text to the library. `notice` says when the library could not be updated (the position is saved anyway).
+ */
+export async function POST(request: Request) {
+  const body = await readJson(request);
+  if (body instanceof NextResponse) return body;
+  const auth = await requireCandidateAccess(body.orgId);
+  if (auth.error) return auth.error;
+  const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
+  if (limited) return limited;
+  if (typeof body.requisitionId !== "string" || !UUID.test(body.requisitionId)) {
+    return NextResponse.json({ error: "Positions open through approved hiring requests. Raise a hiring request first." }, { status: 409 });
+  }
+  try {
+    const position = await openRequisitionPosition(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body.requisitionId);
+    return NextResponse.json({ position });
+  } catch (error) {
+    return errorResponse(error, "Couldn't save the position");
+  }
+}

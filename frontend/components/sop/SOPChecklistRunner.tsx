@@ -279,12 +279,13 @@ const SOPChecklistRunner: React.FC<SOPChecklistRunnerProps> = ({
                 setCurrentUser(user);
                 console.log('SOPChecklistRunner: User fetched', user?.id);
 
-                // Fetch template (skip property_id filter if not provided — checklist deep-link page)
+                // Fetch template (skip property_id filter if not provided or 'all' — checklist deep-link page)
+                const validPropId = (!propertyId || propertyId === 'undefined' || propertyId === 'null' || propertyId === 'all') ? null : propertyId;
                 let templateQuery = supabase
                     .from('sop_templates')
                     .select(`*, items:sop_checklist_items(*)`)
                     .eq('id', templateId);
-                if (propertyId) templateQuery = (templateQuery as any).eq('property_id', propertyId);
+                if (validPropId) templateQuery = (templateQuery as any).eq('property_id', validPropId);
 
                 const { data: templateData, error: templateError } = await templateQuery.single();
 
@@ -309,7 +310,6 @@ const SOPChecklistRunner: React.FC<SOPChecklistRunnerProps> = ({
                 console.log('SOPChecklistRunner: Template fetched', templateData?.id);
 
                 // Use resolved propertyId — fall back to template row's property_id if prop not passed
-                const validPropId = (!propertyId || propertyId === 'undefined' || propertyId === 'null' || propertyId === 'all') ? null : propertyId;
                 const resolvedPropertyId = validPropId || templateData.property_id;
                 if (!resolvedPropertyId) throw new Error('Property ID could not be resolved for this template. Check RLS on sop_templates or properties table.');
 
@@ -1074,25 +1074,11 @@ const SOPChecklistRunner: React.FC<SOPChecklistRunnerProps> = ({
 
             // Evidence check logic removed per user request (staff can add if they want)
 
-            // 3. Fire-and-forget AI Vision Scoring for any pending items in background (instant, non-blocking!)
+            // 3. Background AI Vision Scoring:
+            // Background evaluation for all unscored photos is reliably handled server-side
+            // via Next.js after() when updating status to 'completed'. No duplicate client-side calls needed.
             const validPropId = (!propertyId || propertyId === 'undefined' || propertyId === 'null' || propertyId === 'all') ? null : propertyId;
             const resolvedPropId = validPropId || completion?.property_id || template?.property_id;
-
-            const itemsNeedingScore = completion.items.filter((c: any) => {
-                const hasPhoto = c.photo_url || (Array.isArray(c.photos) && c.photos.length > 0);
-                const notScoredYet = c.ai_cleanliness_score === null || c.ai_cleanliness_score === undefined || !c.ai_analyzed_at;
-                const isActivelyScoring = Boolean(aiScoring[c.id]);
-                return hasPhoto && (notScoredYet || isActivelyScoring);
-            });
-
-            // Fire in background non-blocking — user NEVER waits for AI
-            itemsNeedingScore.forEach((c: any) => {
-                fetch(`/api/properties/${resolvedPropId}/sop/completions/${completion.id}/score-photo`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ completionItemId: c.id, force: true }),
-                }).catch(e => console.warn('[Background AI Score] Error:', e));
-            });
 
             // Update completion status via API (instant database write)
             const submitRes = await fetch(`/api/properties/${resolvedPropId}/sop/completions/${completion.id}`, {

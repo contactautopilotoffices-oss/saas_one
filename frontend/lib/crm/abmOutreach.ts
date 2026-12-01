@@ -128,6 +128,7 @@ export const CSV_COLUMNS: Record<string, string[]> = {
     target_area: ['target_area', 'area', 'location', 'city'],
     industry: ['industry', 'sector'],
     score: ['score', 'lead_score', 'priority'],
+    why_now: ['why_now', 'icebreaker', 'ice_breaker', 'why now'],
 };
 
 /**
@@ -152,6 +153,7 @@ export const CSV_FIELD_GUIDE: {
     { field: 'company_domain', need: 'optional', note: 'Used by the Do Not Contact check to block a whole company.' },
     { field: 'target_area', need: 'optional', note: 'Andheri East, MIDC, Marol. Shown as a column in the tracker.' },
     { field: 'industry', need: 'optional', note: 'Shown under the company name.' },
+    { field: 'why_now', need: 'optional', note: 'A personal icebreaker for this one person: the words that follow "{company} is", such as "hiring across several roles right now". Leave blank to use the icebreaker chosen in the Messages section.' },
     { field: 'score', need: 'optional', note: 'HOT, WARM or COLD. Missing or invalid becomes WARM: COLD leads are excluded from every WhatsApp queue, so a silent COLD default would mean nobody gets messaged.' },
 ];
 
@@ -159,12 +161,12 @@ export const CSV_FIELD_GUIDE: {
 export function csvTemplate(): string {
     const headers = [
         'first_name', 'last_name', 'company', 'designation',
-        'phone', 'email', 'linkedin_url', 'company_domain', 'target_area', 'industry', 'score',
+        'phone', 'email', 'linkedin_url', 'company_domain', 'target_area', 'industry', 'score', 'why_now',
     ];
     const example = [
         'Asha', 'Mehta', 'Orgful Technologies', 'Founder',
         '9812345670', 'asha@orgful.com', 'https://www.linkedin.com/in/ashamehta',
-        'orgful.com', 'Andheri East', 'SaaS', 'HOT',
+        'orgful.com', 'Andheri East', 'SaaS', 'HOT', 'hiring across several roles right now',
     ];
     return `${headers.join(',')}\n${example.join(',')}\n`;
 }
@@ -182,6 +184,8 @@ export interface CsvLead {
     industry?: string;
     /** HOT | WARM | COLD. The WhatsApp queues only serve HOT and WARM. */
     score?: string;
+    /** This person's own icebreaker: the words after "{company} is". */
+    why_now?: string;
 }
 
 export interface CsvParseResult {
@@ -252,6 +256,7 @@ export function normaliseCsvRows(rows: Record<string, unknown>[]): CsvParseResul
             company_domain: pick(row, 'company_domain') || undefined,
             target_area: pick(row, 'target_area') || undefined,
             industry: pick(row, 'industry') || undefined,
+            why_now: pick(row, 'why_now').replace(/[.!]+$/, '').slice(0, 90) || undefined,
             score: (() => {
                 const v = pick(row, 'score').toUpperCase();
                 return v === 'HOT' || v === 'WARM' || v === 'COLD' ? v : undefined;

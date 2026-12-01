@@ -92,7 +92,7 @@ export function stagesFor(r: RequestDetail): Stage[] {
             key: 'sequence',
             label: 'Sequence running',
             state: 'todo',
-            note: 'The 8-day cadence is driven by a separate Make scenario on an hourly schedule. Nothing is messaged until that scenario is switched on and valid.',
+            note: 'LinkedIn runs through an Oppora sequence launched by Find & run, starting with the connection request on day 1. WhatsApp is sent hourly by this app from day 2. The phone call on day 4 or 5 is the only manual step.',
         },
     ];
 }

@@ -21,7 +21,7 @@ const MAX_IDS = 1000;
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, body.action === "purge" ? "remove_data" : "hr");
   if (auth.error) return auth.error;
   const limited = rateLimited("danger", auth.user.id, DANGER_RATE_LIMIT);
   if (limited) return limited;

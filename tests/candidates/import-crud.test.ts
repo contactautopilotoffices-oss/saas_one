@@ -18,6 +18,9 @@ import type { UploadMode } from "../../backend/lib/candidates/types";
 import { freshDb } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
+// The index is off by default (owner 2026-11-12); these tests are about the index, so they switch it on.
+process.env.CANDIDATE_MEANING_INDEX = "on";
+
 const ORG = "00000000-0000-0000-0000-00000000000a";
 const USER = "00000000-0000-0000-0000-0000000000u1".replace("u1", "01");
 
@@ -124,7 +127,7 @@ describe("import + CRUD against the real schema", () => {
     const records = await visible();
     assert.equal(records.length, 4); // Vignesh was not in the merge file and is kept
     const amit = records.find((r) => r.fullName === "Amit Babu")!;
-    assert.equal(amit.noticePeriodDays, 30);
+    assert.equal(amit.noticePeriodDays, 15,"conflicting incoming notice is kept for HR review");
     assert.equal(amit.indexed, false, "changed text loses its embedding");
     assert.equal(records.find((r) => r.fullName === "Chiter Sain Singh")!.indexed, true, "unchanged text keeps its embedding");
 
@@ -133,7 +136,7 @@ describe("import + CRUD against the real schema", () => {
     assert.equal((await sheetIssues(client, ORG, juneId)).length, 1, "issues report shows the latest upload only");
   });
 
-  it("matches people across sheets by email or phone and refreshes their other records", async () => {
+  it("matches across sheets without replacing existing profile values", async () => {
     const amitMoved = [...AMIT];
     amitMoved[4] = "ER.BABU.AMIT@GMAIL.COM";
     amitMoved[7] = "Pune";
@@ -144,13 +147,13 @@ describe("import + CRUD against the real schema", () => {
 
     const amits = (await visible()).filter((r) => r.fullName === "Amit Babu");
     assert.equal(amits.length, 2);
-    assert.ok(amits.every((r) => r.location === "Pune"), "person fields are shared");
+    assert.ok(amits.every((r) => r.location === "Noida"), "person fields are shared");
     assert.equal(new Set(amits.map((r) => r.candidateId)).size, 1);
     const [june] = await q<{ search_text: string }>(
       "select search_text from public.candidate_applications where sheet_id = $1 and candidate_id = $2",
       [juneId, amits[0].candidateId],
     );
-    assert.match(june.search_text, /Location: Pune/);
+    assert.match(june.search_text, /Location: Noida/);
   });
 
   let julyNewId: string;
@@ -189,7 +192,7 @@ describe("import + CRUD against the real schema", () => {
     });
     assert.equal(matchedExisting, true);
     assert.equal(record.sheetId, null);
-    assert.equal(record.fullName, "Chiter Singh");
+    assert.equal(record.fullName, "Chiter Sain Singh", "adding a source does not overwrite the existing name");
     assert.equal(record.status, "new");
 
     const fresh = await createRecord(client, ORG, USER, { fullName: "New Person", email: "new@x.com", totalExpMonths: 24 });
@@ -199,7 +202,7 @@ describe("import + CRUD against the real schema", () => {
   });
 
   it("edits a record; person fields change every record of that person", async () => {
-    const chiter = (await visible()).find((r) => r.sheetId === juneId && r.candidateId && r.role === "BMS Operator" && r.location === "Noida")!;
+    const chiter = (await visible()).find((r) => r.sheetId === juneId && r.candidateId && r.role === "BMS Operator" && r.fullName === "Chiter Sain Singh")!;
     const updated = await updateRecord(client, ORG, USER, chiter.id, { location: "Thane", status: "shortlisted" });
     assert.equal(updated.location, "Thane");
     assert.equal(updated.status, "shortlisted");

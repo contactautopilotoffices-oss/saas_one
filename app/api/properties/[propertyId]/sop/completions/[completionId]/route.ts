@@ -1,6 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { evaluateCompletionItemCleanliness } from './score-photo/route';
+
+export const maxDuration = 300;
 
 export async function GET(
     request: NextRequest,
@@ -259,9 +262,38 @@ export async function PUT(
             }
 
             if (updates.status === 'completed') {
-                // Non-blocking background evaluation: ensure all completion items with photos are evaluated
-                (async () => {
+                // Background evaluation: ensure all completion items with photos are evaluated and saved (AI properties only)
+                after(async () => {
                     try {
+                        const targetPropId = (propertyId && propertyId !== 'all' && propertyId !== 'undefined' && propertyId !== 'null')
+                            ? propertyId
+                            : existing.property_id;
+
+                        if (targetPropId) {
+                            const { data: propSettings } = await supabaseAdmin
+                                .from('checklist_property_settings')
+                                .select('checklist_mode, ai_scoring_enabled')
+                                .eq('property_id', targetPropId)
+                                .maybeSingle();
+
+                            let isAiActive = false;
+                            if (propSettings) {
+                                isAiActive = propSettings.checklist_mode === 'advanced' || propSettings.ai_scoring_enabled === true;
+                            } else {
+                                const { data: prop } = await supabaseAdmin
+                                    .from('properties')
+                                    .select('checklist_mode')
+                                    .eq('id', targetPropId)
+                                    .maybeSingle();
+                                isAiActive = prop?.checklist_mode === 'advanced';
+                            }
+
+                            if (!isAiActive) {
+                                // Standard / Basic checklist: skip AI background evaluation
+                                return;
+                            }
+                        }
+
                         const { data: compItems } = await supabaseAdmin
                             .from('sop_completion_items')
                             .select('id, photo_url, photos, ai_cleanliness_score')
@@ -273,20 +305,28 @@ export async function PUT(
                         );
 
                         if (unscored.length > 0) {
-                            const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000';
-                            const targetPropId = propertyId || existing.property_id;
-                            for (const it of unscored) {
-                                fetch(`${baseUrl}/api/properties/${targetPropId}/sop/completions/${completionId}/score-photo`, {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ completionItemId: it.id, force: true }),
-                                }).catch(() => {});
+                            // Process with controlled concurrency (pool of 2 items) to avoid API rate limits and timeouts
+                            const BATCH_SIZE = 2;
+                            for (let i = 0; i < unscored.length; i += BATCH_SIZE) {
+                                const batch = unscored.slice(i, i + BATCH_SIZE);
+                                await Promise.all(
+                                    batch.map((it: any) =>
+                                        evaluateCompletionItemCleanliness({
+                                            propertyId: targetPropId,
+                                            completionId,
+                                            completionItemId: it.id,
+                                            force: true,
+                                        }).catch((err) => {
+                                            console.warn(`[Background AI Score] Item ${it.id} failed:`, err);
+                                        })
+                                    )
+                                );
                             }
                         }
                     } catch (bgErr) {
                         console.warn('[Background AI Score Trigger] Error:', bgErr);
                     }
-                })();
+                });
                 // Notification is handled automatically via DB event_outbox trigger (trg_sop_runs_outbox)
             }
         }

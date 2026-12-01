@@ -3,6 +3,7 @@
 import { resolveOrgDashboardTab, pushDashboardNavigation, type OrgDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     LayoutDashboard, Building2, Users, UserPlus, Ticket, Settings, UserCircle,
@@ -20,7 +21,7 @@ import { useDataCache } from '@/frontend/context/DataCacheContext';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { HapticCard } from '@/frontend/components/ui/HapticCard';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
-import RequestsWorkspace, { RequestsViewSwitcher } from '@/frontend/components/tickets/RequestsWorkspace';
+import RequestsWorkspace, { RequestsNewButton, RequestsViewSwitcher, type RequestsView } from '@/frontend/components/tickets/RequestsWorkspace';
 import NotificationBell from './NotificationBell';
 import Image from 'next/image';
 import { assetCaps } from '@/frontend/lib/assets/roles';
@@ -74,6 +75,7 @@ const RosterDashboard = dynamic(() => import('@/frontend/components/roster/Roste
 const WaterDashboard = dynamic(() => import('@/frontend/components/water/WaterDashboard').then(m => m.WaterDashboard), { loading: TabLoading });
 const ImportReportsView = dynamic(() => import('@/frontend/components/snags').then(m => m.ImportReportsView), { loading: TabLoading });
 const AppUsageReport = dynamic(() => import('@/frontend/components/dashboard/AppUsageReport'), { loading: TabLoading });
+const PropertyOverviewReport = dynamic(() => import('@/frontend/components/reports/PropertyOverviewReport'), { loading: TabLoading });
 
 // Tabs live in their own files so the dashboard opens faster; once it is on screen they are downloaded quietly in
 // the background (usePreloadTabs), so opening a tab shows no extra spinner (performance plan Phase 1).
@@ -198,29 +200,45 @@ const OrgAdminDashboard = () => {
     const [showTicketCreateModal, setShowTicketCreateModal] = useState(false);
     const [selectedPropertyId, setSelectedPropertyId] = useState('all');
     const [isScannerModalOpen, setIsScannerModalOpen] = useState(false);
+    const [propertiesLoaded, setPropertiesLoaded] = useState(false);
     const [openDropdown, setOpenDropdown] = useState<'prop' | 'checklist' | 'escalation' | 'rooms' | null>(null);
-    const [checklistPropertyId, setChecklistPropertyId] = useState<string>('all');
+    const [checklistPropertyId, setChecklistPropertyId] = useState<string>(() => searchParams.get('propertyId') || 'all');
     const [escalationPropertyId, setEscalationPropertyId] = useState<string>('all');
     const [roomsPropertyId, setRoomsPropertyId] = useState<string>('all');
     const [userRole, setUserRole] = useState<string>('User');
-    const rawOrgRole = (membership?.org_role || userRole || '').toLowerCase();
+    const scopedMembershipRole = org?.id
+        ? (membership?.all_org_memberships?.find((m) => m.org_id === org.id)?.role ||
+            (membership?.org_id === org.id ? membership?.org_role : undefined))
+        : membership?.org_role;
+    const rawOrgRole = (scopedMembershipRole || userRole || membership?.org_role || '').toLowerCase();
     const isOpsSuperAdmin = rawOrgRole.includes('ops_super_admin') || rawOrgRole.includes('ops super admin');
     // Reports → App usage is for org super admins only (the API enforces the same rule).
-    const isOrgSuperAdmin = rawOrgRole.includes('org_super_admin');
+    const isOrgSuperAdmin = rawOrgRole.includes('org_super_admin') || rawOrgRole.includes('org super admin');
     // Owner 2026-10-29: the Super Admin's own Meeting Assistant. Kept mounted once opened, so switching tabs never stops a recording.
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (activeTab === 'meeting_assistant' && isOrgSuperAdmin && !assistantOpened) setAssistantOpened(true);
-    const reportsView: 'imports' | 'app_usage' = isOrgSuperAdmin && searchParams.get('report') === 'app_usage' ? 'app_usage' : 'imports';
-    const setReportsView = (next: 'imports' | 'app_usage') => {
+    // Reports tab views: the property-wide overview (default), ticket import history, and App usage (org super admins).
+    type ReportsView = 'overview' | 'imports' | 'app_usage';
+    const reportParam = searchParams.get('report');
+    const reportsView: ReportsView = reportParam === 'app_usage' && isOrgSuperAdmin ? 'app_usage' : reportParam === 'imports' ? 'imports' : 'overview';
+    const setReportsView = (next: ReportsView) => {
         const params = new URLSearchParams(window.location.search);
-        if (next === 'app_usage') params.set('report', 'app_usage');
-        else params.delete('report');
+        if (next === 'overview') params.delete('report');
+        else params.set('report', next);
         router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
     };
     const [isSelectorOpen, setIsSelectorOpen] = useState(false); // Global toggle state
     const [sidebarOpen, setSidebarOpen] = useState(false);
     const [pendingStatusFilter, setPendingStatusFilter] = useState('all');
     const [requestsView, setRequestsView] = useState<'list' | 'board' | 'flow'>('list');
+    // List / Board / Flow Map: same as the header switcher always did (state + ?view= in the address bar). Also used by
+    // the List / Board switch the Requests tab shows below `lg` (owner 2026-11-15).
+    const changeRequestsView = (view: RequestsView) => {
+        setRequestsView(view);
+        const url = new URL(window.location.href);
+        url.searchParams.set('view', view);
+        window.history.pushState({}, '', url.toString());
+    };
     const [showFeaturesModal, setShowFeaturesModal] = useState(false);
     const [selectedPropertyForFeatures, setSelectedPropertyForFeatures] = useState<Property | null>(null);
     
@@ -228,8 +246,10 @@ const OrgAdminDashboard = () => {
 
     // Only restore subordinate filters. The validated URL owns the active tab.
     useEffect(() => {
+        const propParam = searchParams.get('propertyId') || 'all';
         setPendingStatusFilter(searchParams.get('filter') || 'all');
-        setSelectedPropertyId(searchParams.get('propertyId') || 'all');
+        setSelectedPropertyId(propParam);
+        setChecklistPropertyId(propParam);
         const view = searchParams.get('view');
         setRequestsView(view === 'board' || view === 'flow' ? view : 'list');
     }, [searchParams]);
@@ -313,6 +333,30 @@ const OrgAdminDashboard = () => {
         ? null
         : properties.find(p => p.id === selectedPropertyId);
 
+    // Property search state for dropdown
+    const [propertySearchQuery, setPropertySearchQuery] = useState('');
+    const propertySearchInputRef = useRef<HTMLInputElement>(null);
+
+    // Auto-focus search input when property selector opens, reset on close
+    useEffect(() => {
+        if (isSelectorOpen) {
+            setTimeout(() => propertySearchInputRef.current?.focus(), 50);
+        } else {
+            setPropertySearchQuery('');
+        }
+    }, [isSelectorOpen]);
+
+    const filteredProperties = useMemo(() => {
+        if (!propertySearchQuery.trim()) return properties;
+        const q = propertySearchQuery.toLowerCase().trim();
+        return properties.filter(p =>
+            (p.name && p.name.toLowerCase().includes(q)) ||
+            (p.code && p.code.toLowerCase().includes(q))
+        );
+    }, [properties, propertySearchQuery]);
+
+    const showAllOption = !propertySearchQuery.trim() || 'all properties'.includes(propertySearchQuery.toLowerCase().trim());
+
     // Property selector pill + dropdown — shared between the per-tab header and the
     // Dashboard/Overview header, so both scope the same way and never drift apart.
     const renderPropertySelector = () => properties.length > 0 && (
@@ -345,42 +389,102 @@ const OrgAdminDashboard = () => {
                             initial={{ opacity: 0, y: 10, scale: 0.95 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                            className="absolute right-0 mt-2 w-72 bg-surface-elevated rounded-2xl shadow-2xl border border-border z-[70] overflow-hidden"
+                            className="absolute right-0 mt-2 w-80 bg-surface-elevated rounded-2xl shadow-2xl border border-border z-[70] overflow-hidden"
                         >
-                            <div className="p-2 border-b border-border">
-                                <button
-                                    onClick={() => { handlePropertyChange('all'); setIsSelectorOpen(false); }}
-                                    className={`w-full flex items-center gap-3 p-2 rounded-xl transition-colors ${selectedPropertyId === 'all' ? 'bg-primary text-text-inverse' : 'text-text-secondary hover:bg-background'}`}
-                                >
-                                    <div className="w-8 h-8 rounded-lg bg-background flex items-center justify-center">
-                                        <LayoutDashboard className="w-4 h-4" />
-                                    </div>
-                                    <div className="text-left">
-                                        <p className="text-xs font-black uppercase tracking-tight">All Properties</p>
-                                        <p className="text-[10px] text-text-tertiary font-body font-medium">{properties.length} Locations</p>
-                                    </div>
-                                </button>
+                            {/* Search Header */}
+                            <div className="p-3 bg-surface-elevated border-b border-border space-y-2">
+                                <div className="flex items-center justify-between px-1">
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-text-tertiary">Select Property</span>
+                                    <span className="text-[10px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                                        {properties.length} total
+                                    </span>
+                                </div>
+                                <div className="relative">
+                                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
+                                    <input
+                                        ref={propertySearchInputRef}
+                                        type="text"
+                                        placeholder={`Search ${properties.length} properties...`}
+                                        value={propertySearchQuery}
+                                        onChange={(e) => setPropertySearchQuery(e.target.value)}
+                                        className="w-full pl-8 pr-7 py-1.5 bg-background border border-border rounded-xl text-xs font-semibold text-text-primary placeholder:text-text-tertiary focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
+                                    />
+                                    {propertySearchQuery && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setPropertySearchQuery('')}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-text-tertiary hover:text-text-primary"
+                                        >
+                                            <X className="w-3 h-3" />
+                                        </button>
+                                    )}
+                                </div>
                             </div>
-                            <div className="max-h-64 overflow-y-auto p-2 space-y-1">
-                                {properties.map(prop => (
+
+                            {/* All Properties Option */}
+                            {showAllOption && (
+                                <div className="p-2 border-b border-border">
                                     <button
-                                        key={prop.id}
-                                        onClick={() => { handlePropertyChange(prop.id); setIsSelectorOpen(false); }}
-                                        className={`w-full flex items-center gap-3 p-2 rounded-xl transition-colors ${selectedPropertyId === prop.id ? 'bg-primary text-text-inverse' : 'text-text-secondary hover:bg-background'}`}
+                                        onClick={() => { handlePropertyChange('all'); setIsSelectorOpen(false); }}
+                                        className={`w-full flex items-center justify-between gap-3 p-2 rounded-xl transition-colors ${selectedPropertyId === 'all' ? 'bg-primary text-text-inverse' : 'text-text-secondary hover:bg-background'}`}
                                     >
-                                        <div className="w-8 h-8 rounded-lg bg-background flex items-center justify-center overflow-hidden">
-                                            {prop.image_url ? (
-                                                <img src={prop.image_url} alt="" className="w-full h-full object-cover" />
-                                            ) : (
-                                                <Building2 className="w-4 h-4 text-slate-400" />
-                                            )}
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-8 h-8 rounded-lg bg-background flex items-center justify-center">
+                                                <LayoutDashboard className="w-4 h-4" />
+                                            </div>
+                                            <div className="text-left">
+                                                <p className="text-xs font-black uppercase tracking-tight">All Properties</p>
+                                                <p className="text-[10px] text-text-tertiary font-body font-medium">{properties.length} Locations</p>
+                                            </div>
                                         </div>
-                                        <div className="text-left overflow-hidden">
-                                            <p className="text-xs font-black uppercase tracking-tight truncate">{prop.name}</p>
-                                            <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">{prop.code}</p>
-                                        </div>
+                                        {selectedPropertyId === 'all' && (
+                                            <div className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center mr-1">
+                                                <Check className="w-3 h-3 text-text-inverse font-bold" />
+                                            </div>
+                                        )}
                                     </button>
-                                ))}
+                                </div>
+                            )}
+
+                            {/* Property List */}
+                            <div className="max-h-72 overflow-y-auto p-2 space-y-1 custom-scrollbar">
+                                {filteredProperties.length === 0 ? (
+                                    <div className="p-4 text-center text-xs font-semibold text-text-tertiary">
+                                        No properties match &quot;{propertySearchQuery}&quot;
+                                    </div>
+                                ) : (
+                                    filteredProperties.map(prop => {
+                                        const isSelected = selectedPropertyId === prop.id;
+                                        return (
+                                            <button
+                                                key={prop.id}
+                                                onClick={() => { handlePropertyChange(prop.id); setIsSelectorOpen(false); }}
+                                                className={`w-full flex items-center justify-between gap-3 p-2 rounded-xl transition-colors ${isSelected ? 'bg-primary text-text-inverse' : 'text-text-secondary hover:bg-background'}`}
+                                            >
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center overflow-hidden flex-shrink-0 ${isSelected ? 'bg-white/20' : 'bg-background'}`}>
+                                                        {prop.image_url ? (
+                                                            <img src={prop.image_url} alt="" className="w-full h-full object-cover" />
+                                                        ) : (
+                                                            <Building2 className={`w-4 h-4 ${isSelected ? 'text-text-inverse' : 'text-text-tertiary'}`} />
+                                                        )}
+                                                    </div>
+                                                    <div className="text-left overflow-hidden min-w-0">
+                                                        <p className="text-xs font-black uppercase tracking-tight truncate">{prop.name}</p>
+                                                        {prop.code && (
+                                                            <p className={`text-[10px] font-bold uppercase tracking-widest ${isSelected ? 'text-text-inverse/80' : 'text-text-tertiary'}`}>{prop.code}</p>
+                                                        )}
+                                                    </div>
+                                                </div>
+                                                {isSelected && (
+                                                    <div className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center mr-1 flex-shrink-0">
+                                                        <Check className="w-3 h-3 text-text-inverse font-bold" />
+                                                    </div>
+                                                )}
+                                            </button>
+                                        );
+                                    })
+                                )}
                             </div>
                         </motion.div>
                     </>
@@ -405,7 +509,8 @@ const OrgAdminDashboard = () => {
             .select('role')
             .eq('organization_id', org.id)
             .eq('user_id', user.id)
-            .single();
+            .or('is_active.is.null,is_active.eq.true')
+            .maybeSingle();
 
         if (data?.role) {
             // Format role for display (e.g., 'org_admin' -> 'Org Admin')
@@ -472,34 +577,42 @@ const OrgAdminDashboard = () => {
 
         const cacheKey = `org-properties-${org.id}`;
         const cached = getCachedData(cacheKey);
-        if (cached) setProperties(cached);
+        if (cached) {
+            setProperties(cached);
+            setPropertiesLoaded(true);
+        }
 
-        const { data: props, error: propError } = await supabase
-            .from('properties')
-            .select('*')
-            .eq('organization_id', org.id)
-            .order('created_at', { ascending: false });
+        try {
+            const { data: props, error: propError } = await supabase
+                .from('properties')
+                .select('*')
+                .eq('organization_id', org.id)
+                .is('deleted_at', null)
+                .order('created_at', { ascending: false });
 
-        if (propError || !props) return;
+            if (propError || !props) return;
 
-        // Fetch ticket_validation feature status for all these properties
-        const { data: features, error: featError } = await supabase
-            .from('property_features')
-            .select('property_id, is_enabled')
-            .eq('feature_key', 'ticket_validation')
-            .in('property_id', props.map(p => p.id));
+            // Fetch ticket_validation feature status for all these properties
+            const { data: features, error: featError } = await supabase
+                .from('property_features')
+                .select('property_id, is_enabled')
+                .eq('feature_key', 'ticket_validation')
+                .in('property_id', props.map(p => p.id));
 
-        if (!featError && features) {
-            const featureMap = new Map(features.map(f => [f.property_id, f.is_enabled]));
-            const updatedProps = props.map(p => ({
-                ...p,
-                validation_enabled: featureMap.has(p.id) ? featureMap.get(p.id) : true
-            }));
-            setProperties(updatedProps);
-            setCachedData(cacheKey, updatedProps);
-        } else {
-            setProperties(props);
-            setCachedData(cacheKey, props);
+            if (!featError && features) {
+                const featureMap = new Map(features.map(f => [f.property_id, f.is_enabled]));
+                const updatedProps = props.map(p => ({
+                    ...p,
+                    validation_enabled: featureMap.has(p.id) ? featureMap.get(p.id) : true
+                }));
+                setProperties(updatedProps);
+                setCachedData(cacheKey, updatedProps);
+            } else {
+                setProperties(props);
+                setCachedData(cacheKey, props);
+            }
+        } finally {
+            setPropertiesLoaded(true);
         }
     }, [org, supabase]);
 
@@ -791,8 +904,13 @@ const OrgAdminDashboard = () => {
         } else {
             params.delete('propertyId');
         }
-        
-        router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
+        if (activeTab) {
+            params.set('tab', activeTab);
+        }
+
+        // Synchronous URL update prevents child replaceState effects (e.g. SOPDashboard) from snapping propertyId back to 'all'
+        const qs = params.toString();
+        window.history.replaceState(window.history.state, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
     };
 
     const handleTabChange = (tab: Tab, filter: string = 'all', dateFrom?: string, dateTo?: string, procurementTab?: string) => {
@@ -1038,6 +1156,7 @@ const OrgAdminDashboard = () => {
                         </p>
                         <div className="space-y-1">
                             <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
+                            <HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} />
                             <button
                                 onClick={() => handleTabChange('properties')}
                                 className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'properties'
@@ -1486,19 +1605,16 @@ const OrgAdminDashboard = () => {
                             {/* Property Selector for Requests/Other tabs */}
                             {renderPropertySelector()}
 
+                            {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
+                            {activeTab === 'requests' && (
+                                <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreateModal(true)} />
+                            )}
+
                             {/* Requests View Switcher (shared with the Tech console) */}
                             {activeTab === 'requests' && (
-                                <RequestsViewSwitcher
-                                    view={requestsView}
-                                    onChange={view => {
-                                        setRequestsView(view);
-                                        const url = new URL(window.location.href);
-                                        url.searchParams.set('view', view);
-                                        window.history.pushState({}, '', url.toString());
-                                    }}
-                                />
+                                <RequestsViewSwitcher view={requestsView} onChange={changeRequestsView} />
                             )}
-                            <div className="flex flex-col items-end">
+                            <div className={`flex flex-col items-end ${activeTab === 'requests' ? 'max-md:hidden' : ''}`}>
                                 <span className="text-sm font-display font-semibold text-text-primary tracking-tight">System Status</span>
                                 <span className="text-[10px] text-primary font-bold uppercase tracking-widest">Online</span>
                             </div>
@@ -1615,7 +1731,7 @@ const OrgAdminDashboard = () => {
                                 onDelete={handleDeleteProperty}
                             />
                         )}
-                        <div className="w-full min-w-0 max-w-full overflow-x-hidden" style={{ display: activeTab === 'requests' ? 'block' : 'none' }}>
+                        <div className="w-full min-w-0 max-w-full overflow-x-hidden max-lg:pt-3" style={{ display: activeTab === 'requests' ? 'block' : 'none' }}>
                             {/* Gated on activeTab, not on the wrapper: this block stays mounted with
                                 display:none on every other tab, and an always-mounted pulse would keep
                                 polling from screens that are not showing it. */}
@@ -1630,6 +1746,8 @@ const OrgAdminDashboard = () => {
                                 initialStatusFilter={pendingStatusFilter}
                                 showAgentPulse={activeTab === 'requests'}
                                 agentConsoleTab="agent_console"
+                                onNewRequest={() => setShowTicketCreateModal(true)}
+                                onViewChange={changeRequestsView}
                             />
                         </div>
 
@@ -1637,23 +1755,31 @@ const OrgAdminDashboard = () => {
 
                         {activeTab === 'reports' && org && (
                             <div key="reports-tab" className="space-y-6">
-                                {isOrgSuperAdmin && (
-                                    <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Report">
-                                        {([['imports', 'Import reports'], ['app_usage', 'App usage']] as const).map(([id, label]) => (
-                                            <button
-                                                key={id}
-                                                type="button"
-                                                onClick={() => setReportsView(id)}
-                                                aria-pressed={reportsView === id}
-                                                className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${reportsView === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
-                                            >
-                                                {label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
+                                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Report">
+                                    {([
+                                        ['overview', 'Property report'],
+                                        ['imports', 'Import reports'],
+                                        ...(isOrgSuperAdmin ? [['app_usage', 'App usage']] : []),
+                                    ] as [ReportsView, string][]).map(([id, label]) => (
+                                        <button
+                                            key={id}
+                                            type="button"
+                                            onClick={() => setReportsView(id)}
+                                            aria-pressed={reportsView === id}
+                                            className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${reportsView === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
                                 {reportsView === 'app_usage' ? (
                                     <AppUsageReport orgId={org.id} />
+                                ) : reportsView === 'overview' ? (
+                                    selectedPropertyId === 'all' ? (
+                                        <PropertyOverviewReport orgId={org.id} propertyName="all properties" />
+                                    ) : (
+                                        <PropertyOverviewReport propertyId={selectedPropertyId} propertyName={activeProperty?.name} />
+                                    )
                                 ) : (
                                     <>
                                         <AgentPulse orgId={org.id} module={AGENT_PULSE_BY_TAB.reports} consoleTab="agent_console" />
@@ -1742,24 +1868,29 @@ const OrgAdminDashboard = () => {
                         {activeTab === 'checklist' && (
                             <div key="checklist-tab" className="w-full min-h-screen bg-slate-50/50">
                                 <AgentPulse orgId={org?.id} module={AGENT_PULSE_BY_TAB.checklist} consoleTab="agent_console" className="mb-3" />
-                                <SOPDashboard
-                                    propertyId={checklistPropertyId === 'all' ? undefined : checklistPropertyId}
-                                    propertyIds={checklistPropertyId === 'all' ? allPropertyIds : undefined}
-                                    headerRight={<NotificationBell />}
-                                    propertySelector={
-                                        <PropertySelectorPill
-                                            properties={properties}
-                                            selectedId={checklistPropertyId}
-                                            isOpen={openDropdown === 'checklist'}
-                                            onToggle={() => setOpenDropdown(openDropdown === 'checklist' ? null : 'checklist')}
-                                            onSelect={(id) => {
-                                                setChecklistPropertyId(id);
-                                                setOpenDropdown(null);
-                                            }}
-                                            onClose={() => setOpenDropdown(null)}
-                                        />
-                                    }
-                                />
+                                {!org?.id || (checklistPropertyId === 'all' && !propertiesLoaded) ? (
+                                    <TabLoading />
+                                ) : (
+                                    <SOPDashboard
+                                        organizationId={org?.id}
+                                        propertyId={checklistPropertyId === 'all' ? undefined : checklistPropertyId}
+                                        propertyIds={checklistPropertyId === 'all' ? allPropertyIds : undefined}
+                                        headerRight={<NotificationBell />}
+                                        propertySelector={
+                                            <PropertySelectorPill
+                                                properties={properties}
+                                                selectedId={checklistPropertyId}
+                                                isOpen={openDropdown === 'checklist'}
+                                                onToggle={() => setOpenDropdown(openDropdown === 'checklist' ? null : 'checklist')}
+                                                onSelect={(id) => {
+                                                    handlePropertyChange(id);
+                                                    setOpenDropdown(null);
+                                                }}
+                                                onClose={() => setOpenDropdown(null)}
+                                            />
+                                        }
+                                    />
+                                )}
                             </div>
                         )}
 
@@ -1996,6 +2127,7 @@ const OrgAdminDashboard = () => {
                     propertyId={selectedPropertyId === 'all' ? undefined : selectedPropertyId}
                     isAdminMode={true}
                     showInternalToggle={true}
+                    showCriticalToggle={isOrgSuperAdmin || isOpsSuperAdmin}
                     onSuccess={(ticket) => {
                         invalidateCache('tickets-');
                         invalidateCache('spoc-dashboard-');

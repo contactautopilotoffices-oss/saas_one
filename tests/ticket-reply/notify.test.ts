@@ -33,7 +33,7 @@ const payload = {
 let sent: Options[];
 beforeEach(() => {
     sent = [];
-    WhatsAppEventProcessor.dispatch = async options => { sent.push(options); };
+    WhatsAppEventProcessor.dispatch = (async (options: any) => { sent.push(options); return []; }) as any;
     admin.from = () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { full_name: 'Rahul Verma' } }) }) }) });
 });
 afterEach(() => {
@@ -60,6 +60,25 @@ describe('the TICKET_REPLY event', () => {
         await WhatsAppEventProcessor.processEvent({ event_type: 'TICKET_REPLY', payload: { ...payload, sender_id: 'lohit', recipient_id: 'rahul', recipient_role: 'assignee' } });
         assert.deepEqual(sent[0].contextualUserIds, { assigneeId: 'rahul' });
         assert.deepEqual(sent[0].excludeUserIds, ['lohit']);
+    });
+
+    it('carries both sides when a third person replies, so the Omnichannel rule can choose', async () => {
+        await WhatsAppEventProcessor.processEvent({
+            event_type: 'TICKET_REPLY',
+            payload: { ...payload, sender_id: 'admin-1', recipient_id: undefined, recipient_role: undefined, requester_id: 'lohit', assignee_id: 'rahul' }
+        });
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].contextualUserIds, { requesterId: 'lohit', assigneeId: 'rahul' });
+        assert.deepEqual(sent[0].excludeUserIds, ['admin-1']);
+    });
+
+    it('still reports a reply on a ticket nobody is assigned to', async () => {
+        await WhatsAppEventProcessor.processEvent({
+            event_type: 'TICKET_REPLY',
+            payload: { ...payload, sender_id: 'admin-1', recipient_id: undefined, recipient_role: undefined, requester_id: 'lohit', assignee_id: null }
+        });
+        assert.equal(sent.length, 1);
+        assert.deepEqual(sent[0].contextualUserIds, { requesterId: 'lohit' });
     });
 
     it('removes line breaks, which Meta rejects inside a template value', async () => {

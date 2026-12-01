@@ -1,8 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState, useMemo } from 'react';
-import { inr, PC_STATUS_META, PC_PAYMENT_MODES } from '@/frontend/lib/pettyCash/roles';
+import { inr, PC_STATUS_META, PC_PAYMENT_MODES, PC_CATEGORIES } from '@/frontend/lib/pettyCash/roles';
 import { Button } from '@/frontend/components/ui/button';
-import WorkflowModal from './WorkflowModal';
 import ProofUpload from './ProofUpload';
 import ExpenseForm from './ExpenseForm';
 import ExpenseTable from './ExpenseTable';
@@ -12,6 +11,7 @@ import {
     CheckCircle2,
     Clock,
     CreditCard,
+    ArrowLeft,
     ArrowRight,
     AlertCircle,
     AlertTriangle,
@@ -25,6 +25,8 @@ import {
     FileText,
     Coins,
     RotateCcw,
+    Pencil,
+    X,
     XCircle,
     PlusCircle,
     Info,
@@ -35,7 +37,8 @@ import {
     Download,
     FileSpreadsheet,
     Users,
-    Wallet
+    Wallet,
+    RefreshCw
 } from 'lucide-react';
 import { exportExpensesToCsv, exportExpensesToExcel } from '@/frontend/lib/pettyCash/exportExpenses';
 
@@ -63,6 +66,11 @@ export default function WorkflowRequestDetail({
     const [expense, setExpense] = useState(false);
     const [correction, setCorrection] = useState<Expense>();
     const [showVisionAudit, setShowVisionAudit] = useState(false);
+    const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+    const [editCategory, setEditCategory] = useState('');
+    const [editCustomCategory, setEditCustomCategory] = useState('');
+    const [editDescription, setEditDescription] = useState('');
+    const [editSaving, setEditSaving] = useState(false);
 
     useEffect(() => {
         if (initialAction) {
@@ -87,7 +95,7 @@ export default function WorkflowRequestDetail({
         const totalTokens = visionScans.reduce((s, a) => s + Number((a.metadata as any)?.total_tokens || 0), 0);
         const promptTokens = visionScans.reduce((s, a) => s + Number((a.metadata as any)?.prompt_tokens || 0), 0);
         const completionTokens = visionScans.reduce((s, a) => s + Number((a.metadata as any)?.completion_tokens || 0), 0);
-        const model = (visionScans[0]?.metadata as any)?.model || 'qwen3.8-27b';
+        const model = (visionScans[0]?.metadata as any)?.model || 'glm-5.3-flash';
         return {
             count: visionScans.length,
             totalTokens,
@@ -102,11 +110,22 @@ export default function WorkflowRequestDetail({
         void refresh();
     }, [refresh]);
 
+    useEffect(() => {
+        const handler = (event: KeyboardEvent) => {
+            if (event.key === 'Escape' && !busy && !uploading) {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', handler);
+        return () => window.removeEventListener('keydown', handler);
+    }, [onClose, busy, uploading]);
+
     const changed = async () => {
         setAction('');
         setProofs([]);
         setExpense(false);
         setCorrection(undefined);
+        setEditingExpense(null);
         await refresh();
         onChanged();
     };
@@ -115,7 +134,9 @@ export default function WorkflowRequestDetail({
     const owner = r?.requester_id === context.user_id;
     const canAllocate = r?.workflow_version === 2 && r.status === 'submitted' && r.assigned_allocator_id === context.user_id && !owner;
     const canApprove = r?.workflow_version === 2 && r.status === 'pending_approval' && r?.assigned_approver_id === context.user_id && !owner;
-    const finance = context.caps.canDisburse && r && !owner;
+    const finance = (context.caps.canDisburse || context.caps.isAdmin) && r && !owner;
+    const isWalletHolder = (context.wallet?.balance ?? 0) > 0 || (context.wallet?.received ?? 0) > 0;
+    const canManageExpenses = (owner || finance || context.caps.isAdmin || isWalletHolder || (detail?.expenses || []).some(entry => entry.requester_id === context.user_id)) && r?.status !== 'closed';
     const funded = !!r && ['paid', 'settlement_submitted', 'closed'].includes(r.status);
     const missingCredit = !!(r?.workflow_version === 2 && funded && Number(r.paid_amount) > 0 && detail?.wallet && detail.wallet.received === 0);
     const cancelPending = !!(r?.cancel_requested_at && r.status === 'paid');
@@ -215,7 +236,84 @@ export default function WorkflowRequestDetail({
     ];
 
     return (
-        <WorkflowModal title={r?.request_no || 'Petty cash request'} onClose={onClose} busy={busy || uploading}>
+        <div className="space-y-6">
+            {/* Top Navigation & Request Header Card */}
+            <div className="pc-panel flex flex-wrap items-center justify-between gap-4 p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
+                <div className="flex items-center gap-3.5">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Back to petty cash list"
+                        className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-[#30363d] bg-white dark:bg-[#21262d] text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#30363d] font-bold text-xs shadow-xs transition-all cursor-pointer"
+                    >
+                        <ArrowLeft size={16} />
+                        <span>Back</span>
+                    </button>
+                    <div className="h-7 w-px bg-slate-200 dark:bg-slate-800" />
+                    <div className="pc-icon-tile w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shadow-sm shrink-0">
+                        <Building2 size={20} />
+                    </div>
+                    <div>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white tracking-tight">
+                                {r?.request_no || 'Petty cash request'}
+                            </h1>
+                            {r?.status && (
+                                <span className="pc-status" data-status={r.status}>
+                                    {PC_STATUS_META[r.status]?.label || r.status}
+                                </span>
+                            )}
+                            {r?.workflow_version === 1 && (
+                                <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                                    Legacy v1
+                                </span>
+                            )}
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="font-bold text-slate-700 dark:text-slate-300">{r?.property?.name || 'Assigned Property'}</span>
+                            {r?.property?.code && (
+                                <span className="text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                    {r.property.code}
+                                </span>
+                            )}
+                            <span>•</span>
+                            <User size={13} className="text-slate-400" />
+                            <span>Requested by <strong>{r?.requester?.full_name || r?.requester?.email || 'Requester'}</strong></span>
+                            {r?.created_at && (
+                                <>
+                                    <span>•</span>
+                                    <Calendar size={13} className="text-slate-400" />
+                                    <span>{pettyCashDate(r.created_at)}</span>
+                                </>
+                            )}
+                        </p>
+                    </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                    <Button
+                        variant="solid"
+                        size="icon"
+                        aria-label="Refresh request"
+                        title="Refresh request"
+                        disabled={busy || uploading}
+                        onClick={() => { void refresh(); }}
+                        className="rounded-xl border border-slate-200 dark:border-[#30363d] hover:bg-slate-100 dark:hover:bg-[#21262d]"
+                    >
+                        <RefreshCw size={15} className={busy ? 'animate-spin' : ''} />
+                    </Button>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Close request view"
+                        title="Close and return to requests list"
+                        className="flex items-center justify-center w-9 h-9 rounded-xl border border-slate-200 dark:border-[#30363d] text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#21262d] transition-colors cursor-pointer"
+                    >
+                        <X size={18} />
+                    </button>
+                </div>
+            </div>
+
             {error && (
                 <div role="alert" className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 text-xs font-semibold flex items-center gap-2">
                     <AlertCircle size={16} className="shrink-0 text-red-500" />
@@ -225,51 +323,13 @@ export default function WorkflowRequestDetail({
 
             {!detail ? (
                 !error && (
-                    <div role="status" className="p-8 text-center text-sm text-slate-500 flex flex-col items-center justify-center gap-2">
-                        <Clock className="animate-spin text-primary" size={24} />
-                        <span>Loading request lifecycle…</span>
+                    <div role="status" className="p-12 text-center text-sm text-slate-500 flex flex-col items-center justify-center gap-3 bg-white dark:bg-[#161b22] rounded-3xl border border-slate-100 dark:border-[#30363d] shadow-sm">
+                        <Clock className="animate-spin text-primary" size={28} />
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">Loading request lifecycle…</span>
                     </div>
                 )
             ) : (
                 <div className="space-y-6">
-                    {/* Header Summary & Property info */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d]">
-                        <div className="flex items-center gap-3">
-                            <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center font-black">
-                                <Building2 size={20} />
-                            </div>
-                            <div>
-                                <div className="flex items-center gap-2">
-                                    <h3 className="font-bold text-sm text-slate-900 dark:text-white">
-                                        {r?.property?.name || 'Assigned Property'}
-                                    </h3>
-                                    {r?.property?.code && (
-                                        <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                                            {r.property.code}
-                                        </span>
-                                    )}
-                                </div>
-                                <p className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
-                                    <User size={13} />
-                                    <span>Requested by <strong>{r?.requester?.full_name || r?.requester?.email}</strong></span>
-                                    <span>•</span>
-                                    <Calendar size={13} />
-                                    <span>{pettyCashDate(r?.created_at)}</span>
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                            <span className="pc-status" data-status={r!.status}>
-                                {PC_STATUS_META[r!.status]?.label || r!.status}
-                            </span>
-                            {r?.workflow_version === 1 && (
-                                <span className="text-[10px] font-black uppercase px-2 py-1 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-                                    Legacy v1
-                                </span>
-                            )}
-                        </div>
-                    </div>
 
                     {/* Milestone Pipeline Stepper */}
                     <div className="p-5 sm:p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm space-y-4">
@@ -436,7 +496,7 @@ export default function WorkflowRequestDetail({
                                 </div>
                             </div>
 
-                            {owner && r?.workflow_version === 2 && ['paid', 'settlement_submitted'].includes(r.status) && !cancelPending && currentBalance > 0 && (
+                            {(owner || isWalletHolder) && r?.workflow_version === 2 && ['paid', 'settlement_submitted'].includes(r.status) && !cancelPending && currentBalance > 0 && (
                                 <button
                                     type="button"
                                     disabled={busy || missingCredit}
@@ -500,7 +560,7 @@ export default function WorkflowRequestDetail({
                             <strong className={`block text-xl font-black tabular-nums ${currentBalance > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-900 dark:text-white'}`}>
                                 {inr(currentBalance)}
                             </strong>
-                            {paidAmt > 0 && (
+                            {paidAmt > 0 ? (
                                 <div className="mt-2 space-y-1">
                                     <div className="w-full bg-slate-100 dark:bg-slate-800 h-1.5 rounded-full overflow-hidden">
                                         <div
@@ -512,7 +572,14 @@ export default function WorkflowRequestDetail({
                                         Spent: {inr(spentAmt)} ({percentSpent}%)
                                     </span>
                                 </div>
-                            )}
+                            ) : detail.requester_wallet ? (
+                                <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-1 block">
+                                    User wallet now:{' '}
+                                    <strong className={detail.requester_wallet.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                                        {inr(detail.requester_wallet.balance)}
+                                    </strong>
+                                </span>
+                            ) : null}
                         </div>
                     </div>
 
@@ -586,7 +653,7 @@ export default function WorkflowRequestDetail({
                             </button>
                         ))}
 
-                        {owner && r?.workflow_version === 2 && ['paid', 'settlement_submitted'].includes(r.status) && !cancelPending && (
+                        {(owner || isWalletHolder) && r?.workflow_version === 2 && ['paid', 'settlement_submitted'].includes(r.status) && !cancelPending && (
                             <button
                                 disabled={busy || missingCredit || currentBalance <= 0}
                                 className="pc-button gap-1.5 shadow-sm"
@@ -660,6 +727,45 @@ export default function WorkflowRequestDetail({
                                 <FileText size={18} className="text-primary" />
                                 {actions.find(a => a.key === action)?.label || action}
                             </h3>
+
+                            {action === 'allocate' && (() => {
+                                const w = detail.requester_wallet || { received: 0, spent: 0, returned: 0, balance: 0 };
+                                const hasCash = w.balance > 0;
+                                return (
+                                    <div className={`p-3.5 rounded-xl border flex flex-wrap items-center justify-between gap-3 ${
+                                        hasCash
+                                            ? 'bg-amber-50/90 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/70'
+                                            : 'bg-emerald-50/80 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                                    }`}>
+                                        <div className="flex items-center gap-2.5">
+                                            <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                                                hasCash ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                            }`}>
+                                                <Wallet size={16} />
+                                            </div>
+                                            <div>
+                                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400 block">
+                                                    {r?.requester?.full_name || r?.requester?.email || 'Requester'}&apos;s Current Wallet Balance
+                                                </span>
+                                                {w.received > 0 ? (
+                                                    <span className="text-[11px] text-slate-600 dark:text-slate-300 font-medium tabular-nums">
+                                                        Received: {inr(w.received)} &bull; Spent: {inr(w.spent)} &bull; Returned: {inr(w.returned)}
+                                                    </span>
+                                                ) : (
+                                                    <span className="text-[11px] text-slate-600 dark:text-slate-300 font-medium">
+                                                        No active petty cash balance held
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <strong className={`text-lg font-black tabular-nums ${
+                                            hasCash ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'
+                                        }`}>
+                                            {inr(w.balance)}
+                                        </strong>
+                                    </div>
+                                );
+                            })()}
 
                             {['allocate', 'return', 'resubmit', 'submit'].includes(action) && (
                                 <label className="block">
@@ -1037,26 +1143,36 @@ export default function WorkflowRequestDetail({
                                     showRequest={false}
                                     busy={busy}
                                     expenses={exportReadyExpenses}
-                            onCorrect={owner ? entry => { setCorrection(entry); setExpense(false); } : undefined}
-                            onWithdraw={(owner || finance) && r?.status !== 'closed' ? async entry => {
-                                const remark = window.prompt(`Withdraw the ₹${entry.amount} expense "${entry.description}"? Its amount goes back to the wallet and must be returned to accounts. Reason:`);
-                                if (!remark?.trim()) return;
-                                setBusy(true);
-                                setError('');
-                                try {
-                                    await pcFetch(`/api/petty-cash/expenses/${entry.id}`, pcJson({
-                                        organization_id: context.organization_id,
-                                        action: 'withdraw',
-                                        remark
-                                    }, 'PATCH'));
-                                    await changed();
-                                } catch (reason) {
-                                    setError(reason instanceof Error ? reason.message : 'Withdraw failed');
-                                } finally {
-                                    setBusy(false);
-                                }
-                            } : undefined}
-                            onReview={finance && r?.status !== 'closed' ? async (expenseId, reviewStatus) => {
+                                    onEdit={canManageExpenses ? entry => {
+                                        setEditingExpense(entry);
+                                        setEditCategory(entry.category);
+                                        setEditCustomCategory(!PC_CATEGORIES.includes(entry.category) ? entry.category : '');
+                                        setEditDescription(entry.description);
+                                    } : undefined}
+                                    onCorrect={(owner || isWalletHolder) ? entry => { setCorrection(entry); setExpense(false); } : undefined}
+                                    onWithdraw={canManageExpenses ? async entry => {
+                                        const isPending = entry.review_status === 'pending';
+                                        const confirmText = isPending
+                                            ? `Revert this ₹${entry.amount} expense ("${entry.description}")?\n\nThis will remove the transaction and restore ₹${entry.amount} back to your available petty cash float.\n\nReason for reverting:`
+                                            : `Withdraw the ₹${entry.amount} rejected expense ("${entry.description}")?\n\nReason:`;
+                                        const remark = window.prompt(confirmText, isPending ? 'Uploaded wrong transaction by mistake' : '');
+                                        if (!remark?.trim()) return;
+                                        setBusy(true);
+                                        setError('');
+                                        try {
+                                            await pcFetch(`/api/petty-cash/expenses/${entry.id}`, pcJson({
+                                                organization_id: context.organization_id,
+                                                action: 'withdraw',
+                                                remark: remark.trim()
+                                            }, 'PATCH'));
+                                            await changed();
+                                        } catch (reason) {
+                                            setError(reason instanceof Error ? reason.message : 'Withdraw failed');
+                                        } finally {
+                                            setBusy(false);
+                                        }
+                                    } : undefined}
+                                    onReview={finance && r?.status !== 'closed' ? async (expenseId, reviewStatus) => {
                                 const remark = reviewStatus === 'rejected' ? window.prompt('Reason for rejecting proof') : undefined;
                                 if (reviewStatus === 'rejected' && !remark?.trim()) return;
                                 setBusy(true);
@@ -1173,7 +1289,121 @@ export default function WorkflowRequestDetail({
                     </div>
                 </div>
             )}
-        </WorkflowModal>
+            {/* Edit Expense Category & Description Modal */}
+            {editingExpense && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+                    <div className="bg-white dark:bg-card-dark rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 w-full max-w-lg p-6 space-y-4">
+                        <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+                            <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-full bg-primary/10 text-primary flex items-center justify-center">
+                                    <Pencil size={15} />
+                                </div>
+                                <div>
+                                    <h3 className="font-bold text-slate-900 dark:text-white text-base">Edit Expense Details</h3>
+                                    <p className="text-xs text-text-secondary">
+                                        {inr(editingExpense.amount)} · {editingExpense.vendor} ({pettyCashDate(editingExpense.expense_date)})
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                onClick={() => setEditingExpense(null)}
+                                disabled={editSaving}
+                                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg"
+                            >
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                                    Category
+                                </label>
+                                <select
+                                    value={editCategory}
+                                    onChange={e => setEditCategory(e.target.value)}
+                                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                >
+                                    {PC_CATEGORIES.map(cat => (
+                                        <option key={cat} value={cat}>{cat}</option>
+                                    ))}
+                                    {!PC_CATEGORIES.includes(editCategory) && editCategory !== 'Other' && (
+                                        <option value={editCategory}>{editCategory}</option>
+                                    )}
+                                    <option value="Other">Other (Custom)</option>
+                                </select>
+                                {editCategory === 'Other' && (
+                                    <input
+                                        type="text"
+                                        placeholder="Enter custom category"
+                                        value={editCustomCategory}
+                                        onChange={e => setEditCustomCategory(e.target.value)}
+                                        className="mt-2 w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                    />
+                                )}
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                                    Description / Purpose
+                                </label>
+                                <textarea
+                                    rows={3}
+                                    value={editDescription}
+                                    onChange={e => setEditDescription(e.target.value)}
+                                    placeholder="Explain the expense purpose..."
+                                    className="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/20"
+                                />
+                            </div>
+                        </div>
+
+                        {error && (
+                            <div className="text-xs text-rose-600 bg-rose-50 dark:bg-rose-950/40 p-2.5 rounded-lg border border-rose-200 dark:border-rose-900">
+                                {error}
+                            </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={editSaving}
+                                onClick={() => setEditingExpense(null)}
+                            >
+                                Cancel
+                            </Button>
+                            <Button
+                                variant="solid"
+                                size="sm"
+                                disabled={editSaving || !editDescription.trim()}
+                                onClick={async () => {
+                                    const finalCat = editCategory === 'Other' && editCustomCategory.trim() ? editCustomCategory.trim() : editCategory;
+                                    if (!finalCat || !editDescription.trim()) return;
+                                    setEditSaving(true);
+                                    setError('');
+                                    try {
+                                        await pcFetch(`/api/petty-cash/expenses/${editingExpense.id}`, pcJson({
+                                            organization_id: context.organization_id,
+                                            action: 'update',
+                                            category: finalCat,
+                                            description: editDescription.trim()
+                                        }, 'PATCH'));
+                                        setEditingExpense(null);
+                                        await changed();
+                                    } catch (err) {
+                                        setError(err instanceof Error ? err.message : 'Failed to update expense');
+                                    } finally {
+                                        setEditSaving(false);
+                                    }
+                                }}
+                            >
+                                {editSaving ? 'Saving...' : 'Save Changes'}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
     );
 }
 

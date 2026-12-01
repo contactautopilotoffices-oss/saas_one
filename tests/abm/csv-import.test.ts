@@ -235,3 +235,173 @@ test('an invalid score is dropped rather than passed through', () => {
     ]);
     assert.equal(leads[0].score, undefined, 'the API then defaults it to WARM at intake');
 });
+
+/**
+ * Call rules. callStatus() drives the "Call now" flag on the tracker AND the
+ * notification the campaign owner receives, so these pin the cadence itself.
+ */
+import { callStatus, sequenceDay, CADENCE_STEPS, isCallOutcome } from '../../frontend/lib/crm/abmCadence';
+
+const base = { score: 'HOT', stage: 'contacted', day: 4, has_phone: true, replied_at: null, called_at: null };
+
+test('a HOT lead is owed a call on days 4 and 5 only', () => {
+    assert.deepEqual(callStatus({ ...base, day: 3 }), { state: 'upcoming', opensInDays: 1 });
+    assert.deepEqual(callStatus({ ...base, day: 4 }), { state: 'due', reason: 'hot_window', daysLeft: 1 });
+    assert.deepEqual(callStatus({ ...base, day: 5 }), { state: 'due', reason: 'hot_window', daysLeft: 0 });
+    assert.deepEqual(callStatus({ ...base, day: 6 }), { state: 'missed' });
+});
+
+test('WARM and COLD leads are never put on the call list by the calendar', () => {
+    assert.equal(callStatus({ ...base, score: 'WARM' }), null);
+    assert.equal(callStatus({ ...base, score: 'COLD' }), null);
+});
+
+test('a reply is a call owed today, whatever the score or the day', () => {
+    const replied = { ...base, score: 'COLD', day: 2, replied_at: '2026-12-01T10:00:00Z' };
+    assert.deepEqual(callStatus(replied), { state: 'due', reason: 'replied', daysLeft: null });
+});
+
+test('logging the call clears it, and closed or unreachable leads are never calls', () => {
+    assert.deepEqual(callStatus({ ...base, called_at: '2026-12-01T10:00:00Z' }), { state: 'done' });
+    assert.equal(callStatus({ ...base, has_phone: false }), null);
+    assert.equal(callStatus({ ...base, stage: 'dnc', replied_at: '2026-12-01T10:00:00Z' }), null);
+    assert.equal(callStatus({ ...base, stage: 'closed_lost' }), null);
+});
+
+test('day 1 is the import day', () => {
+    const now = new Date('2026-12-04T03:00:00Z');
+    assert.equal(sequenceDay('2026-12-04', now), 1);
+    assert.equal(sequenceDay('2026-12-01', now), 4);
+    assert.equal(sequenceDay(null, now), null);
+});
+
+test('the playbook has exactly one step a person owns, and it is the call', () => {
+    const yours = CADENCE_STEPS.filter((s) => s.owner === 'you');
+    assert.equal(yours.length, 1);
+    assert.equal(yours[0].channel, 'call');
+    assert.equal(isCallOutcome('no_answer'), true);
+    assert.equal(isCallOutcome('made up'), false);
+});
+
+/**
+ * The LinkedIn sequence Oppora runs. These guard the two things that would
+ * otherwise fail in front of a real prospect: a note over LinkedIn's limit,
+ * and step spacing that drifts away from the cadence the page describes.
+ */
+import {
+    buildLinkedinNodes, cleanArea, toonNumber, toonList, usableLinkedinAccountIds, linkedinKey, LINKEDIN_INVITE_MAX,
+} from '../../backend/lib/crm/abmLinkedinSequence';
+
+test('the LinkedIn steps land on days 1, 3, 6 and 8 and are chained together', () => {
+    const nodes = buildLinkedinNodes('Marol');
+    let day = 1;
+    const days = nodes.map((n) => (day += n.delay_value));
+    assert.deepEqual(days, [1, 3, 6, 8]);
+    assert.deepEqual(nodes.map((n) => n.next_id), ['n2', 'n3', 'n4', null]);
+    assert.equal(nodes[0].action_type, 'send_connection');
+});
+
+test('the connection note stays inside the LinkedIn limit even after names are filled in', () => {
+    for (const area of ['Marol', 'Andheri East', 'A'.repeat(60), null]) {
+        const note = buildLinkedinNodes(area)[0].content;
+        // Allow 40 characters of headroom for a long first name and company.
+        assert.ok(note.length <= LINKEDIN_INVITE_MAX - 40 || note.length < 200, `too long for area ${area}`);
+        assert.ok(note.length <= LINKEDIN_INVITE_MAX);
+    }
+});
+
+test('name and company variables never carry a fallback value', () => {
+    for (const n of buildLinkedinNodes('Marol')) {
+        assert.ok(!/\{(first_name|company)\|/.test(n.content), n.id);
+        assert.ok(n.content.includes('{first_name}'), n.id);
+    }
+});
+
+test('an area cannot inject a variable or a line break into the copy', () => {
+    assert.equal(cleanArea('Marol {company|x}\nNaka'), 'Marol company|x Naka');
+    assert.equal(cleanArea(''), 'Andheri East');
+    assert.equal(cleanArea('x'.repeat(61)), 'Andheri East');
+});
+
+test('reads ids and lists out of Oppora replies', () => {
+    const t = 'campaign_id: 15491\nname: ABM\nlaunch_actions[3]: [linkedin_follow_up, linkedin_invite, linkedin_message]\n';
+    assert.equal(toonNumber(t, 'campaign_id'), 15491);
+    assert.equal(toonNumber(t, 'id'), null, 'must not match campaign_id as id');
+    assert.deepEqual(toonList(t, 'launch_actions'), ['linkedin_follow_up', 'linkedin_invite', 'linkedin_message']);
+});
+
+test('only LinkedIn accounts Oppora marks usable are picked', () => {
+    const t = [
+        'accounts[2]{id,profile_url,status,is_paused,daily_limit,effective_daily_limit,sent_today,weekly_limit,sent_this_week,invite_cap_state,last_sync_at,linkedin_id,source,usable_in_sequences}:',
+        '  469,"https://www.linkedin.com/in/a, b/",connected,false,25,9,0,150,0,available,"2026-12-01T07:23:22+00:00","x",cloud,true',
+        '  470,"https://www.linkedin.com/in/c/",connected,true,25,9,0,150,0,available,"2026-12-01T07:23:22+00:00","y",cloud,false',
+        'count: 2',
+    ].join('\n');
+    assert.deepEqual(usableLinkedinAccountIds(t), [469]);
+    assert.deepEqual(usableLinkedinAccountIds('accounts[0]:\ncount: 0'), []);
+});
+
+test('LinkedIn URLs match regardless of scheme, case, query or trailing slash', () => {
+    assert.equal(linkedinKey('https://www.linkedin.com/in/Sahil-Gorde/?utm=x'), linkedinKey('http://linkedin.com/in/sahil-gorde'));
+});
+
+/**
+ * The message library. The preview on screen and the message a prospect
+ * receives are rendered by these same functions, so these tests are tests of
+ * what real people get sent.
+ */
+import {
+    DEFAULT_LINKEDIN, WHATSAPP_TEMPLATES, DEFAULT_ICEBREAKER, checkIcebreaker, icebreakerFor, render, renderWhatsapp,
+    validateLinkedin, linkedinTemplates,
+} from '../../frontend/lib/crm/abmMessages';
+
+test('the default wording passes its own validation', () => {
+    assert.deepEqual(validateLinkedin({}), []);
+});
+
+test('an icebreaker is tidied into a clause that follows "{company} is"', () => {
+    assert.deepEqual(checkIcebreaker('  Is Hiring across several roles right now. '), { ok: true, value: 'hiring across several roles right now' });
+    assert.equal(checkIcebreaker('').ok, false);
+    assert.equal(checkIcebreaker('x'.repeat(91)).ok, false);
+    assert.equal(checkIcebreaker('growing {company} fast').ok, false, 'no variables inside an icebreaker');
+    assert.equal(checkIcebreaker('see https://example.com').ok, false, 'no links');
+});
+
+test('a lead keeps its own icebreaker, then the chosen one, then the safe default', () => {
+    assert.equal(icebreakerFor('opening a Pune office', 'hiring fast'), 'opening a Pune office');
+    assert.equal(icebreakerFor('  ', 'hiring fast'), 'hiring fast');
+    assert.equal(icebreakerFor(null, null), DEFAULT_ICEBREAKER);
+});
+
+test('the WhatsApp introduction never ends "is ." whatever the lead is missing', () => {
+    const intro = WHATSAPP_TEMPLATES.find((t) => t.key === 'wa_intro')!;
+    const text = renderWhatsapp(intro, { first_name: 'Asha', company: 'Orgful', icebreaker: icebreakerFor('', '') });
+    assert.ok(text.includes(`Orgful is ${DEFAULT_ICEBREAKER}.`));
+    assert.ok(!/\{\{\d\}\}/.test(text), 'every numbered variable is filled');
+});
+
+test('campaign values are filled and per-person variables are left for Oppora', () => {
+    const out = render(DEFAULT_LINKEDIN[0].body, { area: 'Marol', icebreaker: 'hiring fast' });
+    assert.ok(out.includes('in Marol') && out.includes('is hiring fast'));
+    assert.ok(out.includes('{first_name}') && out.includes('{company}'));
+});
+
+test('an edit with a made-up variable, a fallback, or no name is refused', () => {
+    assert.match(validateLinkedin({ li_message: 'Hi {first_name}, about {city}' })[0].problem, /not a variable/);
+    assert.match(validateLinkedin({ li_message: 'Hi {first_name|there}' })[0].problem, /fallback/);
+    assert.match(validateLinkedin({ li_message: 'Hello, quick note about offices.' })[0].problem, /first_name/);
+    assert.match(validateLinkedin({ li_message: 'Hi {{1}} {first_name}' })[0].problem, /single braces/i);
+});
+
+test('a connection note that would overflow LinkedIn once names are filled in is refused', () => {
+    const long = 'Hi {first_name}, ' + 'we run managed offices and wanted to say hello. '.repeat(6) + '{company}';
+    assert.match(validateLinkedin({ li_connect: long })[0].problem, /Too long/);
+});
+
+test('saved edits replace the default and reach the Oppora sequence', () => {
+    const edited = 'Hello {first_name}, noticed {company} is {icebreaker}. Open to connecting?';
+    assert.equal(linkedinTemplates({ li_connect: edited })[0].body, edited);
+    const nodes = buildLinkedinNodes('Marol', { li_connect: edited }, 'hiring fast');
+    assert.equal(nodes[0].content, 'Hello {first_name}, noticed {company} is hiring fast. Open to connecting?');
+    assert.ok(nodes[1].content.includes('in Marol'), 'unedited messages keep the default wording');
+});

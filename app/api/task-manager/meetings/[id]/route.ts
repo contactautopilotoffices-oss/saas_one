@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireMeetingSpace } from '../../_shared/meetingGuard';
 import { meetingFail } from '../../_shared/meetingFail';
 import { MeetingService, PROCESSING } from '@/task-manager/meetings/MeetingService';
+import { OnlineMeetingService } from '@/task-manager/meetings/OnlineMeetingService';
+import { meetingSpacesFor } from '../../_shared/meetingGuard';
 
 export const dynamic = 'force-dynamic';
 // One processing step (uploading to the speech service, Whisper on an hour of audio, or the AI notes) can take minutes
@@ -11,21 +13,33 @@ export const maxDuration = 300;
  * Owner 2026-10-29: one meeting of the Meeting Assistant. `?space=` (one of MEETING_SPACES): the person needs that space's role, and
  * the meeting must belong to that space. A confidential meeting is only for the person who started it.
  *   GET                       the meeting, its transcript, notes and task list. While it is processing, each GET also
- *                             moves it forward one step (the review screen polls this).
+ *                             moves it forward one step (the review screen polls this). Owner 2026-11-18: while an
+ *                             online meeting is live, each GET also checks whether the call has ended and its
+ *                             recordings are saved, and if so starts the notes.
  *   POST { action, ... }
- *     start_segment                         a new continuous recording → { segment }
+ *     start_segment { minSegment? }         a new continuous recording → { segment } (never below the phone's own floor)
  *     upload_url  { segment, seq, mimeType } a one-time private upload link for one audio piece
- *     finish                                 recording done → processing starts
+ *     upload_urls { segment, from, count, mimeType }  links for up to 20 pieces in a row (owner 2026-11-13)
+ *     heartbeat   { segments, elapsedSeconds, pieceSeconds }  the phone's half-minute report while recording (2026-11-13)
+ *     finish      { force? }                 recording done → processing starts; 409 PIECES_MISSING (with `details`)
+ *                                            while pieces the phone reported have not arrived, unless force is true
+ *     update_attendees { attendeeIds, extraNames, extraContacts? }  change who is present, at any time (owner 2026-11-13)
+ *     rewrite_notes                          a ready meeting: write the notes and draft tasks again from the kept
+ *                                            transcript (after people were added); sent tasks stay
  *     discard                                delete the meeting (and any audio)
  *     reset_recording                        "Start over": delete the audio so far, keep the meeting open for recording
  *     retry                                  try a failed meeting again
  *     rename      { title }                  change the meeting's name
  *     send_notes                             summary + decisions + each person's tasks on WhatsApp to those present
+ *     send_link   { whatsapp, email }        send the online meeting link to picked attendees via WhatsApp and/or Email
  *     update_task { taskId, title?, note?, ownerUserIds?, dueDate?, dueTime? }
  *     add_task    { title, note?, ownerUserIds?, dueDate?, dueTime? }
  *     delete_task { taskId }
  *     send        { taskIds, sendAs }        sendAs 'autopilot' (default) or 'me' (the sender's name + department);
  *                                            no Task Manager assignment rules either way
+ *     end_call                               owner 2026-11-18: an online meeting — end the call for everyone (its
+ *                                            creator only); the notes follow by themselves
+ *     guest_decide { guestId, decision }     stage 2: 'admit' | 'deny' a waiting guest, or 'remove' one let in
  */
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -37,6 +51,10 @@ export async function GET(request: NextRequest, { params }: Ctx) {
         const { id } = await params;
         await MeetingService.assertSpace(id, guard.space);
         let result = await MeetingService.get(guard.userId, id);
+        if (result.meeting.status === 'live') {
+            await OnlineMeetingService.check(id);
+            result = await MeetingService.get(guard.userId, id);
+        }
         if (PROCESSING.includes(result.meeting.status)) {
             await MeetingService.advance(id);
             result = await MeetingService.get(guard.userId, id);
@@ -56,18 +74,28 @@ export async function POST(request: NextRequest, { params }: Ctx) {
         const body = (await request.json().catch(() => null)) ?? {};
         const userId = guard.userId;
         switch (body.action) {
-            case 'start_segment': return NextResponse.json({ success: true, ...(await MeetingService.startSegment(userId, id)) });
+            case 'start_segment': return NextResponse.json({ success: true, ...(await MeetingService.startSegment(userId, id, { minSegment: body.minSegment })) });
             case 'upload_url': return NextResponse.json({ success: true, ...(await MeetingService.uploadUrl(userId, id, { segment: body.segment, seq: body.seq, mimeType: body.mimeType })) });
-            case 'finish': return NextResponse.json({ success: true, ...(await MeetingService.finish(userId, id)) });
+            case 'upload_urls': return NextResponse.json({ success: true, ...(await MeetingService.uploadUrls(userId, id, { segment: body.segment, from: body.from, count: body.count, mimeType: body.mimeType })) });
+            case 'heartbeat': return NextResponse.json({ success: true, ...(await MeetingService.heartbeat(userId, id, { segments: body.segments, elapsedSeconds: body.elapsedSeconds, pieceSeconds: body.pieceSeconds })) });
+            case 'finish': return NextResponse.json({ success: true, ...(await MeetingService.finish(userId, id, { force: body.force })) });
+            case 'update_attendees': return NextResponse.json({ success: true, ...(await MeetingService.updateAttendees(userId, id, { attendeeIds: body.attendeeIds, extraNames: body.extraNames, extraContacts: body.extraContacts })) });
+            case 'rewrite_notes': return NextResponse.json({ success: true, ...(await MeetingService.rewriteNotes(userId, id)) });
             case 'discard': return NextResponse.json({ success: true, ...(await MeetingService.discard(userId, id)) });
             case 'reset_recording': return NextResponse.json({ success: true, ...(await MeetingService.resetRecording(userId, id)) });
             case 'retry': return NextResponse.json({ success: true, ...(await MeetingService.retry(userId, id)) });
             case 'rename': return NextResponse.json({ success: true, ...(await MeetingService.rename(userId, id, { title: body.title })) });
             case 'send_notes': return NextResponse.json({ success: true, ...(await MeetingService.sendNotes(userId, id)) });
+            case 'send_link': {
+                const origin = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || new URL(request.url).origin).replace(/\/$/, '');
+                return NextResponse.json({ success: true, ...(await MeetingService.sendLink(userId, id, { whatsapp: body.whatsapp, email: body.email, origin })) });
+            }
             case 'update_task': return NextResponse.json({ success: true, ...(await MeetingService.updateTask(userId, id, pickTask(body, true))) });
             case 'add_task': return NextResponse.json({ success: true, ...(await MeetingService.addTask(userId, id, pickTask(body, false))) });
             case 'delete_task': return NextResponse.json({ success: true, ...(await MeetingService.deleteTask(userId, id, body.taskId)) });
             case 'send': return NextResponse.json({ success: true, ...(await MeetingService.send(userId, id, body.taskIds, body.sendAs ?? 'autopilot')) });
+            case 'end_call': return NextResponse.json({ success: true, ...(await OnlineMeetingService.end(userId, id, await meetingSpacesFor(userId))) });
+            case 'guest_decide': return NextResponse.json({ success: true, ...(await OnlineMeetingService.decideGuestRequest(userId, id, await meetingSpacesFor(userId), body.guestId, body.decision)) });
             default: return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
         }
     } catch (err) {

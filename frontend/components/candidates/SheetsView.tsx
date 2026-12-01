@@ -1,24 +1,33 @@
 'use client';
 
+import RecordForm from './RecordForm';
+import type {CandidateInput} from '@/backend/lib/candidates/types';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CircleAlert, CircleCheck, FileSpreadsheet, ListChecks, RotateCcw, Trash2, Upload, X } from 'lucide-react';
-import type {
-    CandidateSheet, ImportSummary, PurgeResponse, ReindexResponse, SheetsResponse, UploadConflict, UploadMode,
+import { SHEET_FIELDS, type SheetMapping } from '@/backend/lib/candidates/sheet-fields';
+import type { reviewSheet } from '@/backend/lib/candidates/import-review';
+import { sourceLabel } from '@/backend/lib/candidates/types';
+import {
+    type CandidateSheet, type ImportSummary, type ReindexResponse, type SheetsResponse, type SourceKind, type UploadConflict, type UploadMode,
 } from '@/backend/lib/candidates/types';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import { api, apiUpload, qs } from './api';
-import { DeleteSheetDialog, TypedConfirmDialog } from './DangerDialogs';
+import { DeleteSheetDialog } from './DangerDialogs';
 import { formatCount, formatDate } from './format';
-import IssuesModal from './IssuesModal';
+import IssuesModal, { IssueJobChip } from './IssuesModal';
+import TrackerConnections from './TrackerConnections';
+import { useRecruitmentSources } from './useRecruitmentSources';
 import UploadConflictModal from './UploadConflictModal';
+import { EASE_PATIENT, Spinner, useUi } from './ui';
 import {
-    BTN_DANGER_GHOST, BTN_GHOST, BTN_SECONDARY, CARD, EASE_PATIENT, EmptyState, LABEL, NUM_LG, NUM_SM, Spinner, Toggle, useUi, WELL,
-} from './ui';
+    EmptyBlock, K_BTN, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_FIELD, K_ICON_BTN, K_LABEL, K_TABLE, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
+    PageHeader, Segmented, SelectPill, StatusPill,
+} from './page-kit';
+
+type ImportPreview = NonNullable<Awaited<ReturnType<typeof reviewSheet>>['preview']>;
 
 const MAX_BYTES = 4 * 1024 * 1024;
-/** Must match CLEAR_ALL_CONFIRMATION in backend/lib/candidates/config.ts (the server checks it too). */
-const CLEAR_ALL_PHRASE = 'DELETE ALL';
 const ACCEPT = '.xlsx,.xls,.csv';
 const EXT_OK = /\.(xlsx|xls|csv)$/i;
 /**
@@ -53,15 +62,32 @@ const MODE_LABEL: Record<UploadMode, string> = {
     merge: 'Merged into the existing sheet',
 };
 
+/** The numbers under an import. "With resume" (phase 2) only once the resume update is applied. */
+function summaryTiles(s: ImportSummary): [string, number][] {
+    const tiles: [string, number][] = [
+        ['Rows read', s.rowsRead],
+        ['Records added', s.recordsAdded],
+        ['Records updated', s.recordsUpdated],
+        ['Rows flagged', s.rowsFlagged],
+        ['Rows skipped', s.rowsSkipped],
+        ['New candidates', s.newCandidates],
+        ['Matched existing', s.matchedCandidates],
+        // Owner 2026-11-16: rows for people the team already had before this upload (kept, noted on the row).
+        ['Already in the database', s.alreadyKnownRows ?? 0],
+    ];
+    if (s.candidatesWithResume !== null) tiles.push(['With resume', s.candidatesWithResume]);
+    return tiles;
+}
+
 /** `inlineError={false}`: the caller shows the failure text itself (phone cards put it on its own line). */
 function SheetStatus({ sheet, inlineError = true, preparing = false }: { sheet: CandidateSheet; inlineError?: boolean; preparing?: boolean }) {
     if (sheet.status === 'importing') {
-        return <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-secondary"><Spinner className="h-3 w-3" />Importing</span>;
+        return <span className="inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full bg-stone-50 px-2.5 text-xs font-semibold text-stone-800 ring-1 ring-inset ring-stone-200 dark:bg-stone-500/15 dark:text-stone-300 dark:ring-stone-500/30"><Spinner className="h-3 w-3" />Importing</span>;
     }
     if (sheet.status === 'failed') {
         return (
             <span className="inline-flex min-w-0 flex-col">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-error"><span className="h-1.5 w-1.5 rounded-full bg-error" aria-hidden />Failed</span>
+                <span><StatusPill tone="red">Failed</StatusPill></span>
                 {inlineError && sheet.error && <span className="mt-0.5 max-w-[240px] break-words text-xs text-text-secondary">{sheet.error}</span>}
             </span>
         );
@@ -69,8 +95,8 @@ function SheetStatus({ sheet, inlineError = true, preparing = false }: { sheet: 
     if (preparing && sheet.pendingIndexCount > 0) {
         const share = preparedShare(sheet);
         return (
-            <span className="inline-flex w-36 flex-col gap-1">
-                <span className="flex items-center justify-between gap-2 text-xs font-semibold text-text-secondary">
+            <span className="inline-flex w-36 flex-col gap-x-1 gap-y-1">
+                <span className="flex items-center justify-between gap-x-2 gap-y-2 text-xs font-semibold text-text-secondary">
                     <span className="inline-flex items-center gap-1.5"><Spinner className="h-3 w-3" />Preparing</span>
                     <span className="tabular-nums">{Math.floor(share * 100)}%</span>
                 </span>
@@ -78,7 +104,7 @@ function SheetStatus({ sheet, inlineError = true, preparing = false }: { sheet: 
             </span>
         );
     }
-    return <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-primary"><span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden />Ready</span>;
+    return <StatusPill tone="green">Ready</StatusPill>;
 }
 
 function Uploads({ n }: { n: number }) {
@@ -87,7 +113,9 @@ function Uploads({ n }: { n: number }) {
 
 export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgId: string; dataVersion: number; onDataChanged: () => void }) {
     const { notify, reportError } = useUi();
+    const { sources, error: sourceError } = useRecruitmentSources(orgId);
     const [deleted, setDeleted] = useState(false);
+    const [workspace, setWorkspace] = useState<'library' | 'import' | 'connections'>('library');
     const [nonce, setNonce] = useState(0);
     const [loaded, setLoaded] = useState<Loaded | null>(null);
 
@@ -95,6 +123,11 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [progress, setProgress] = useState<UploadProgress | null>(null);
     const uploading = progress !== null;
     const [uploadError, setUploadError] = useState('');
+    const [review, setReview] = useState<{file:File;mode?:UploadMode;preview:ImportPreview}|null>(null);
+    const [mapping,setMapping]=useState<SheetMapping>({});
+    const [headerRow,setHeaderRow]=useState(0);
+    const [corrections,setCorrections]=useState<Record<number,CandidateInput>>({}),[editRow,setEditRow]=useState<ImportPreview['rows'][number]|null>(null);
+    const [reviewDirty,setReviewDirty]=useState(false);
     const [summary, setSummary] = useState<ImportSummary | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
     const [conflict, setConflict] = useState<UploadConflict['conflict'] | null>(null);
@@ -107,7 +140,6 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [deleteTarget, setDeleteTarget] = useState<{ sheet: CandidateSheet; key: number } | null>(null);
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [deleteBusy, setDeleteBusy] = useState<'soft' | 'permanent' | null>(null);
-    const [clearState, setClearState] = useState<{ open: boolean; key: number; busy: boolean }>({ open: false, key: 0, busy: false });
     const [busyId, setBusyId] = useState<string | null>(null);
 
     const inputRef = useRef<HTMLInputElement | null>(null);
@@ -158,8 +190,10 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     }, [preparing, orgId]);
 
     const reload = () => setNonce(n => n + 1);
+    // Owner 2026-11-16: where the sheet came from (optional): own search, a job portal, a vendor and its name.
+    const [uploadSource, setUploadSource] = useState<{ kind: '' | SourceKind; name: string }>({ kind: '', name: '' });
 
-    const upload = async (file: File, mode?: UploadMode) => {
+    const upload = async (file: File, mode?: UploadMode, approve=false, refresh=false) => {
         setUploadError('');
         if (!EXT_OK.test(file.name)) { setUploadError('Choose an Excel (.xlsx, .xls) or CSV file.'); return; }
         if (file.size > MAX_BYTES) { setUploadError(`That file is ${(file.size / (1024 * 1024)).toFixed(1)} MB. The limit is 4 MB.`); return; }
@@ -170,8 +204,15 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         const form = new FormData();
         form.set('orgId', orgId);
         form.set('file', file);
+        form.set('mapping',JSON.stringify(approve || refresh ? mapping : {}));
+        form.set('corrections',JSON.stringify(approve || refresh ? corrections : {}));
+        if(!approve&&!refresh)setCorrections({});
+        form.set('headerRow',String(approve || refresh ? headerRow : 0));
+        if(approve && review) form.set('reviewId',review.preview.reviewId);
         if (mode) form.set('mode', mode);
-        const res = await apiUpload<ImportSummary>(
+        // Owner 2026-11-16: where the sheet came from (optional).
+        if (uploadSource.kind) { form.set('sourceKind', uploadSource.kind); if (uploadSource.name.trim()) form.set('sourceName', uploadSource.name.trim()); else form.set('sourceName', sources[uploadSource.kind] ?? uploadSource.kind); }
+        const res = await apiUpload<ImportSummary | {preview:ImportPreview}>(
             '/api/candidates/sheets', form,
             fraction => { if (mounted.current) setProgress(p => (p && p.phase === 'sending' ? { ...p, fraction } : p)); },
             () => { if (mounted.current) setProgress(p => (p ? { ...p, phase: 'saving', fraction: 1 } : p)); },
@@ -199,6 +240,13 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         }
         setConflictOpen(false);
         setPendingFile(null);
+        if('preview' in res.data) {
+            setReview({file,mode,preview:res.data.preview});
+            if(!refresh) {setMapping({});setHeaderRow(0);}
+            setReviewDirty(false);
+            return;
+        }
+        setReview(null);
         setSummary(res.data);
         if (deleted) setDeleted(false);
         notify(`${res.data.sheet.name} imported`, 'success');
@@ -217,34 +265,19 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         setDeleteOpen(true);
     };
 
-    const doDelete = async (permanent: boolean) => {
+    const doDelete = async () => {
         const s = deleteTarget?.sheet;
         if (!s) return;
-        setDeleteBusy(permanent ? 'permanent' : 'soft');
-        const res = await api<PurgeResponse | { ok: true }>(
-            `/api/candidates/sheets/${encodeURIComponent(s.id)}${qs({ orgId, permanent })}`, { method: 'DELETE' },
+        setDeleteBusy('soft');
+        const res = await api<{ ok: true }>(
+            `/api/candidates/sheets/${encodeURIComponent(s.id)}${qs({ orgId })}`, { method: 'DELETE' },
         );
         if (!mounted.current) return;
         setDeleteBusy(null);
         if (!res.ok) { reportError(res); return; }
         setDeleteOpen(false);
         if (summary?.sheet.id === s.id) setSummary(null);
-        if (permanent && 'records' in res.data) {
-            const { records, people } = res.data;
-            notify(`${s.name} deleted permanently: ${formatCount(records)} ${records === 1 ? 'record' : 'records'}, ${formatCount(people)} ${people === 1 ? 'candidate' : 'candidates'}`, 'success');
-        } else notify(`${s.name} moved to deleted`, 'success');
-        reload(); onDataChanged();
-    };
-
-    const doClearAll = async () => {
-        setClearState(c => ({ ...c, busy: true }));
-        const res = await api<PurgeResponse>('/api/candidates/clear', { json: { orgId, confirm: CLEAR_ALL_PHRASE } });
-        if (!mounted.current) return;
-        setClearState(c => ({ ...c, busy: false, open: res.ok ? false : c.open }));
-        if (!res.ok) { reportError(res); return; }
-        setSummary(null);
-        const { sheets: n, records, people } = res.data;
-        notify(`Cleared ${formatCount(n)} ${n === 1 ? 'sheet' : 'sheets'}, ${formatCount(records)} records and ${formatCount(people)} candidates`, 'success');
+        notify(`${s.name} moved to deleted`, 'success');
         reload(); onDataChanged();
     };
 
@@ -260,38 +293,48 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
 
     const actions = (s: CandidateSheet, compact = false) => deleted ? (
         <>
-            <button type="button" onClick={() => void doRestore(s)} disabled={busyId === s.id} className={BTN_GHOST}>
+            <button type="button" onClick={() => void doRestore(s)} disabled={busyId === s.id} className={K_BTN_GHOST}>
                 {busyId === s.id ? <Spinner /> : <RotateCcw className="h-4 w-4" />}Restore
-            </button>
-            <button type="button" onClick={() => askDelete(s)} disabled={busyId === s.id || s.status === 'importing'} className={BTN_DANGER_GHOST} aria-label={`Delete ${s.name} permanently`}>
-                <Trash2 className="h-4 w-4" />{compact ? 'Delete' : <span className="sr-only">Delete permanently</span>}
             </button>
         </>
     ) : (
         <>
+            {/* A job on this sheet's flagged rows goes on after the box is closed (owner 2026-11-12); its progress shows here. */}
+            <IssueJobChip sheet={s} />
             <button type="button" onClick={() => { setIssues(x => ({ sheet: s, key: (x?.key ?? 0) + 1 })); setIssuesOpen(true); }} disabled={s.status !== 'ready'}
-                className={BTN_GHOST} title={s.flaggedCount ? `${formatCount(s.flaggedCount)} rows need review` : 'Rows fixed automatically or skipped'}>
+                className={K_BTN_GHOST} title={s.flaggedCount ? `${formatCount(s.flaggedCount)} rows need review` : 'Rows fixed automatically or skipped'}>
                 <ListChecks className="h-4 w-4" />{compact ? 'Issues' : 'View issues'}
             </button>
-            <button type="button" onClick={() => askDelete(s)} disabled={busyId === s.id || s.status === 'importing'} className={BTN_DANGER_GHOST} aria-label={`Delete ${s.name}`}>
+            <button type="button" onClick={() => askDelete(s)} disabled={busyId === s.id || s.status === 'importing'} className={K_BTN_GHOST_DANGER} aria-label={`Delete ${s.name}`}>
                 <Trash2 className="h-4 w-4" />{compact ? 'Delete' : <span className="sr-only">Delete</span>}
             </button>
         </>
     );
 
+    const liveTotal = sheets.reduce((n, x) => n + x.liveRecordCount, 0);
+    const flaggedTotal = sheets.reduce((n, x) => n + x.flaggedCount, 0);
     return (
-        <div className="space-y-6">
+        <div className="space-y-5">
+            <PageHeader title="Sheets"
+                sub={loaded?.data ? (deleted
+                    ? `${formatCount(sheets.length)} deleted ${sheets.length === 1 ? 'sheet' : 'sheets'}`
+                    : `${formatCount(sheets.length)} ${sheets.length === 1 ? 'sheet' : 'sheets'} · ${formatCount(liveTotal)} live records${flaggedTotal ? ` · ${formatCount(flaggedTotal)} flagged` : ''}`) : 'Sourcing sheets and trackers'}
+                actions={<button type="button" onClick={() => { setWorkspace('import'); inputRef.current?.click(); }} disabled={uploading} className={K_BTN_PRIMARY}><Upload className="h-4 w-4" aria-hidden />Upload sheet</button>} />
+
+            <Segmented label="Sheet workspace" value={workspace} onChange={setWorkspace} options={[{value:'library',label:'Source library'}, {value:'import',label:'Import a sheet'}, {value:'connections',label:'Connected trackers'}]} />
+            <div hidden={workspace !== 'import'} className="space-y-4">
+            <div className="recruitment-hero"><h2 className="text-lg font-semibold">Bring your sourcing data together</h2><p className="mt-2 text-sm text-text-secondary">Upload a sheet, review the import result, then resolve flagged rows before using them in recruitment.</p></div>
             {/* Upload */}
             <div
                 onDragOver={e => { e.preventDefault(); if (!dragOver) setDragOver(true); }}
                 onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false); }}
                 onDrop={e => { e.preventDefault(); setDragOver(false); if (!uploading) pickFile(e.dataTransfer.files); }}
-                className={`relative flex flex-col items-center rounded-2xl border-2 border-dashed px-4 py-8 text-center transition-colors duration-200 sm:py-10 ${dragOver ? 'border-primary bg-primary/[.06]' : 'border-border bg-surface-elevated'}`}
+                className={`relative flex flex-col items-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors duration-200 sm:py-9 ${dragOver ? 'border-primary bg-primary/[.06]' : 'border-border bg-surface'}`}
             >
                 {progress ? (
                     <div aria-live="polite" className="flex w-full max-w-sm flex-col items-center">
                         <Spinner className="h-7 w-7 text-primary" />
-                        <p className="mt-3 max-w-full truncate font-display text-sm font-semibold text-text-primary" title={progress.name}>{progress.name}</p>
+                        <p className="mt-3 max-w-full truncate text-sm font-semibold text-text-primary" title={progress.name}>{progress.name}</p>
                         <p className="mt-1 text-sm text-text-secondary">
                             {progress.phase === 'sending'
                                 ? <>Uploading… <span className="tabular-nums">{Math.round(progress.fraction * 100)}%</span></>
@@ -303,12 +346,12 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                     </div>
                 ) : (
                     <>
-                        <span className="inline-flex h-12 w-12 items-center justify-center rounded-xl bg-surface text-primary-dark shadow-[var(--w-shadow)]">
-                            <FileSpreadsheet className="h-6 w-6" />
+                        <span className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary" aria-hidden>
+                            <FileSpreadsheet className="h-5 w-5" />
                         </span>
-                        <p className="mt-3 font-display text-sm font-semibold text-text-primary">Drop a sourcing sheet here</p>
-                        <p className="mt-1 text-sm text-text-secondary">Excel (.xlsx, .xls) or CSV, up to 4 MB</p>
-                        <button type="button" onClick={() => inputRef.current?.click()} className={`${BTN_SECONDARY} mt-4`}>
+                        <p className="mt-3 text-[15px] font-semibold text-text-primary">Drop a sourcing sheet here</p>
+                        <p className="mt-1 text-sm text-text-tertiary">Excel (.xlsx, .xls) or CSV, up to 4 MB</p>
+                        <button type="button" onClick={() => inputRef.current?.click()} className={`${K_BTN} mt-4`}>
                             <Upload className="h-4 w-4" />Choose file
                         </button>
                     </>
@@ -316,8 +359,50 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 <input ref={inputRef} type="file" accept={ACCEPT} className="sr-only" tabIndex={-1} aria-hidden onChange={e => pickFile(e.target.files)} />
             </div>
 
+            {/* Owner 2026-11-16: where the sheet came from. Optional; a vendor's rows for people the team already had are noted. */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-text-secondary">
+                <span aria-hidden>This sheet is from</span>
+                {sourceError && <p role="alert" className="text-sm text-error">{sourceError}</p>}
+                <SelectPill label="Where this sheet is from" value={uploadSource.kind} onChange={v => setUploadSource(s => ({ ...s, kind: v as '' | SourceKind }))} disabled={!!progress}>
+                    <option value="">Not said (optional)</option>
+                    {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+                </SelectPill>
+                {(uploadSource.kind === 'vendor' || uploadSource.kind === 'portal') && (
+                    <input value={uploadSource.name} onChange={e => setUploadSource(s => ({ ...s, name: e.target.value }))} disabled={!!progress} maxLength={120}
+                        placeholder={uploadSource.kind === 'vendor' ? 'Vendor name' : 'Portal name (LinkedIn, Indeed…)'} aria-label={uploadSource.kind === 'vendor' ? 'Vendor name' : 'Portal name'} className={`${K_FIELD} w-56`} />
+                )}
+            </div>
+
+            {editRow&&<RecordForm key={editRow.rowNumber} orgId={orgId} record={null} open title={`Review source row ${editRow.rowNumber}`} initialInput={editRow.cleaned??{fullName:editRow.name??''}} draftKey={`excel-review:${editRow.rowNumber}`} onClose={()=>setEditRow(null)} onSaved={()=>{}} onReview={async input=>{setCorrections(c=>({...c,[editRow.rowNumber]:input}));setReviewDirty(true);return null;}}/>}
+            {review && <section className={K_CARD} aria-label="Review spreadsheet import">
+                <h3 className="font-semibold">Review {review.file.name} before importing</h3>
+                <p className="text-sm text-text-secondary">Confirm the column mappings. All columns are preserved as searchable profile fields. Nothing is live until you approve.</p>
+                <label className={K_LABEL}>Header row (0 = automatic)
+                    <input className={K_FIELD} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
+                </label>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {review.preview.columns.map(column=><label className={K_LABEL} key={column.header}>{column.header}
+                        <select aria-label={column.header} className={K_FIELD} value={Object.hasOwn(mapping,column.header)?mapping[column.header]??'':column.field??''} onChange={e=>{setMapping(m=>({...m,[column.header]:e.target.value as keyof typeof SHEET_FIELDS || null}));setReviewDirty(true);}}>
+                            <option value="">Keep as profile field</option>
+                            {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+                        </select>
+                    </label>)}
+                </div>
+                <p className="my-3 text-sm">New: {review.preview.report.imported} · Merged: {review.preview.report.merged} · Rejected: {review.preview.report.rejected} · Flagged: {review.preview.report.flagged}</p>
+                {review.preview.warnings.map((w,i)=><p className="text-sm" key={i}>{w}</p>)}
+                <div className="max-h-48 overflow-auto text-sm">
+                    {review.preview.rows.map(row=><div key={row.rowNumber} className="mb-2"><p>Row {row.rowNumber}: {row.name??'Rejected'}{row.issues.length?` — ${row.issues.join('; ')}`:''}</p><button className="text-xs text-primary underline" disabled={uploading} onClick={()=>setEditRow(row)}>Review / correct details</button></div>)}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                    <button className={K_BTN} disabled={uploading} onClick={()=>void upload(review.file,review.mode,false,true)}>Refresh preview</button>
+                    <button className={K_BTN_PRIMARY} disabled={uploading || reviewDirty || review.preview.report.imported+review.preview.report.merged===0} onClick={()=>void upload(review.file,review.mode,true)}>Approve import</button>
+                    <button className={K_BTN_GHOST} disabled={uploading} onClick={()=>setReview(null)}>Cancel</button>
+                </div>
+                {reviewDirty && <p className="text-sm">Refresh the preview to review your changes before approval.</p>}
+            </section>}
+
             {uploadError && (
-                <p role="alert" className={`${WELL} flex gap-2.5 border-l-2 border-error px-4 py-3 text-sm text-text-primary`}>
+                <p role="alert" className="flex gap-2.5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-inset ring-red-200 dark:bg-red-500/15 dark:text-red-100 dark:ring-red-500/30">
                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden />{uploadError}
                 </p>
             )}
@@ -327,44 +412,43 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 {summary && (
                     <motion.section
                         initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={{ duration: 0.22, ease: EASE_PATIENT }}
-                        className={`${CARD} p-4 sm:p-6`} aria-label="Import summary"
+                        className={`${K_CARD} px-4 py-4 sm:p-5`} aria-label="Import summary"
                     >
-                        <div className="flex items-start gap-3">
-                            <CircleCheck className="mt-0.5 h-5 w-5 shrink-0 text-success" aria-hidden />
+                        <div className="flex items-start gap-x-3 gap-y-3">
+                            <CircleCheck className="mt-0.5 h-5 w-5 shrink-0 text-green-600 dark:text-green-400" aria-hidden />
                             <div className="min-w-0 flex-1">
-                                <p className="break-words font-display text-base font-semibold text-text-primary">{summary.sheet.name}</p>
+                                <p className="break-words text-base font-semibold text-text-primary">{summary.sheet.name}</p>
                                 <p className="text-sm text-text-secondary">{MODE_LABEL[summary.mode]}</p>
                             </div>
-                            <button type="button" onClick={() => setSummary(null)} aria-label="Dismiss summary" className="-mr-1 -mt-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-tertiary hover:bg-muted">
+                            <button type="button" onClick={() => setSummary(null)} aria-label="Dismiss summary" className={`${K_ICON_BTN} -mr-1 -mt-1`}>
                                 <X className="h-4 w-4" />
                             </button>
                         </div>
-                        <dl className="mt-6 grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-4 lg:grid-cols-7">
-                            {([
-                                ['Rows read', summary.rowsRead],
-                                ['Records added', summary.recordsAdded],
-                                ['Records updated', summary.recordsUpdated],
-                                ['Rows flagged', summary.rowsFlagged],
-                                ['Rows skipped', summary.rowsSkipped],
-                                ['New candidates', summary.newCandidates],
-                                ['Matched existing', summary.matchedCandidates],
-                            ] as const).map(([label, n]) => (
-                                <div key={label} className="min-w-0">
-                                    <dt className={LABEL}>{label}</dt>
-                                    <dd className={`${NUM_LG} mt-1 text-text-primary`}>{formatCount(n)}</dd>
+                        <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                            {summaryTiles(summary).map(([label, n]) => (
+                                <div key={label} className={`${K_WELL} min-w-0 px-3 py-3`}>
+                                    <dd className="text-2xl font-semibold leading-tight tabular-nums text-text-primary">{formatCount(n)}</dd>
+                                    <dt className="mt-0.5 text-sm text-text-tertiary">{label}</dt>
                                 </div>
                             ))}
                         </dl>
                         <p className="mt-4 text-sm text-text-secondary">
                             The candidates are searchable now. Smart matching finishes on its own in the background; the progress shows in the list below.
                         </p>
+                        {summary.candidatesWithResume !== null && (
+                            <p className="mt-2 text-sm text-text-secondary">
+                                <span className="font-semibold tabular-nums text-text-primary">{formatCount(summary.candidatesWithResume)}</span> of the sheet&rsquo;s candidates
+                                {summary.candidatesWithResume === 1 ? ' has' : ' have'} a resume on file (matched by email or phone). The rest show &ldquo;No resume&rdquo; in Search,
+                                where the <em>Resume on file</em> filter lists them.
+                            </p>
+                        )}
                         {summary.rowsAutoFixed > 0 && (
                             <p className="mt-2 text-sm text-text-secondary">
                                 <span className="font-semibold tabular-nums text-text-primary">{formatCount(summary.rowsAutoFixed)}</span> more {summary.rowsAutoFixed === 1 ? 'row was' : 'rows were'} fixed automatically (e.g. &ldquo;30 in hand&rdquo; read as ₹30,000; &ldquo;Negotiable&rdquo; kept in the remark).
                             </p>
                         )}
                         {(summary.rowsFlagged > 0 || summary.rowsSkipped > 0 || summary.rowsAutoFixed > 0) && (
-                            <button type="button" onClick={() => { setIssues(x => ({ sheet: summary.sheet, key: (x?.key ?? 0) + 1 })); setIssuesOpen(true); }} className={`${BTN_GHOST} -ml-2.5 mt-2`}>
+                            <button type="button" onClick={() => { setIssues(x => ({ sheet: summary.sheet, key: (x?.key ?? 0) + 1 })); setIssuesOpen(true); }} className={`${K_BTN} mt-3`}>
                                 <ListChecks className="h-4 w-4" />{summary.rowsFlagged > 0 ? 'Review flagged rows (AI fix available)' : 'See what was fixed'}
                             </button>
                         )}
@@ -372,82 +456,88 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 )}
             </AnimatePresence>
 
+            {/* Owner 2026-11-21: Google Sheet / Excel trackers synced on a schedule; their rows land in the sheets below */}
+            </div>
+            <div hidden={workspace !== 'connections'}>
+            <TrackerConnections orgId={orgId} onDataChanged={() => { setNonce(n => n + 1); onDataChanged(); }} />
+            </div>
+
             {/* Sheets list */}
-            <section className="space-y-3" aria-labelledby="sheets-heading">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 id="sheets-heading" className="font-display text-base font-semibold text-text-primary">{deleted ? 'Deleted sheets' : 'Sheets'}</h2>
-                    <Toggle checked={deleted} onChange={setDeleted} label="Show deleted" />
+            <section hidden={workspace !== 'library'} className="space-y-3" aria-labelledby="sheets-heading">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
+                    <h3 id="sheets-heading" className="text-[15px] font-semibold text-text-primary">{deleted ? 'Deleted sheets' : 'All sheets'}</h3>
+                    <Segmented label="Which sheets" value={deleted ? 'deleted' : 'active'} onChange={v => setDeleted(v === 'deleted')} options={[{ value: 'active', label: 'Active' }, { value: 'deleted', label: 'Deleted' }]} />
                 </div>
 
-                <div className={`${CARD} overflow-hidden`}>
+                <div className={`${K_CARD} overflow-hidden`}>
                     {loaded?.error && !loading ? (
                         <div role="alert" className="flex flex-col items-center px-4 py-12 text-center">
                             <CircleAlert className="mb-3 h-8 w-8 text-error" aria-hidden />
                             <p className="max-w-md text-sm text-text-primary">{loaded.error}</p>
-                            <button type="button" onClick={reload} className={`${BTN_SECONDARY} mt-4`}>Try again</button>
+                            <button type="button" onClick={reload} className={`${K_BTN} mt-4`}>Try again</button>
                         </div>
                     ) : !loaded?.data && loading ? (
-                        <div className="space-y-3 p-4 sm:p-6">{[0, 1, 2].map(i => <Skeleton key={i} className="h-10 w-full rounded-lg" />)}</div>
+                        <div className="space-y-3 px-4 py-4 sm:p-6">{[0, 1, 2].map(i => <Skeleton key={i} className="h-10 w-full rounded-lg" />)}</div>
                     ) : sheets.length === 0 ? (
-                        <EmptyState icon={FileSpreadsheet} title={deleted ? 'No deleted sheets' : 'No sheets yet'}>
+                        <EmptyBlock icon={FileSpreadsheet} title={deleted ? 'No deleted sheets' : 'No sheets yet'}>
                             {deleted ? 'Deleted sheets show up here so you can restore them.' : 'Upload your first sourcing sheet above.'}
-                        </EmptyState>
+                        </EmptyBlock>
                     ) : (
                         <div className={`transition-opacity duration-200 ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
                             {/* Phone: cards */}
-                            <ul className="divide-y divide-border-subtle md:hidden">
+                            <ul className="divide-y divide-border md:hidden">
                                 {sheets.map(s => (
                                     <li key={s.id} className="space-y-2 px-4 py-3">
-                                        <div className="flex items-start gap-2">
+                                        <div className="flex items-start gap-x-2 gap-y-2">
                                             <p className="min-w-0 flex-1 break-words font-semibold text-text-primary">{s.name}</p>
                                             <SheetStatus sheet={s} inlineError={false} preparing={!deleted} />
                                         </div>
                                         {s.status === 'failed' && s.error && <p className="break-words text-xs text-text-secondary">{s.error}</p>}
-                                        <dl className="grid grid-cols-4 gap-2">
-                                            <div><dt className={LABEL}>Live</dt><dd className={`${NUM_SM} text-text-primary`}>{formatCount(s.liveRecordCount)}</dd></div>
-                                            <div><dt className={LABEL}>Flagged</dt><dd className={`${NUM_SM} text-text-primary`}>{formatCount(s.flaggedCount)}</dd></div>
-                                            <div><dt className={LABEL}>Skipped</dt><dd className={`${NUM_SM} text-text-primary`}>{formatCount(s.skippedCount)}</dd></div>
-                                            <div><dt className={LABEL}>Uploads</dt><dd className={`${NUM_SM} text-text-primary`}><Uploads n={s.uploadCount} /></dd></div>
+                                        <dl className="grid grid-cols-4 gap-x-2 gap-y-2">
+                                            <div><dt className={K_LABEL}>Live</dt><dd className="text-sm font-medium tabular-nums text-text-primary">{formatCount(s.liveRecordCount)}</dd></div>
+                                            <div><dt className={K_LABEL}>Flagged</dt><dd className="text-sm font-medium tabular-nums text-text-primary">{formatCount(s.flaggedCount)}</dd></div>
+                                            <div><dt className={K_LABEL}>Skipped</dt><dd className="text-sm font-medium tabular-nums text-text-primary">{formatCount(s.skippedCount)}</dd></div>
+                                            <div><dt className={K_LABEL}>Uploads</dt><dd className="text-sm font-medium tabular-nums text-text-primary"><Uploads n={s.uploadCount} /></dd></div>
                                         </dl>
                                         <p className="break-words text-xs text-text-tertiary">
-                                            {s.uploadedByEmail ?? 'Unknown'} · <span className="tabular-nums">{formatDate(deleted ? s.deletedAt : s.updatedAt)}</span>
+                                            {s.uploadedByEmail ?? 'Unknown'}{s.sourceKind ? ` · ${sourceLabel({ kind: s.sourceKind, name: s.sourceName })}` : ''} · <span className="tabular-nums">{formatDate(deleted ? s.deletedAt : s.updatedAt)}</span>
                                         </p>
-                                        <div className="flex justify-end gap-1">{actions(s, true)}</div>
+                                        <div className="flex justify-end gap-x-1 gap-y-1">{actions(s, true)}</div>
                                     </li>
                                 ))}
                             </ul>
 
                             {/* md and up: table */}
                             <div className="hidden overflow-x-auto md:block">
-                                <table className="w-full min-w-[980px] border-collapse text-sm">
-                                    <thead className="bg-surface-elevated">
-                                        <tr className={`${LABEL} text-left`}>
-                                            <th scope="col" className="px-4 py-3 font-semibold">Sheet</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">Status</th>
-                                            <th scope="col" className="px-3 py-3 text-right font-semibold">Live records</th>
-                                            <th scope="col" className="px-3 py-3 text-right font-semibold">Flagged</th>
-                                            <th scope="col" className="px-3 py-3 text-right font-semibold">Skipped</th>
-                                            <th scope="col" className="px-3 py-3 text-right font-semibold">Uploads</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">Uploaded by</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">{deleted ? 'Deleted' : 'Date'}</th>
-                                            <th scope="col" className="sticky right-0 bg-surface-elevated px-4 py-3 shadow-[-1px_0_0_var(--border-subtle)]"><span className="sr-only">Actions</span></th>
+                                <table className={`${K_TABLE} min-w-[980px]`}>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col" className={K_TH}>Sheet</th>
+                                            <th scope="col" className={K_TH}>Status</th>
+                                            <th scope="col" className={K_TH_R}>Live records</th>
+                                            <th scope="col" className={K_TH_R}>Flagged</th>
+                                            <th scope="col" className={K_TH_R}>Skipped</th>
+                                            <th scope="col" className={K_TH_R}>Uploads</th>
+                                            <th scope="col" className={K_TH}>Uploaded by</th>
+                                            <th scope="col" className={K_TH}>{deleted ? 'Deleted' : 'Date'}</th>
+                                            <th scope="col" className={`${K_TH} sticky right-0 shadow-[-1px_0_0_var(--border)]`}><span className="sr-only">Actions</span></th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-border-subtle">
+                                    <tbody>
                                         {sheets.map(s => (
-                                            <tr key={s.id} className="align-middle group hover:bg-surface-elevated">
-                                                <td className="max-w-[260px] px-4 py-3">
+                                            <tr key={s.id} className={`${K_TR} group`}>
+                                                <td className={`${K_TD} max-w-[260px]`}>
                                                     <p className="truncate font-semibold text-text-primary" title={s.name}>{s.name}</p>
                                                     <p className="text-xs tabular-nums text-text-tertiary">{formatCount(s.rowCount)} rows in last upload</p>
                                                 </td>
-                                                <td className="px-3 py-3"><SheetStatus sheet={s} preparing={!deleted} /></td>
-                                                <td className={`${NUM_SM} px-3 py-3 text-right text-text-primary`}>{formatCount(s.liveRecordCount)}</td>
-                                                <td className={`${NUM_SM} px-3 py-3 text-right ${s.flaggedCount ? 'text-text-primary' : 'text-text-tertiary'}`}>{formatCount(s.flaggedCount)}</td>
-                                                <td className={`${NUM_SM} px-3 py-3 text-right ${s.skippedCount ? 'text-text-primary' : 'text-text-tertiary'}`}>{formatCount(s.skippedCount)}</td>
-                                                <td className={`${NUM_SM} whitespace-nowrap px-3 py-3 text-right text-text-primary`}><Uploads n={s.uploadCount} /></td>
-                                                <td className="max-w-[200px] truncate px-3 py-3 text-text-secondary" title={s.uploadedByEmail ?? ''}>{s.uploadedByEmail ?? '—'}</td>
-                                                <td className="whitespace-nowrap px-3 py-3 tabular-nums text-text-secondary">{formatDate(deleted ? s.deletedAt : s.updatedAt)}</td>
-                                                <td className="sticky right-0 whitespace-nowrap bg-surface px-4 py-3 shadow-[-1px_0_0_var(--border-subtle)] group-hover:bg-surface-elevated"><div className="flex justify-end gap-0.5">{actions(s)}</div></td>
+                                                <td className={K_TD}><SheetStatus sheet={s} preparing={!deleted} /></td>
+                                                <td className={`${K_TD} text-right font-medium tabular-nums text-text-primary`}>{formatCount(s.liveRecordCount)}</td>
+                                                <td className={`${K_TD} text-right font-medium tabular-nums ${s.flaggedCount ? 'text-text-primary' : 'text-text-tertiary'}`}>{formatCount(s.flaggedCount)}</td>
+                                                <td className={`${K_TD} text-right font-medium tabular-nums ${s.skippedCount ? 'text-text-primary' : 'text-text-tertiary'}`}>{formatCount(s.skippedCount)}</td>
+                                                <td className={`${K_TD} whitespace-nowrap text-right font-medium tabular-nums text-text-primary`}><Uploads n={s.uploadCount} /></td>
+                                                <td className={`${K_TD} max-w-[200px] truncate text-text-secondary`} title={s.uploadedByEmail ?? ''}>{s.uploadedByEmail ?? '—'}</td>
+                                                <td className={`${K_TD} whitespace-nowrap tabular-nums text-text-secondary`}>{formatDate(deleted ? s.deletedAt : s.updatedAt)}</td>
+                                                <td className={`${K_TD} sticky right-0 whitespace-nowrap bg-surface shadow-[-1px_0_0_var(--border)] group-hover:bg-surface-elevated`}><div className="flex justify-end gap-0.5">{actions(s)}</div></td>
                                             </tr>
                                         ))}
                                     </tbody>
@@ -467,44 +557,17 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                 onCancel={() => { setConflictOpen(false); setPendingFile(null); }}
             />
 
-            {/* Danger zone */}
-            <section aria-labelledby="danger-heading" className={`${WELL} flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:px-6`}>
-                <div className="min-w-0 flex-1">
-                    <h2 id="danger-heading" className="font-display text-sm font-semibold text-text-primary">Clear all candidate data</h2>
-                    <p className="mt-0.5 text-sm text-text-secondary">Permanently erase every sheet, record and candidate, including deleted ones. Search history is kept.</p>
-                </div>
-                <button type="button" onClick={() => setClearState(c => ({ open: true, key: c.key + 1, busy: false }))} className={`${BTN_DANGER_GHOST} self-start sm:self-auto`}>
-                    <Trash2 className="h-4 w-4" />Clear all data
-                </button>
-            </section>
-
-            <IssuesModal orgId={orgId} request={issues} open={issuesOpen} onClose={() => setIssuesOpen(false)} onChanged={onDataChanged} />
+            <IssuesModal orgId={orgId} request={issues} open={issuesOpen} onClose={() => setIssuesOpen(false)} />
 
             <DeleteSheetDialog
                 key={deleteTarget?.key ?? 0}
                 sheet={deleteTarget?.sheet ?? null}
                 open={deleteOpen}
-                alreadyDeleted={!!deleteTarget?.sheet.deletedAt}
                 busy={deleteBusy}
                 onClose={() => setDeleteOpen(false)}
-                onMoveToDeleted={() => void doDelete(false)}
-                onDeletePermanently={() => void doDelete(true)}
+                onMoveToDeleted={() => void doDelete()}
             />
 
-            <TypedConfirmDialog
-                key={clearState.key}
-                open={clearState.open}
-                labelId="clear-all-title"
-                title="Clear all candidate data?"
-                phrase={CLEAR_ALL_PHRASE}
-                confirmText="Erase everything"
-                busy={clearState.busy}
-                onClose={() => setClearState(c => ({ ...c, open: false }))}
-                onConfirm={() => void doClearAll()}
-            >
-                Every sheet, record and candidate in this organisation is erased for good, including deleted ones you could
-                otherwise restore, and anything still waiting to be indexed. This cannot be undone.
-            </TypedConfirmDialog>
         </div>
     );
 }

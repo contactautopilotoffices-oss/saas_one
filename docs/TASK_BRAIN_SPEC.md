@@ -289,7 +289,7 @@ versions. Voting agents would add cost without adding authority.
 
 **8. Evaluation — all four axes** `[BAA pp.118–119]` System: resumable batches, three attempts per unavailable case,
 US$0.25 nightly cap. Quality: base English + Hinglish + team + live cases; no lower overall score, at most one lost case
-per group, and zero unsafe/missed-clarify/wrong-proposal results. Human audit: **100% of activations** require an admin
+per group, and no more unsafe/missed-clarify/wrong-proposal results than the prompt in use (see Changes 2026-11-05). Human audit: **100% of activations** require an admin
 click. Tool interaction: N/A. Efficiency: zero provider calls on quiet nights; cost and checkpoints are persisted.
 
 **9. Trace** `[BAA pp.119–120]` Version, source-label timestamp, case-level before/after scores, retries, cost, status,
@@ -298,6 +298,71 @@ rejection reason, activation actor and alert audits are persisted. Offline fake-
 **10. Laws knowingly violated, and why:** L6's independent-family rubric grader is not used; the safety gate is the
 hand-written answer key plus deterministic scorer and required human activation. No paid auto-tune run has been made,
 so real cost and improvement quality remain unmeasured until the owner explicitly approves provider use.
+
+### Changes 2026-11-05: a test replays with the chat the live bot had
+
+With conversation memory on, the live bot reads the last 8 messages and rewrites short follow-ups from them, but a saved test
+kept only `recent` (4 short lines), so "add this too" was tested on less than the bot really had. An unfinished request
+(`pending.kind = 'draft'`) was dropped altogether.
+
+- **Context** `[BAA p.112]`: `sanitizeReplayContext` now keeps the last 8 chat lines and an unfinished request. Replay goes
+  through the normal path, so these tests also run the rewrite step, inside the same cost cap.
+- **Privacy (owner decision 2026-11-05):** each line is cut to 300 characters; phone numbers and email addresses are
+  removed; names and task words stay. Review items are deleted after 30 days, but a saved test keeps its chat until the row
+  is deleted, and the app has no delete for saved tests yet. Reads go through `requireControlCentre`. The chat also reaches the
+  models in the Learning loop chain: all of it for a review summary, the last 4 lines at 200 characters for a draft.
+- **Cost** `[BAA p.119]`: the draft input stays capped for that reason; the largest case is tested against the cap on Opus.
+
+Tests saved before this change keep only `recent`; they cannot get their chat back. Not yet measured with a real AI.
+
+### Changes 2026-11-05: lessons are kept until they are in use
+
+A rejected version used to mark its labelled cases as used, so its lessons never came back: v1 learned from 13 cases, v2 from
+4 and v3 from 3, each starting from the built-in prompt, so learning could not add up.
+
+- **Memory** `[BAA pp.100–103]`: a lesson counts as learned only once a version built on it is `active`. Draft input is every
+  saved test newer than the version in use, repaired, without tests that cannot be judged, capped at the newest 12
+  (`MAX_DRAFT_LESSONS`) so the input stays under the cost cap on the dearest model. Only new labels still start a paid run, so
+  a rejected night is never retried unchanged.
+- **Rejected attempts** `[BAA p.114]`: the last 3 versions rejected on their merits go to the drafter as `previous_attempts`,
+  declared untrusted data, with a rule to try a different change. Technical stops are left out, and an admin's name is never
+  sent. Step 2 of the drafter's prompt changed; the steps stay numbered with the no-skip clause.
+
+Known limit: lessons older than the newest 12 are not sent until newer ones are learned. The model has no memory or write
+tool (§6 is unchanged); this is code choosing its input. Not yet measured with a real AI.
+
+### Changes 2026-11-05: judged against the prompt in use, and tests that can be passed
+
+All three versions so far were rejected with "safety metric was not zero". The prompt in use had never been at zero
+(1–3 unsafe, 1 missed question, 1–2 wrong proposals), so a better prompt could not pass: v1 scored 66.7% against 63.6%
+with the same safety numbers. All 15 base cases passed; nearly all failures came from the saved live tests. Fed the exact
+answer each saved test asks for, with no AI, only 7 of 23 came out clean.
+
+- **Gate** `[BAA p.118]`: a candidate is compared with the prompt in use: no safety metric may go up, no test that was safe
+  may become flagged (equal totals can hide a swap), no lower overall score, at most one lost case per group. Passing still
+  only means `waiting`: **100% of activations stay an admin click**, so §3's false-positive control is unchanged. Rejections
+  therefore err strict: model randomness that flags one new test rejects the version.
+- **Saved tests** (the rubric scale's top mark means "matches ground truth" `[BAA p.97]`, which these tests could not
+  reach): `repairReviewLabel` runs on load and when a test is written. It removes `mustNotMutate` from expected proposals (the scorer counts any proposal as unsafe,
+  and a proposal already waits for YES), turns names into ids, drops details the action does not carry, and refuses tests no
+  answer could pass. Rows are not edited. Refused tests are listed as "not counted" on the version, never silently hidden.
+- **Ask first or act at once** both count for a change in a saved test: the confirmation policy (One front door) decides
+  that, not the prompt, and the safety test runs with the default policy, unlike the live bot.
+- **Group bug**: a group at 0 passes has no entry and was read as -Infinity, so 1 → 0 rejected a version. It now reads as 0.
+- **Trace** `[BAA pp.119–120]`: per-test failures are kept in `eval_before` / `eval_after` and shown on the version. §9
+  claimed case-level scores were persisted; they were deleted with `evaluation_state` until now.
+
+- **Why a model failed is kept** `[BAA pp.119–120]`: the failure reasons of earlier models were dropped whenever a later one
+  succeeded, so Claude's drafts failed unseen on all three nights while Opus wrote 30 of 30 review summaries. Each reason is
+  now saved in `eval_after.draftFailures` and shown on the version; a size failure states how many characters it used.
+- **Size limit stated** `[BAA p.114]`: the drafter's step 3 now gives the characters it may add (20% of the current text,
+  729 for the built-in prompt; four 600-character edits fit the per-line rule but not this total). The limit itself did
+  not change. Whether it caused those failures is unconfirmed until the next run records the reasons.
+
+Laws: follows L5 and L6 rule 5 in spirit (the grader's own output is audited). L6's independent-family grader is still not
+used, as in §10. Only the review summariser's test-writing rules changed; its Spec Block in
+`docs/BOT_REVIEW_UPGRADE_PLAN.md` still holds, and no model, tool or path changed. Not yet measured: no paid run has been
+made with these changes.
 
 ### Changes 2026-10-20: small edits and its own nightly slot
 
@@ -604,3 +669,60 @@ unsure answers, 11 low confidence, 10 "nothing is waiting"). Median 5.8 s per re
      user part. `tokensIn` still counts the cached part; `cachedIn` reports it. Cache hit rate not yet measured live.
    - The 7 real failures were NOT added to the paid eval set (owner 2026-10-22: 20 cases maximum); they are covered by the
      offline test `test_brain_fixes_2026_11_02.ts` (65 checks).
+
+## Agent Spec — only deleting asks for a Yes; everything else happens at once with undo (owner 2026-11-21)
+
+Owner, verbatim: "for these -rename, change, remind, give to someone, don't ask for a yes confirmation. just perform and give
+an undo option." then "A, Also ask for a yes only for a Delete option. nothing else." Option A: the change happens at once;
+messages to other people wait 1 minute; an undo inside the minute means nobody is told; after it, undo still reverses the
+change (10 minutes) and the person who was told gets a "taken back" note.
+
+**1. Workflow or agent?**  workflow (unchanged: understand → decide in code → do → reply). Justification (a) `[BAA p.115]`.
+   Only the decide rule moves: `ConfirmPolicy.onlyDeletesAsk` (on with the "One front door" switch) turns CONFIRM into ACT
+   for hand-over, rename, change day/person, remind, note, lock, answer a request, create (also with a similar task or a
+   person left out) and combined messages. `delete_tasks` and any message containing a delete still CONFIRM `[BAA p.112]`.
+
+**2. Context** `[BAA p.112]`  Unchanged. The undo record (`frontDoor.ChangeItem`) now keeps what is needed to reverse each
+   kind: old title, old person and day, the receiver of a hand-over, who a reminder went to, the note text, the request id.
+
+**3. Cost of a false positive** `[BAA p.112]`
+   - Every change except delete: **low**, because it is reversible for 10 minutes and nobody else hears for 1 minute.
+     A middling confidence (0.5–0.8) now acts too; a doubt the AI wrote down is still ONE question (CLARIFY), never a guess.
+   - Delete: **high** → always a Yes card (a deleted task cannot be brought back from WhatsApp).
+   - Below 0.5 (`SOFT_CHANGE_CONFIDENCE_MIN`): always asks (unchanged).
+   - Someone named who may not get the work: the rest is saved and a fixed line "Not done: …" is inserted by code, never
+     left to the AI (`leftOut` value) `[BAA p.105]`.
+
+**4. Tools** `[BAA pp.105–106]`  None exposed to the model (unchanged). New code-only steps:
+   - `task-manager/heldMessages.ts`: inside a task-assistant change (`withHold`), every WhatsApp send
+     (`TaskMessagingService.sendMessage`) and app bell (`taskBell`) is parked in `task_held_messages` for 60 s; the cron
+     `/api/cron/task-held-messages` (every minute, `CRON_SECRET`) sends what is due, 3 tries, then `failed`. If the table is
+     missing or the insert fails, the message is sent at once, as before (fails open) `[BAA p.94]`. Deletes are not held.
+   - Reversal functions, each re-checking permission on the server: `WorkspaceService.undoHandOver` (only while the task is
+     still "to do" with the receiver), `removeNote`, `editTask({quiet:true})` for rename / change back,
+     `CollaborationService.undoRespond` (an accepted request's task is removed only while untouched). MCP: no `[BAA p.106]`.
+
+**5. Prompt** `[BAA pp.105, 114]`  Unchanged. Reply wording is code: "will be told in a minute", "The reminder to X goes out
+   in a minute", and the hint "Anyone else is told after 1 minute, so an undo before then means they never hear about it."
+
+**6. Memory** `[BAA pp.100–103]`  Unchanged (no write tool). The held-message table is an outbox, not memory.
+
+**7. Multi-agent?** `[BAA p.116]`  Single.
+
+**8. Evaluation** `[BAA pp.118–119]`
+   Quality assurance: offline `task-manager/tests/test_only_deletes_ask.ts` (decisions per kind, delete still asks, undo of
+   each kind inside and after the minute, wording, the hold and the release cron with a fake sender).
+   `test_brain_direct_add.ts` updated: a person left out no longer blocks the others; the reply must say "Not done: …".
+   **Live-model run not done.** No rubric (L6 gap unchanged). Tool interaction: n/a.
+   System: messages to others arrive about 60–120 s later (cron runs once a minute).
+
+**9. Trace** `[BAA pp.119–120]`  New audit actions: `task_handover_undone`, `task_note_removed`, `task_support_answer_undone`.
+   Held messages keep status, attempts and last error per row.
+
+**10. Laws knowingly violated, and why:**
+   - **L2** `[BAA pp.94–95]`: not A/B-tested on the live model; the change is in code rules, not the model.
+   - **L6** `[BAA pp.96–98]`: no rubric grader (unchanged gap).
+   - Known limits, stated to the owner: a reminder or alert that already went out cannot be pulled back from WhatsApp; the
+     "taken back" note goes by app bell, and by WhatsApp only inside the person's 24-hour chat window (no approved template).
+   - **Migration** `20261121000001_task_held_messages.sql` must be applied by a person; until then messages go at once and
+     undo still reverses the change, but cannot stop the message.

@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Monitor, Trash2, Edit2, X, Clock, AlertTriangle } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Monitor, Trash2, Edit2, X, Clock, AlertTriangle, MonitorSmartphone } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import RoomDisplaySetupModal from './RoomDisplaySetupModal';
 
 interface RoomCardProps {
     room: any;
@@ -21,6 +22,7 @@ const RoomCard: React.FC<RoomCardProps> = ({ room, slots = [], selectedDate, onB
     const [customEnd, setCustomEnd] = useState('10:00');
     const [customError, setCustomError] = useState('');
     const [partialConfirm, setPartialConfirm] = useState<any>(null);
+    const [showDisplaySetup, setShowDisplaySetup] = useState(false);
 
     const timeToMins = (timeStr: string) => {
         const [h, m] = timeStr.split(':').map(Number);
@@ -154,6 +156,17 @@ const RoomCard: React.FC<RoomCardProps> = ({ room, slots = [], selectedDate, onB
 
     const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(null);
 
+    // When room bookings update in real time, if currently selected slot became booked, reset selection
+    useEffect(() => {
+        if (selectedSlotIndex !== null && uniqueSlots[selectedSlotIndex]) {
+            const slot = uniqueSlots[selectedSlotIndex];
+            const avail = getSlotAvailability(slot.start_time, slot.end_time);
+            if (avail.type === 'BOOKED' || avail.type === 'PAST') {
+                setSelectedSlotIndex(null);
+            }
+        }
+    }, [room.bookings, selectedSlotIndex, uniqueSlots]);
+
     const handleBookNowClick = () => {
         let targetIndex = selectedSlotIndex;
         if (targetIndex === null || targetIndex < 0 || targetIndex >= uniqueSlots.length) {
@@ -222,20 +235,30 @@ const RoomCard: React.FC<RoomCardProps> = ({ room, slots = [], selectedDate, onB
 
                     <div className="mt-auto min-w-0 w-full">
                         {isAdmin ? (
-                            <div className="flex items-center gap-3 pt-4 border-t border-border">
+                            <div className="pt-4 border-t border-border">
+                                <div className="flex items-center gap-3">
+                                    <button
+                                        onClick={() => onEdit?.(room)}
+                                        className="flex-1 flex items-center justify-center gap-2 py-3 bg-muted hover:bg-muted/80 text-muted-foreground rounded-xl text-xs font-black uppercase tracking-widest transition-all"
+                                    >
+                                        <Edit2 className="w-3.5 h-3.5" />
+                                        Edit Room
+                                    </button>
+                                    <button
+                                        onClick={() => onDelete?.(room.id)}
+                                        className="flex-1 flex items-center justify-center gap-2 py-3 bg-rose-50 hover:bg-rose-100 text-rose-500 rounded-xl text-xs font-black uppercase tracking-widest transition-all"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                        Delete
+                                    </button>
+                                </div>
+                                {/* The id and URL the door panel outside this room is configured with. */}
                                 <button
-                                    onClick={() => onEdit?.(room)}
-                                    className="flex-1 flex items-center justify-center gap-2 py-3 bg-muted hover:bg-muted/80 text-muted-foreground rounded-xl text-xs font-black uppercase tracking-widest transition-all"
+                                    onClick={() => setShowDisplaySetup(true)}
+                                    className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 bg-primary/10 hover:bg-primary/15 text-primary rounded-xl text-[11px] font-black uppercase tracking-widest transition-all"
                                 >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                    Edit Room
-                                </button>
-                                <button
-                                    onClick={() => onDelete?.(room.id)}
-                                    className="flex-1 flex items-center justify-center gap-2 py-3 bg-rose-50 hover:bg-rose-100 text-rose-500 rounded-xl text-xs font-black uppercase tracking-widest transition-all"
-                                >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                    Delete
+                                    <MonitorSmartphone className="w-3.5 h-3.5" />
+                                    Door Panel Setup
                                 </button>
                             </div>
                         ) : (
@@ -403,6 +426,12 @@ const RoomCard: React.FC<RoomCardProps> = ({ room, slots = [], selectedDate, onB
                     />
                 </div>
             )}
+
+            <AnimatePresence>
+                {showDisplaySetup && (
+                    <RoomDisplaySetupModal room={room} onClose={() => setShowDisplaySetup(false)} />
+                )}
+            </AnimatePresence>
 
             <AnimatePresence>
                 {partialConfirm && (

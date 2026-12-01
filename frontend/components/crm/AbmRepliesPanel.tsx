@@ -82,7 +82,7 @@ export default function AbmRepliesPanel({ people }: { people: AbmPerson[] }) {
                             {p.company && <span className="text-xs text-text-primary">· {p.company}</span>}
                             {p.has_phone && (
                                 <span className="inline-flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400 font-bold">
-                                    <Phone className="w-3 h-3" /> callable
+                                    <Phone className="w-3 h-3" /> call them, see Calls to make
                                 </span>
                             )}
                             <span className="ml-auto inline-flex items-center gap-1 text-xs text-text-primary shrink-0">

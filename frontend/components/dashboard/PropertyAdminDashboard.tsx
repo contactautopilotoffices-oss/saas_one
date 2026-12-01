@@ -2,6 +2,7 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
 import {
     LayoutDashboard, Users, Ticket, Settings, UserCircle, UsersRound,
@@ -65,6 +66,7 @@ const TaskManagerSuperuserDashboard = dynamic(() => import('@/frontend/component
 const RosterDashboard = dynamic(() => import('@/frontend/components/roster/RosterDashboard').then(m => m.RosterDashboard), { loading: TabLoading });
 const WaterDashboard = dynamic(() => import('@/frontend/components/water/WaterDashboard').then(m => m.WaterDashboard), { loading: TabLoading });
 const ImportReportsView = dynamic(() => import('@/frontend/components/snags').then(m => m.ImportReportsView), { loading: TabLoading });
+const PropertyOverviewReport = dynamic(() => import('@/frontend/components/reports/PropertyOverviewReport'), { loading: TabLoading });
 const UniversalQRScannerModal = dynamic(() => import('@/frontend/components/shared/UniversalQRScannerModal'), { ssr: false });
 
 // Tabs live in their own files so the dashboard opens faster; once it is on screen they are downloaded quietly in
@@ -97,6 +99,15 @@ const TAB_PRELOADS = [
 
 // Types
 type Tab = 'overview' | 'requests' | 'guest_experience' | 'reports' | 'users' | 'visitors' | 'rooms' | 'diesel' | 'diesel_analytics' | 'electricity' | 'electricity_analytics' | 'cafeteria' | 'settings' | 'profile' | 'units' | 'vendor_revenue' | 'stock' | 'checklist' | 'escalation' | 'ppm' | 'procurement' | 'roster' | 'water' | 'water_analytics' | 'ai_tickets' | 'grievance' | 'assets' | 'tasks' | 'meeting_assistant' | 'petty-cash';
+
+const VALID_PROPERTY_TABS: readonly Tab[] = [
+    'overview', 'requests', 'guest_experience', 'reports', 'users', 'visitors',
+    'rooms', 'diesel', 'diesel_analytics', 'electricity', 'electricity_analytics',
+    'cafeteria', 'settings', 'profile', 'units', 'vendor_revenue', 'stock',
+    'checklist', 'escalation', 'ppm', 'procurement', 'roster', 'water',
+    'water_analytics', 'ai_tickets', 'grievance', 'assets', 'tasks',
+    'petty-cash', 'meeting_assistant'
+] as const;
 
 interface Property {
     id: string;
@@ -354,8 +365,15 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const propertyId = activePropId || (params?.propertyId as string) || '';
 
     // State
-    const [dashboardTab, setActiveTab] = useState<Tab>('overview');
     const activeTabFromSearch = searchParams?.get('tab');
+    const [dashboardTab, setActiveTab] = useState<Tab>(() => {
+        if (activeTabFromSearch && VALID_PROPERTY_TABS.includes(activeTabFromSearch as Tab)) {
+            return activeTabFromSearch as Tab;
+        }
+        return 'overview';
+    });
+    // Reports tab: the property-wide report (default) or the ticket import history.
+    const [reportsView, setReportsView] = useState<'overview' | 'imports'>('overview');
     const openTab = (dashboardContent !== undefined || dashboardTab === 'petty-cash' || activeTabFromSearch === 'petty-cash') ? 'petty-cash' as Tab : dashboardTab;
     const supabase = useMemo(() => createClient(), []);
     const { getCachedData, setCachedData, invalidateCache } = useDataCache();
@@ -377,38 +395,59 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const [preSelectedStockItemId, setPreSelectedStockItemId] = useState<string | undefined>();
     const [pendingStatusFilter, setPendingStatusFilter] = useState('all');
 
-    const userOrgRole = (membership?.org_role || '').toLowerCase();
-    const isOpsSuperAdmin = userOrgRole === 'ops_super_admin';
-    const isElevatedRole = ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin'].includes(userOrgRole);
+    const activeOrgId =
+        property?.organization_id ||
+        membership?.properties?.find(p => p.id === propertyId)?.organization_id ||
+        ((membership?.all_org_memberships?.some(m => m.org_id === orgSlug) || membership?.org_id === orgSlug) ? orgSlug : undefined) ||
+        membership?.org_id;
+    const scopedOrgRoles = [
+        ...(activeOrgId
+            ? (membership?.all_org_memberships?.filter(m => m.org_id === activeOrgId).map(m => m.role) || [])
+            : (membership?.all_org_memberships?.map(m => m.role) || [])),
+        ...(!activeOrgId || membership?.org_id === activeOrgId ? [membership?.org_role] : []),
+    ]
+        .filter(Boolean)
+        .map(r => (r || '').toLowerCase().replace(/\s+/g, '_'));
+    const isOpsSuperAdmin = scopedOrgRoles.includes('ops_super_admin');
+    const isElevatedRole = Boolean(membership?.is_master_admin) || scopedOrgRoles.some(r => ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin', 'owner'].includes(r));
     // Owner 2026-11-04: the Meeting Assistant stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (openTab === 'meeting_assistant' && isOpsSuperAdmin && !assistantOpened) setAssistantOpened(true);
 
     // Organization properties for ops/super admins
     const [orgProperties, setOrgProperties] = useState<any[]>([]);
+    const [orgPropertiesLoaded, setOrgPropertiesLoaded] = useState(false);
 
     useEffect(() => {
         const fetchOrgProperties = async () => {
-            const orgId = property?.organization_id || membership?.org_id;
-            if (!orgId) return;
-            const { data } = await supabase
-                .from('properties')
-                .select('id, name, code, image_url, organization_id')
-                .eq('organization_id', orgId)
-                .is('deleted_at', null)
-                .order('name');
-            if (data && data.length > 0) {
-                setOrgProperties(data);
-                if (!activePropId) {
-                    setActivePropId(isElevatedRole ? 'all' : data[0].id);
+            if (!activeOrgId) return;
+            try {
+                const { data } = await supabase
+                    .from('properties')
+                    .select('id, name, code, image_url, organization_id')
+                    .eq('organization_id', activeOrgId)
+                    .is('deleted_at', null)
+                    .order('name');
+                if (data && data.length > 0) {
+                    setOrgProperties(data);
+                    if (!activePropId) {
+                        setActivePropId(isElevatedRole ? 'all' : data[0].id);
+                    }
+                } else if (!activePropId && (membership?.properties || []).length === 0) {
+                    setErrorMsg('No properties found for this organization.');
+                    setIsLoading(false);
                 }
+            } catch {
+                if (!activePropId) setIsLoading(false);
+            } finally {
+                setOrgPropertiesLoaded(true);
             }
         };
 
         if (isElevatedRole) {
             fetchOrgProperties();
         }
-    }, [membership?.org_id, property?.organization_id, isElevatedRole, activePropId, supabase]);
+    }, [activeOrgId, isElevatedRole, activePropId, membership?.properties, supabase]);
 
     // Property switcher — derive from all org properties for ops/super admins, or membership properties
     const assignedProperties = useMemo(() => {
@@ -441,7 +480,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                 name: 'All Properties',
                 code: 'ALL',
                 address: 'All Organization Properties',
-                organization_id: orgProperties[0]?.organization_id || membership?.org_id || ''
+                organization_id: orgProperties[0]?.organization_id || activeOrgId || ''
             });
         } else {
             const found = orgProperties.find(p => p.id === id) || (membership?.properties || []).find(p => p.id === id);
@@ -456,14 +495,19 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         fetchedPropertyId.current = null;
 
         const currentUrl = new URL(window.location.href);
+        const currentTab = openTab || currentUrl.searchParams.get('tab');
+        if (currentTab) {
+            currentUrl.searchParams.set('tab', currentTab);
+        }
+
         if (currentUrl.pathname.includes('/property/')) {
             const newPath = currentUrl.pathname.replace(/\/property\/[^\/]+/, `/property/${id}`);
-            router.push(newPath + currentUrl.search);
+            router.push(`${newPath}?${currentUrl.searchParams.toString()}`);
         } else {
             currentUrl.searchParams.set('propertyId', id);
-            router.push(currentUrl.pathname + '?' + currentUrl.searchParams.toString());
+            router.push(`${currentUrl.pathname}?${currentUrl.searchParams.toString()}`);
         }
-    }, [orgProperties, membership, router]);
+    }, [orgProperties, membership, router, openTab]);
 
     useEffect(() => {
         if (propertyId && fetchedPropertyId.current !== propertyId) {
@@ -486,8 +530,12 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     // Restore tab from URL
     useEffect(() => {
         const tab = searchParams.get('tab');
-        if (tab && ['overview', 'requests', 'reports', 'users', 'visitors', 'rooms', 'diesel', 'diesel_analytics', 'electricity', 'electricity_analytics', 'cafeteria', 'settings', 'profile', 'units', 'vendor_revenue', 'stock', 'checklist', 'roster', 'water', 'water_analytics', 'facility_qr', 'ai_tickets', 'grievance', 'assets', 'tasks', ...(isOpsSuperAdmin ? ['meeting_assistant'] : [])].includes(tab)) {
-            setActiveTab(tab as Tab);
+        if (tab && VALID_PROPERTY_TABS.includes(tab as Tab)) {
+            if (tab === 'meeting_assistant' && !isOpsSuperAdmin) {
+                // ops only
+            } else {
+                setActiveTab(tab as Tab);
+            }
         }
         const filter = searchParams.get('filter');
         if (filter) {
@@ -529,7 +577,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                 name: 'All Properties',
                 code: 'ALL',
                 address: 'All Organization Properties',
-                organization_id: orgProperties[0]?.organization_id || membership?.org_id || ''
+                organization_id: orgProperties[0]?.organization_id || activeOrgId || ''
             };
             setProperty(allPropertyObj);
             setIsLoading(false);
@@ -747,6 +795,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                         </p>
                         <div className="space-y-1">
                             <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
+                            <HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} />
 
                             <button
                                 onClick={() => handleTabChange('users')}
@@ -1039,6 +1088,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                         propertyId={property.id}
                         organizationId={property.organization_id}
                         showInternalToggle={true}
+                        showCriticalToggle={isOpsSuperAdmin || scopedOrgRoles.includes('org_super_admin')}
                         onSuccess={(ticket) => {
                             invalidateCache('tickets-');
                             invalidateCache('spoc-dashboard-');
@@ -1138,10 +1188,10 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                             onPropertySwitch={handlePropertySwitch}
                         />}
                         {openTab === 'users' && <UserDirectory
-                            propertyId={propertyId}
-                            orgId={property?.organization_id}
+                            propertyId={propertyId === 'all' ? undefined : propertyId}
+                            orgId={property?.organization_id || orgProperties[0]?.organization_id || membership?.org_id}
                             orgName={orgSlug}
-                            properties={property ? [property] : []}
+                            properties={orgProperties.length > 0 ? orgProperties : (assignedProperties.length > 0 ? assignedProperties : (property && property.id !== 'all' ? [property] : []))}
                             onUserUpdated={Object.assign(() => setStatsVersion((v: number) => v + 1), {
                                 __triggerModal: () => setShowAddMemberModal(true)
                             })}
@@ -1167,10 +1217,29 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                             />
                         )}
                         {openTab === 'reports' && property && (
-                            <ImportReportsView
-                                propertyId={property.id}
-                                organizationId={property.organization_id}
-                            />
+                            <div className="space-y-6">
+                                <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1" role="group" aria-label="Report">
+                                    {([['overview', 'Property report'], ['imports', 'Import reports']] as const).map(([id, label]) => (
+                                        <button
+                                            key={id}
+                                            type="button"
+                                            onClick={() => setReportsView(id)}
+                                            aria-pressed={reportsView === id}
+                                            className={`rounded-lg px-4 py-1.5 text-xs font-bold transition ${reportsView === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                                        >
+                                            {label}
+                                        </button>
+                                    ))}
+                                </div>
+                                {reportsView === 'overview' ? (
+                                    <PropertyOverviewReport propertyId={property.id} propertyName={property.name} />
+                                ) : (
+                                    <ImportReportsView
+                                        propertyId={property.id}
+                                        organizationId={property.organization_id}
+                                    />
+                                )}
+                            </div>
                         )}
                         {openTab === 'grievance' && (
                             <HRTicketsContent orgId={property?.organization_id || membership?.org_id || membership?.organization_id || (user as any)?.organization_id || user?.user_metadata?.organization_id || '211e1330-ad83-446d-941f-dcea48396798'} />
@@ -1193,11 +1262,24 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                         {openTab === 'electricity' && property && <ElectricityStaffDashboard propertyId={property.id} />}
                         {openTab === 'electricity_analytics' && property && <ElectricityAnalyticsDashboard propertyId={property.id} />}
                         {openTab === 'stock' && property && <StockDashboard propertyId={property.id} initialItemId={searchParams.get('scanItem') ?? undefined} />}
-                        {openTab === 'checklist' && property && <SOPDashboard propertyId={property.id} />}
+                        {openTab === 'checklist' && property && (
+                            property.id === 'all' && isElevatedRole && !orgPropertiesLoaded ? (
+                                <div className="p-8 space-y-4">
+                                    <Skeleton className="h-12 w-64" />
+                                    <Skeleton className="h-64 w-full" />
+                                </div>
+                            ) : (
+                                <SOPDashboard
+                                    organizationId={orgProperties[0]?.organization_id || property.organization_id || activeOrgId}
+                                    propertyId={property.id === 'all' ? undefined : property.id}
+                                    propertyIds={property.id === 'all' ? assignedProperties.filter(p => p.id !== 'all').map(p => p.id) : undefined}
+                                />
+                            )
+                        )}
                         {openTab === 'ppm' && property && (
                             <PPMModule
                                 organizationId={property.organization_id}
-                                propertyId={property.id}
+                                propertyId={property.id === 'all' ? undefined : property.id}
                             />
                         )}
                         {openTab === 'assets' && property && (
@@ -1314,10 +1396,10 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
             <AddMemberModal
                 isOpen={showAddMemberModal}
                 onClose={() => setShowAddMemberModal(false)}
-                orgId={property?.organization_id || ''}
+                orgId={property?.organization_id || orgProperties[0]?.organization_id || membership?.org_id || ''}
                 orgName={orgSlug || 'Organization'}
-                properties={property ? [property] : []}
-                fixedPropertyId={propertyId}
+                properties={orgProperties.length > 0 ? orgProperties : (assignedProperties.length > 0 ? assignedProperties : (property && property.id !== 'all' ? [property] : []))}
+                fixedPropertyId={propertyId === 'all' ? undefined : propertyId}
                 onSuccess={() => setStatsVersion(v => v + 1)}
             />
 
@@ -1535,7 +1617,7 @@ const OverviewTab = memo(function OverviewTab({
                 let resolvedQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).in('status', ['resolved', 'closed', 'satisfied', 'pending_validation']);
                 let totalQuery = supabase.from('tickets').select('id', { count: 'exact', head: true });
                 let pendingValQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('status', 'pending_validation');
-                let urgentOpenQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).in('priority', ['urgent', 'high', 'critical']).not('status', 'in', '("resolved","closed","satisfied")');
+                let urgentOpenQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).in('priority', ['urgent', 'high', 'critical']).not('status', 'in', '("resolved","closed","satisfied","pending_validation")');
                 let slaBreachedQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).or(`sla_deadline.lt.${new Date().toISOString()},sla_breached.eq.true`).not('status', 'in', '("resolved","closed")');
                 let recentsQuery = supabase.from('tickets').select('id, title, status, created_at').order('created_at', { ascending: false }).limit(5);
 

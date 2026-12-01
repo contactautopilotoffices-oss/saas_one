@@ -48,6 +48,7 @@ import {
   Search,
   QrCode,
   Wrench,
+  Lock,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { compressImage } from "@/frontend/utils/image-compression";
@@ -66,6 +67,7 @@ import LogAssetWorkModal from "@/frontend/components/assets/LogAssetWorkModal";
 import { SLABreachDetailsCard } from "@/frontend/components/tickets/SLABreachDetailsCard";
 import TicketAttachments from "@/frontend/components/tickets/TicketAttachments";
 import { maskStorageUrl } from "@/frontend/utils/storageUrl";
+import { confidenceLabel } from "@/backend/lib/ticketing/confidenceWord";
 
 // Types
 interface Ticket {
@@ -101,6 +103,7 @@ interface Ticket {
   raised_by: string;
   created_by?: string; // Support both for safety
   assigned_to?: string;
+  organization_id?: string | null;
   property_id: string;
   property?: { name: string };
   category_id?: string;
@@ -115,6 +118,8 @@ interface Ticket {
   current_escalation_level?: number;
   hierarchy_id?: string | null;
   escalation_paused?: boolean;
+  internal?: boolean;
+  is_internal?: boolean;
 }
 
 interface Activity {
@@ -1799,6 +1804,19 @@ export default function TicketDetailPage() {
                 {ticket.priority} Priority
               </span>
 
+              {(ticket.internal || ticket.is_internal) && (
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-0 rounded border text-[10px] font-bold uppercase tracking-widest leading-none h-6 ${
+                    isDark
+                      ? "bg-slate-700 border-slate-600 text-slate-100"
+                      : "bg-slate-800 border-slate-800 text-white"
+                  }`}
+                >
+                  <Lock className="w-3 h-3" />
+                  Internal
+                </span>
+              )}
+
               {(ticket as any).classification_source === "llm" && (
                 <span
                   className={`inline-flex items-center gap-1.5 px-3 py-0 ${isDark ? "bg-primary/20 border-primary/30 text-primary-light" : "bg-primary/10 border-primary/20 text-primary"} border rounded text-[10px] font-bold uppercase tracking-widest leading-none h-6 animate-pulse`}
@@ -1822,17 +1840,7 @@ export default function TicketDetailPage() {
 
             {/* Bottom Row: Title & Status */}
             <div className="space-y-5">
-              {(ticket as any).risk_flag && (
-                <div
-                  className={`flex items-center gap-2 px-3 py-2 ${isDark ? "bg-error/20 border-error/30 text-error" : "bg-error/5 border-error/20 text-error"} border rounded-xl text-xs font-bold`}
-                >
-                  <AlertTriangle className="w-4 h-4" />
-                  <span className="uppercase tracking-wide">
-                    Critical Risk: {(ticket as any).risk_flag}
-                  </span>
-                </div>
-              )}
-
+              {/* Owner 2026-11-20: the AI's "Critical Risk" banner is not shown on the ticket page any more. */}
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1 min-w-0">
                   <h1
@@ -1877,68 +1885,62 @@ export default function TicketDetailPage() {
                 </div>
               </div>
 
-              {/* Sleek AI Classification Details in Header */}
-              <div
-                className={`flex items-start gap-2.5 px-4 py-2.5 rounded-2xl border text-xs leading-relaxed ${isDark
-                    ? "bg-indigo-950/30 border-indigo-900/40 text-indigo-200"
-                    : "bg-indigo-50/70 border-indigo-100/80 text-indigo-900 shadow-sm"
-                  }`}
-              >
-                <Brain className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                <div className="flex-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-black text-indigo-500 text-[10px] uppercase tracking-wider">
-                      AI Classification:
-                    </span>
-                    <span className="font-bold text-slate-800 dark:text-slate-200">
-                      {ticket.category?.name || ticket.category?.code || (ticket as any)?.department || "General Issue"}
-                    </span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      ({ticket.skill_group?.name || "Technical"} Skill Group)
-                    </span>
-                    {ticket.confidence_score && (
-                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black uppercase tracking-wider bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
-                        {ticket.confidence_score}% Confidence
-                      </span>
-                    )}
+              {/* Sleek AI Classification Details in Header. Who sorted the ticket decides what is shown: the AI's own
+                  rating ("72% (Medium)") only when the AI sorted it; never an invented reason (owner 2026-11-15). */}
+              {(() => {
+                const source = ticket.classification_source;
+                const score = typeof ticket.confidence_score === "number" ? ticket.confidence_score : null;
+                const reasoning = (ticket as Ticket & { llm_reasoning?: string | null }).llm_reasoning;
+                const label = source === "llm" ? "AI classification:" : source === "rule" || source === "manual" ? "Classification:" : "AI Classification:";
+                const badge = source === "rule" ? "Sorted by keyword rules"
+                  : source === "manual" ? "Set by a person"
+                    : score !== null ? confidenceLabel(score) : null;
+                const why = reasoning ? reasoning
+                  : source === "rule" ? "Sorted by keyword rules, because the AI was not available."
+                    : source === "manual" ? "The category was set by a person."
+                      : "No reason was recorded.";
+                return (
+                  <div
+                    className={`flex items-start gap-2.5 px-4 py-2.5 rounded-2xl border text-xs leading-relaxed ${isDark
+                        ? "bg-indigo-950/30 border-indigo-900/40 text-indigo-200"
+                        : "bg-indigo-50/70 border-indigo-100/80 text-indigo-900 shadow-sm"
+                      }`}
+                  >
+                    <Brain className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-black text-indigo-500 text-[10px] uppercase tracking-wider">
+                          {label}
+                        </span>
+                        <span className="font-bold text-slate-800 dark:text-slate-200">
+                          {ticket.category?.name || ticket.category?.code || (ticket as any)?.department || "General Issue"}
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {/* Owner 2026-11-20: the technical team is shown as "Multi-skill technician (MST)". */}
+                          {ticket.skill_group?.code === "it"
+                            ? "IT team"
+                            : !ticket.skill_group?.name || ticket.skill_group.code === "technical"
+                            ? "Multi-skill technician (MST)"
+                            : `(${ticket.skill_group?.name} Skill Group)`}
+                        </span>
+                        {badge && (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold tracking-wide tabular-nums bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
+                            {badge}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium mt-0.5">
+                        <span className="font-bold text-slate-700 dark:text-slate-200">Why this category: </span>
+                        {why}
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-[11px] text-slate-600 dark:text-slate-300 font-medium mt-0.5">
-                    <span className="font-bold text-slate-700 dark:text-slate-200">Why this category: </span>
-                    {(() => {
-                      if ((ticket as any).llm_reasoning) {
-                        return (ticket as any).llm_reasoning;
-                      }
-                      const text = `${ticket.title || ""} ${ticket.description || ""}`.toLowerCase();
-                      const detectedKeywords: string[] = [];
-
-                      if (text.includes("race box") || text.includes("raceway") || text.includes("workstation") || text.includes("cable") || text.includes("wire") || text.includes("wiring") || text.includes("switch") || text.includes("plug") || text.includes("power") || text.includes("socket")) {
-                        detectedKeywords.push("workstation raceway / wiring fixtures");
-                      }
-                      if (text.includes("ac") || text.includes("cooling") || text.includes("temperature") || text.includes("hvac") || text.includes("vent") || text.includes("blower")) {
-                        detectedKeywords.push("HVAC cooling / air flow terms");
-                      }
-                      if (text.includes("leak") || text.includes("pipe") || text.includes("water") || text.includes("flush") || text.includes("drain") || text.includes("tap") || text.includes("dripping")) {
-                        detectedKeywords.push("plumbing / water flow indicators");
-                      }
-                      if (text.includes("door") || text.includes("lock") || text.includes("handle") || text.includes("glass") || text.includes("chair") || text.includes("table") || text.includes("drawer") || text.includes("falls down") || text.includes("broken")) {
-                        detectedKeywords.push("physical fixture damage / structural components");
-                      }
-                      if (text.includes("clean") || text.includes("spill") || text.includes("dust") || text.includes("trash") || text.includes("stain")) {
-                        detectedKeywords.push("housekeeping & cleaning request markers");
-                      }
-
-                      const keywordSnippet = detectedKeywords.length > 0
-                        ? `Triggered by keywords in description (${detectedKeywords.join(", ")})`
-                        : `NLP engine evaluated the title & description keywords`;
-
-                      return `${keywordSnippet} and routed to ${ticket.skill_group?.name || "technical resolver"} for physical resolution.`;
-                    })()}
-                  </p>
-                </div>
-              </div>
+                );
+              })()}
             </div>
           </div>
-          <div className="text-right mt-2 sm:mt-0">
+          {/* Owner 2026-11-20: a little space so the status pill does not touch the classification box above it. */}
+          <div className="text-right mt-3">
             <div
               className={`text-[10px] font-black uppercase tracking-widest mb-1.5 px-4 py-1.5 rounded-full border inline-block ${ticket.status === "closed" || ticket.status === "resolved"
                   ? isDark
@@ -1967,7 +1969,7 @@ export default function TicketDetailPage() {
                   ? "WAITING FOR CHECK"
                   : ticket.status.replace("_", " ")}
             </div>
-            {ticket.sla_deadline && ticket.status !== "closed" && (
+            {ticket.sla_deadline && !["resolved", "closed", "completed"].includes(ticket.status) && (
               <div className="flex items-center justify-end mt-1">
                 {ticket.sla_breached ? (
                   <div className="flex flex-col items-end gap-0.5">
@@ -2234,6 +2236,36 @@ export default function TicketDetailPage() {
                       : "bg-amber-500/20 border-amber-500/40 text-amber-600 dark:text-amber-300"
                     }`}>
                     {(ticket as any)?.vendor_procurement_status === "vendor_arranged" ? "Arranged" : "Pending Vendor"}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* SLA Paused Banner */}
+            {Boolean((ticket as any)?.sla_paused) && (
+              <div
+                className={`p-6 rounded-3xl border shadow-sm transition-all ${
+                  isDark
+                    ? "bg-amber-950/20 border-amber-800/40 text-amber-200"
+                    : "bg-amber-50/80 border-amber-200 text-amber-900"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <div className="p-2.5 rounded-2xl bg-amber-500 text-white shrink-0">
+                      <PauseCircle className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <h4 className="font-extrabold text-sm uppercase tracking-wider">
+                        ⏸️ SLA Timer Paused {(ticket as any)?.sla_pause_reason ? `— ${(ticket as any)?.sla_pause_reason}` : ""}
+                      </h4>
+                      <p className="text-xs mt-1 opacity-90 leading-relaxed font-medium">
+                        Target SLA deadline will automatically extend when materials are delivered or vendor is arranged.
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 text-[10px] font-black uppercase tracking-widest rounded-lg border bg-amber-500/20 border-amber-500/40 text-amber-600 dark:text-amber-300 whitespace-nowrap">
+                    Paused
                   </span>
                 </div>
               </div>

@@ -15,6 +15,7 @@ interface Ticket {
     created_at: string;
     sla_deadline: string | null;
     sla_breached: boolean;
+    internal?: boolean;
     is_internal: boolean;
     current_escalation_level?: number;
     category?: { name: string; icon: string };
@@ -48,8 +49,9 @@ const PRIORITY_COLORS: Record<string, string> = {
     urgent: 'bg-red-500/20 text-red-400',
 };
 
-function getSLAStatus(deadline: string | null, breached: boolean) {
+function getSLAStatus(deadline: string | null, breached: boolean, status?: string) {
     if (breached) return { text: 'Late', color: 'text-red-400' };
+    if (status && ['resolved', 'closed', 'completed'].includes(status.toLowerCase())) return null;
     if (!deadline) return null;
 
     // Ensure deadline is parsed correctly even if it lacks 'Z'
@@ -138,7 +140,7 @@ export default function TicketList({
         <div className="space-y-3">
             {tickets.map((ticket) => {
                 // Show SLA status unless the ticket is pending validation and was completed on time
-                const slaStatus = (ticket.status === 'pending_validation' && !ticket.sla_breached) ? null : getSLAStatus(ticket.sla_deadline, ticket.sla_breached);
+                const slaStatus = (ticket.status === 'pending_validation' && !ticket.sla_breached) ? null : getSLAStatus(ticket.sla_deadline, ticket.sla_breached, ticket.status);
 
                 return (
                     <div
@@ -156,7 +158,7 @@ export default function TicketList({
                                             {ticket.category.name}
                                         </span>
                                     )}
-                                    {ticket.is_internal && (
+                                    {(ticket.internal || ticket.is_internal) && (
                                         <span className="text-xs px-2 py-0.5 bg-purple-500/20 text-purple-400 rounded">
                                             Internal
                                         </span>

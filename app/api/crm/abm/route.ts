@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
+import { loadCampaignOwners, loadOrgCampaignNames, ownerFor } from '@/backend/lib/crm/abmCallNotify';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -116,16 +118,6 @@ interface AbmAccount {
 }
 
 /** Day N of the 8-day sequence. Day 1 is the day it started. Mirrors abm_day(). */
-function sequenceDay(sequenceStart: string | null): number | null {
-    if (!sequenceStart) return null;
-    const start = new Date(`${sequenceStart}T00:00:00Z`);
-    if (Number.isNaN(start.getTime())) return null;
-    const today = new Date();
-    const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-    const diffDays = Math.floor((todayUtc - start.getTime()) / 86_400_000);
-    return diffDays + 1;
-}
-
 function rank(list: string[], value: unknown): number {
     const i = list.indexOf(String(value ?? ''));
     return i === -1 ? -1 : i;
@@ -162,45 +154,39 @@ export async function GET(request: NextRequest) {
     // 20261126000001_abm_outbound_system migration); without this filter a CRM
     // admin of one org would read every org's ABM leads. Rows imported before
     // org wiring have a null organization_id and stay invisible until backfilled.
-    const buildLeadQuery = (scoped: boolean) => {
+    const buildLeadQuery = (scoped: boolean, onlyCampaigns?: string[]) => {
         let q = abm.from('abm_leads').select(LEAD_COLUMNS).limit(MAX_LEADS);
         if (scoped) q = q.eq('organization_id', access.organizationId);
+        // An empty list must match nothing, not everything.
+        if (onlyCampaigns) q = q.in('campaign', onlyCampaigns.length ? onlyCampaigns : ['__no_campaign__']);
         if (campaign) q = q.eq('campaign', campaign);
         return q;
     };
 
-    let tenantScoped = true;
+    const tenantScoped = true;
+    let scopedBy: 'organization_id' | 'campaign' = 'organization_id';
     let unassigned = 0;
     let leadsRes = await buildLeadQuery(true);
 
-    // The standalone ABM project predates organization_id. Rather than showing
-    // a red error, fall back to an unscoped read and SAY SO in the response, so
-    // the UI can warn that these rows are not filtered by organization. The
-    // caller is already restricted to CRM admins.
+    // The standalone ABM project predates organization_id. Organizations are
+    // still kept apart, by campaign instead: a lead is shown only to the
+    // organization that launched the campaign it came in on. Campaign requests
+    // live in this app's own database, which is tenant-scoped, so nothing in
+    // the ABM database has to change for the separation to hold.
     if (leadsRes.error && isMissingColumnError(leadsRes.error)) {
-        tenantScoped = false;
-        leadsRes = await buildLeadQuery(false);
+        scopedBy = 'campaign';
+        const mine = await loadOrgCampaignNames(access.organizationId);
+        leadsRes = await buildLeadQuery(false, mine);
     }
 
-    // How much does unscoped actually matter? With a single organization on
-    // this deployment, "not filtered by organization" filters out nothing and
-    // is a footnote. With several, it means one org can read another's leads,
-    // which is worth shouting about. Let the UI pitch it accordingly instead
-    // of always sounding like a fault.
-    let orgCount = 1;
-    if (!tenantScoped) {
-        const { count } = await supabaseAdmin
-            .from('organizations')
-            .select('id', { count: 'exact', head: true });
-        orgCount = count ?? 1;
-    }
+    const orgCount = 1;
 
     // The trap right after applying the port migration: the column exists, so
     // scoping switches on, but every existing lead still has organization_id
     // null and the page goes blank. Count those rather than let it look like
     // the data vanished. They are NOT returned: showing another org's rows is
     // exactly what the scoping is for.
-    if (tenantScoped && !leadsRes.error && (leadsRes.data?.length ?? 0) === 0) {
+    if (scopedBy === 'organization_id' && !leadsRes.error && (leadsRes.data?.length ?? 0) === 0) {
         const { count } = await abm
             .from('abm_leads')
             .select('id', { count: 'exact', head: true })
@@ -208,13 +194,14 @@ export async function GET(request: NextRequest) {
         unassigned = count ?? 0;
     }
 
-    let funnelRes = await abm
+    const funnelRes = await abm
         .from('v_abm_funnel')
         .select('*')
         .eq('organization_id', access.organizationId);
-    if (funnelRes.error && isMissingColumnError(funnelRes.error)) {
-        funnelRes = await abm.from('v_abm_funnel').select('*');
-    }
+    // The funnel view cannot be filtered by campaign, so in campaign-scoped
+    // mode it is left empty rather than leak another organization's counts.
+    // The page computes its own totals from the scoped leads.
+    const funnelUnscopable = Boolean(funnelRes.error && isMissingColumnError(funnelRes.error));
 
     if (leadsRes.error) {
         // The ABM tables not existing yet is a setup state, not a failure.
@@ -235,7 +222,7 @@ export async function GET(request: NextRequest) {
             { status: 502 }
         );
     }
-    if (funnelRes.error) {
+    if (funnelRes.error && !funnelUnscopable) {
         console.error('[crm/abm] funnel read failed:', funnelRes.error.message);
     }
 
@@ -312,10 +299,38 @@ export async function GET(request: NextRequest) {
     // Per-person rows. The accounts table answers "which companies", this
     // answers "who exactly, and how far along are they", which is what the
     // 8-day cadence is actually tracked on.
+    // Who owns each lead: the person who launched its campaign. That is who
+    // a due call is assigned to, here and in the notification.
+    const owners = await loadCampaignOwners(access.organizationId);
+    const ownerIds = Array.from(new Set(Array.from(owners.values()).map((o) => o.user_id)));
+    const ownerNames = new Map<string, string>();
+    if (ownerIds.length > 0) {
+        const { data: users } = await supabaseAdmin.from('users').select('id, full_name').in('id', ownerIds);
+        for (const u of (users || []) as { id: string; full_name: string | null }[]) {
+            if (u.full_name) ownerNames.set(u.id, u.full_name);
+        }
+    }
+
     const people = leads
         .map((l) => {
             const name = [l.first_name, l.last_name].filter(Boolean).join(' ').trim();
+            const day = sequenceDay(l.sequence_start);
+            const owner = ownerFor(owners, l.campaign);
             return {
+                // The number itself, not just a flag: whoever owes the call
+                // needs it on screen. This route is already CRM-admin only.
+                phone: l.phone,
+                called_at: l.called_at,
+                call: callStatus({
+                    score: l.score,
+                    stage: l.stage,
+                    day,
+                    has_phone: Boolean(l.phone),
+                    replied_at: l.replied_at,
+                    called_at: l.called_at,
+                }),
+                owner_name: owner ? ownerNames.get(owner.user_id) ?? null : null,
+                owned_by_me: owner ? owner.user_id === access.user.id : false,
                 id: l.id,
                 name: name || '(no name)',
                 designation: l.designation,
@@ -324,7 +339,7 @@ export async function GET(request: NextRequest) {
                 score: l.score,
                 stage: l.stage,
                 campaign: l.campaign,
-                day: sequenceDay(l.sequence_start),
+                day,
                 has_phone: Boolean(l.phone),
                 has_email: Boolean(l.email),
                 has_linkedin: Boolean(l.linkedin_url),
@@ -358,6 +373,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
         configured: true,
         tenant_scoped: tenantScoped,
+        scoped_by: scopedBy,
         organization_count: orgCount,
         unassigned_leads: unassigned,
         organization_id: access.organizationId,

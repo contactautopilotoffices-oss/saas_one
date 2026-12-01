@@ -91,6 +91,8 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
     const [quickBookTarget, setQuickBookTarget] = useState<{ room: Room; start: string; end: string } | null>(null);
     const [quickBookComment, setQuickBookComment] = useState('');
     const [quickBookGuestEmail, setQuickBookGuestEmail] = useState('');
+    const [companies, setCompanies] = useState<{ id: string; name: string }[]>([]);
+    const [quickBookCompanyId, setQuickBookCompanyId] = useState<string>('');
     const [isSubmittingQuickBook, setIsSubmittingQuickBook] = useState(false);
     const [quickBookError, setQuickBookError] = useState('');
     const [expandedMobileRoomId, setExpandedMobileRoomId] = useState<string | null>(null);
@@ -115,7 +117,7 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
                 .select('role')
                 .eq('user_id', user.id)
                 .eq('property_id', propertyId)
-                .eq('is_active', true)
+                .or('is_active.is.null,is_active.eq.true')
                 .maybeSingle();
 
             if (membership) {
@@ -129,6 +131,26 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
                         .maybeSingle();
                     setIsTechnical(!!skill);
                 }
+                return;
+            }
+
+            // Fallback to org-level role for ops_super_admin / org_super_admin / org_admin without property row
+            const { data: prop } = await supabase
+                .from('properties')
+                .select('organization_id')
+                .eq('id', propertyId)
+                .maybeSingle();
+            if (prop?.organization_id) {
+                const { data: orgMem } = await supabase
+                    .from('organization_memberships')
+                    .select('role')
+                    .eq('user_id', user.id)
+                    .eq('organization_id', prop.organization_id)
+                    .or('is_active.is.null,is_active.eq.true')
+                    .maybeSingle();
+                if (orgMem?.role) {
+                    setUserRole(orgMem.role.toLowerCase());
+                }
             }
         };
 
@@ -136,17 +158,22 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
     }, [propertyId]);
 
     // 2. Fetch Rooms & Bookings
-    const fetchData = useCallback(async () => {
+    const fetchData = useCallback(async (quiet = false) => {
         if (!propertyId) return;
-        setIsLoading(true);
+        if (!quiet) setIsLoading(true);
         try {
-            const [bookingsRes, roomsRes] = await Promise.all([
+            const [bookingsRes, roomsRes, companiesRes] = await Promise.all([
                 fetch(`/api/meeting-room-bookings?propertyId=${propertyId}`),
-                fetch(`/api/meeting-rooms?propertyId=${propertyId}`)
+                fetch(`/api/meeting-rooms?propertyId=${propertyId}`),
+                fetch(`/api/companies?propertyId=${propertyId}`)
             ]);
 
             const bookingsData = await bookingsRes.json();
             const roomsData = await roomsRes.json();
+            if (companiesRes.ok) {
+                const companiesData = await companiesRes.json();
+                setCompanies(Array.isArray(companiesData) ? companiesData : []);
+            }
 
             if (bookingsRes.ok && bookingsData.bookings) {
                 setBookings(bookingsData.bookings);
@@ -160,13 +187,53 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
         } catch (error) {
             console.error('Error fetching meeting room data:', error);
         } finally {
-            setIsLoading(false);
+            if (!quiet) setIsLoading(false);
         }
     }, [propertyId, bookingsCacheKey, roomsCacheKey, setCachedData]);
 
     useEffect(() => {
         fetchData();
     }, [fetchData]);
+
+    // Realtime subscription & BookMyShow-style live slot synchronization
+    useEffect(() => {
+        if (!propertyId) return;
+
+        // 1. Supabase Realtime channel for instant slot/booking updates
+        const channel = supabase.channel(`rt_admin_bookings_${propertyId}`)
+            .on('postgres_changes', {
+                event: '*',
+                schema: 'public',
+                table: 'meeting_room_bookings',
+                filter: `property_id=eq.${propertyId}`
+            }, () => {
+                invalidateCache(bookingsCacheKey);
+                void fetchData(true);
+            })
+            .subscribe();
+
+        // 2. Active background polling heartbeat (every 8s) + window focus to guarantee zero stale slots
+        const interval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                void fetchData(true);
+            }
+        }, 8000);
+
+        const onFocus = () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                void fetchData(true);
+            }
+        };
+        window.addEventListener('focus', onFocus);
+        window.addEventListener('visibilitychange', onFocus);
+
+        return () => {
+            supabase.removeChannel(channel);
+            clearInterval(interval);
+            window.removeEventListener('focus', onFocus);
+            window.removeEventListener('visibilitychange', onFocus);
+        };
+    }, [propertyId, supabase, bookingsCacheKey, invalidateCache, fetchData]);
 
     // Helpers
     const timeToMins = (t: string): number => {
@@ -232,7 +299,7 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
         if (isBookingPast(booking.booking_date, booking.start_time)) return false;
         if (userRole === 'master_admin') return true;
         if (currentUserId === booking.user_id) return true;
-        if (userRole === 'property_admin' || userRole === 'org_super_admin' || userRole === 'org_admin') return true;
+        if (['property_admin', 'org_super_admin', 'ops_super_admin', 'org_admin'].includes(userRole || '')) return true;
         if ((userRole === 'staff' || userRole === 'mst') && isTechnical) return true;
         return false;
     };
@@ -282,7 +349,8 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
                     startTime: quickBookTarget.start,
                     endTime: quickBookTarget.end,
                     comment: quickBookComment.trim() || undefined,
-                    attendeeEmail: quickBookGuestEmail.trim() || undefined
+                    attendeeEmail: quickBookGuestEmail.trim() || undefined,
+                    companyId: quickBookCompanyId || undefined
                 })
             });
             const data = await res.json();
@@ -294,6 +362,7 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
                 setQuickBookTarget(null);
                 setQuickBookComment('');
                 setQuickBookGuestEmail('');
+                setQuickBookCompanyId('');
             } else {
                 setQuickBookError(data.error || 'Failed to create booking');
             }
@@ -1187,6 +1256,27 @@ const AdminBookingList: React.FC<AdminBookingListProps> = ({ propertyId }) => {
                         )}
 
                         <form onSubmit={handleQuickBookSubmit} className="space-y-3.5">
+                            <div>
+                                <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1 block">
+                                    Attach Company / Client (Optional)
+                                </label>
+                                <select
+                                    value={quickBookCompanyId}
+                                    onChange={(e) => setQuickBookCompanyId(e.target.value)}
+                                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-bold focus:outline-none focus:border-primary"
+                                >
+                                    <option value="">-- Internal / Staff Booking (No Company) --</option>
+                                    {companies.map(c => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                </select>
+                                {quickBookCompanyId && (
+                                    <p className="text-[10px] text-primary font-bold mt-1">
+                                        Credits will be deducted from this company's account.
+                                    </p>
+                                )}
+                            </div>
+
                             <div>
                                 <label className="text-[10px] font-black uppercase tracking-wider text-slate-500 mb-1 block">
                                     Meeting Purpose / Notes

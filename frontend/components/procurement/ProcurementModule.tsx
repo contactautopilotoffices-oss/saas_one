@@ -78,7 +78,17 @@ export default function ProcurementModule({
     const orgId = propOrgId || (params?.orgId as string) || membership?.org_id || '';
     const propertyId = (params?.propertyId as string) || '';
     
-    const [activeTab, setActiveTab] = useState<TabType>('orders');
+    const [activeTab, setActiveTab] = useState<TabType>(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search);
+            let tabParam = urlParams.get('procurement_tab') || urlParams.get('subtab') || urlParams.get('tab');
+            if (tabParam === 'monthly-requisitions') tabParam = 'requisitions';
+            if (tabParam === 'urgency-tracker') tabParam = 'payment-tracker';
+            const linkableTabs = ['orders', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'catalog', 'stock-settings', 'po-generator', 'settings', 'site-budgets', 'site-pricing'];
+            if (tabParam && linkableTabs.includes(tabParam)) return tabParam as TabType;
+        }
+        return 'orders';
+    });
     const [properties, setProperties] = useState<any[]>(propProperties || []);
     const [isInitialLoading, setIsInitialLoading] = useState(!propProperties || propProperties.length === 0);
     const [counts, setCounts] = useState({ orders: 0, pending_quotation: 0 });
@@ -296,16 +306,15 @@ export default function ProcurementModule({
                 )}
 
                 {activeTab === 'catalog' && canManageCatalogAndPricing && (
-                    <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
-                        <ProcurementCatalogModal 
-                            isOpen={true}
-                            onClose={() => setActiveTab('orders')}
-                            ticketId="dashboard_catalog_management"
-                            propertyId={propertyId || ''}
-                            organizationId={orgId || ''}
-                            isProcurementUser={true}
-                        />
-                    </div>
+                    <ProcurementCatalogModal 
+                        isOpen={true}
+                        inline={true}
+                        onClose={() => setActiveTab('orders')}
+                        ticketId="dashboard_catalog_management"
+                        propertyId={propertyId || ''}
+                        organizationId={orgId || ''}
+                        isProcurementUser={true}
+                    />
                 )}
 
                 {activeTab === 'po-generator' && (canManageCatalogAndPricing || userRole === 'org_admin') && (

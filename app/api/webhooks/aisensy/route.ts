@@ -10,7 +10,7 @@ import { TaskMessageRouter } from '@/task-manager/TaskMessageRouter';
 import { TaskIdempotencyService } from '@/task-manager/TaskIdempotencyService';
 import { claimTaskImport } from '@/task-manager/TaskImportInbound';
 import { scheduleShadow } from '@/task-manager/brain/shadow';
-import { claimSmartChat } from '@/task-manager/brain/live';
+import { bodyWithText, claimSmartChat } from '@/task-manager/brain/live';
 import { claimVoiceNote } from '@/task-manager/voice/VoiceIntake';
 import { markRoute, markReplied, recordInbound } from '@/task-manager/InboundLedger';
 import { apologiseAfterCrash } from '@/task-manager/NeverSilentWatchdog';
@@ -18,6 +18,7 @@ import { appendTurn } from '@/task-manager/ConversationMemory';
 import { isInterpreterPilot, lookupQuotedContext, getConversationRoutingState } from '@/backend/lib/whatsapp/interpreter/context';
 import { isExplicitTaskCommand, isDirectBookingRequest } from '@/backend/lib/whatsapp/interpreter/coordinator.mjs';
 import { claimAiLayerWhatsApp } from '@/backend/lib/aiLayer/whatsappLive';
+import { claimBrainWhatsApp } from '@/backend/lib/aiLayer/brain/channels/whatsappLive';
 import { claimTicketReply } from '@/backend/lib/whatsapp/ticketReply';
 
 export const runtime = 'nodejs';
@@ -105,6 +106,20 @@ export async function POST(req: NextRequest) {
         }
     };
 
+    // Unified Brain (docs/WHATSAPP_UNIFIED_BRAIN_PLAN.md). OFF for every org by default: while no org has it on, this
+    // is one cached check and everything below runs exactly as before. Shadow: it never takes the message, it only
+    // watches afterwards and sends nothing. Live: it answers only the people on the org's pilot list; a short reply
+    // that is not its own, a task request, a file it does not handle, an import in progress, or any error come back
+    // handled:false and the code below answers as before.
+    const brain = await claimBrainWhatsApp(input);
+    if (brain.handled) {
+        await markRoute(input?.messageId, 'brain', input?.phone, input?.text);
+        await remember();
+        after(guarded(brain.background));
+        return NextResponse.json({ success: true, routedTo: 'BRAIN' });
+    }
+    if (brain.after) { const later = brain.after; after(async () => { await later().catch(() => undefined); }); }
+
     // Task Import: a task list sent as an Excel file / image / text. Anything that is not an import (or while the
     // switch is OFF) comes back handled:false and the code below runs exactly as before.
     const taskImport = await claimTaskImport(body);
@@ -119,13 +134,21 @@ export async function POST(req: NextRequest) {
     // Group 3 (2026-10-13): a caption-less photo the person said is for a facility issue ("ticket") → carry on with THAT
     // photo, exactly as if it had just arrived, so the facility assistant handles it as before.
     if (taskImport.rewrite) { body = taskImport.rewrite; input = normalizeInbound(body); }
+    // 2026-11-18: the brain read several quick messages as one batch and passed them on: the bots below answer ALL of
+    // them as one message, and Smart chat must not batch them again (they are already claimed). Applied AFTER the task
+    // importer, which reads any text of two or more lines as a task list (the same order as Smart chat's own batches).
+    const brainBatched = !!brain.rewriteText && !!input;
+    if (brainBatched && input) { body = bodyWithText(body, input.phone, input.messageId, brain.rewriteText!); input = normalizeInbound(body); }
 
     // AI Action Layer on WhatsApp (docs/AI_ACTION_LAYER_PLAN.md). Owner 2026-11-04: for the people an org super admin
     // switched the AI on for, it reads the message FIRST (before Smart chat). It answers tickets / meter readings / its own
     // conversation, and passes everything else on: messages about tasks, short replies ("yes", "2", "done 3"), anything it
     // doesn't understand or may not do, and any error come back handled:false, so Smart chat and the old bot below answer
     // exactly as before. For everyone else it returns at once (no lookups while no org has WhatsApp on).
-    const aiLayer = await claimAiLayerWhatsApp(input);
+    // A task request the brain already read and passed on goes straight to Smart chat (no second reading here).
+    const aiLayer = brain.skipAiLayer ? { handled: false as const, why: 'brain_passed_on' } : await claimAiLayerWhatsApp(input);
+    // Why the AI layer passed a message on (no number, no text): makes "it never reached the AI" traceable in the logs.
+    if (!aiLayer.handled && aiLayer.why !== 'off') console.info('[AiLayer] passed on', JSON.stringify({ why: aiLayer.why }));
     if (aiLayer.handled) {
         await remember();
         after(guarded(aiLayer.background));
@@ -138,7 +161,9 @@ export async function POST(req: NextRequest) {
     // Batching (2026-11-02): several messages sent back to back are answered ONCE, by the newest message's webhook; the earlier
     // ones come back handled with nothing to do. A batch that is not Smart chat's (only greetings, a ticket request) comes
     // back with `rewrite` = their words, and the code below carries on with that, as for a confirmed voice note.
-    const smartChat = await claimSmartChat(body);
+    // 2026-11-18: with the task assistant as the brain's task engine, the brain listens to its reply (never changes it).
+    const smartOpts = { ...(brainBatched ? { noBatch: true } : {}), ...(!brain.handled && brain.onTaskReply ? { onReply: brain.onTaskReply } : {}) };
+    const smartChat = Object.keys(smartOpts).length ? await claimSmartChat(body, undefined, smartOpts) : await claimSmartChat(body);
     if (smartChat.handled) {
         if (smartChat.background) {
             await markRoute(input?.messageId, 'smart_chat', input?.phone, input?.text);

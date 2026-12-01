@@ -3,11 +3,13 @@ import { after, NextResponse } from "next/server";
 import { MAX_UPLOAD_BYTES, SUPPORTED_SHEET_EXTENSIONS, UPLOAD_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { findLiveSheetByName, importSheet } from "@/backend/lib/candidates/import";
 import { indexPending } from "@/backend/lib/candidates/indexing";
-import { parseSheet } from "@/backend/lib/candidates/parse-sheet";
+import { loadRecruitmentConfig } from "@/backend/lib/candidates/requisitions";
+import { reviewSheet } from "@/backend/lib/candidates/import-review";
+import { linkUnmatched, sheetCandidatesWithResume } from "@/backend/lib/candidates/resume-text";
 import { getSheetSummary, listSheets } from "@/backend/lib/candidates/sheets";
-import type { ImportSummary, UploadConflict, UploadMode } from "@/backend/lib/candidates/types";
+import { type ImportSummary, type UploadConflict, type UploadMode, type UploadSource } from "@/backend/lib/candidates/types";
 
-import { errorResponse, rateLimited, requireCandidateAccess } from "../_lib/auth";
+import { actorFor, errorResponse, rateLimited, requireCandidateAccess } from "../_lib/auth";
 
 export const runtime = "nodejs";
 // Import runs in the request; the embeddings run afterwards, bounded by the same limit.
@@ -64,7 +66,7 @@ export async function POST(request: Request) {
   if (mode && !MODES.includes(mode)) return NextResponse.json({ error: "mode must be new, replace or merge" }, { status: 400 });
 
   try {
-    const parsed = parseSheet(new Uint8Array(await file.arrayBuffer()), file.name);
+    const bytes = new Uint8Array(await file.arrayBuffer());
     const existing = await findLiveSheetByName(auth.admin, auth.orgId, file.name);
     if (existing && (!mode || mode === "new")) {
       const summary = await getSheetSummary(auth.admin, auth.orgId, existing.id);
@@ -74,19 +76,48 @@ export async function POST(request: Request) {
       return NextResponse.json(body, { status: 409 });
     }
 
-    const result = await importSheet(auth.admin, {
+    // Owner 2026-11-16: where the sheet came from (optional): a vendor, a job portal, the team's own search.
+    const sourceKind = form.get("sourceKind");
+    const sourceName = form.get("sourceName");
+    if (typeof sourceKind === "string" && sourceKind && !Object.hasOwn((await loadRecruitmentConfig(auth.admin, auth.orgId)).outreach.sources, sourceKind)) {
+      return NextResponse.json({ error: "Choose a configured source category." }, { status: 400 });
+    }
+    const source: UploadSource | null = typeof sourceKind === "string" && !!sourceKind
+      ? { kind: sourceKind, name: typeof sourceName === "string" && sourceName.trim() ? sourceName.trim().slice(0, 120) : null }
+      : null;
+    let mapping:unknown={};
+    try { mapping=JSON.parse(String(form.get('mapping')??'{}')); } catch { return NextResponse.json({error:'Invalid column mapping.'},{status:400}); }
+    let corrections:unknown={};try{corrections=JSON.parse(String(form.get('corrections')??'{}'));}catch{return NextResponse.json({error:'Invalid row corrections.'},{status:400});}
+    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,corrections,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
+    if(review.preview) return NextResponse.json({preview:review.preview});
+    const parsed=review.parsed;
+    const actor = await actorFor(auth.admin, auth.user);
+    let result;
+    try { result = await importSheet(auth.admin, {
       orgId: auth.orgId,
       userId: auth.user.id,
       userEmail: auth.user.email ?? null,
+      userName: actor.name,
       fileName: file.name,
       parsed,
       mode: mode ?? "new",
       existing,
-    });
+      source,
+      expectedPlanHash:review.planHash,
+    }); } catch(error) {
+      await auth.admin.from('candidate_import_reviews').update({status:'failed'}).eq('id',review.reviewId).eq('organization_id',auth.orgId);
+      throw error;
+    }
+    const saved=await auth.admin.from('candidate_import_reviews').update({status:'applied'}).eq('id',review.reviewId).eq('organization_id',auth.orgId);
+    if(saved.error) console.error('[candidates] import review completion',saved.error);
     after(() => indexPending(auth.admin, auth.orgId));
 
     const { sheetId, ...counts } = result;
-    const summary: ImportSummary = { ...counts, sheet: await getSheetSummary(auth.admin, auth.orgId, sheetId) };
+    // Phase 2: stored resumes whose email or phone matches a new row are linked now, so the summary can say how many
+    // of the sheet's candidates have one. Quick (database only); never fails the import.
+    await linkUnmatched(auth.admin, auth.orgId);
+    const candidatesWithResume = await sheetCandidatesWithResume(auth.admin, auth.orgId, sheetId);
+    const summary: ImportSummary = { ...counts, candidatesWithResume, sheet: await getSheetSummary(auth.admin, auth.orgId, sheetId) };
     return NextResponse.json({ ...summary, warnings: parsed.warnings }, { status: 201 });
   } catch (error) {
     return errorResponse(error, "Couldn't import the sheet");

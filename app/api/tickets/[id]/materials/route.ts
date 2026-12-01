@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
+import { pauseTicketSLA, checkAndResumeTicketSLA } from '@/backend/lib/ticketing/slaPauseService';
 
 /**
  * POST /api/tickets/[id]/materials
@@ -104,6 +105,15 @@ export async function POST(
         // asynchronously via the Event Outbox pattern (trg_material_requests_outbox -> EventProcessor)
         // to prevent duplicate emails and reduce API response latency.
 
+        // 6. Automatically pause ticket SLA while waiting for materials
+        const itemsSummary = items.map((i: any) => i.name).filter(Boolean).slice(0, 2).join(', ');
+        await pauseTicketSLA(
+            adminSupabase,
+            ticketId,
+            `Material Requested: ${itemsSummary || 'Parts required'}`,
+            user.id
+        );
+
         return NextResponse.json({ success: true, material_request: materialReq });
     } catch (error) {
         console.error('POST Material Request Error:', error);
@@ -152,14 +162,23 @@ export async function PATCH(
 
         // Permission check
         const isAssignee = requestRecord.assignee_uid === user.id;
-        const { data: membership } = await adminSupabase
-            .from('organization_memberships')
-            .select('role')
-            .eq('user_id', user.id)
-            .eq('organization_id', requestRecord.organization_id)
-            .single();
-        
-        const isHO = ['org_super_admin', 'master_admin', 'procurement'].includes(membership?.role || '');
+        const [{ data: profile }, { data: orgMemberships }] = await Promise.all([
+            adminSupabase
+                .from('users')
+                .select('is_master_admin')
+                .eq('id', user.id)
+                .maybeSingle(),
+            adminSupabase
+                .from('organization_memberships')
+                .select('role')
+                .eq('user_id', user.id)
+                .eq('organization_id', requestRecord.organization_id)
+                .or('is_active.is.null,is_active.eq.true'),
+        ]);
+
+        const isHO = Boolean(profile?.is_master_admin) || (orgMemberships || []).some(m =>
+            ['org_super_admin', 'ops_super_admin', 'master_admin', 'procurement'].includes((m.role || '').toLowerCase().trim())
+        );
         
         if (!isAssignee && !isHO) {
             return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -271,6 +290,13 @@ export async function PATCH(
                 status_change: updateData.status
             }
         });
+
+        // 4. SLA Auto-Resume on Delivery (or Re-pause on delivery undo)
+        if (updateData.status === 'delivered') {
+            await checkAndResumeTicketSLA(adminSupabase, ticketId, user.id);
+        } else if (requestRecord.status === 'delivered' && status === 'reverted') {
+            await pauseTicketSLA(adminSupabase, ticketId, 'Material Delivery Reverted', user.id);
+        }
 
         // Notifications
         try {

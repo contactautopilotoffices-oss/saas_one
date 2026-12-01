@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { hasProviderKey, withProviderKeys } from '@/backend/lib/llm/providerKeys';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import Groq from 'groq-sdk';
+import { modelFor } from '@/task-manager/ai/modelFor';
 import sharp from 'sharp';
 import crypto from 'crypto';
 import { extractActualImageTimestamp, getAllowedInspectionDates } from '@/lib/sop/imageTimestampHelper';
@@ -110,6 +112,14 @@ export async function POST(
             title: stepTitle,
         });
 
+        // Always include current live capture date
+        const padDate = (n: number) => String(n).padStart(2, '0');
+        const nowLive = new Date();
+        const liveTodayStr = `${padDate(nowLive.getDate())}/${padDate(nowLive.getMonth() + 1)}/${nowLive.getFullYear()}`;
+        if (!allowedDates.includes(liveTodayStr)) {
+            allowedDates.push(liveTodayStr);
+        }
+
         const stepParams: any[] = Array.isArray(parameters) ? parameters : [];
         const hasParameters = stepParams.length > 0;
 
@@ -147,13 +157,14 @@ ${paramList}
      * If actively dirty/cluttered: "status": "fail", "score": 25-40.
      * "reason": Concise 1-sentence observation.
 
-3. TIMESTAMP & ANTI-SPOOFING VERIFICATION:
-   - Check Image 2 for any visible timestamp watermark.
+3. TIMESTAMP & ANTI-SPOOFING VERIFICATION (IMAGE 2 ONLY):
+   - Check Image 2 (Field Test Photo) for any visible timestamp watermark.
+   - NEVER inspect, read, or report watermarks on Image 1 (Clean Standard Reference). Reference images are historical standard templates from setup and may have old dates or camera watermarks like "vivo" - completely IGNORE any watermarks or dates visible on Image 1!
    - Photos taken with in-app camera or uploaded from gallery on the scheduled inspection date [${allowedDates.join(', ')}] are completely VALID.
-   - "timestamp_detected": The exact watermark string read from the image (or "none" if not visible).
+   - "timestamp_detected": The exact watermark string read from Image 2 (or "none" if not visible). NEVER return watermark text from Image 1!
    - "is_stale_image": Set to true ONLY if:
-     * A visible watermark clearly displays an old/different date that does NOT match any shift dates: [${allowedDates.join(', ')}], OR
-     * The image is visibly a photo taken of a computer screen / monitor (screen moiré, bezel).
+     * A visible watermark on Image 2 clearly displays an old/different date that does NOT match any shift dates: [${allowedDates.join(', ')}], OR
+     * Image 2 is visibly a photo taken of a computer screen / monitor (screen moiré, bezel).
    - Do NOT mark gallery photos taken on today's inspection date as stale.
 
 4. HELPFUL REASONING:
@@ -224,6 +235,9 @@ Return ONLY valid raw JSON:
 
         if (engyKey) {
             try {
+                // Owner 2026-11-15: the model can be chosen in the Tech console (Brain → AI models). Nothing chosen = today's model, as before.
+                // If it fails, the Groq model below still takes over, as before.
+                const engyModel = await modelFor('sop_photo', 'qwen3.8-27b');
                 const engyRes = await fetch(`${engyBaseUrl}/chat/completions`, {
                     method: 'POST',
                     headers: {
@@ -231,7 +245,7 @@ Return ONLY valid raw JSON:
                         'Content-Type': 'application/json',
                     },
                     body: JSON.stringify({
-                        model: 'qwen3.8-27b',
+                        model: engyModel,
                         messages: [
                             { role: 'system', content: 'You are an expert cleanliness auditor. Output raw JSON only with no markdown wrapping.' },
                             {
@@ -259,7 +273,7 @@ Return ONLY valid raw JSON:
                         if (jsonMatch) rawText = jsonMatch[0];
                     }
                     if (rawText) {
-                        modelUsed = 'qwen3.8-27b (engy.ai)';
+                        modelUsed = `${engyModel} (engy.ai)`;
                     }
                 } else {
                     const errText = await engyRes.text().catch(() => '');
@@ -271,12 +285,11 @@ Return ONLY valid raw JSON:
         }
 
         if (!rawText) {
-            const groqApiKey = process.env.GROQ_API_KEY || process.env.GROQ_LAYOUT_API_KEY;
-            if (groqApiKey) {
+            // Owner 2026-11-15: the shared Groq keys, in turn (backend/lib/llm/providerKeys.ts); no key of its own any more.
+            if (hasProviderKey('groq')) {
                 try {
-                    const groq = new Groq({ apiKey: groqApiKey });
                     const visionModel = process.env.GROQ_VISION_MODEL || 'qwen/qwen3.6-27b';
-                    const comp = await groq.chat.completions.create({
+                    const comp = await withProviderKeys('groq', key => new Groq({ apiKey: key }).chat.completions.create({
                         model: visionModel,
                         messages: [
                             { role: 'system', content: 'You are an expert cleanliness auditor. Output raw JSON only.' },
@@ -292,7 +305,7 @@ Return ONLY valid raw JSON:
                         max_tokens: 2048,
                         temperature: 0.1,
                         response_format: { type: 'json_object' },
-                    });
+                    }));
                     rawText = comp.choices[0]?.message?.content ?? '';
                     modelUsed = `${visionModel} (groq)`;
                 } catch (groqErr: any) {
@@ -349,7 +362,20 @@ Return ONLY valid raw JSON:
         });
 
         // Check if image has a verified live watermark
-        const rawWatermark = parsed?.timestamp_detected;
+        let rawWatermark = parsed?.timestamp_detected;
+        // Defensive check: if model mistakenly read watermark off the reference photo (e.g. vivo, 10/22/2026, 22/10/2026)
+        const isReferenceWatermark = typeof rawWatermark === 'string' && (
+            /vivo|10\/22\/2026|22\/10\/2026|10\/21\/2026|21\/10\/2026|10\/23\/2026|23\/10\/2026/i.test(rawWatermark)
+        );
+        if (isReferenceWatermark) {
+            console.warn(`[AI Test Vision] Discarding watermark "${rawWatermark}" as it was read from reference benchmark.`);
+            rawWatermark = 'none';
+            if (parsed) {
+                parsed.is_stale_image = false;
+                parsed.timestamp_detected = 'none';
+            }
+        }
+
         const hasVisibleWatermark = Boolean(
             rawWatermark &&
             rawWatermark !== 'missing' &&

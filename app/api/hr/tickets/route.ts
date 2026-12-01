@@ -2,6 +2,17 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { NotificationService } from '@/backend/services/NotificationService';
 import { runAutoSlaEscalation } from '@/backend/lib/hr/slaEscalation';
+import {
+    PROPERTY_ROUTED_TICKET_TYPES,
+    getAllConfiguredAssigneeIds,
+    getLevelAssigneeIds,
+    getLevelAssigneeCandidates,
+    getTicketPropertyId,
+    isPropertyRoutedTicketType,
+    pickTicketPropertyId,
+    unwrapFlowAssignees
+} from '@/backend/lib/hr/levelAssignees';
+import { resolveCaller, isCallerError, forbidden, belongsToOrg } from '@/backend/lib/auth/callerAccess';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -86,6 +97,7 @@ let lastSlaCheckTimestamp = 0;
 const SLA_THROTTLE_MS = 5 * 60 * 1000; // Check at most once every 5 minutes in background
 
 interface OrgConfigCacheEntry {
+    escalationConfig: unknown;
     flowAssigneesConfig: any;
     flowLevelsConfig: any;
     manualEscalationConfig: any;
@@ -113,9 +125,15 @@ export async function GET(request: Request) {
 
         const { searchParams } = new URL(request.url);
 
+        // Signed-in callers only, and only for an organisation they belong to. Who the caller is and
+        // what they may see come from their account, never from the URL: the old ?userId= and ?role=
+        // parameters are ignored, so nobody can read HR tickets by claiming to be HR.
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
         const orgId = searchParams.get('orgId');
-        const userId = searchParams.get('userId');
-        const role = searchParams.get('role') || 'employee';
+        if (!orgId) return NextResponse.json({ success: false, error: 'orgId is required' }, { status: 400 });
+        const userId = caller.userId;
+        if (!(await belongsToOrg(caller, orgId))) return forbidden('Forbidden: no access to this organization');
         const type = searchParams.get('type');
         const status = searchParams.get('status');
 
@@ -136,19 +154,39 @@ export async function GET(request: Request) {
             query = query.eq('organization_id', orgId);
         }
         if (propertyId && propertyId !== 'all') {
-            const { data: prop } = await supabaseAdmin
-                .from('properties')
-                .select('name')
-                .eq('id', propertyId)
-                .maybeSingle();
-            
+            const [{ data: prop }, { data: memberships }] = await Promise.all([
+                supabaseAdmin
+                    .from('properties')
+                    .select('name')
+                    .eq('id', propertyId)
+                    .maybeSingle(),
+                supabaseAdmin
+                    .from('property_memberships')
+                    .select('user_id')
+                    .eq('property_id', propertyId)
+                    .eq('is_active', true)
+            ]);
+
+            const orFilters: string[] = [
+                `employee_snapshot->>property_id.eq.${propertyId}`
+            ];
+
             const propName = prop?.name;
             if (propName) {
                 const cleanPropName = propName.replace(/[,()]/g, ' ').trim();
-                query = query.or(`employee_snapshot->>property_id.eq.${propertyId},employee_snapshot->>location.ilike.*${cleanPropName}*,employee_snapshot->>property_id.is.null`);
-            } else {
-                query = query.or(`employee_snapshot->>property_id.eq.${propertyId},employee_snapshot->>property_id.is.null`);
+                if (cleanPropName) {
+                    orFilters.push(`employee_snapshot->>property_name.ilike.*${cleanPropName}*`);
+                    orFilters.push(`employee_snapshot->>location.ilike.*${cleanPropName}*`);
+                }
             }
+
+            const memberUserIds = (memberships || []).map(m => m.user_id).filter(Boolean);
+            if (memberUserIds.length > 0) {
+                const chunk = memberUserIds.slice(0, 100);
+                orFilters.push(`raised_by_user_id.in.(${chunk.join(',')})`);
+            }
+
+            query = query.or(orFilters.join(','));
         }
 
         // Granular Role Scoping: Exactly 3 Tiers
@@ -159,38 +197,28 @@ export async function GET(request: Request) {
         //
         // Boolean guards use `not.is.true`, never `neq.true`: is_anonymous / is_confidential can be NULL
         // on older rows, and `NULL <> true` evaluates to NULL in SQL, which silently drops the ticket.
-        const normalizedRole = (role || '').toLowerCase();
         const orgSuperAdminRoles = ['org_super_admin', 'master_admin', 'super_admin'];
         const hrRoles = ['hr', 'hr_head', 'hr_manager', 'hr_ops'];
-        
-        let isOrgSuperAdmin = orgSuperAdminRoles.includes(normalizedRole);
-        let isHrRole = hrRoles.includes(normalizedRole);
+
+        // Tier comes from the caller's own memberships in this organisation (both levels) and the
+        // master-admin flag; the employee-profile HR flags are checked below.
+        const callerRolesInOrg = [
+            ...caller.orgMemberships.filter(m => m.organization_id === orgId).map(m => m.role),
+            ...caller.propertyMemberships.filter(m => m.organization_id === orgId).map(m => m.role),
+        ];
+        const isOrgSuperAdmin = caller.isMasterAdmin || callerRolesInOrg.some(r => orgSuperAdminRoles.includes(r));
+        let isHrRole = !isOrgSuperAdmin && callerRolesInOrg.some(r => hrRoles.includes(r));
         let myProfile: any = null;
 
         if (userId) {
-            // Fetch caller profile and org memberships concurrently for maximum speed
-            const [profileRes, memsRes] = await Promise.all([
-                supabaseAdmin
-                    .from('employee_profiles')
-                    .select('id, user_id, employee_code, first_name, last_name, email, reporting_manager_id, reporting_manager_code, is_hr_authority, is_hr_manager_authority, designation, department, location')
-                    .eq('user_id', userId)
-                    .maybeSingle(),
-                supabaseAdmin
-                    .from('organization_memberships')
-                    .select('role')
-                    .eq('user_id', userId)
-                    .eq('organization_id', orgId)
-            ]);
+            // Caller's employee profile (memberships were read above, active ones only).
+            const profileRes = await supabaseAdmin
+                .from('employee_profiles')
+                .select('id, user_id, employee_code, first_name, last_name, email, reporting_manager_id, reporting_manager_code, is_hr_authority, is_hr_manager_authority, designation, department, location')
+                .eq('user_id', userId)
+                .maybeSingle();
 
             myProfile = profileRes.data;
-            const mems = memsRes.data;
-
-            if (mems && mems.some(m => orgSuperAdminRoles.includes((m.role || '').toLowerCase()))) {
-                isOrgSuperAdmin = true;
-            }
-            if (!isOrgSuperAdmin && mems && mems.some(m => hrRoles.includes((m.role || '').toLowerCase()))) {
-                isHrRole = true;
-            }
 
             // Check employee_profiles for HR authority flags
             if (!isOrgSuperAdmin && !isHrRole && myProfile) {
@@ -345,6 +373,7 @@ export async function GET(request: Request) {
 
         // Load organization escalation config with server-side in-memory caching (60s TTL)
         const targetOrgId = orgId || '211e1330-ad83-446d-941f-dcea48396798';
+        let escalationConfig: unknown = {};
         let flowAssigneesConfig: any = {};
         let flowLevelsConfig: any = {};
         let manualEscalationConfig: any = {};
@@ -353,6 +382,7 @@ export async function GET(request: Request) {
 
         const cachedConfig = orgConfigCache.get(targetOrgId);
         if (cachedConfig && (Date.now() - cachedConfig.timestamp < CONFIG_CACHE_TTL_MS)) {
+            escalationConfig = cachedConfig.escalationConfig || {};
             flowAssigneesConfig = cachedConfig.flowAssigneesConfig;
             flowLevelsConfig = cachedConfig.flowLevelsConfig || {};
             manualEscalationConfig = cachedConfig.manualEscalationConfig;
@@ -373,17 +403,15 @@ export async function GET(request: Request) {
                     .maybeSingle();
 
                 const configObj = orgSettings?.notification_matrix?.hr_escalation_config || orgSettings?.hr_escalation_config || {};
-                flowAssigneesConfig = configObj.flow_assignees || {};
-                while (flowAssigneesConfig && flowAssigneesConfig.flow_assignees) {
-                    flowAssigneesConfig = flowAssigneesConfig.flow_assignees;
-                }
+                escalationConfig = configObj;
+                flowAssigneesConfig = unwrapFlowAssignees(configObj);
                 flowLevelsConfig = configObj.flow_levels || {};
                 manualEscalationConfig = configObj.manual_escalation || {};
             } catch (e) {
                 console.warn('Could not read hr_escalation_config in tickets list:', e);
             }
 
-            // Collect all custom assignee IDs from flowAssigneesConfig to resolve names
+            // Collect all custom assignee IDs (default people + property rules) to resolve names
             const allCustomIds = new Set<string>();
             Object.keys(flowAssigneesConfig).forEach(flowType => {
                 const flowObj = flowAssigneesConfig[flowType] || {};
@@ -393,6 +421,9 @@ export async function GET(request: Request) {
                         arr.forEach((id: string) => allCustomIds.add(id));
                     }
                 });
+            });
+            PROPERTY_ROUTED_TICKET_TYPES.forEach(flowType => {
+                getAllConfiguredAssigneeIds(escalationConfig, flowType).forEach(id => allCustomIds.add(id));
             });
 
             if (allCustomIds.size > 0) {
@@ -427,6 +458,7 @@ export async function GET(request: Request) {
 
             // Store in in-memory server cache
             orgConfigCache.set(targetOrgId, {
+                escalationConfig,
                 flowAssigneesConfig,
                 flowLevelsConfig,
                 manualEscalationConfig,
@@ -461,11 +493,7 @@ export async function GET(request: Request) {
 
             // Designated assignee in HR Admin Config flow assignees for this ticket type
             const tType = t.ticket_type || t.category?.ticket_type || '';
-            const configAssigneesForType = new Set<string>();
-            const flowObj = flowAssigneesConfig[tType] || {};
-            Object.values(flowObj).forEach((val: any) => {
-                if (Array.isArray(val)) val.forEach((id: string) => configAssigneesForType.add(id));
-            });
+            const configAssigneesForType = getAllConfiguredAssigneeIds(escalationConfig, tType);
             const isDesignatedAdminConfigAssignee = Boolean(userId && (configAssigneesForType.has(userId) || (myProfile?.id && configAssigneesForType.has(myProfile.id))));
 
             if (isAnonTicket) {
@@ -514,7 +542,8 @@ export async function GET(request: Request) {
         const sanitized = accessibleData.map(t => {
             const tType = t.ticket_type || t.category?.ticket_type || 'grievance';
             const curLvl = t.current_level || 1;
-            const stepAssignees = flowAssigneesConfig[tType]?.[String(curLvl)] || flowAssigneesConfig[tType]?.[curLvl];
+            // Property-aware: Grievance / HR Query tickets use their property's people when a rule exists
+            const stepAssignees = getLevelAssigneeIds(escalationConfig, tType, curLvl, getTicketPropertyId(t));
             let currentLevelOwner = '';
             if (Array.isArray(stepAssignees) && stepAssignees.length > 0) {
                 const names = Array.from(new Set(stepAssignees.map(id => profileNameMap.get(id)).filter(Boolean)));
@@ -615,12 +644,18 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
     try {
+        // Signed-in callers only, and a ticket is always raised as the caller (never as someone else).
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
         const body = await request.json();
+        if (body.organization_id && !(await belongsToOrg(caller, String(body.organization_id)))) {
+            return forbidden('Forbidden: no access to this organization');
+        }
+        const raised_by_user_id = caller.userId;
         const {
             organization_id,
             property_id,
             category_id,
-            raised_by_user_id,
             subject,
             description,
             attachment_urls = [],
@@ -642,6 +677,20 @@ export async function POST(request: Request) {
 
         if (catErr || !category) {
             return NextResponse.json({ success: false, error: 'Invalid category' }, { status: 404 });
+        }
+
+        // The HR form's rules, held by the server too:
+        //  - priority is one the database accepts (otherwise the insert failed with a server error);
+        //  - anonymous or confidential only with a category offered under that tab on the form
+        //    (its type, or the category marked as such).
+        if (!['low', 'medium', 'high', 'critical'].includes(String(priority))) {
+            return NextResponse.json({ success: false, error: 'priority must be low, medium, high or critical' }, { status: 400 });
+        }
+        if (is_anonymous && !(category.ticket_type === 'anonymous_feedback' || category.is_anonymous)) {
+            return NextResponse.json({ success: false, error: 'Anonymous feedback needs an anonymous category' }, { status: 400 });
+        }
+        if (is_confidential && !(category.ticket_type === 'confidential_feedback' || category.is_confidential)) {
+            return NextResponse.json({ success: false, error: 'Confidential feedback needs a confidential category' }, { status: 400 });
         }
 
         // 2. Fetch employee profile & reporting manager
@@ -702,6 +751,10 @@ export async function POST(request: Request) {
         let firstLevelOwnerId: string | null = null;
         let isFallbackHrManager = false;
         let configuredLevel1UserIds: string[] = [];
+        // Property frozen on the ticket for property-wise escalation (Grievance & HR Query only)
+        let routingPropertyId: string | null = null;
+        let routingPropertyName: string | null = null;
+        let configObj: any = {};
 
         // Check organization_settings to see if specific Level 1 assigned users were configured in Admin Config for this ticketType
         try {
@@ -717,14 +770,38 @@ export async function POST(request: Request) {
                 .limit(1)
                 .maybeSingle();
 
-            const configObj = orgSettings?.notification_matrix?.hr_escalation_config || orgSettings?.hr_escalation_config || {};
-            let flowAssigneesConfig = configObj.flow_assignees || {};
-            while (flowAssigneesConfig && flowAssigneesConfig.flow_assignees) {
-                flowAssigneesConfig = flowAssigneesConfig.flow_assignees;
+            configObj = orgSettings?.notification_matrix?.hr_escalation_config || orgSettings?.hr_escalation_config || {};
+
+            // Property for routing: the submitter's single active property membership, otherwise the
+            // org primary property from Admin Config (org-level roles and multi-property employees).
+            if (isPropertyRoutedTicketType(ticketType) && raised_by_user_id) {
+                try {
+                    const { data: memberships } = await supabaseAdmin
+                        .from('property_memberships')
+                        .select('property_id, property:properties(organization_id)')
+                        .eq('user_id', raised_by_user_id)
+                        .eq('is_active', true);
+                    type MembershipRow = { property_id: string; property?: { organization_id?: string | null } | null };
+                    const orgPropertyIds = ((memberships || []) as unknown as MembershipRow[])
+                        .filter(m => !m.property?.organization_id || m.property.organization_id === effectiveOrgId)
+                        .map(m => m.property_id);
+                    routingPropertyId = pickTicketPropertyId(orgPropertyIds, configObj.primary_property_id || null);
+
+                    if (routingPropertyId) {
+                        const { data: routingProp } = await supabaseAdmin
+                            .from('properties')
+                            .select('name')
+                            .eq('id', routingPropertyId)
+                            .maybeSingle();
+                        routingPropertyName = routingProp?.name || null;
+                    }
+                } catch (propErr) {
+                    console.warn('Could not resolve routing property on POST ticket:', propErr);
+                }
             }
 
-            const level1Assignees = flowAssigneesConfig[ticketType]?.[1] || flowAssigneesConfig[ticketType]?.['1'];
-            if (Array.isArray(level1Assignees) && level1Assignees.length > 0) {
+            const level1Assignees = getLevelAssigneeCandidates(configObj, ticketType, 1, routingPropertyId);
+            if (level1Assignees.length > 0) {
                 const { data: matchedProfiles } = await supabaseAdmin
                     .from('employee_profiles')
                     .select('id, user_id')
@@ -746,7 +823,11 @@ export async function POST(request: Request) {
                 }
 
                 if (resolvedUserIds.length > 0) {
-                    firstLevelOwnerId = resolvedUserIds[0];
+                    // Never assign the person who raised the ticket: pick the first eligible candidate
+                    const validOwnerId = resolvedUserIds.find(uid => uid !== raised_by_user_id && uid !== empProfile?.user_id);
+                    if (validOwnerId) {
+                        firstLevelOwnerId = validOwnerId;
+                    }
                     configuredLevel1UserIds = resolvedUserIds;
                 }
             }
@@ -754,35 +835,45 @@ export async function POST(request: Request) {
             console.warn('Could not read admin escalation config on POST ticket:', cfgErr);
         }
 
-        // Fallback: If no custom level 1 assignees were defined in Admin Config, fallback to standard role/hierarchy lookup
+        // Fallback: If no custom level 1 assignees were defined in Admin Config, resolve Level 1 role strictly from Admin Config flow_levels
         if (!firstLevelOwnerId) {
-            if (ticketType === 'confidential_feedback' || ticketType === 'anonymous_feedback' || category.first_level_owner_type === 'director') {
+            const configuredLevel1 = configObj.flow_levels?.[ticketType]?.[0];
+            const defaultOwnerType = (ticketType === 'confidential_feedback' || ticketType === 'anonymous_feedback')
+                ? 'director'
+                : (ticketType === 'hr_query' ? 'hr' : 'reporting_manager');
+            const l1OwnerType = configuredLevel1?.ownerType || defaultOwnerType;
+
+            if (l1OwnerType === 'director' || l1OwnerType === 'super_admin' || ticketType === 'confidential_feedback' || ticketType === 'anonymous_feedback') {
                 const { data: directors } = await supabaseAdmin
                     .from('employee_profiles')
                     .select('user_id')
                     .eq('is_director_authority', true)
+                    .neq('user_id', raised_by_user_id || '00000000-0000-0000-0000-000000000000')
                     .not('user_id', 'is', null)
-                    .limit(1);
+                    .limit(5);
 
-                firstLevelOwnerId = directors?.[0]?.user_id || null;
-            } else if (category.first_level_owner_type === 'hr') {
-                firstLevelOwnerId = category.default_hr_owner_id;
-                if (!firstLevelOwnerId) {
-                    const { data: hrStaff } = await supabaseAdmin
-                        .from('employee_profiles')
-                        .select('user_id')
-                        .eq('is_hr_authority', true)
-                        .not('user_id', 'is', null)
-                        .limit(1);
-                    firstLevelOwnerId = hrStaff?.[0]?.user_id || null;
-                }
-            } else {
-                firstLevelOwnerId = empProfile?.reporting_manager_id || empProfile?.alternate_manager_id;
+                const validDir = (directors || []).find(d => d.user_id && d.user_id !== raised_by_user_id);
+                firstLevelOwnerId = validDir?.user_id || null;
+            } else if (l1OwnerType === 'hr' || l1OwnerType === 'hr_head') {
+                const flagFilter = l1OwnerType === 'hr_head'
+                    ? 'is_hr_authority.eq.true'
+                    : 'is_hr_manager_authority.eq.true,is_hr_authority.eq.true';
 
-                // If reporting_manager_id is null, try resolving manager user_id by reporting_manager_code / name
-                if (!firstLevelOwnerId && empProfile?.reporting_manager_code) {
+                const { data: hrStaff } = await supabaseAdmin
+                    .from('employee_profiles')
+                    .select('user_id')
+                    .or(flagFilter)
+                    .neq('user_id', raised_by_user_id || '00000000-0000-0000-0000-000000000000')
+                    .not('user_id', 'is', null)
+                    .limit(5);
+
+                const validHr = (hrStaff || []).find(h => h.user_id && h.user_id !== raised_by_user_id);
+                firstLevelOwnerId = validHr?.user_id || null;
+            } else if (l1OwnerType === 'reporting_manager') {
+                let mgrId = empProfile?.reporting_manager_id || empProfile?.alternate_manager_id;
+
+                if (!mgrId && empProfile?.reporting_manager_code) {
                     const mgrCodeStr = empProfile.reporting_manager_code.trim();
-                    // 1. Try matching employee_code
                     const { data: mgrEmpByCode } = await supabaseAdmin
                         .from('employee_profiles')
                         .select('user_id')
@@ -791,49 +882,32 @@ export async function POST(request: Request) {
                         .maybeSingle();
 
                     if (mgrEmpByCode?.user_id) {
-                        firstLevelOwnerId = mgrEmpByCode.user_id;
+                        mgrId = mgrEmpByCode.user_id;
                     } else {
-                        // 2. Try matching user full_name or email
                         const { data: mgrUserByName } = await supabaseAdmin
                             .from('users')
                             .select('id')
                             .or(`full_name.ilike.%${mgrCodeStr}%,email.ilike.%${mgrCodeStr}%`)
                             .maybeSingle();
-
-                        if (mgrUserByName?.id) {
-                            firstLevelOwnerId = mgrUserByName.id;
-                        }
+                        if (mgrUserByName?.id) mgrId = mgrUserByName.id;
                     }
                 }
 
-                if (!firstLevelOwnerId || firstLevelOwnerId === raised_by_user_id) {
+                if (mgrId && mgrId !== raised_by_user_id) {
+                    firstLevelOwnerId = mgrId;
+                } else {
                     isFallbackHrManager = true;
                     const { data: hrStaff } = await supabaseAdmin
                         .from('employee_profiles')
                         .select('user_id')
-                        .or('is_hr_authority.eq.true,is_hr_manager_authority.eq.true')
+                        .or('is_hr_manager_authority.eq.true,is_hr_authority.eq.true')
+                        .neq('user_id', raised_by_user_id || '00000000-0000-0000-0000-000000000000')
                         .not('user_id', 'is', null)
-                        .limit(1);
-                    firstLevelOwnerId = hrStaff?.[0]?.user_id || category.default_hr_owner_id || null;
+                        .limit(5);
 
-                    if (!firstLevelOwnerId || firstLevelOwnerId === raised_by_user_id) {
-                        const { data: hrStaffMember } = await supabaseAdmin
-                            .from('organization_memberships')
-                            .select('user_id')
-                            .or('role.ilike.%hr%,role.eq.org_super_admin')
-                            .neq('user_id', raised_by_user_id)
-                            .eq('organization_id', effectiveOrgId)
-                            .limit(1);
-                        if (hrStaffMember?.[0]?.user_id) {
-                            firstLevelOwnerId = hrStaffMember[0].user_id;
-                        }
-                    }
+                    const validHr = (hrStaff || []).find(h => h.user_id && h.user_id !== raised_by_user_id);
+                    firstLevelOwnerId = validHr?.user_id || null;
                 }
-            }
-
-            // Final safety fallback: If still null, assign to category default owner or any HR authority
-            if (!firstLevelOwnerId && category.default_hr_owner_id) {
-                firstLevelOwnerId = category.default_hr_owner_id;
             }
         }
 
@@ -875,8 +949,11 @@ export async function POST(request: Request) {
             code: is_anonymous ? 'Hidden' : (empProfile?.employee_code || 'N/A'),
             department: is_anonymous ? 'Confidential' : (empProfile?.department || 'General'),
             designation: is_anonymous ? 'Confidential' : (empProfile?.designation || 'Staff'),
-            location: is_anonymous ? 'Hidden' : empLocation,
-            property_id: is_anonymous ? null : (property_id || empProfile?.property_id || null),
+            location: is_anonymous ? 'Hidden' : (routingPropertyName || empLocation),
+            property_id: isPropertyRoutedTicketType(ticketType)
+                ? routingPropertyId
+                : (is_anonymous ? null : (property_id || empProfile?.property_id || null)),
+            ...(isPropertyRoutedTicketType(ticketType) && routingPropertyName ? { property_name: routingPropertyName } : {}),
             manager_name: isConfidentialOrAnonymous ? 'Hidden' : submitterManagerName,
             manager_code: isConfidentialOrAnonymous ? null : (empProfile?.reporting_manager_code || null),
             manager_user_id: effectiveManagerUserId,
