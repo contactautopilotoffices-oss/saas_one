@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
+import { loadCampaignOwners, ownerFor } from '@/backend/lib/crm/abmCallNotify';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -116,16 +118,6 @@ interface AbmAccount {
 }
 
 /** Day N of the 8-day sequence. Day 1 is the day it started. Mirrors abm_day(). */
-function sequenceDay(sequenceStart: string | null): number | null {
-    if (!sequenceStart) return null;
-    const start = new Date(`${sequenceStart}T00:00:00Z`);
-    if (Number.isNaN(start.getTime())) return null;
-    const today = new Date();
-    const todayUtc = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-    const diffDays = Math.floor((todayUtc - start.getTime()) / 86_400_000);
-    return diffDays + 1;
-}
-
 function rank(list: string[], value: unknown): number {
     const i = list.indexOf(String(value ?? ''));
     return i === -1 ? -1 : i;
@@ -312,10 +304,38 @@ export async function GET(request: NextRequest) {
     // Per-person rows. The accounts table answers "which companies", this
     // answers "who exactly, and how far along are they", which is what the
     // 8-day cadence is actually tracked on.
+    // Who owns each lead: the person who launched its campaign. That is who
+    // a due call is assigned to, here and in the notification.
+    const owners = await loadCampaignOwners(access.organizationId);
+    const ownerIds = Array.from(new Set(Array.from(owners.values()).map((o) => o.user_id)));
+    const ownerNames = new Map<string, string>();
+    if (ownerIds.length > 0) {
+        const { data: users } = await supabaseAdmin.from('users').select('id, full_name').in('id', ownerIds);
+        for (const u of (users || []) as { id: string; full_name: string | null }[]) {
+            if (u.full_name) ownerNames.set(u.id, u.full_name);
+        }
+    }
+
     const people = leads
         .map((l) => {
             const name = [l.first_name, l.last_name].filter(Boolean).join(' ').trim();
+            const day = sequenceDay(l.sequence_start);
+            const owner = ownerFor(owners, l.campaign);
             return {
+                // The number itself, not just a flag: whoever owes the call
+                // needs it on screen. This route is already CRM-admin only.
+                phone: l.phone,
+                called_at: l.called_at,
+                call: callStatus({
+                    score: l.score,
+                    stage: l.stage,
+                    day,
+                    has_phone: Boolean(l.phone),
+                    replied_at: l.replied_at,
+                    called_at: l.called_at,
+                }),
+                owner_name: owner ? ownerNames.get(owner.user_id) ?? null : null,
+                owned_by_me: owner ? owner.user_id === access.user.id : false,
                 id: l.id,
                 name: name || '(no name)',
                 designation: l.designation,
@@ -324,7 +344,7 @@ export async function GET(request: NextRequest) {
                 score: l.score,
                 stage: l.stage,
                 campaign: l.campaign,
-                day: sequenceDay(l.sequence_start),
+                day,
                 has_phone: Boolean(l.phone),
                 has_email: Boolean(l.email),
                 has_linkedin: Boolean(l.linkedin_url),

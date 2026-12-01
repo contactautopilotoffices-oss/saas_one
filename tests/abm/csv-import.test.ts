@@ -235,3 +235,50 @@ test('an invalid score is dropped rather than passed through', () => {
     ]);
     assert.equal(leads[0].score, undefined, 'the API then defaults it to WARM at intake');
 });
+
+/**
+ * Call rules. callStatus() drives the "Call now" flag on the tracker AND the
+ * notification the campaign owner receives, so these pin the cadence itself.
+ */
+import { callStatus, sequenceDay, CADENCE_STEPS, isCallOutcome } from '../../frontend/lib/crm/abmCadence';
+
+const base = { score: 'HOT', stage: 'contacted', day: 4, has_phone: true, replied_at: null, called_at: null };
+
+test('a HOT lead is owed a call on days 4 and 5 only', () => {
+    assert.deepEqual(callStatus({ ...base, day: 3 }), { state: 'upcoming', opensInDays: 1 });
+    assert.deepEqual(callStatus({ ...base, day: 4 }), { state: 'due', reason: 'hot_window', daysLeft: 1 });
+    assert.deepEqual(callStatus({ ...base, day: 5 }), { state: 'due', reason: 'hot_window', daysLeft: 0 });
+    assert.deepEqual(callStatus({ ...base, day: 6 }), { state: 'missed' });
+});
+
+test('WARM and COLD leads are never put on the call list by the calendar', () => {
+    assert.equal(callStatus({ ...base, score: 'WARM' }), null);
+    assert.equal(callStatus({ ...base, score: 'COLD' }), null);
+});
+
+test('a reply is a call owed today, whatever the score or the day', () => {
+    const replied = { ...base, score: 'COLD', day: 2, replied_at: '2026-12-01T10:00:00Z' };
+    assert.deepEqual(callStatus(replied), { state: 'due', reason: 'replied', daysLeft: null });
+});
+
+test('logging the call clears it, and closed or unreachable leads are never calls', () => {
+    assert.deepEqual(callStatus({ ...base, called_at: '2026-12-01T10:00:00Z' }), { state: 'done' });
+    assert.equal(callStatus({ ...base, has_phone: false }), null);
+    assert.equal(callStatus({ ...base, stage: 'dnc', replied_at: '2026-12-01T10:00:00Z' }), null);
+    assert.equal(callStatus({ ...base, stage: 'closed_lost' }), null);
+});
+
+test('day 1 is the import day', () => {
+    const now = new Date('2026-12-04T03:00:00Z');
+    assert.equal(sequenceDay('2026-12-04', now), 1);
+    assert.equal(sequenceDay('2026-12-01', now), 4);
+    assert.equal(sequenceDay(null, now), null);
+});
+
+test('the playbook has exactly one step a person owns, and it is the call', () => {
+    const yours = CADENCE_STEPS.filter((s) => s.owner === 'you');
+    assert.equal(yours.length, 1);
+    assert.equal(yours[0].channel, 'call');
+    assert.equal(isCallOutcome('no_answer'), true);
+    assert.equal(isCallOutcome('made up'), false);
+});

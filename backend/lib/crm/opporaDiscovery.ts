@@ -48,10 +48,21 @@ export interface DiscoveryOutcome {
 
 /**
  * Seniority we care about for an office-space pitch: the people who sign for
- * premises. Oppora requires exact values from get_available_management_levels,
- * and these three are the ones its own data uses for this tier.
+ * premises. These are exact strings from Oppora's
+ * get_available_management_levels; anything else is not a valid filter value.
  */
-const DECISION_MAKER_LEVELS = ['CXO', 'Director', 'VP'];
+const DECISION_MAKER_LEVELS = ['C-Level', 'Vice President', 'Director', 'Owner / Partner'];
+
+/**
+ * Oppora files people by city, not by neighbourhood. A search for "Marol" or
+ * "Andheri East" returns nobody, while "Mumbai, India" returns hundreds of
+ * thousands. So when the area as typed finds nobody (a miss is free), the
+ * search is retried once at city level. Override with ABM_DISCOVERY_CITY for a
+ * campaign outside Mumbai.
+ */
+function fallbackCity(): string {
+    return process.env.ABM_DISCOVERY_CITY || 'Mumbai, India';
+}
 
 function toLead(p: OpporaPerson, fallbackArea: string | null): CsvLead | null {
     const first = (p.first_name || p.full_name || '').trim();
@@ -144,30 +155,39 @@ export async function discoverLeads(opts: {
 }): Promise<DiscoveryOutcome> {
     const limit = Math.max(1, Math.min(100, Math.floor(opts.limit)));
 
-    const args: Record<string, unknown> = {
+    const base: Record<string, unknown> = {
         limit,
         management_levels: DECISION_MAKER_LEVELS,
     };
-    // Oppora matches a country-level scope only when the country is in the
-    // string, so an area on its own ("Andheri East") is qualified here.
-    if (opts.area) args.location = [`${opts.area}, India`, opts.area];
-    if (opts.titles?.length) args.title = opts.titles;
-    if (opts.industries?.length) args.company_industries = opts.industries;
+    if (opts.titles?.length) base.title = opts.titles;
+    if (opts.industries?.length) base.company_industries = opts.industries;
 
-    const res = await callOpporaTool('discover_people', args, 120_000);
-    if (!res.ok) return { ok: false, error: res.error, detail: res.detail };
+    // The area as typed first, then the city. A search that returns nobody is
+    // not charged, so the first attempt costs nothing when it misses.
+    const city = fallbackCity();
+    const attempts: string[][] = [];
+    if (opts.area && !city.toLowerCase().startsWith(opts.area.trim().toLowerCase())) {
+        attempts.push([`${opts.area}, India`, opts.area]);
+    }
+    attempts.push([city]);
 
-    // discover_people answers in JSON, unlike most Oppora tools which use TOON.
-    const content = (res.data as { content?: { type: string; text?: string }[] })?.content;
-    const text = Array.isArray(content)
-        ? content.filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('')
-        : '';
+    let body: DiscoverResponse = {};
+    for (const location of attempts) {
+        const res = await callOpporaTool('discover_people', { ...base, location }, 120_000);
+        if (!res.ok) return { ok: false, error: res.error, detail: res.detail };
 
-    let body: DiscoverResponse;
-    try {
-        body = JSON.parse(text);
-    } catch {
-        return { ok: false, error: 'Could not read Oppora\'s reply', detail: text.slice(0, 500) };
+        // discover_people answers in JSON, unlike most Oppora tools which use TOON.
+        const content = (res.data as { content?: { type: string; text?: string }[] })?.content;
+        const text = Array.isArray(content)
+            ? content.filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('')
+            : '';
+
+        try {
+            body = JSON.parse(text);
+        } catch {
+            return { ok: false, error: 'Could not read Oppora\'s reply', detail: text.slice(0, 500) };
+        }
+        if ((body.results || []).length > 0) break;
     }
 
     const people = body.results || [];
