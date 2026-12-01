@@ -1,4 +1,4 @@
-import ExcelJS from 'exceljs';
+﻿import ExcelJS from 'exceljs';
 
 export interface RequisitionItemData {
     id?: string;
@@ -105,7 +105,7 @@ export function populateRequisitionWorksheet(worksheet: ExcelJS.Worksheet, data:
         { key: 'colD', width: 22 },  // Color, Size
         { key: 'colE', width: 10 },  // Qty
         { key: 'colF', width: 10 },  // UOM
-        { key: 'colG', width: 14 },  // Total (₹)
+        { key: 'colG', width: 14 },  // Total (â‚¹)
         { key: 'colH', width: 4 },   // Spacer
         { key: 'colI', width: 6 },   // #
         { key: 'colJ', width: 28 },  // Product Name/Type
@@ -113,7 +113,7 @@ export function populateRequisitionWorksheet(worksheet: ExcelJS.Worksheet, data:
         { key: 'colL', width: 22 },  // Color, Size
         { key: 'colM', width: 10 },  // Qty
         { key: 'colN', width: 10 },  // UOM
-        { key: 'colO', width: 14 },  // Total (₹)
+        { key: 'colO', width: 14 },  // Total (â‚¹)
     ];
 
     let currentRow = 1;
@@ -144,10 +144,10 @@ export function populateRequisitionWorksheet(worksheet: ExcelJS.Worksheet, data:
     }
 
     if (data.budgetLimit && data.budgetLimit > 0) {
-        worksheet.getCell(`D${currentRow - 1}`).value = `Monthly Budget: ₹${data.budgetLimit.toLocaleString('en-IN')}`;
+        worksheet.getCell(`D${currentRow - 1}`).value = `Monthly Budget: â‚¹${data.budgetLimit.toLocaleString('en-IN')}`;
         worksheet.getCell(`D${currentRow - 1}`).font = { name: 'Calibri', size: 10, bold: true };
         if (data.isOverBudget && data.overBudgetAmount && data.overBudgetAmount > 0) {
-            worksheet.getCell(`D${currentRow}`).value = `⚠️ OVER BUDGET BY: ₹${data.overBudgetAmount.toLocaleString('en-IN')}`;
+            worksheet.getCell(`D${currentRow}`).value = `âš ï¸ OVER BUDGET BY: â‚¹${data.overBudgetAmount.toLocaleString('en-IN')}`;
             worksheet.getCell(`D${currentRow}`).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFBE123C' } };
         }
     }
@@ -322,7 +322,7 @@ export function populateRequisitionWorksheet(worksheet: ExcelJS.Worksheet, data:
             worksheet.getCell(`E${rowIdx}`).value = reqQty;
             worksheet.getCell(`F${rowIdx}`).value = item.unit || 'pcs';
             worksheet.getCell(`G${rowIdx}`).value = unitPrice > 0 ? { formula: `E${rowIdx}*${unitPrice}`, result: totalReq } : totalReq;
-            worksheet.getCell(`G${rowIdx}`).numFmt = '₹#,##0.00';
+            worksheet.getCell(`G${rowIdx}`).numFmt = 'â‚¹#,##0.00';
 
             // Right Table (Stock)
             worksheet.getCell(`I${rowIdx}`).value = index + 1;
@@ -332,7 +332,7 @@ export function populateRequisitionWorksheet(worksheet: ExcelJS.Worksheet, data:
             worksheet.getCell(`M${rowIdx}`).value = stockQty;
             worksheet.getCell(`N${rowIdx}`).value = item.unit || 'pcs';
             worksheet.getCell(`O${rowIdx}`).value = unitPrice > 0 ? { formula: `M${rowIdx}*${unitPrice}`, result: totalStock } : totalStock;
-            worksheet.getCell(`O${rowIdx}`).numFmt = '₹#,##0.00';
+            worksheet.getCell(`O${rowIdx}`).numFmt = 'â‚¹#,##0.00';
 
             // Cell styling
             const cells = [
@@ -435,9 +435,9 @@ export function populateSummaryWorksheet(
         { key: 'colE', width: 12 },  // HK Items
         { key: 'colF', width: 14 },  // Beverages
         { key: 'colG', width: 12 },  // Total Items
-        { key: 'colH', width: 20 },  // Est. Material Cost (₹)
-        { key: 'colI', width: 20 },  // Monthly Budget (₹)
-        { key: 'colJ', width: 18 },  // Budget Variance (₹)
+        { key: 'colH', width: 20 },  // Est. Material Cost (â‚¹)
+        { key: 'colI', width: 20 },  // Monthly Budget (â‚¹)
+        { key: 'colJ', width: 18 },  // Budget Variance (â‚¹)
         { key: 'colK', width: 22 },  // Requested By
         { key: 'colL', width: 16 },  // Contact Phone
         { key: 'colM', width: 24 },  // Worksheet Page Link
@@ -448,7 +448,7 @@ export function populateSummaryWorksheet(
     // 1. Report Title Banner
     worksheet.mergeCells(`A${currentRow}:M${currentRow}`);
     const titleCell = worksheet.getCell(`A${currentRow}`);
-    titleCell.value = `AUTOPILOT FMS — CONSOLIDATED MONTHLY REQUISITIONS REPORT`;
+    titleCell.value = `AUTOPILOT FMS â€” CONSOLIDATED MONTHLY REQUISITIONS REPORT`;
     titleCell.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
     titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
     titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -476,11 +476,11 @@ export function populateSummaryWorksheet(
         { col: 'F', text: 'Beverages' },
         { col: 'G', text: 'HK Materials' },
         { col: 'H', text: 'Total Items' },
-        { col: 'I', text: 'Est. Total Cost (₹)' },
-        { col: 'J', text: 'Monthly Budget (₹)' },
+        { col: 'I', text: 'Est. Total Cost (â‚¹)' },
+        { col: 'J', text: 'Monthly Budget (â‚¹)' },
         { col: 'K', text: 'Budget Status' },
         { col: 'L', text: 'Requested By' },
-        { col: 'M', text: 'Go to Site Page ➔' },
+        { col: 'M', text: 'Go to Site Page âž”' },
     ];
 
     headers.forEach(h => {
@@ -545,13 +545,13 @@ export function populateSummaryWorksheet(
         worksheet.getCell(`I${rowIdx}`).value = estCost;
         worksheet.getCell(`J${rowIdx}`).value = budget;
         worksheet.getCell(`K${rowIdx}`).value = isOver && overAmt > 0
-            ? `⚠️ Over ₹${overAmt.toLocaleString('en-IN')}`
-            : (budget > 0 ? '✓ Within Budget' : 'No Budget Set');
+            ? `âš ï¸ Over â‚¹${overAmt.toLocaleString('en-IN')}`
+            : (budget > 0 ? 'âœ“ Within Budget' : 'No Budget Set');
         worksheet.getCell(`L${rowIdx}`).value = prop.requesterName || 'Property Admin';
 
         // Hyperlink to Property Sheet
         worksheet.getCell(`M${rowIdx}`).value = {
-            text: `📄 View ${targetSheetName}`,
+            text: `ðŸ“„ View ${targetSheetName}`,
             hyperlink: `#'${targetSheetName}'!A1`
         };
 
@@ -568,8 +568,8 @@ export function populateSummaryWorksheet(
         worksheet.getCell(`K${rowIdx}`).alignment = { horizontal: 'center' };
         worksheet.getCell(`M${rowIdx}`).alignment = { horizontal: 'center' };
 
-        worksheet.getCell(`I${rowIdx}`).numFmt = '₹#,##0.00';
-        worksheet.getCell(`J${rowIdx}`).numFmt = '₹#,##0.00';
+        worksheet.getCell(`I${rowIdx}`).numFmt = 'â‚¹#,##0.00';
+        worksheet.getCell(`J${rowIdx}`).numFmt = 'â‚¹#,##0.00';
 
         // Row background & styling
         const isZebra = idx % 2 === 1;
@@ -614,8 +614,8 @@ export function populateSummaryWorksheet(
         worksheet.getCell(`I${totalRowIdx}`).value = { formula: `SUM(I${startDataRow}:I${endDataRow})` };
         worksheet.getCell(`J${totalRowIdx}`).value = { formula: `SUM(J${startDataRow}:J${endDataRow})` };
 
-        worksheet.getCell(`I${totalRowIdx}`).numFmt = '₹#,##0.00';
-        worksheet.getCell(`J${totalRowIdx}`).numFmt = '₹#,##0.00';
+        worksheet.getCell(`I${totalRowIdx}`).numFmt = 'â‚¹#,##0.00';
+        worksheet.getCell(`J${totalRowIdx}`).numFmt = 'â‚¹#,##0.00';
 
         ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M'].forEach(c => {
             const cell = worksheet.getCell(`${c}${totalRowIdx}`);
@@ -677,393 +677,6 @@ export async function generateAllPropertiesRequisitionExcelWorkbook(data: MultiP
     return Buffer.from(buffer);
 }
 
-export interface VendorDispatchSiteItem {
-    category: string;
-    name: string;
-    brand?: string;
-    details?: string;
-    qty: number;
-    uom: string;
-}
-
-export interface VendorDispatchSiteGroup {
-    site_name: string;
-    items: VendorDispatchSiteItem[];
-}
-
-/**
- * Generates a vendor-specific Excel workbook with one worksheet per Site,
- * sectioned by Requisition Format (Beverages, Tissues, HK Materials).
- */
-export async function generateVendorRequisitionWorkbook(
-    vendorName: string,
-    sites: VendorDispatchSiteGroup[],
-    meta: { monthName: string; year: number }
-): Promise<Buffer> {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Autopilot FMS Procurement System';
-    workbook.created = new Date();
-
-    const usedNames = new Set<string>();
-
-    for (let sIdx = 0; sIdx < sites.length; sIdx++) {
-        const site = sites[sIdx];
-        const sheetName = sanitizeExcelSheetName(site.site_name || `Site ${sIdx + 1}`, sIdx, usedNames);
-        const ws = workbook.addWorksheet(sheetName, {
-            pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
-        });
-
-        ws.columns = [
-            { width: 8 },  // #
-            { width: 38 }, // Product Name/Type
-            { width: 22 }, // Specific Brand if any
-            { width: 16 }, // Color, Size
-            { width: 12 }, // Qty
-            { width: 14 }, // UOM
-        ];
-
-        const titleRow = ws.addRow([`${vendorName} — ${site.site_name} (${meta.monthName} ${meta.year})`]);
-        ws.mergeCells(titleRow.number, 1, titleRow.number, 6);
-        titleRow.font = { bold: true, size: 12 };
-        titleRow.height = 22;
-
-        const buckets: Array<{ label: string; match: (cat: string) => boolean }> = [
-            {
-                label: 'Requisition Format - (Tea/Coffee) / Beverages',
-                match: (c) => /beverage|tea|coffee|ccd/i.test(c),
-            },
-            {
-                label: 'Requisition Format - Tissues',
-                match: (c) => /tissue/i.test(c),
-            },
-            {
-                label: 'Requisition Format - HK Materials',
-                match: (c) => !/beverage|tea|coffee|ccd|tissue/i.test(c),
-            },
-        ];
-
-        for (const bucket of buckets) {
-            const bucketItems = site.items.filter(i => bucket.match(i.category || 'HK'));
-            if (bucketItems.length === 0) continue;
-
-            ws.addRow([]);
-            const secRow = ws.addRow([bucket.label]);
-            ws.mergeCells(secRow.number, 1, secRow.number, 6);
-            secRow.font = { bold: true, size: 11 };
-            secRow.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
-            });
-
-            const hdr = ws.addRow(['#', 'Product Name/Type', 'Specific Brand if any', 'Color, Size', 'Qty', 'UOM']);
-            hdr.font = { bold: true, size: 10 };
-            hdr.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-                c.border = {
-                    top: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    left: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    right: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                };
-            });
-
-            bucketItems.forEach((item, idx) => {
-                const row = ws.addRow([
-                    idx + 1,
-                    item.name,
-                    item.brand || '',
-                    item.details || '',
-                    item.qty,
-                    item.uom || 'pcs',
-                ]);
-                row.eachCell((c, colNum) => {
-                    c.border = {
-                        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                    };
-                    if (colNum === 1 || colNum === 5) {
-                        c.alignment = { horizontal: 'center' };
-                    }
-                });
-            });
-        }
-    }
-
-    if (sites.length === 0) {
-        workbook.addWorksheet('Empty').addRow(['No items assigned']);
-    }
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    return Buffer.from(buffer);
-}
-
-export interface CumulativeApprovalSheetRow {
-    site_name: string;
-    beverage_pi: number;
-    beverage_variance: number;
-    beverage_budget: number;
-    beverage_remark: string;
-    hk_tissue_pi: number;
-    hk_tissue_variance: number;
-    hk_tissue_budget: number;
-    hk_tissue_remark: string;
-}
-
-export interface CumulativeApprovalSheetTotals {
-    beverage_pi: number;
-    beverage_variance: number;
-    beverage_budget: number;
-    hk_tissue_pi: number;
-    hk_tissue_variance: number;
-    hk_tissue_budget: number;
-}
-
-/**
- * Generates the cumulative Budget vs PI Approval Summary Excel matching the
- * procurement approval sheet format (yellow header, Overbudget in red).
- */
-export async function generateCumulativeApprovalWorkbook(
-    rows: CumulativeApprovalSheetRow[],
-    totals: CumulativeApprovalSheetTotals,
-    meta?: { monthName?: string; year?: number; organizationName?: string }
-): Promise<Buffer> {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Autopilot FMS Procurement System';
-    workbook.created = new Date();
-
-    const sheetLabel = meta?.monthName && meta?.year
-        ? `${meta.monthName} ${meta.year}`.slice(0, 31)
-        : 'Approval Summary';
-    const ws = workbook.addWorksheet(sheetLabel, {
-        pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
-    });
-
-    ws.columns = [
-        { width: 24 }, // A: Site
-        { width: 15 }, // B: Beverage (Pi)
-        { width: 14 }, // C: Beverage Variance
-        { width: 15 }, // D: Beverage Bud
-        { width: 14 }, // E: Beverage Remark
-        { width: 16 }, // F: Hk+Tissue (PI)
-        { width: 14 }, // G: HK Variance
-        { width: 18 }, // H: HK & Tissue Budget
-        { width: 14 }, // I: HK Remark
-    ];
-
-    const headers = [
-        'Site',
-        'Beverage (Pi)',
-        'Variance',
-        'Beverage Bud',
-        'Remark',
-        'Hk+Tissue (PI)',
-        'Variance',
-        'HK & Tissue Budget',
-        'Remark',
-    ];
-
-    const headerRow = ws.addRow(headers);
-    headerRow.height = 26;
-    headerRow.eachCell((cell) => {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
-        cell.font = { bold: true, size: 11, color: { argb: 'FF000000' } };
-        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-        cell.border = {
-            top: { style: 'thin', color: { argb: 'FF000000' } },
-            bottom: { style: 'thin', color: { argb: 'FF000000' } },
-            left: { style: 'thin', color: { argb: 'FF000000' } },
-            right: { style: 'thin', color: { argb: 'FF000000' } },
-        };
-    });
-
-    const thinBorder: Partial<ExcelJS.Borders> = {
-        top: { style: 'thin', color: { argb: 'FF9CA3AF' } },
-        bottom: { style: 'thin', color: { argb: 'FF9CA3AF' } },
-        left: { style: 'thin', color: { argb: 'FF9CA3AF' } },
-        right: { style: 'thin', color: { argb: 'FF9CA3AF' } },
-    };
-
-    for (const r of rows) {
-        const row = ws.addRow([
-            r.site_name,
-            r.beverage_pi || 0,
-            r.beverage_variance || 0,
-            r.beverage_budget || 0,
-            r.beverage_remark || '',
-            r.hk_tissue_pi || 0,
-            r.hk_tissue_variance || 0,
-            r.hk_tissue_budget || 0,
-            r.hk_tissue_remark || '',
-        ]);
-        row.height = 20;
-        row.eachCell((cell, colNumber) => {
-            cell.border = thinBorder;
-            cell.alignment = {
-                horizontal: colNumber === 1 ? 'left' : colNumber === 5 || colNumber === 9 ? 'center' : 'right',
-                vertical: 'middle',
-            };
-            if ([2, 3, 4, 6, 7, 8].includes(colNumber)) {
-                cell.numFmt = '#,##0';
-            }
-            if ((colNumber === 5 && r.beverage_remark === 'Overbudget') ||
-                (colNumber === 9 && r.hk_tissue_remark === 'Overbudget')) {
-                cell.font = { bold: true, color: { argb: 'FFDC2626' } };
-            }
-        });
-    }
-
-    const totalRow = ws.addRow([
-        'Total',
-        totals.beverage_pi,
-        totals.beverage_variance,
-        totals.beverage_budget,
-        '',
-        totals.hk_tissue_pi,
-        totals.hk_tissue_variance,
-        totals.hk_tissue_budget,
-        '',
-    ]);
-    totalRow.height = 22;
-    totalRow.eachCell((cell, colNumber) => {
-        cell.font = { bold: true, size: 11 };
-        cell.border = {
-            top: { style: 'medium', color: { argb: 'FF000000' } },
-            bottom: { style: 'medium', color: { argb: 'FF000000' } },
-            left: { style: 'thin', color: { argb: 'FF000000' } },
-            right: { style: 'thin', color: { argb: 'FF000000' } },
-        };
-        cell.alignment = { horizontal: colNumber === 1 ? 'left' : 'right', vertical: 'middle' };
-        if ([2, 3, 4, 6, 7, 8].includes(colNumber)) {
-            cell.numFmt = '#,##0';
-        }
-    });
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    return Buffer.from(buffer);
-}
-
-export interface VendorDispatchSiteItem {
-    category: string;
-    name: string;
-    brand?: string;
-    details?: string;
-    qty: number;
-    uom: string;
-}
-
-export interface VendorDispatchSiteGroup {
-    site_name: string;
-    items: VendorDispatchSiteItem[];
-}
-
-/**
- * Generates a vendor-specific Excel workbook with one worksheet per Site,
- * sectioned by Requisition Format (Beverages, Tissues, HK Materials).
- */
-export async function generateVendorRequisitionWorkbook(
-    vendorName: string,
-    sites: VendorDispatchSiteGroup[],
-    meta: { monthName: string; year: number }
-): Promise<Buffer> {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Autopilot FMS Procurement System';
-    workbook.created = new Date();
-
-    const usedNames = new Set<string>();
-
-    for (let sIdx = 0; sIdx < sites.length; sIdx++) {
-        const site = sites[sIdx];
-        const sheetName = sanitizeExcelSheetName(site.site_name || `Site ${sIdx + 1}`, sIdx, usedNames);
-        const ws = workbook.addWorksheet(sheetName, {
-            pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
-        });
-
-        ws.columns = [
-            { width: 8 },  // #
-            { width: 38 }, // Product Name/Type
-            { width: 22 }, // Specific Brand if any
-            { width: 16 }, // Color, Size
-            { width: 12 }, // Qty
-            { width: 14 }, // UOM
-        ];
-
-        const titleRow = ws.addRow([`${vendorName} — ${site.site_name} (${meta.monthName} ${meta.year})`]);
-        ws.mergeCells(titleRow.number, 1, titleRow.number, 6);
-        titleRow.font = { bold: true, size: 12 };
-        titleRow.height = 22;
-
-        const buckets: Array<{ label: string; match: (cat: string) => boolean }> = [
-            {
-                label: 'Requisition Format - (Tea/Coffee) / Beverages',
-                match: (c) => /beverage|tea|coffee|ccd/i.test(c),
-            },
-            {
-                label: 'Requisition Format - Tissues',
-                match: (c) => /tissue/i.test(c),
-            },
-            {
-                label: 'Requisition Format - HK Materials',
-                match: (c) => !/beverage|tea|coffee|ccd|tissue/i.test(c),
-            },
-        ];
-
-        for (const bucket of buckets) {
-            const bucketItems = site.items.filter(i => bucket.match(i.category || 'HK'));
-            if (bucketItems.length === 0) continue;
-
-            ws.addRow([]);
-            const secRow = ws.addRow([bucket.label]);
-            ws.mergeCells(secRow.number, 1, secRow.number, 6);
-            secRow.font = { bold: true, size: 11 };
-            secRow.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
-            });
-
-            const hdr = ws.addRow(['#', 'Product Name/Type', 'Specific Brand if any', 'Color, Size', 'Qty', 'UOM']);
-            hdr.font = { bold: true, size: 10 };
-            hdr.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-                c.border = {
-                    top: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    left: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    right: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                };
-            });
-
-            bucketItems.forEach((item, idx) => {
-                const row = ws.addRow([
-                    idx + 1,
-                    item.name,
-                    item.brand || '',
-                    item.details || '',
-                    item.qty,
-                    item.uom || 'pcs',
-                ]);
-                row.eachCell((c, colNum) => {
-                    c.border = {
-                        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                    };
-                    if (colNum === 1 || colNum === 5) {
-                        c.alignment = { horizontal: 'center' };
-                    }
-                });
-            });
-        }
-    }
-
-    if (sites.length === 0) {
-        workbook.addWorksheet('Empty').addRow(['No items assigned']);
-    }
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    return Buffer.from(buffer);
-}
-
 /**
  * Generates a single-property Excel workbook (backward-compatible).
  */
@@ -1085,127 +698,6 @@ export async function generateRequisitionExcelWorkbook(data: RequisitionExportDa
     return Buffer.from(buffer);
 }
 
-export interface VendorDispatchSiteItem {
-    category: string;
-    name: string;
-    brand?: string;
-    details?: string;
-    qty: number;
-    uom: string;
-}
-
-export interface VendorDispatchSiteGroup {
-    site_name: string;
-    items: VendorDispatchSiteItem[];
-}
-
-/**
- * Generates a vendor-specific Excel workbook with one worksheet per Site,
- * sectioned by Requisition Format (Beverages, Tissues, HK Materials).
- */
-export async function generateVendorRequisitionWorkbook(
-    vendorName: string,
-    sites: VendorDispatchSiteGroup[],
-    meta: { monthName: string; year: number }
-): Promise<Buffer> {
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'Autopilot FMS Procurement System';
-    workbook.created = new Date();
-
-    const usedNames = new Set<string>();
-
-    for (let sIdx = 0; sIdx < sites.length; sIdx++) {
-        const site = sites[sIdx];
-        const sheetName = sanitizeExcelSheetName(site.site_name || `Site ${sIdx + 1}`, sIdx, usedNames);
-        const ws = workbook.addWorksheet(sheetName, {
-            pageSetup: { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
-        });
-
-        ws.columns = [
-            { width: 8 },  // #
-            { width: 38 }, // Product Name/Type
-            { width: 22 }, // Specific Brand if any
-            { width: 16 }, // Color, Size
-            { width: 12 }, // Qty
-            { width: 14 }, // UOM
-        ];
-
-        const titleRow = ws.addRow([`${vendorName} — ${site.site_name} (${meta.monthName} ${meta.year})`]);
-        ws.mergeCells(titleRow.number, 1, titleRow.number, 6);
-        titleRow.font = { bold: true, size: 12 };
-        titleRow.height = 22;
-
-        const buckets: Array<{ label: string; match: (cat: string) => boolean }> = [
-            {
-                label: 'Requisition Format - (Tea/Coffee) / Beverages',
-                match: (c) => /beverage|tea|coffee|ccd/i.test(c),
-            },
-            {
-                label: 'Requisition Format - Tissues',
-                match: (c) => /tissue/i.test(c),
-            },
-            {
-                label: 'Requisition Format - HK Materials',
-                match: (c) => !/beverage|tea|coffee|ccd|tissue/i.test(c),
-            },
-        ];
-
-        for (const bucket of buckets) {
-            const bucketItems = site.items.filter(i => bucket.match(i.category || 'HK'));
-            if (bucketItems.length === 0) continue;
-
-            ws.addRow([]);
-            const secRow = ws.addRow([bucket.label]);
-            ws.mergeCells(secRow.number, 1, secRow.number, 6);
-            secRow.font = { bold: true, size: 11 };
-            secRow.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
-            });
-
-            const hdr = ws.addRow(['#', 'Product Name/Type', 'Specific Brand if any', 'Color, Size', 'Qty', 'UOM']);
-            hdr.font = { bold: true, size: 10 };
-            hdr.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
-                c.border = {
-                    top: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    left: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    right: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                };
-            });
-
-            bucketItems.forEach((item, idx) => {
-                const row = ws.addRow([
-                    idx + 1,
-                    item.name,
-                    item.brand || '',
-                    item.details || '',
-                    item.qty,
-                    item.uom || 'pcs',
-                ]);
-                row.eachCell((c, colNum) => {
-                    c.border = {
-                        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                    };
-                    if (colNum === 1 || colNum === 5) {
-                        c.alignment = { horizontal: 'center' };
-                    }
-                });
-            });
-        }
-    }
-
-    if (sites.length === 0) {
-        workbook.addWorksheet('Empty').addRow(['No items assigned']);
-    }
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    return Buffer.from(buffer);
-}
-
 export interface CumulativeApprovalSheetRow {
     site_name: string;
     beverage_pi: number;
@@ -1396,7 +888,7 @@ export async function generateVendorRequisitionWorkbook(
             { width: 14 }, // UOM
         ];
 
-        const titleRow = ws.addRow([`${vendorName} — ${site.site_name} (${meta.monthName} ${meta.year})`]);
+        const titleRow = ws.addRow([`${vendorName} â€” ${site.site_name} (${meta.monthName} ${meta.year})`]);
         ws.mergeCells(titleRow.number, 1, titleRow.number, 6);
         titleRow.font = { bold: true, size: 12 };
         titleRow.height = 22;
