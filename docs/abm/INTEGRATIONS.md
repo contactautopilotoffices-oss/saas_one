@@ -1,5 +1,28 @@
 # Integrations: who does what
 
+> **STATUS UPDATE, 1 December 2026 — much of this file is superseded.**
+> It describes the original standalone build (20 November) and misled two
+> debugging sessions, so read it as history, not as current state:
+>
+> - **Make now holds ONE scenario**, intake (7121713), webhook-triggered at
+>   `https://hook.us2.make.com/6jur55h7tctfv4339ytyno5j9al8pa8z`. The cadence
+>   engine and reply catcher described below were replaced by the saas_one
+>   app itself (`/api/cron/abm-cadence` hourly, `/api/webhooks/abm-reply`),
+>   because the Make Free plan allows two scenarios and three were needed.
+> - **Lead discovery and phone enrichment run from the CRM** via Oppora's
+>   documented MCP endpoint (`https://api.oppora.ai/mcp`), triggered by the
+>   Find & run button on `/crm/abm`. The "Claude does the scraping" step is
+>   gone.
+> - The WhatsApp template status below ("not yet created, BLOCKING") is
+>   **out of date**; the templates have since been created in AiSensy.
+> - AiSensy's webhook setting should point at the app, not at Make:
+>   `https://<app-domain>/api/webhooks/abm-reply?token=<ABM_REPLY_WEBHOOK_TOKEN>`.
+>
+> Env on the app for all of this: `ABM_SUPABASE_URL_ABM`,
+> `ABM_SUPABASE_SERVICE_ROLE_KEY_ABM`, `OPPORA_API_KEY`,
+> `MAKE_ABM_INTAKE_WEBHOOK`, `AISENSY_API_KEY`, `ABM_REPLY_WEBHOOK_TOKEN`,
+> `CRON_SECRET`.
+
 **you** means a human with an account login. **Claude** means I can do it from
 a chat session.
 
