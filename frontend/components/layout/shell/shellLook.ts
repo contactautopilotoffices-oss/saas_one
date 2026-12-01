@@ -18,14 +18,15 @@ export const SHELL_GROUPS: ReadonlyArray<{ id: ShellGroupId; label: string; dot:
     { id: 'admin', label: 'Admin', dot: 'bg-slate-600' },
 ];
 
-/** One sidebar row. Links that render themselves (Petty Cash, Hiring requests) use the same strings. */
+/** One sidebar row. Links that render themselves (Petty Cash, Hiring requests) use the same strings.
+ *  Owner 2026-12-01 ("sidebar UI is not good"): denser rows, a plain tint for the active row, muted icons. */
 export function shellItemClass(active: boolean, rail = false): string {
     return [
-        'group relative flex h-9 w-full items-center gap-3 rounded-lg px-3 text-left font-body text-sm transition-colors',
+        'group relative flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left font-body text-[13px] leading-none transition-colors',
         rail ? 'lg:justify-center lg:px-0' : '',
         active
-            ? 'bg-primary/10 font-semibold text-primary before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-primary'
-            : 'font-medium text-text-secondary hover:bg-muted hover:text-text-primary',
+            ? 'bg-primary/12 font-semibold text-primary [&>svg]:text-primary'
+            : 'font-medium text-text-secondary hover:bg-muted hover:text-text-primary [&>svg]:text-text-tertiary hover:[&>svg]:text-text-secondary',
     ].join(' ');
 }
 

@@ -117,7 +117,6 @@ export default function AppSidebar({
     const groups = useMemo(() => SHELL_GROUPS
         .map(g => ({ ...g, items: items.filter(i => i.group === g.id && (!q || i.label.toLowerCase().includes(q))) }))
         .filter(g => g.items.length > 0), [items, q]);
-    const accountShown = accountItems.filter(i => !q || i.label.toLowerCase().includes(q));
 
     const close = () => onMobileClose();
     const hideInRail = rail ? 'lg:hidden' : '';
@@ -137,15 +136,15 @@ export default function AppSidebar({
                     ${mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
 
                 {/* Logo + role caption */}
-                <div className={`relative shrink-0 px-4 pb-3 pt-4 ${rail ? 'lg:px-3' : ''}`}>
-                    <button type="button" onClick={close} aria-label="Close menu" className="absolute right-3 top-3 rounded-lg p-1.5 text-text-tertiary hover:bg-muted lg:hidden">
+                <div className={`relative shrink-0 px-4 pb-3 pt-4 ${rail ? 'lg:px-2' : ''}`}>
+                    <button type="button" onClick={close} aria-label="Close menu" className="absolute right-3 top-3 rounded-md p-1.5 text-text-tertiary hover:bg-muted lg:hidden">
                         <X className="h-5 w-5" />
                     </button>
                     <PanelToggle collapsed={rail} onToggle={onToggleCollapsed} label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
-                        className={`hidden lg:inline-flex ${rail ? 'lg:mx-auto lg:mb-2 lg:flex' : 'lg:absolute lg:right-3 lg:top-3'}`} />
-                    <div className={`flex flex-col items-center gap-1 ${hideInRail}`}>
-                        <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-9 w-auto object-contain" />
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-text-tertiary">{caption}</p>
+                        className={`hidden lg:inline-flex ${rail ? 'lg:mx-auto lg:mb-2 lg:flex' : 'lg:absolute lg:right-2.5 lg:top-3'}`} />
+                    <div className={`flex flex-col items-center gap-1.5 ${hideInRail}`}>
+                        <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-7 w-auto object-contain" />
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-text-tertiary">{caption}</p>
                     </div>
                     {rail && (
                         <div className="hidden lg:flex lg:justify-center" title={`Autopilot · ${caption}`}>
@@ -157,14 +156,14 @@ export default function AppSidebar({
 
                 {/* Quick actions: always the same spot; only the main one stays in the rail */}
                 {quickActions.length > 0 && (
-                    <div className={`shrink-0 px-4 pb-3 ${rail ? 'lg:px-3' : ''}`}>
-                        <div className={`grid grid-cols-3 gap-2 ${rail ? 'lg:grid-cols-1 lg:[&>*:not(:first-child)]:hidden' : ''}`}>
+                    <div className={`shrink-0 px-3 pb-2.5 ${rail ? 'lg:px-2' : ''}`}>
+                        <div className={`grid grid-cols-3 gap-1.5 ${rail ? 'lg:grid-cols-1 lg:[&>*:not(:first-child)]:hidden' : ''}`}>
                             {quickActions.slice(0, 3).map((a, i) => {
                                 const Icon = a.icon;
-                                const look = `flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-semibold transition-all active:scale-95 ${
+                                const look = `flex h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-1 text-[11px] font-semibold transition-colors active:scale-[0.97] ${
                                     i === 0
-                                        ? 'bg-primary text-text-inverse shadow-sm hover:brightness-110'
-                                        : 'border border-border bg-surface text-text-secondary hover:border-primary/40 hover:text-text-primary'
+                                        ? 'bg-primary text-text-inverse hover:brightness-105'
+                                        : 'border border-border bg-surface text-text-secondary hover:border-primary/40 hover:bg-primary/5 hover:text-text-primary'
                                 }`;
                                 const body = <><Icon className="h-4 w-4 shrink-0" /><span className={`max-w-full truncate leading-none ${hideInRail}`}>{a.label}</span></>;
                                 return a.href
@@ -176,33 +175,33 @@ export default function AppSidebar({
                 )}
 
                 {/* Module filter */}
-                <div className={`shrink-0 px-4 pb-2 ${hideInRail}`}>
-                    <label className="flex h-9 items-center gap-2 rounded-lg border border-border bg-surface px-2.5 text-text-tertiary focus-within:border-primary">
-                        <Search className="h-4 w-4 shrink-0" />
+                <div className={`shrink-0 px-3 pb-2 ${hideInRail}`}>
+                    <label className="flex h-8 items-center gap-2 rounded-md border border-border bg-surface px-2.5 text-text-tertiary focus-within:border-primary">
+                        <Search className="h-3.5 w-3.5 shrink-0" />
                         <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Find a module"
-                            aria-label="Find a module" className="min-w-0 flex-1 bg-transparent text-sm text-text-primary outline-none placeholder:text-text-tertiary" />
+                            aria-label="Find a module" className="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-tertiary" />
                         {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear"><X className="h-3.5 w-3.5" /></button>}
                     </label>
                 </div>
 
                 {/* Modules, in the fixed groups */}
-                <nav className={`custom-scrollbar touch-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden border-t border-border px-3 py-2 ${rail ? 'lg:px-3' : ''}`}>
-                    {groups.length === 0 && accountShown.length === 0 && (
-                        <p className="px-3 py-4 text-sm text-text-tertiary">No module matches “{query}”.</p>
+                <nav className={`custom-scrollbar touch-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2.5 pb-3 ${rail ? 'lg:px-2' : ''}`}>
+                    {groups.length === 0 && (
+                        <p className="px-2.5 py-4 text-[13px] text-text-tertiary">No module matches &ldquo;{query}&rdquo;.</p>
                     )}
                     {groups.map((g, gi) => {
                         const holdsActive = g.items.some(i => i.active);
                         const open = !!q || holdsActive || !closed.includes(g.id);
                         return (
-                            <div key={g.id} className={gi > 0 ? 'mt-1' : ''}>
+                            <div key={g.id}>
                                 <button type="button" onClick={() => toggleGroup(g.id)} aria-expanded={open}
-                                    className={`flex w-full items-center gap-2 rounded-md px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary hover:text-text-secondary ${hideInRail}`}>
+                                    className={`group/gh flex w-full items-center gap-2 px-2.5 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-tertiary hover:text-text-secondary ${hideInRail}`}>
                                     <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${g.dot}`} />
                                     <span className="flex-1 text-left">{g.label}</span>
-                                    <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? '' : '-rotate-90'}`} />
+                                    <ChevronDown className={`h-3 w-3 transition ${open ? 'opacity-0 group-hover/gh:opacity-100' : '-rotate-90'}`} />
                                 </button>
-                                {rail && gi > 0 && <div className="mx-2 my-2 hidden h-px bg-border lg:block" />}
-                                <div className={`space-y-0.5 ${open ? '' : rail ? 'hidden lg:block' : 'hidden'}`}>
+                                {rail && gi > 0 && <div className="mx-2 my-1.5 hidden h-px bg-border lg:block" />}
+                                <div className={`space-y-px ${open ? '' : rail ? 'hidden lg:block' : 'hidden'}`}>
                                     {g.items.map(item => <Row key={item.id} item={item} rail={rail} onNavigate={close} />)}
                                 </div>
                             </div>
@@ -210,33 +209,34 @@ export default function AppSidebar({
                     })}
                 </nav>
 
-                {/* Account: Settings, Profile, Feedback, always here */}
-                {accountShown.length > 0 && (
-                    <div className="shrink-0 space-y-0.5 border-t border-border px-3 py-2">
-                        {accountShown.map(item => <Row key={item.id} item={item} rail={rail} onNavigate={close} />)}
-                    </div>
-                )}
-
-                {/* Signed-in user + Sign out */}
+                {/* Footer (owner 2026-12-01): the signed-in user, then Settings / Profile / Feedback / Sign out as one
+                    compact toolbar, so the module list keeps the room. */}
                 <div className="shrink-0 border-t border-border px-3 py-2.5">
-                    <div className={`flex items-center gap-2.5 ${rail ? 'lg:flex-col lg:gap-2' : ''}`}>
-                        {showUser && (
-                            user.photoUrl
+                    {showUser && (
+                        <div className={`mb-2 flex items-center gap-2.5 px-1 ${rail ? 'lg:justify-center lg:px-0' : ''}`}>
+                            {user.photoUrl
                                 ? <img src={user.photoUrl} alt="" title={rail ? user.name : undefined} className="h-8 w-8 shrink-0 rounded-full border border-border object-cover" />
-                                : <span title={rail ? user.name : undefined} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">{initials(user.name)}</span>
-                        )}
-                        <div className={`min-w-0 flex-1 ${hideInRail}`}>
-                            {showUser && (
-                                <>
-                                    <p className="truncate font-display text-xs font-semibold text-text-primary">{user.name}</p>
-                                    {user.detail && <p className="truncate text-[11px] text-text-tertiary">{user.detail}</p>}
-                                </>
-                            )}
+                                : <span title={rail ? user.name : undefined} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">{initials(user.name)}</span>}
+                            <div className={`min-w-0 flex-1 ${hideInRail}`}>
+                                <p className="truncate font-display text-[13px] font-semibold leading-tight text-text-primary">{user.name}</p>
+                                {user.detail && <p className="truncate text-[11px] leading-tight text-text-tertiary">{user.detail}</p>}
+                            </div>
                         </div>
-                        <button type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out"
-                            className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-semibold text-text-tertiary transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30">
-                            <LogOut className="h-4 w-4" />
-                            <span className={rail ? 'lg:sr-only' : 'sr-only sm:not-sr-only'}>Sign out</span>
+                    )}
+                    <div className={`grid gap-1 ${rail ? 'lg:!grid-cols-1' : ''}`} style={{ gridTemplateColumns: `repeat(${accountItems.length + 1}, minmax(0, 1fr))` }}>
+                        {accountItems.map(item => {
+                            const Icon = item.icon;
+                            const look = `flex h-11 ${rail ? "lg:h-9" : ""} min-w-0 flex-col items-center justify-center gap-1 rounded-md text-[10px] font-semibold transition-colors ${
+                                item.active ? 'bg-primary/12 text-primary' : 'text-text-tertiary hover:bg-muted hover:text-text-primary'
+                            }`;
+                            const body = <><Icon className="h-4 w-4 shrink-0" /><span className={`max-w-full truncate leading-none ${hideInRail}`}>{item.label.replace(' / Bug', '')}</span></>;
+                            return item.href
+                                ? <Link key={item.id} href={item.href} title={item.label} aria-current={item.active ? 'page' : undefined} onClick={() => { item.onSelect?.(); close(); }} className={look}>{body}</Link>
+                                : <button key={item.id} type="button" title={item.label} onClick={() => { item.onSelect?.(); close(); }} className={look}>{body}</button>;
+                        })}
+                        <button type="button" onClick={onSignOut} title="Sign out" aria-label="Sign out"
+                            className={`flex h-11 ${rail ? "lg:h-9" : ""} min-w-0 flex-col items-center justify-center gap-1 rounded-md text-[10px] font-semibold text-text-tertiary transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30`}>
+                            <LogOut className="h-4 w-4 shrink-0" /><span className={`leading-none ${hideInRail}`}>Sign out</span>
                         </button>
                     </div>
                 </div>
