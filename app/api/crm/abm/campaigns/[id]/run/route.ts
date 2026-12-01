@@ -152,10 +152,18 @@ export async function POST(
 
     // The scenario reads campaign, target_office and leads_json. leads_json is
     // consumed as raw JSON by the HTTP module, so the array is sent serialised.
+    // Default missing scores to WARM at the last moment before intake.
+    // abm_intake coalesces a missing score to COLD, and every WhatsApp queue
+    // view filters to HOT and WARM, so an unscored import would sit in the
+    // database forever receiving nothing while the cadence reported success.
+    // These people were deliberately uploaded or searched for, which is what
+    // WARM means; a CSV can still say HOT or COLD per row.
+    const scored = leads.map((l) => ({ ...l, score: l.score || 'WARM' }));
+
     const payload = {
         campaign: req.campaign_name,
         target_office: req.target_property_name || req.target_area || 'Andheri East',
-        leads_json: JSON.stringify(leads),
+        leads_json: JSON.stringify(scored),
     };
 
     // Webhook first: Make's REST API needs a paid plan, so on Free the webhook

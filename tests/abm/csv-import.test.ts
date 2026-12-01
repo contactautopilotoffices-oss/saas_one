@@ -214,3 +214,24 @@ test('the downloadable template is a CSV the parser accepts', () => {
     assert.equal(parsed.skipped.length, 0);
     assert.deepEqual(parsed.unmapped, [], 'the template must use only recognised headings');
 });
+
+/**
+ * The COLD trap: abm_intake defaults a missing score to COLD, and every
+ * WhatsApp queue filters to HOT and WARM, so score handling decides whether
+ * imported people ever receive anything.
+ */
+test('a CSV score column is read, case-insensitively', () => {
+    const { leads } = normaliseCsvRows([
+        { name: 'A', company: 'X', phone: '9812345670', score: 'hot' },
+        { name: 'B', company: 'Y', phone: '9812345671', Priority: 'COLD' },
+    ]);
+    assert.equal(leads[0].score, 'HOT');
+    assert.equal(leads[1].score, 'COLD', 'the priority alias works and COLD is an allowed explicit choice');
+});
+
+test('an invalid score is dropped rather than passed through', () => {
+    const { leads } = normaliseCsvRows([
+        { name: 'C', company: 'Z', phone: '9812345672', score: 'blazing' },
+    ]);
+    assert.equal(leads[0].score, undefined, 'the API then defaults it to WARM at intake');
+});
