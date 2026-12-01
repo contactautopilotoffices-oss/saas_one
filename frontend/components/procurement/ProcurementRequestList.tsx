@@ -12,6 +12,7 @@ import ConfirmModal from '../ui/ConfirmModal';
 import { Toast } from '../ui/Toast';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { maskStorageUrl } from '@/frontend/utils/storageUrl';
+import ComparativeFileInput from './ComparativeFileInput';
 
 interface RequestItem {
     id?: string;
@@ -1001,28 +1002,11 @@ export default function ProcurementRequestList({
                                             <p className="text-[10px] font-black text-primary uppercase tracking-widest flex items-center gap-2">
                                                 <Plus className="w-3.5 h-3.5" /> Send for Approval / Add Comparative
                                             </p>
-                                            <div>
-                                                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1">
-                                                    Upload File / Image (Optional)
-                                                </label>
-                                                <div className="flex items-center gap-2">
-                                                    <input
-                                                        type="file"
-                                                        accept="application/pdf,image/*,.xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
-                                                        onChange={(e) => setComparativeFile(e.target.files?.[0] || null)}
-                                                        className="w-full text-xs text-slate-600 file:mr-4 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-[10px] file:font-black file:uppercase file:bg-primary/10 file:text-primary hover:file:bg-primary/20"
-                                                    />
-                                                    {comparativeFile && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setComparativeFile(null)}
-                                                            className="text-[10px] font-bold text-rose-500 hover:text-rose-700 hover:bg-rose-50 px-2.5 py-1.5 rounded-lg border border-rose-200 shrink-0 transition-colors"
-                                                        >
-                                                            Clear
-                                                        </button>
-                                                    )}
-                                                </div>
-                                            </div>
+                                            <ComparativeFileInput
+                                                file={comparativeFile}
+                                                onChange={setComparativeFile}
+                                                disabled={isSubmitting}
+                                            />
                                             <input
                                                 type="number"
                                                 placeholder="Total Comparative Cost ₹ (Optional)"
