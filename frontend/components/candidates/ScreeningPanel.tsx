@@ -22,7 +22,10 @@ const STATUS: Record<NonNullable<ScreeningView['screening']>['status'], { label:
     answered: { label: 'Answered', tone: 'success' }, no_response: { label: 'No response', tone: 'neutral' },
 };
 
-export default function ScreeningPanel({ orgId, record, onChanged }: { orgId: string; record: CandidateRecord; onChanged?: () => void }) {
+export default function ScreeningPanel({ orgId, record, onChanged, currentPositionId, onSendApplication }: {
+    orgId: string; record: CandidateRecord; onChanged?: () => void; currentPositionId?: string;
+    onSendApplication?: (positionId: string) => void;
+}) {
     const { notify } = useUi();
     const [data, setData] = useState<{ candidateId: string; questions: ApplicationField[]; views: ScreeningView[] } | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -38,7 +41,7 @@ export default function ScreeningPanel({ orgId, record, onChanged }: { orgId: st
     }, [orgId, record.candidateId, nonce]);
     const d = data?.candidateId === record.candidateId ? data : null;
     if (!d || !d.views.length) return null;
-    const view = d.views.find(v => v.positionId === positionId) ?? d.views[0];
+    const view = d.views.find(v => v.positionId === (positionId || currentPositionId)) ?? d.views[0];
     const s = view.screening;
     const send = async () => {
         setBusy(true);
@@ -86,37 +89,43 @@ export default function ScreeningPanel({ orgId, record, onChanged }: { orgId: st
                 </div>
             )}
             <p className="text-xs text-text-secondary">Record the call on your phone (its call recorder), then upload it below: the transcript, sentiment and the facts heard come back here.</p>
-            <ScreeningReviewForm key={`${record.id}/${view.positionId}/${view.review?.at ?? ''}`} orgId={orgId} record={record} view={view} onSaved={() => { setNonce(n => n + 1); onChanged?.(); }} />
+            <ScreeningReviewForm key={`${record.id}/${view.positionId}/${view.review?.at ?? ''}`} orgId={orgId} record={record} view={view}
+                onSendApplication={onSendApplication} onSaved={() => { setNonce(n => n + 1); onChanged?.(); }} />
         </section>
     );
 }
 
-function ScreeningReviewForm({ orgId, record, view, onSaved }: { orgId: string; record: CandidateRecord; view: ScreeningView; onSaved: () => void }) {
+function ScreeningReviewForm({ orgId, record, view, onSaved, onSendApplication }: {
+    orgId: string; record: CandidateRecord; view: ScreeningView; onSaved: () => void; onSendApplication?: (positionId: string) => void;
+}) {
     const { notify } = useUi();
     const [note,setNote,clearnote]=useDraftState(`${orgId}:screening:${view.positionId}:${record.id}:note`,view.review?.note ?? '');
-    const [current,setCurrent,clearcurrent]=useDraftState(`${orgId}:screening:${view.positionId}:${record.id}:current`,String(view.review?.currentAnnualCtc ?? ''));
-    const [expected,setExpected,clearexpected]=useDraftState(`${orgId}:screening:${view.positionId}:${record.id}:expected`,String(view.review?.expectedAnnualCtc ?? ''));
     const [busy, setBusy] = useState(false);
     const save = async (event: React.FormEvent) => {
         event.preventDefault();
         setBusy(true);
         const res = await api('/api/candidates/screening', { json: { orgId, applicationId: record.id, positionId: view.positionId,
-            action: 'complete_review', note, currentAnnualCtc: current === '' ? null : Number(current), expectedAnnualCtc: expected === '' ? null : Number(expected) } });
+            action: 'complete_review', note } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
-        clearnote();clearcurrent();clearexpected();
-        notify('Screening review saved. You can now shortlist the candidate or schedule an interview.', 'success');
+        clearnote();
+        notify('Screening note saved.', 'success');
         onSaved();
     };
     return <form onSubmit={event => void save(event)} className="space-y-3 border-t border-border pt-3" aria-label="Recruiter screening review">
-        <p className="text-sm font-semibold">Recruiter screening review {view.review && <Tag tone="success">Completed</Tag>}</p>
-        <p className="text-xs text-text-secondary">Review the answers or screening call, then save your note to complete screening. CTC is the yearly total package; keep monthly take-home salary separate. Leave unknown CTC blank.</p>
-        <div className="grid gap-3 sm:grid-cols-2">
-            <label className={LABEL}>Current annual CTC (₹ / year)<input className={INPUT} type="number" min="0" max="1000000000" step="1" value={current} onChange={e => setCurrent(e.target.value)} /></label>
-            <label className={LABEL}>Expected annual CTC (₹ / year)<input className={INPUT} type="number" min="0" max="1000000000" step="1" value={expected} onChange={e => setExpected(e.target.value)} /></label>
+        <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-semibold">Recruiter screening review</p>
+            {view.review ? <Tag tone="success">Completed</Tag> : <Tag tone="warn">Screening note missing</Tag>}
         </div>
-        <label className={`${LABEL} block`}>Screening review note<textarea className={`${INPUT} mt-1 min-h-20`} required maxLength={4000} value={note} onChange={e => setNote(e.target.value)} /></label>
+        <label className={`${LABEL} block`}>Screening review note <span className="font-normal text-text-secondary">(optional)</span>
+            <textarea className={`${INPUT} mt-1 min-h-20`} maxLength={4000} value={note} onChange={e => setNote(e.target.value)} />
+        </label>
         {view.review && <p className="text-xs text-text-tertiary">Reviewed {formatDate(view.review.at)}{view.review.byName ? ` by ${view.review.byName}` : ''}</p>}
-        <button type="submit" className={BTN_SECONDARY} disabled={busy || !note.trim()}>{busy ? <Spinner /> : null}{view.review ? 'Save updated review' : 'Complete screening review'}</button>
+        <div className="flex flex-wrap gap-2">
+            <button type="submit" className={BTN_SECONDARY} disabled={busy || !note.trim()}>{busy ? <Spinner /> : null}Save screening note</button>
+            {onSendApplication && <button type="button" className={BTN_SECONDARY} onClick={() => onSendApplication(view.positionId)}>
+                <Send className="h-4 w-4" aria-hidden />Send job application
+            </button>}
+        </div>
     </form>;
 }

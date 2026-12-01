@@ -1,41 +1,31 @@
 'use client';
 
-import LastChanged from './LastChanged';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Ban, BookOpen, Briefcase, Building2, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, Download, ExternalLink, FileText, GraduationCap, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, School, Search, Star, Unlink } from 'lucide-react';
-import { DEFENCE_OPTIONS, EDUCATION_TYPES, NO_QUALIFICATION } from '@/backend/lib/candidates/filters';
+import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
-    BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, originLabel, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
-    type BlacklistReason, type CandidateRecord, type MemberScore, type Position, type RecordStatus, type ResumeFile, type ResumeFilesResponse, type Stage,
+    BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
+    type BlacklistReason, type CandidateRecord, type Position, type RecordStatus, type ResumeFile, type ResumeFilesResponse, type Stage,
 } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
 import { MessageLog, RemoveDataButton } from './PrivacyControls';
 import AssessmentSender from './AssessmentSender';
-import { formatDate, formatInr, formatMonths, formatNotice, STATUS_DOT } from './format';
+import { formatDate, formatMonths, STATUS_DOT } from './format';
 import { InterviewsList } from './InterviewScheduler';
 import { StageChip, useStages } from './stage-ui';
 import { findStage, unlistedStage } from '@/backend/lib/candidates/stage-list';
 import { PipelineStrip, PositionFitCard, type PipelineContext } from './PipelineContext';
 import { ActivityTimeline, BlacklistedTag, CandidateRemarks, BTN_DANGER_FILLED, REMARK_MAX, statusNeedsRemark } from './Remarks';
-import { RoundAvatar, WorkedOut } from './ResultCard';
+import { JobApplicationTag, RoundAvatar } from './ResultCard';
 import { DetailTile, DrawerHead } from './drawer-kit';
 import SourceProfile from './SourceProfile';
+import BulkOutreachDialog from './BulkOutreachDialog';
+import { CandidateApplications, CandidateOverviewDetails, CandidateScorecards } from './CandidateOverview';
+import CandidateApproval from './CandidateApproval';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
-
-/** A small grey label over a bold value, on a light tile; nothing at all when the value is not on record. */
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
-    if (!value) return null;
-    return (
-        <div className="min-w-0 rounded-xl bg-surface-elevated px-3 py-2">
-            <dt className="text-xs text-text-secondary">{label}</dt>
-            <dd className="mt-0.5 break-words text-[13px] font-semibold text-text-primary">{value}</dd>
-        </div>
-    );
-}
 
 type Files = { candidateId: string; files: ResumeFile[]; error: string };
 type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'calls' | 'work';
@@ -111,7 +101,6 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const r: CandidateRecord = full?.id === record.id
         ? { ...record, ...full.record, keywordHits: record.keywordHits ?? full.record.keywordHits, resumeSnippet: record.resumeSnippet ?? full.record.resumeSnippet }
         : record;
-    const x = r.extras;
     const replace = (saved: CandidateRecord) => { setFull({ id: record.id, record: saved }); onChanged?.(); };
 
     const [tab, setTab] = useState<Tab>('overview');
@@ -124,6 +113,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     // Opening one closes the others, and moving to another tab, closing the panel or opening another candidate closes
     // it: a form never stays open behind the user's back, and the next one opens with its defaults.
     const [panel, setPanel] = useState<Panel>(null);
+    const [sendApplication, setSendApplication] = useState<{ positionId?: string } | null>(null);
     const [picking, setPicking] = useState(false);
     const closeForms = () => { setPanel(null); setPicking(false); };
     const goTo = (next: Tab) => { closeForms(); setTab(next); };
@@ -134,6 +124,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     if (profileKey !== seenProfile || (open && showTab && tabRequest !== seenTabRequest)) {
         setSeenProfile(profileKey);
         closeForms();
+        setSendApplication(null);
         setTab(open && showTab && tabRequest !== seenTabRequest ? showTab.tab : 'overview');
         setSeenTabRequest(tabRequest);
     }
@@ -145,12 +136,23 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     useEffect(() => {
         if (!open) return;
         const ctrl = new AbortController();
-        void api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, candidateId: r.candidateId, pageSize: 20 })}`, { signal: ctrl.signal }).then(res => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        async function loadFiles(polling = false) {
+            if (polling && document.visibilityState === 'hidden') { timer = setTimeout(() => void loadFiles(true), 15_000); return; }
+            const res = await api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, candidateId: r.candidateId, pageSize: 20 })}`, { signal: ctrl.signal });
             if (ctrl.signal.aborted) return;
-            if (!res.ok) { if (res.noAccess) reportError(res); setLoaded({ candidateId: r.candidateId, files: [], error: res.error }); return; }
+            if (!res.ok) {
+                if (res.noAccess) reportError(res);
+                else if (polling) { timer = setTimeout(() => void loadFiles(true), 15_000); return; }
+                setLoaded({ candidateId: r.candidateId, files: [], error: res.error });
+                return;
+            }
             setLoaded({ candidateId: r.candidateId, files: res.data.files, error: '' });
-        });
-        return () => ctrl.abort();
+            if (res.data.files.some(applicationResumePending)) timer = setTimeout(() => void loadFiles(true), 15_000);
+            else if (polling) setRefreshNonce(n => n + 1);
+        }
+        void loadFiles();
+        return () => { ctrl.abort(); clearTimeout(timer); };
     }, [open, filesKey, orgId, r.candidateId, reportError]);
     const mine = loaded?.candidateId === r.candidateId ? loaded : null;
     const files = mine?.files ?? [];
@@ -223,34 +225,16 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         notify(method === 'POST' ? `${r.fullName} is blacklisted and hidden from searches` : `${r.fullName} is back in the searches`, 'success');
     };
 
-    const qualifications = x ? [x.ugQualification, x.pgQualification, x.ppgQualification].filter(q => q && q.toLowerCase() !== NO_QUALIFICATION) : [];
-    const resumeRows: [string, React.ReactNode][] = x ? [
-        ['Industry', x.industry],
-        ['Education', qualifications.join(', ')],
-        ['Institute', x.institute],
-        ['Degree completed', x.degreeYear ? String(x.degreeYear) : null],
-        ['Education type', EDUCATION_TYPES.find(t => t.id === x.educationType)?.label],
-        ['Would move to', x.preferredLocations.join(', ')],
-        ['Career break', x.careerBreak === null ? null : x.careerBreak ? 'Yes' : 'No'],
-        ['Defence background', DEFENCE_OPTIONS.find(d => d.id === x.defenceBackground)?.label],
-        ['Serving notice', x.servingNotice === null ? null : x.servingNotice ? 'Yes' : 'No'],
-    ].filter(([, value]) => !!value) as [string, React.ReactNode][] : [];
     const headline = [[r.currentDesignation, r.currentOrganization].filter(Boolean).join(' @ '), [r.totalExpMonths !== null && `${formatMonths(r.totalExpMonths)} total`, r.relevantExpMonths !== null && `${formatMonths(r.relevantExpMonths)} relevant`].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
     const hits = r.keywordHits ?? [];
-    const score = pipeline?.member.score ?? null;
     // Owner 2026-11-25 (reference layout): the small label/value pairs under the name, only the ones on record.
     const facts: [string, string][] = [
-        ['Origin', r.candidateSource || originLabel(r)],
-        r.sourcingDate ? ['Sourced on', formatDate(r.sourcingDate)] : ['Added on', formatDate(r.createdAt)],
-        ...(pipeline ? [['Position', pipeline.position.title] as [string, string]] : r.role ? [['Sourced for', r.role] as [string, string]] : []),
+        ['Added on', formatDate(r.createdAt)],
+        ...(pipeline ? [['Position', pipeline.position.title] as [string, string]] : []),
     ];
     const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
-    const education = ([
-        ['Qualification', qualifications.join(', ')],
-        ['Institute', x?.institute],
-        ['Year of degree', x?.degreeYear ? String(x.degreeYear) : null],
-        ['Education type', EDUCATION_TYPES.find(t => t.id === x?.educationType)?.label],
-    ] as [string, string | null | undefined][]).filter(([, value]) => !!value);
+    const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
+    const openJobApplication = (positionId = pipeline?.position.id) => setSendApplication({ positionId });
     const MENU_ITEM = 'flex h-9 w-full items-center rounded-lg px-3 text-left text-[13px] font-semibold text-text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 
     // Phase 4 (owner 2026-11-30): the header is the shared DrawerHead, the same block the hiring request drawer and ECHO use.
@@ -270,18 +254,14 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             visual={<span className="shrink-0 [&>span]:h-[72px] [&>span]:w-[72px] [&>span]:text-2xl"><RoundAvatar name={r.fullName} size="xl" /></span>}
             title={r.fullName}
             pills={<>
-                        {score && (
-                            <span title={`Average of ${score.scorecards} ${score.scorecards === 1 ? 'scorecard' : 'scorecards'}, out of 5`}
-                                className="inline-flex h-7 items-center gap-x-1 rounded-full bg-amber-50 px-2.5 text-xs font-semibold text-text-primary ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-50 dark:ring-amber-800/60">
-                                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden /><span className="tabular-nums">{score.overall.toFixed(1)}</span><span className="font-medium text-text-secondary dark:text-amber-100/80">Overall</span>
-                            </span>
-                        )}
                         <button type="button" onClick={openStatus} aria-expanded={statusOpen} aria-label={`Status: ${STATUS_LABELS[r.status]}. Change status`} title="Change status"
                             className={`inline-flex h-7 items-center gap-x-1.5 rounded-full px-2.5 text-xs font-semibold transition-[filter] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1 ${statusPill(r.status)}`}>
                             <span className={`h-2 w-2 rounded-full ${STATUS_DOT[r.status]}`} aria-hidden />{STATUS_LABELS[r.status]}<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
                         </button>
                         {r.hasResume === true && <Tag tone="success" icon={FileText}>Resume{files.length > 1 ? ` · ${files.length}` : ''}</Tag>}
                         {r.hasResume === false && <Tag>No resume</Tag>}
+                        {r.hasJobApplication && <JobApplicationTag />}
+                        {files.some(applicationResumePending) && <Tag tone="info"><Spinner className="h-3 w-3" />Reading résumé</Tag>}
                         <MembershipCount orgId={orgId} record={r} nonce={membershipNonce} />
                         {r.blacklisted && <BlacklistedTag entry={r.blacklist} />}
             </>}
@@ -294,12 +274,16 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         <RefreshCw className={`h-4 w-4 ${refreshed !== refreshNonce ? 'animate-spin' : ''}`} aria-hidden />
                     </button>
                     <button type="button" onClick={() => { closeForms(); onEdit(); }} className={BTN_OUTLINE} title="Edit details"><PencilLine className="h-4 w-4" />Edit</button>
+                    {canSendApplication && (
+                        <button type="button" onClick={() => openJobApplication()} className={BTN_OUTLINE}><Send className="h-4 w-4" aria-hidden />Send job application</button>
+                    )}
                     {/* Owner 2026-11-25: the less frequent actions in a "…" menu, each still one named button. */}
                     <OverflowMenu label="More actions">
                         {close => (
                             <>
                                 <button type="button" onClick={() => { close(); addRemark(); }} className={MENU_ITEM}>Add remark</button>
                                 <button type="button" onClick={() => { close(); goTo('resume'); setPicking(true); }} className={MENU_ITEM}>Attach a resume</button>
+                                {canSendApplication && <button type="button" onClick={() => { close(); openJobApplication(); }} className={MENU_ITEM}>Send job application</button>}
                                 {!r.blacklisted && <button type="button" onClick={() => { close(); setPicking(false); setPanel(panel === 'assessment' ? null : 'assessment'); }} aria-expanded={panel === 'assessment'} className={MENU_ITEM}>Send assessment</button>}
                                 {r.blacklist !== undefined && !r.blacklisted && (
                                     <button type="button" onClick={() => { close(); toggleBlacklist(); }} aria-expanded={blacklistOpen} className={`${MENU_ITEM} text-error hover:bg-error/[.08]`}>Blacklist…</button>
@@ -332,7 +316,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         </DrawerHead>
     );
     return (
-        <Drawer open={open} onClose={onClose} labelId="candidate-details-title" title={r.fullName} header={header}
+        <Drawer open={open} onClose={onClose} closeOnEscape={!sendApplication} labelId="candidate-details-title" title={r.fullName} header={header}
             resize={{ storeKey: 'candidate-details-width', initial: 980, min: 520 }}
         >
             {/* Owner 2026-11-25 (reference layout): the section on the left, the person on the right; one column below ~770 px. */}
@@ -402,7 +386,10 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
                 {tab === 'overview' && (
                     <>
-                        {score && <CandidateScore score={score} />}
+                        {open && <CandidateScorecards key={`scorecards:${r.candidateId}:${pipeline?.position.id ?? ''}`} orgId={orgId} candidateId={r.candidateId}
+                            position={pipeline?.position} nonce={refreshNonce + historyNonce} />}
+                        {open && <CandidateApproval key={`approval:${r.candidateId}`} orgId={orgId} record={r} nonce={refreshNonce + membershipNonce}
+                            activePosition={pipeline?.position.id} activeStage={pipeline?.member.stage} onChanged={() => { pipeline?.onMoved(); setHistoryNonce(n => n + 1); }} />}
                         {pipeline && <PositionFitCard record={r} position={pipeline.position} />}
                         {(hits.length > 0 || r.resumeSnippet) && (
                             <section className={`${CARD} px-4 py-3`} aria-label="Match">
@@ -413,54 +400,9 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 </ul>
                             </section>
                         )}
-                        {/* The record's job details as label / value pairs (owner 2026-11-25, reference layout). */}
-                        <section className={`${CARD} @container px-4 py-4`} aria-labelledby="cand-job-title">
-                            <div className="flex items-center justify-between gap-x-3">
-                                <h3 id="cand-job-title" className="text-sm font-semibold text-text-primary">Job details</h3>
-                                <button type="button" onClick={() => goTo('positions')} className="inline-flex h-8 items-center gap-x-0.5 rounded-md px-1.5 text-[13px] font-semibold text-primary-dark hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 dark:text-green-300">
-                                    View positions<ChevronRight className="h-4 w-4" aria-hidden />
-                                </button>
-                            </div>
-                            {/* The current job, bold, with a meta line; then the rest as a grid under a hairline. */}
-                            {(r.currentDesignation || r.currentOrganization || r.location || r.totalExpMonths !== null) && (
-                                <div className="mt-2">
-                                    {r.currentDesignation && <p className="text-[15px] font-semibold text-text-primary">{r.currentDesignation}{r.inferred?.includes('currentDesignation') && <WorkedOut what="the latest employer" />}</p>}
-                                    <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
-                                        {r.currentOrganization && <span className="inline-flex min-w-0 items-center gap-x-1.5"><Building2 className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden /><span className="sr-only">Current employer: </span>{r.currentOrganization}{r.inferred?.includes('currentOrganization') && <WorkedOut what="the latest employer" />}</span>}
-                                        {r.location && <span className="inline-flex items-center gap-x-1.5"><MapPin className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden /><span className="sr-only">Location: </span>{r.location}</span>}
-                                        {r.totalExpMonths !== null && <span className="inline-flex items-center gap-x-1.5"><Clock className="h-3.5 w-3.5 shrink-0 text-text-tertiary" aria-hidden />{formatMonths(r.totalExpMonths)} total{r.inferred?.includes('totalExpMonths') && <WorkedOut />}</span>}
-                                    </p>
-                                </div>
-                            )}
-                            <dl className="mt-3.5 grid grid-cols-2 gap-2 border-t border-border-subtle pt-3.5 @xl:grid-cols-3">
-                                <Row label="Profile status" value={r.incomplete?'Incomplete — add a phone number or email':null} />
-                                <Row label="Alternate phone" value={r.alternatePhone} />
-                                <Row label="State" value={r.state} />
-                                <Row label="Willing to relocate" value={r.willingToRelocate==null?null:r.willingToRelocate?'Yes':'No'} />
-                                <Row label="Date of birth" value={r.dateOfBirth} />
-                                <Row label="Last working day" value={r.lastWorkingDay} />
-                                <Row label="Certifications" value={r.certifications?.join(', ')} />
-                                <Row label="Current annual CTC" value={r.currentAnnualCtc==null?null:formatInr(r.currentAnnualCtc)} />
-                                <Row label="Expected annual CTC" value={r.expectedAnnualCtc==null?null:formatInr(r.expectedAnnualCtc)} />
-                                <Row label="Last contacted" value={r.lastContactedAt?formatDate(r.lastContactedAt):'Never'} />
-                                <Row label="Legacy notes" value={r.legacyNotes} />
-                                <Row label="Relevant experience" value={r.relevantExpMonths !== null && formatMonths(r.relevantExpMonths)} />
-                                <Row label="Current in-hand" value={r.currentInhand !== null && `${formatInr(r.currentInhand)} / month`} />
-                                <Row label="Expected in-hand" value={r.expectedInhand !== null ? `${formatInr(r.expectedInhand)} / month` : typeof r.customFields?.expectedInhandMin==='number'&&typeof r.customFields?.expectedInhandMax==='number' ? `${formatInr(r.customFields.expectedInhandMin)}–${formatInr(r.customFields.expectedInhandMax)} / month` : typeof r.customFields?.expectedInhandMax==='number' ? `Up to ${formatInr(r.customFields.expectedInhandMax)} / month` : null} />
-                                <Row label="Notice period" value={r.noticePeriodDays !== null && `${formatNotice(r.noticePeriodDays)}${x?.servingNotice ? ' · serving' : ''}`} />
-                                <Row label="Would relocate to" value={x?.preferredLocations?.length ? x.preferredLocations.join(', ') : r.location ? `${r.location} only` : null} />
-                                <Row label="Source" value={r.candidateSource} />
-                                <Row label="Sourced for" value={r.role} />
-                                <Row label="Came from" value={`${originLabel(r)}${r.sourceRow ? `, row ${r.sourceRow}` : ''}`} />
-                                <Row label="Updated" value={<LastChanged orgId={orgId} table="candidate_applications" id={r.id} version={r.updatedAt}/>} />
-                                {resumeRows.filter(([label]) => !['Education', 'Institute', 'Degree completed', 'Education type', 'Would move to', 'Serving notice'].includes(label)).map(([label, value]) => <Row key={label} label={label} value={value} />)}
-                            </dl>
-                        </section>
-                        {r.trackerValues && <details className={`${CARD} p-4`}>
-                            <summary className="cursor-pointer text-sm font-semibold">Tracker values</summary>
-                            <p className="mt-2 text-xs text-text-secondary">Saved at the last import of this record, including extra columns. Changes here in HRMS do not change these source values.</p>
-                            <dl className="mt-3 grid grid-cols-1 gap-2 @2xl:grid-cols-2">{Object.entries(r.trackerValues).map(([label, value]) => <Row key={label} label={label} value={value} />)}</dl>
-                        </details>}
+                        <CandidateOverviewDetails key={`overview:${r.id}`} record={r} onViewPositions={() => goTo('positions')} />
+                        {open && <SourceProfile key={r.id} orgId={orgId} id={r.id} section="profile" />}
+                        {open && <CandidateApplications key={`applications:${r.candidateId}`} orgId={orgId} candidateId={r.candidateId} nonce={refreshNonce} />}
                     </>
                 )}
                 {tab === 'resume' && (
@@ -472,6 +414,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                             picking={picking} onPicking={p => { if (p) setPanel(null); setPicking(p); }}
                         />
                         <ResumeReader orgId={orgId} record={r} file={viewing} ready={filesReady} keywords={keywords} />
+                        {open && <SourceProfile orgId={orgId} id={r.id} section="resume" />}
                     </>
                 )}
 
@@ -488,6 +431,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
                 {tab === 'calls' && open && (
                     <CallsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r}
+                        currentPositionId={pipeline?.position.id} onSendApplication={canSendApplication ? openJobApplication : undefined}
                         onLogged={() => { setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }}
                         onRecord={saved => replace(saved)} />
                 )}
@@ -496,7 +440,6 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             {/* The person, on every tab (owner 2026-11-25, the reference layout's right panel). */}
             <aside aria-label={`About ${r.fullName}`} className="min-w-0 divide-y divide-border-subtle rounded-[20px] border border-border-subtle bg-surface px-4 shadow-[var(--w-shadow)] @3xl:sticky @3xl:top-0">
                 {open && <CandidateRemarks key={r.id} orgId={orgId} record={r} nonce={historyNonce} onAdd={addRemark} />}
-                {open&&<SourceProfile orgId={orgId} id={r.id}/>}
                 <section aria-labelledby="cand-personal-title" className="py-4">
                     <h3 id="cand-personal-title" className="text-sm font-semibold text-text-primary">Personal Information</h3>
                     {r.email || r.phone || r.location ? (
@@ -515,24 +458,17 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         </dl>
                     ) : <p className="mt-2 text-sm text-text-tertiary">No contact details on record.</p>}
                 </section>
-                {education.length > 0 && (
-                    <section aria-labelledby="cand-education-title" className="py-4">
-                        <h3 id="cand-education-title" className="text-sm font-semibold text-text-primary">Education Information</h3>
-                        <dl className="mt-3 space-y-3">
-                            {education.map(([label, value]) => <InfoRow key={label} icon={EDUCATION_ICON[label] ?? GraduationCap} label={label}>{value}</InfoRow>)}
-                        </dl>
-                    </section>
-                )}
             </aside>
             </div>
             </div>
+            {open && sendApplication && <BulkOutreachDialog orgId={orgId} applicationIds={[r.id]} open
+                candidate={{ name: r.fullName, positionId: sendApplication.positionId }} onClose={() => { setSendApplication(null); setHistoryNonce(n => n + 1); }} />}
         </Drawer>
     );
 }
 
-const EDUCATION_ICON: Record<string, React.ComponentType<{ className?: string }>> = {
-    Qualification: GraduationCap, Institute: School, 'Year of degree': CalendarDays, 'Education type': BookOpen,
-};
+const applicationResumePending = (file: ResumeFile) => file.deviceLabel === 'Job application' &&
+    (['pending', 'working', 'scan', 'scanning'].includes(file.textStatus) || ['pending', 'working'].includes(file.extractStatus));
 
 /** One line of the right-hand panel (reference layout): a small grey icon and label on the left, the value on the right. */
 function InfoRow({ icon: Icon, label, children }: { icon: React.ComponentType<{ className?: string }>; label: string; children: React.ReactNode }) {
@@ -568,40 +504,6 @@ function OverflowMenu({ label, children }: { label: string; children: (close: ()
                 className={`${BTN_OUTLINE} w-9 px-0`}><MoreHorizontal className="h-4 w-4" /></button>
             <div id={id} className={`${open ? '' : 'hidden'} absolute right-0 top-full z-30 mt-1.5 w-56 rounded-xl p-1.5 ${OVERLAY}`}>{children(close)}</div>
         </div>
-    );
-}
-
-/** The panel's ratings for this position (owner 2026-11-25, reference layout): the overall, and a bar per round. */
-function CandidateScore({ score }: { score: MemberScore }) {
-    const stars = Math.round(score.overall);
-    return (
-        <section className={`${CARD} @container px-4 py-4`} aria-labelledby="cand-score-title">
-            <h3 id="cand-score-title" className="text-sm font-semibold text-text-primary">Candidate Score</h3>
-            {/* The overall on the left; a vertical hairline; a thin amber bar per round on the right (reference layout). */}
-            <div className="mt-3 grid gap-x-6 gap-y-4 @md:grid-cols-[auto_minmax(0,1fr)]">
-                <div className="@md:pr-6 @md:shadow-[1px_0_0_var(--border)]">
-                    <p className="font-display text-[40px] font-bold leading-none tracking-[-0.5px] tabular-nums text-text-primary">{score.overall.toFixed(1)}</p>
-                    <p className="mt-1.5 flex gap-x-0.5" aria-hidden>
-                        {[1, 2, 3, 4, 5].map(n => <Star key={n} className={`h-3.5 w-3.5 ${n <= stars ? 'fill-amber-400 text-amber-500' : 'text-border'}`} />)}
-                    </p>
-                    <p className="mt-1.5 text-xs text-text-secondary">Overall score<span className="text-text-tertiary"> · out of 5, {score.scorecards} {score.scorecards === 1 ? 'scorecard' : 'scorecards'}</span></p>
-                </div>
-                {score.rounds.length > 0 && (
-                    <ul className="space-y-3 self-center">
-                        {score.rounds.map(rd => (
-                            <li key={rd.round} className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)_auto] items-center gap-x-3 text-xs">
-                                <span className="truncate font-medium text-text-secondary" title={rd.round}>{rd.round}</span>
-                                <span aria-hidden className="block h-1.5 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-amber-400" style={{ width: `${Math.max(0, Math.min(100, (rd.overall / 5) * 100))}%` }} /></span>
-                                <span className="inline-flex items-center gap-x-1 font-semibold tabular-nums text-text-primary">
-                                    <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden />{rd.overall.toFixed(1)}
-                                    <span className="sr-only"> of 5, from {rd.scorecards} {rd.scorecards === 1 ? 'scorecard' : 'scorecards'}</span>
-                                </span>
-                            </li>
-                        ))}
-                    </ul>
-                )}
-            </div>
-        </section>
     );
 }
 

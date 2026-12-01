@@ -7,7 +7,6 @@ import { createOffer, type FlowDeps } from "../../backend/lib/candidates/hiring"
 import { recordHiringManagerDecision, hiringManagerView } from "../../backend/lib/candidates/hiring-manager";
 import { overdueInterviewRounds } from "../../backend/lib/candidates/interview-plan";
 import { requireInterviewSlot, suggestInterviewSlots } from "../../backend/lib/candidates/interview-availability";
-import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";
 import { saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { runRecruitmentFollowups } from "../../backend/lib/candidates/recruitment-followups";
 import { freshDb } from "./db-stub";
@@ -21,7 +20,7 @@ const actor = { id: manager, name: "Manager" };
 const now = new Date("2026-11-25T09:00:00+05:30");
 const migration = readFileSync("supabase/migrations/20261129000004_recruitment_interview_selection.sql", "utf8");
 
-it("enforces the round plan, panel feedback and manager selection, supports Hold, and automatically starts offer approval", async () => {
+it("enforces the round plan, panel feedback and manager selection, supports Hold, and queues HR approval", async () => {
   const db = await freshDb();
   try {
     await db.exec("create role service_role");
@@ -43,7 +42,6 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
     const { record } = await createRecord(client, org, manager, { fullName: "Candidate" });
     await addMembers(client, org, actor, position.id, [record.id]);
     const [member] = await listMembers(client, org, position.id);
-    await completeScreeningReview(client, org, actor, member.id, { note: "Screened", currentAnnualCtc: 500000, expectedAnnualCtc: 650000 });
     await moveMember(client, org, actor, position.id, member.id, "final_select", null);
     const subjects: string[] = [];
     const deps: FlowDeps = { appUrl: "https://app.test", now: () => now, async sendEmail(_to, subject) { subjects.push(subject); }, async scorecardLink() { return null; } };
@@ -59,30 +57,25 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
         assert.ok(subjects.some(s => s === "Interview round scheduling overdue: Engineer · HR"));
       }
     }
-    await assert.rejects(recordHiringManagerDecision(client, org, actor, review, deps), /panel scorecards/);
+    await assert.rejects(recordHiringManagerDecision(client, org, actor, review), /panel scorecards/);
     for (const id of ivs) await db.query("insert into recruitment_scorecards(organization_id,interview_id,panel_user_id,overall,recommendation,submitted_at) values ($1,$2,$3,4,'proceed',now())", [org,id,manager]);
     await assert.rejects(createOffer(client, org, { id: head, name: "HR" }, offer, deps), /hiring manager/);
-    await assert.rejects(recordHiringManagerDecision(client, org, { id: head, name: "Other" }, review, deps), { status: 404 });
-    await recordHiringManagerDecision(client, org, actor, { ...review, decision: "hold", proposedCtc: undefined, note: "Discuss joining date" }, deps);
+    await assert.rejects(recordHiringManagerDecision(client, org, { id: head, name: "Other" }, review), { status: 404 });
+    await recordHiringManagerDecision(client, org, actor, { ...review, decision: "hold", proposedCtc: undefined, note: "Discuss joining date" });
     assert.equal((await listMembers(client, org, position.id))[0].stage, "on_hold");
     const [view] = await hiringManagerView(client, org, manager);
     assert.equal(view.candidates[0].canDecide, true);
     assert.equal(view.candidates[0].reviewStage, "final_select");
-    await assert.rejects(recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold", proposedCtc: undefined }, deps), /annual CTC/);
-    await recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold" }, deps);
-    assert.equal((await listMembers(client, org, position.id))[0].stage, "salary_pending");
-    const offers = (await db.query<{ status: string; needs_director: boolean; current_approver_id: string }>("select status,needs_director,current_approver_id from recruitment_offers")).rows;
-    assert.equal(offers.length, 1);
-    assert.equal(offers[0].status, "pending");
-    assert.equal(offers[0].current_approver_id, head);
-    assert.equal(offers[0].needs_director, true);
-    await assert.rejects(recordHiringManagerDecision(client, org, actor, review, deps), /stage changed/);
-    assert.equal((await db.query("select id from recruitment_offers")).rows.length, 1);
+    await assert.rejects(recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold", proposedCtc: undefined }), /annual CTC/);
+    assert.equal((await recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold" })).screeningNoteMissing, true);
+    assert.equal((await listMembers(client, org, position.id))[0].stage, "pending_approval");
+    await assert.rejects(recordHiringManagerDecision(client, org, actor, review), /stage changed/);
+    assert.equal((await db.query("select id from recruitment_offers")).rows.length, 0);
     await assert.rejects(createOffer(client, org, actor, { ...offer, proposedCtc: 700000 }, deps), /CTC proposed/);
     await updatePosition(client, org, position.id, { interviewRounds: ["Manager", "HR", "Director"] });
     subjects.length = 0;
     await runRecruitmentFollowups(client, org, deps, new Date("2026-11-30T09:00:00+05:30"));
-    assert.equal(subjects.some(s => s.startsWith("Interview round scheduling overdue")), false, "an existing offer stops interview scheduling chasers");
+    assert.equal(subjects.some(s => s.startsWith("Interview round scheduling overdue")), false, "the approval stage stops interview scheduling chasers");
   } finally { await db.close(); }
 });
 

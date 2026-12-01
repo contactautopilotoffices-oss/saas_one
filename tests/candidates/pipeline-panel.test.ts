@@ -55,9 +55,9 @@ describe("the panel from the pipeline", () => {
     const fit = positionFit(asha, position);
     assert.deepEqual(fit.checks.map((c) => [c.key, c.verdict]), [["experience", "meets"], ["notice", "off"], ["salary", "off"], ["location", "meets"]]);
     assert.deepEqual([fit.met, fit.known], [2, 4]);
-    assert.equal(fit.checks[0].detail, "6 yrs · wants 4–8 yrs");
-    assert.equal(fit.checks[1].detail, "45 days · wants 30 days or less");
-    assert.match(fit.checks[2].detail, /₹55,000\/month · budget ₹40,000–₹50,000\/month/);
+    assert.deepEqual(fit.checks.map(check => [check.candidate, check.requirement]), [
+      ["6 yrs", "4–8 yrs"], ["45 days", "30 days or less"], ["₹55,000/month", "₹40,000–₹50,000/month"], ["Bengaluru", "Bengaluru"],
+    ]);
     assert.deepEqual([fit.mustHaves, fit.education], [["MEP"], "B.E. Electrical"]);
 
     const unknown = positionFit({ ...asha, totalExpMonths: null, noticePeriodDays: null, expectedInhand: null, location: null, extras: undefined }, position);

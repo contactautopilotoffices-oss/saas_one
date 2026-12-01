@@ -80,6 +80,7 @@ export interface LinkSummary {
   /** Owner 2026-11-24 (absent on links issued before). */
   structureNote?: string | null; internalMobility?: boolean | null; roleIsNew?: boolean;
   maxExperienceYears?: number | null; requestedInPlan?: boolean | null; jdFileName?: string | null;
+  requiredSkills?: string[]; goodToHaveSkills?: string[]; jdText?: string | null;
 }
 export const linkSummary = (r: Requisition): LinkSummary => ({
   headcountAutomatic: !!r.headcountCheck,
@@ -88,6 +89,7 @@ export const linkSummary = (r: Requisition): LinkSummary => ({
   justification: r.justification ? r.justification.slice(0, 1500) : null, raisedByName: r.raisedByName,
   structureNote: r.structureNote ? r.structureNote.slice(0, 1000) : null, internalMobility: r.internalMobility, roleIsNew: r.roleIsNew,
   maxExperienceYears: r.maxExperienceYears, requestedInPlan: r.requestedInPlan, jdFileName: r.jdFileName,
+  requiredSkills: r.requiredSkills, goodToHaveSkills: r.goodToHaveSkills, jdText: r.jdText?.slice(0, 2000) ?? null,
 });
 /** "Yes", "No" or "—" for the internal mobility answer. */
 export const mobilityText = (v: boolean | null | undefined) => (v === true ? "Yes: someone in the company may fill it" : v === false ? "No" : "—");

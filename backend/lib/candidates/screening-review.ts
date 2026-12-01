@@ -4,9 +4,7 @@ import { recordAction, type Actor } from "./actions";
 import { allRows } from "./paged-rows";
 import { CandidateActionError } from "./records";
 
-const annualCtc = z.number().int().min(0).max(1_000_000_000).nullable();
-const ReviewInput = z.object({ note: z.string().trim().min(1, "Record the screening review first.").max(4000),
-  currentAnnualCtc: annualCtc, expectedAnnualCtc: annualCtc });
+const ReviewInput = z.object({ note: z.string().trim().min(1, "Enter a screening note.").max(4000) });
 export type ScreeningReview = z.infer<typeof ReviewInput> & { memberId: string; at: string; byName: string | null };
 
 export async function screeningReviews(client: SupabaseClient, orgId: string, positionId?: string, candidateId?: string) {
@@ -23,9 +21,12 @@ export async function screeningReviews(client: SupabaseClient, orgId: string, po
   return reviews;
 }
 
-export async function requireScreeningReview(client: SupabaseClient, orgId: string, positionId: string, candidateId: string, memberId: string) {
-  if (!(await screeningReviews(client, orgId, positionId, candidateId)).has(memberId)) {
-    throw new CandidateActionError(409, "Complete the screening review in the candidate's Calls tab before moving forward or scheduling an interview.");
+export async function screeningNoteMissing(client: SupabaseClient, orgId: string, positionId: string, candidateId: string, memberId: string) {
+  try {
+    return !(await screeningReviews(client, orgId, positionId, candidateId)).has(memberId);
+  } catch (error) {
+    console.error("[candidates] could not check for a screening note", error);
+    return false;
   }
 }
 
@@ -36,14 +37,7 @@ export async function completeScreeningReview(client: SupabaseClient, orgId: str
     .eq("organization_id", orgId).eq("id", memberId).is("deleted_at", null).maybeSingle();
   if (error) throw new CandidateActionError(500, "Couldn't load the candidate's position.");
   if (!member) throw new CandidateActionError(404, "This person is no longer in that position.");
-  const pay: Record<string, number> = {};
-  if (input.data.currentAnnualCtc !== null) pay.current_ctc = input.data.currentAnnualCtc;
-  if (input.data.expectedAnnualCtc !== null) pay.expected_ctc = input.data.expectedAnnualCtc;
-  if (Object.keys(pay).length) {
-    const update = await client.from("candidates").update({ ...pay, updated_by: by.id }).eq("organization_id", orgId).eq("id", member.candidate_id);
-    if (update.error) throw new CandidateActionError(503, "Annual CTC needs the candidate search database migration.");
-  }
   await recordAction(client, orgId, by, { candidateId: member.candidate_id, applicationId: member.application_id,
     positionId: member.position_id, action: "remark", remark: input.data.note,
-    meta: { kind: "screening_review", memberId, currentAnnualCtc: input.data.currentAnnualCtc, expectedAnnualCtc: input.data.expectedAnnualCtc } });
+    meta: { kind: "screening_review", memberId } });
 }

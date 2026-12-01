@@ -59,7 +59,7 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
     ) : null;
 
     return (
-        <PublicFormPage company={page?.companyName} title="Offer letter">
+        <PublicFormPage company={page?.companyName} title="Letter of intent">
             <div className="rf-stack">
                 {!page && !loadError && <p role="status" className="rf-status">Loading your letter…</p>}
                 {loadError && (
@@ -72,8 +72,8 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                     <>
                         {page.status !== 'open' && (
                             <div role="status" className={`rounded-2xl p-5 text-center shadow-sm ${page.status === 'accepted' ? 'bg-emerald-50 text-emerald-900' : 'bg-white'}`}>
-                                <h1 className="text-lg font-bold">{page.status === 'accepted' ? 'You accepted this offer' : page.status === 'declined' ? 'You declined this offer' : 'This offer is closed'}</h1>
-                                <p className="mt-1 text-sm">{page.status === 'accepted' ? `Welcome to ${page.companyName}. Our HR team will be in touch about your joining${page.joiningDate ? ` on ${page.joiningDate}` : ''}.` : 'Thank you for letting us know.'}</p>
+                                <h1 className="text-lg font-bold">{page.status === 'accepted' ? 'You accepted the letter of intent' : page.status === 'declined' ? 'You declined the letter of intent' : 'This letter of intent is closed'}</h1>
+                                <p className="mt-1 text-sm">{page.status === 'accepted' ? 'HR received your acceptance and will be in touch about the next steps.' : 'Thank you for letting us know.'}</p>
                             </div>
                         )}
                         <article className="rf-column">
@@ -106,10 +106,10 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                                     <>
                                         <label className="rf-consent flex items-start gap-3 text-sm">
                                             <input type="checkbox" checked={agree} onChange={e => setAgree(e.target.checked)} disabled={busy} className="mt-0.5 h-4 w-4 accent-slate-900" />
-                                            <span>I have read the letter and the salary breakup, and I accept this offer.</span>
+                                            <span>I have read the salary breakdown and accept the letter of intent.</span>
                                         </label>
                                         <div className="flex flex-wrap gap-2">
-                                            <button type="button" disabled={busy || !agree} onClick={() => void answer('accepted')} className="rf-primary">{busy ? 'Saving…' : 'Accept the offer'}</button>
+                                            <button type="button" disabled={busy || !agree} onClick={() => void answer('accepted')} className="rf-primary">{busy ? 'Saving…' : 'Accept letter of intent'}</button>
                                             <button type="button" disabled={busy} onClick={() => { setDeclining(true); setError(null); }} className="rf-secondary">Decline</button>
                                         </div>
                                     </>
@@ -117,7 +117,7 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                                     <>
                                         <label htmlFor="reason" className="text-sm font-semibold">Please tell us why</label>
                                         <textarea id="reason" rows={3} value={reason} onChange={e => setReason(e.target.value)} maxLength={1000} disabled={busy} className="block w-full rounded-xl border border-slate-300 px-3 py-2.5 text-[15px] outline-none focus:border-slate-900" />
-                                        <button type="button" disabled={busy} onClick={() => void answer('declined')} className="w-full rounded-xl bg-slate-900 px-4 py-3 text-[15px] font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Decline the offer'}</button>
+                                        <button type="button" disabled={busy} onClick={() => void answer('declined')} className="w-full rounded-xl bg-slate-900 px-4 py-3 text-[15px] font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Decline letter of intent'}</button>
                                         <button type="button" disabled={busy} onClick={() => setDeclining(false)} className="w-full text-sm text-slate-600 underline">Back</button>
                                     </>
                                 )}

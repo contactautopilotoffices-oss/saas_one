@@ -63,7 +63,7 @@ export default function TrackerImportReview({ orgId, tracker, onClose, onImporte
                 {result.notes.map((n, i) => <p key={i}>{n}</p>)}
                 {!!result.rolesWithoutPosition.length && <p>No matching open position for: {result.rolesWithoutPosition.join(', ')}.</p>}
                 {result.stagePending > 0 && <button type="button" onClick={reload} className={BTN_SECONDARY}>Preview pending rows</button>}
-                <p>Extra columns are saved on the candidate under Information from all sources.</p>
+                <p>Extra columns are saved with the imported record.</p>
             </div> : preview && <>
                 <p className={`${WELL} p-3 text-sm`}>{preview.newCandidates} new candidates · {preview.existingCandidates} existing matches · {preview.changedRows} new or changed rows · {preview.duplicateRows} duplicate rows · {preview.invalidRows} invalid rows</p>
                 <p className="text-xs text-text-secondary">Only selected rows will be imported. Unselected changed rows stay excluded from future syncs until selected here. Use Review / correct details for exceptions; unchanged rows need no import. Cancel imports nothing and keeps the saved connection.</p>

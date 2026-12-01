@@ -34,13 +34,12 @@ import { namesOf, type Actor } from "./actions";
 import { audit } from "./audit";
 import { MAX_JD_LENGTH, RESUME_SCAN_MAX_PAGES } from "./config";
 import { DEFAULT_REJECTION_REASONS } from "./stage-list";
-import { EMPTY_FILTERS } from "./filters";
 import { DEFAULT_OUTREACH, SettingsError, toOutreachSettings, validateOutreachSettings, type OutreachSettings } from "./outreach-settings";
 import { workingHoursBetween } from "./workdays";
 import { canActAtApprovalLevel, canApproveRequisitionAtLevel, candidateRoleFacts, resolveCandidateAccess } from "./access";
 import { allRows } from "./paged-rows";
 import type { JsonCaller } from "./models";
-import { approvedPositionFilters, approvedPositionInputs, approvedPositionPreferences, filtersFromDraft, preferFromDraft } from "./position-draft";
+import { approvedPositionFilters, approvedPositionInputs, approvedPositionPreferences, emptyDraft, filtersFromDraft, preferFromDraft } from "./position-draft";
 import { createPosition, getPosition } from "./positions";
 import { CandidateActionError } from "./records";
 import {
@@ -53,7 +52,7 @@ const APPROVALS = "recruitment_requisition_approvals";
 const SETTINGS = "organization_settings";
 const COLUMNS =
   "id, requisition_no, status, fulfilment_status, current_level, current_approver_id, level_entered_at, role_title, department, location, positions, request_type, replacing_name, " +
-  "budget_min_ctc, budget_max_ctc, required_skills, min_experience_years, max_experience_years, jd_file_name, requested_in_plan, qualification, target_joining_date, justification, reporting_manager, internal_mobility, structure_note, role_is_new, in_plan, needs_director, " +
+  "budget_min_ctc, budget_max_ctc, required_skills, good_to_have_skills, min_experience_years, max_experience_years, jd_file_name, requested_in_plan, qualification, target_joining_date, justification, reporting_manager, internal_mobility, structure_note, role_is_new, in_plan, needs_director, " +
   "hold_since, hold_reason, decided_at, decision_reason, position_id, raised_by, raised_by_name, submitted_at, created_at, updated_at";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Stage 2: 3 working days end to end (Monday to Saturday count, as the module's sending hours do). */
@@ -70,6 +69,7 @@ const missingRelation = (error: { code?: string; message?: string } | null | und
   Boolean(error) && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error?.code ?? "") || /recruitment_requisition|recruitment_config|does not exist|schema cache/i.test(error?.message ?? ""));
 
 function fail(what: string, error: { code?: string; message?: string }): never {
+  if (/good_to_have_skills/.test(error.message ?? "")) throw new CandidateActionError(503, "Apply the requisition JD and skills database migration first.");
   if (error.code === "P4090") throw new CandidateActionError(409, error.message ?? "The headcount plan changed. Refresh and review the request again.");
   if (error.code === "23514" && /recruitment_requisitions_experience_range/.test(error.message ?? "")) {
     throw new CandidateActionError(400, "Maximum experience must be at least the minimum.");
@@ -754,6 +754,8 @@ function toRequisition(row: Record<string, unknown>, names: Map<string, string |
     budgetMinCtc: num(row.budget_min_ctc),
     budgetMaxCtc: num(row.budget_max_ctc),
     requiredSkills: Array.isArray(row.required_skills) ? (row.required_skills as string[]) : [],
+    goodToHaveSkills: Array.isArray(row.good_to_have_skills) ? (row.good_to_have_skills as string[]) : [],
+    ...(row.jd_text !== undefined ? { jdText: (row.jd_text as string | null) ?? null } : {}),
     minExperienceYears: num(row.min_experience_years),
     maxExperienceYears: num(row.max_experience_years),
     jdFileName: (row.jd_file_name as string | null) ?? null,
@@ -785,7 +787,7 @@ function toRequisition(row: Record<string, unknown>, names: Map<string, string |
 
 async function loadRow(client: SupabaseClient, orgId: string, id: unknown): Promise<Record<string, unknown>> {
   if (typeof id !== "string" || !UUID.test(id)) throw new CandidateActionError(404, "That request no longer exists.");
-  const { data, error } = await client.from(TABLE).select(COLUMNS).eq("organization_id", orgId).eq("id", id).is("deleted_at", null).maybeSingle();
+  const { data, error } = await client.from(TABLE).select(`${COLUMNS}, jd_text`).eq("organization_id", orgId).eq("id", id).is("deleted_at", null).maybeSingle();
   if (error) fail("load the request", error);
   if (!data) throw new CandidateActionError(404, "That request no longer exists.");
   return data as unknown as Record<string, unknown>;
@@ -883,6 +885,8 @@ const FormInput = z.object({
   budgetMinCtc: rupeesYear,
   budgetMaxCtc: rupeesYear,
   requiredSkills: z.array(text(80)).max(30).optional(),
+  goodToHaveSkills: z.array(text(80)).max(30).optional(),
+  jdText: text(MAX_JD_LENGTH).nullable().optional(),
   minExperienceYears: z.number().min(0).max(50).nullable().optional(),
   maxExperienceYears: z.number().min(0).max(50).nullable().optional(),
   requestedInPlan: z.boolean().nullable().optional(),
@@ -918,6 +922,7 @@ function formColumns(input: RequisitionFormInput, partial: boolean): Record<stri
   set("budget_min_ctc", input.budgetMinCtc);
   set("budget_max_ctc", input.budgetMaxCtc);
   if (input.requiredSkills !== undefined || !partial) out.required_skills = (input.requiredSkills ?? []).map((s) => s.trim()).filter(Boolean);
+  if (input.goodToHaveSkills !== undefined) out.good_to_have_skills = (input.goodToHaveSkills ?? []).map((s) => s.trim()).filter(Boolean);
   set("min_experience_years", input.minExperienceYears);
   set("max_experience_years", input.maxExperienceYears);
   set("requested_in_plan", input.requestedInPlan);
@@ -986,9 +991,9 @@ function checkExperience(row: Record<string, unknown>): void {
   if (min !== null && max !== null && min > max) throw new CandidateActionError(400, "Maximum experience must be at least the minimum.");
 }
 
-function jdColumns(jd: RequisitionDeps["jd"], remove: boolean | undefined): Record<string, unknown> {
-  if (!jd && !remove) return {};
-  return { jd_file_name: jd?.fileName ?? null, jd_text: jd?.text ?? null, jd_pdf_base64: jd?.pdfBase64 ?? null };
+function jdColumns(jd: RequisitionDeps["jd"], remove: boolean | undefined, text: string | null | undefined): Record<string, unknown> {
+  if (!jd && !remove) return text !== undefined ? { jd_text: text || null } : {};
+  return { jd_file_name: jd?.fileName ?? null, jd_text: text || jd?.text || null, jd_pdf_base64: jd?.pdfBase64 ?? null };
 }
 
 export async function requisitionJdPdf(client: SupabaseClient, orgId: string, id: string): Promise<Uint8Array | null> {
@@ -1046,7 +1051,7 @@ export async function createRequisition(client: SupabaseClient, orgId: string, b
     if (problem) throw new CandidateActionError(400, problem);
   }
   const now = (deps.now ?? (() => new Date()))().toISOString();
-  const { data, error } = await client.from(TABLE).insert({ organization_id: orgId, ...columns, ...jdColumns(deps.jd, parsed.data.removeJd), status: "draft", raised_by: by.id, raised_by_name: by.name, created_at: now, updated_at: now, ...(deps.sourceMailId ? { source_mail_id: deps.sourceMailId } : {}) }).select("id").single();
+  const { data, error } = await client.from(TABLE).insert({ organization_id: orgId, ...columns, ...jdColumns(deps.jd, parsed.data.removeJd, parsed.data.jdText), status: "draft", raised_by: by.id, raised_by_name: by.name, created_at: now, updated_at: now, ...(deps.sourceMailId ? { source_mail_id: deps.sourceMailId } : {}) }).select("id").single();
   if (error) fail("save the request", error);
   const id = (data as { id: string }).id;
   if (b.submit === true) return submitRequisition(client, orgId, by, id, deps);
@@ -1063,7 +1068,7 @@ export async function updateRequisition(client: SupabaseClient, orgId: string, b
   const parsed = FormInput.partial().safeParse(b);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Those details are not valid.");
   validateRequesterDepartment(deps.requesterDepartment, parsed.data.department ?? row.department);
-  const columns = { ...formColumns(parsed.data as RequisitionFormInput, true), ...jdColumns(deps.jd, parsed.data.removeJd) };
+  const columns = { ...formColumns(parsed.data as RequisitionFormInput, true), ...jdColumns(deps.jd, parsed.data.removeJd, parsed.data.jdText) };
   if (deps.requesterDepartment) columns.department = deps.requesterDepartment;
   checkExperience({ ...row, ...columns });
   if (Object.keys(columns).length) {
@@ -1285,12 +1290,8 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
   if (row.status !== "approved") throw new CandidateActionError(409, "Approve the hiring request before opening a position.");
   if (row.position_id) return getPosition(client, orgId, row.position_id as string);
   const fileName = row.jd_file_name as string | null;
-  const [config, jd] = await Promise.all([
-    loadRecruitmentConfig(client, orgId),
-    fileName ? client.from(TABLE).select("jd_text").eq("organization_id", orgId).eq("id", id).single() : null,
-  ]);
-  if (jd?.error) fail("read the job description", jd.error);
-  let jdText = jd?.data?.jd_text?.trim() || undefined;
+  const config = await loadRecruitmentConfig(client, orgId);
+  let jdText = typeof row.jd_text === "string" ? row.jd_text.trim() || undefined : undefined;
   if (fileName && !jdText) {
     const pdf = await requisitionJdPdf(client, orgId, id);
     if (pdf) {
@@ -1307,23 +1308,25 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
   }
   const parsed = jdText ? await (await import("./position-reader")).readPositionDraft(jdText, fileName, caller) : null;
   const skills = Array.isArray(row.required_skills) ? (row.required_skills as string[]) : [];
+  const preferredSkills = Array.isArray(row.good_to_have_skills) ? (row.good_to_have_skills as string[]) : [];
   const approval = approvedPositionInputs(row);
   const title = row.role_title as string;
   const location = row.location as string | null;
   const expMin = num(row.min_experience_years), expMax = num(row.max_experience_years);
-  const draft = parsed?.aiParsed ? {
-    ...parsed.draft,
+  const inferred = parsed?.aiParsed ? parsed.draft : emptyDraft();
+  const draft = {
+    ...inferred,
     title,
     location,
-    education: approval.hasEducation ? row.qualification as string : parsed.draft.education,
-    expMinYears: approval.hasExperience ? expMin : parsed.draft.expMinYears,
-    expMaxYears: approval.hasExperience ? expMax : parsed.draft.expMaxYears,
-    mustHaves: approval.hasSkills ? [] : parsed.draft.mustHaves,
-    niceToHaves: [...skills, ...parsed.draft.niceToHaves],
-    budgetMinInhand: approval.hasBudget ? null : parsed.draft.budgetMinInhand,
-    budgetMaxInhand: approval.hasBudget ? null : parsed.draft.budgetMaxInhand,
-    prefer: approvedPositionPreferences(parsed.draft.prefer, approval),
-  } : null;
+    education: approval.hasEducation ? row.qualification as string : inferred.education,
+    expMinYears: approval.hasExperience ? expMin : inferred.expMinYears,
+    expMaxYears: approval.hasExperience ? expMax : inferred.expMaxYears,
+    mustHaves: approval.hasSkills ? skills.map(text => ({ text, alts: [] })) : inferred.mustHaves,
+    niceToHaves: [...preferredSkills, ...inferred.niceToHaves],
+    budgetMinInhand: approval.hasBudget ? null : inferred.budgetMinInhand,
+    budgetMaxInhand: approval.hasBudget ? null : inferred.budgetMaxInhand,
+    prefer: approvedPositionPreferences(inferred.prefer, approval),
+  };
   const band = [num(row.budget_min_ctc), num(row.budget_max_ctc)].map((v) => (v === null ? null : `₹${(v / 100_000).toLocaleString("en-IN", { maximumFractionDigits: 1 })} LPA`));
   const summary = [
     `Opened from requisition ${row.requisition_no ?? ""} raised by ${row.raised_by_name ?? "a manager"}.`,
@@ -1331,18 +1334,16 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
     row.target_joining_date ? `Target joining ${day(row.target_joining_date)}.` : null,
     row.request_type === "replacement" ? `Replacement for ${row.replacing_name ?? "an employee"}.` : "New position.",
     row.justification ? `Justification: ${String(row.justification).slice(0, 1200)}` : null,
-    draft?.summary,
+    draft.summary,
   ].filter(Boolean).join(" ").slice(0, 2000);
   const position = await createPosition(client, orgId, by, {
     title, department: row.department ?? null, location: location ?? null, openings: approval.openings,
-    education: draft?.education ?? row.qualification ?? null, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
+    education: draft.education, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
     jdText, jdFileName: fileName ?? undefined,
-    designation: draft?.designation, employmentType: draft?.employmentType,
-    budgetMinInhand: draft?.budgetMinInhand, budgetMaxInhand: draft?.budgetMaxInhand,
-    filters: approvedPositionFilters(draft ? filtersFromDraft(draft) : {
-      ...EMPTY_FILTERS, keywords: skills.map((text) => ({ text, required: false })), expMin, expMax,
-    }),
-    prefer: draft ? preferFromDraft(draft) : undefined,
+    designation: draft.designation, employmentType: draft.employmentType,
+    budgetMinInhand: draft.budgetMinInhand, budgetMaxInhand: draft.budgetMaxInhand,
+    filters: approvedPositionFilters(filtersFromDraft(draft)),
+    prefer: preferFromDraft(draft),
     // Spec A03: nobody recruits for it until HR assigns someone (the approver is not the recruiter).
     recruiterId: null,
   }, id);

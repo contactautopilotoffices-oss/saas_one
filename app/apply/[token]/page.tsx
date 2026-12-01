@@ -27,6 +27,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<{ text: string; field: string | null } | null>(null);
     const [thanks, setThanks] = useState<string | null>(null);
+    const [editResponse, setEditResponse] = useState<PublicForm['editResponse']>();
 
     useEffect(() => {
         let cancelled = false;
@@ -35,6 +36,8 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
             if (cancelled) return;
             if (!res.ok || !data?.form) { setLoadError(data?.error ?? 'This application link is no longer open.'); return; }
             setForm(data as PublicForm);
+            setEditResponse(data.editResponse);
+            setThanks(data.submitted ? data.form.thanks : null);
         }).catch(() => { if (!cancelled) setLoadError('The form could not be opened. Check your connection and try again.'); });
         return () => { cancelled = true; };
     }, [token]);
@@ -53,6 +56,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
         const body = new FormData();
         body.set('answers', JSON.stringify(answers));
         body.set('consent', 'true');
+        if (editResponse) body.set('revision', editResponse.revision);
         if (multi) for (const [id, f] of Object.entries(files)) body.set(`file_${id}`, f);
         else if (file) body.set('resume', file);
         try {
@@ -64,6 +68,10 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                 return;
             }
             setThanks(data?.thanks ?? 'Thank you. Your application has been received.');
+            if (form.kind === 'application') {
+                setEditResponse(data?.editResponse);
+                setFile(null);
+            }
             if (form.kind === 'documents') {
                 setFileReset(n => n + 1);
                 setFiles({});
@@ -95,7 +103,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                 {(f.options ?? []).map(o => <option key={o} value={o}>{o}</option>)}
             </select>
         );
-        else if (f.type === 'file') input = uploaded?.status === 'verified' ? null : <input key={fileReset} {...common} type="file"
+        else if (f.type === 'file') input = uploaded?.status === 'verified' ? null : <input key={fileReset} {...common} required={f.required && !editResponse?.resumeName} type="file"
             accept={form?.kind === 'documents' ? '.pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp' : form?.kind === 'assignment' ? '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.png,.jpg,.jpeg,.zip' : '.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document'}
             onChange={e => { const picked = e.target.files?.[0] ?? null; if (multi) setFiles(all => { const next = { ...all }; if (picked) next[f.id] = picked; else delete next[f.id]; return next; }); else setFile(picked); }} className={`${common.className} file:mr-3 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-white`} />;
         else input = (
@@ -113,6 +121,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                     {uploaded.status !== 'verified' && <p className="mt-1">Choose a replacement file below.</p>}
                 </div>}
                 {f.help && uploaded?.status !== 'verified' && <p id={id + '-help'} className="rf-sub text-sm">{f.help}</p>}
+                {f.type === 'file' && editResponse?.resumeName && <p className="rf-sub text-sm">Attached resume · {editResponse.resumeName}. Choose a file to replace it.</p>}
                 {input}
                 {invalid && <p id={id + '-error'} role="alert" className="mt-1 text-sm text-rose-700">{error?.text}</p>}
             </div>
@@ -133,6 +142,12 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                     <div className="rf-status" role="status">
                         <h1 className="text-xl font-bold">{form.kind === 'assignment' ? 'Assignment submitted' : form.kind === 'documents' ? 'Documents received' : form.kind === 'screening' ? 'Answers sent' : 'Application sent'}</h1>
                         <p className="mt-2 text-[15px] text-slate-700">{thanks}</p>
+                        {editResponse && <button type="button" className="rf-secondary mt-3" onClick={() => {
+                            setAnswers(Object.fromEntries(Object.entries(editResponse.answers).map(([id, value]) => [id, value === null ? '' : String(value)])));
+                            setConsent(true);
+                            setError(null);
+                            setThanks(null);
+                        }}>Do you want to edit your response?</button>}
                     </div>
                 )}
                 {form && (!thanks || form.kind === 'documents') && (
@@ -166,7 +181,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                                 <span className="text-slate-700">{form.form.consentText}</span>
                             </label>
                             {error && !form.form.fields.some(f => f.id === error.field) && <p role="alert" className="rounded-xl bg-rose-50 px-3 py-2 text-sm text-rose-800">{error.text}</p>}
-                            <button type="submit" disabled={busy || (form.kind === 'documents' && !Object.keys(files).length)} className="rf-primary">{busy ? 'Sending…' : form.kind === 'assignment' ? 'Submit assignment' : form.kind === 'documents' ? 'Upload documents' : form.kind === 'screening' ? 'Send answers' : 'Submit application'}</button>
+                            <button type="submit" disabled={busy || (form.kind === 'documents' && !Object.keys(files).length)} className="rf-primary">{busy ? 'Sending…' : form.kind === 'assignment' ? 'Submit assignment' : form.kind === 'documents' ? 'Upload documents' : form.kind === 'screening' ? 'Send answers' : editResponse ? 'Submit updated response' : 'Submit application'}</button>
                         </section>
                     </form>
                 )}

@@ -183,5 +183,11 @@ export function approvedPositionInputs(row: Record<string, unknown>): NonNullabl
     hasExperience: row.min_experience_years != null || row.max_experience_years != null,
     hasSkills: Array.isArray(row.required_skills) && row.required_skills.length > 0,
     hasBudget: row.budget_min_ctc != null || row.budget_max_ctc != null,
+    ...(typeof row.role_title === 'string' ? { scope: { title: row.role_title, department: (row.department as string | null) ?? null, location: (row.location as string | null) ?? null } } : {}),
+    requiredSkills: Array.isArray(row.required_skills) ? row.required_skills as string[] : [],
+    goodToHaveSkills: Array.isArray(row.good_to_have_skills) ? row.good_to_have_skills as string[] : [],
+    education: (row.qualification as string | null) ?? null,
+    expMinYears: row.min_experience_years == null ? null : Number(row.min_experience_years),
+    expMaxYears: row.max_experience_years == null ? null : Number(row.max_experience_years),
   };
 }

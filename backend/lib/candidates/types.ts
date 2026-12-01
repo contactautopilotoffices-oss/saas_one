@@ -50,7 +50,9 @@ export interface Position {
   /** Only on a single position (get), not on the list. */
   jdText?: string | null;
   /** Approved fields the JD reader must leave alone. Only on a single position. */
-  approvedRequest?: { openings: number; hasEducation: boolean; hasExperience: boolean; hasSkills: boolean; hasBudget: boolean };
+  approvedRequest?: { openings: number; hasEducation: boolean; hasExperience: boolean; hasSkills: boolean; hasBudget: boolean;
+    scope?: { title: string; department: string | null; location: string | null }; requiredSkills?: string[]; goodToHaveSkills?: string[];
+    education?: string | null; expMinYears?: number | null; expMaxYears?: number | null };
   interviewRounds?: string[];
   filters: Partial<SearchFilters>;
   prefer: Preferences;
@@ -177,6 +179,8 @@ export interface PositionMember {
   stageChangedByName: string | null;
   remark: string | null;
   addedAt: string;
+  /** Set when this move advanced past screening without a saved note. */
+  screeningNoteMissing?: boolean;
   /** The person's record, when the record they were added from still exists. */
   record: CandidateRecord | null;
   /**
@@ -279,6 +283,7 @@ export interface CandidateRecord extends CandidateProfileFields {
   /** The role the candidate was sourced FOR (owner 2026-11-02). */
   role: string | null;
   candidateSource: string | null;
+  hasJobApplication?: boolean;
   /** YYYY-MM-DD */
   sourcingDate: string | null;
   relevantExpMonths: number | null;
@@ -1103,6 +1108,8 @@ export interface Interview {
   rsvpNote?: string | null;
 }
 
+export type ScorecardInterview = Pick<Interview, "positionId" | "positionTitle" | "round" | "at" | "status"> & { scorecards: Scorecard[] };
+
 /** What scheduling sent, for the form to say. */
 export interface InterviewSend {
   to: "candidate" | "interviewer";
@@ -1210,6 +1217,8 @@ export interface Requisition {
   budgetMinCtc: number | null;
   budgetMaxCtc: number | null;
   requiredSkills: string[];
+  goodToHaveSkills?: string[];
+  jdText?: string | null;
   minExperienceYears: number | null;
   maxExperienceYears?: number | null;
   jdFileName?: string | null;
@@ -1460,6 +1469,8 @@ export interface Offer {
   status: OfferStatus;
   /** Owner 2026-11-24: the hiring manager (who raised the request) approves the annexure first. */
   approvalRevision?: number;
+  releaseFromProfile?: boolean;
+  managedLoi?: boolean;
   currentLevel: "hiring_manager" | "hod" | "hr_head" | "director" | null;
   currentApproverName: string | null;
   needsDirector: boolean;

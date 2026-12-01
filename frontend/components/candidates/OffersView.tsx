@@ -58,7 +58,7 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
                     <div key={positionId} className={`${K_WELL} mt-2 px-3 py-2.5`}>
                         <p className="text-sm font-semibold text-text-primary">{title}</p>
                         <p className="text-xs text-text-secondary">{cards.length ? `Combined scorecard: ${avg}/5 over ${cards.length} card${cards.length === 1 ? '' : 's'} · ${cards.map(c => `${c.round ?? 'Round'}: ${c.recommendation ? RECOMMENDATION_LABELS[c.recommendation] : '—'}`).join(' · ')}` : 'No scorecard submitted yet.'}</p>
-                        {!live && <p className="mt-2 text-sm text-text-secondary">Complete all required interviews and panel feedback. The hiring manager then selects the candidate with a proposed annual CTC under Hiring requests → Record review; offer approval starts automatically.</p>}
+                        {!live && <p className="mt-2 text-sm text-text-secondary">Complete the required interviews and record final selection. HR can send the approval request from the candidate’s Overview at Pending Approval.</p>}
                     </div>
                 );
             })}
@@ -204,7 +204,7 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
     return (
         <div className={compact ? `${K_WELL} mt-2 px-4 py-3` : 'px-4 py-4 transition-colors hover:bg-surface-elevated/50 sm:px-5'}>
             <LastChanged orgId={orgId} table="recruitment_offers" id={o.id} version={o.status}/>
-            {['approved','released','accepted'].includes(o.status)&&<ProviderActions orgId={orgId} id={o.id} kind="offer"/>}
+            {!o.managedLoi && ((o.status === 'approved' && !o.releaseFromProfile) || ['released','accepted'].includes(o.status)) && <ProviderActions orgId={orgId} id={o.id} kind="offer"/>}
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 {!compact && <span className="text-[15px] font-semibold text-text-primary">{o.candidateName}</span>}
                 <span className="text-sm text-text-secondary">{o.positionTitle ?? 'Position'}{o.requisitionNo ? ` · ${o.requisitionNo}` : ''}</span>
@@ -220,7 +220,7 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
             {o.status === 'pending' && <p className="text-xs text-text-secondary">Waiting on {o.currentApproverName ?? (o.currentLevel ? LEVEL[o.currentLevel] : 'the approver')}{o.currentLevel === 'hiring_manager' ? ' (hiring manager)' : ''}{o.needsDirector && o.currentLevel !== 'director' ? ', then the Director' : ''}.</p>}
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-secondary">
                 <span>Salary breakup: {rows.length ? rows.map(([k, v]) => `${k} ${inr(v)}`).join(' · ') : 'not given yet'}</span>
-                {canManage && (o.status === 'pending' || o.status === 'approved') && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_GHOST}>{rows.length ? 'Edit' : 'Add the breakup'}</button>}
+                {canManage && !o.releaseFromProfile && (o.status === 'pending' || o.status === 'approved') && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_GHOST}>{rows.length ? 'Edit' : 'Add the breakup'}</button>}
             </div>
             {o.publicUrl && o.status === 'released' && (
                 <p className="text-xs text-text-secondary"><button type="button" onClick={() => { void navigator.clipboard.writeText(o.publicUrl ?? '').then(() => notify('The letter page link is copied', 'success'), () => undefined); }} className="inline-flex items-center gap-1 rounded font-semibold text-primary underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"><Link2 className="h-3.5 w-3.5" />Copy the candidate&rsquo;s letter page</button> · they accept or decline there</p>
@@ -243,7 +243,8 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
             {canManage && o.status === 'rejected' && !step && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_PRIMARY}>Revise offer</button>}
             {o.letterFileName && <a className="inline-block max-w-full break-all text-sm font-medium text-primary underline-offset-2 hover:underline" href={letterPath}>{o.letterFileName}</a>}
 
-            {canManage && o.status === 'approved' && !step && (
+            {canManage && o.status === 'approved' && o.releaseFromProfile && <p className="mt-2 text-sm text-text-secondary">Send the LOI from the candidate’s Overview at Salary Discussion Completed.</p>}
+            {canManage && o.status === 'approved' && !o.releaseFromProfile && !step && (
                 <div className="mt-2 space-y-2">
                     <div className={`${K_WELL} flex flex-wrap items-end gap-2 px-3 py-2.5`}>
                         <label className="min-w-0 flex-1 text-sm font-medium text-text-primary">Offer letter PDF

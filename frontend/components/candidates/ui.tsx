@@ -289,10 +289,11 @@ function saveDrawerWidth(storeKey: string, width: number) {
  * for the resume beside the details; its body does not scroll, so each pane inside can scroll on its own.
  */
 export function Drawer({
-    open, onClose, title, children, footer, labelId, wide = false, subtitle, header, panelClassName = '', resize,
+    open, onClose, title, children, footer, labelId, wide = false, subtitle, header, panelClassName = '', resize, closeOnEscape = true,
 }: {
     open: boolean; onClose: () => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; labelId: string;
     wide?: boolean; subtitle?: React.ReactNode;
+    closeOnEscape?: boolean;
     /** Owner 2026-11-15: a whole header block (avatar, tags, actions) in place of the title line; the title stays for the screen reader. */
     header?: React.ReactNode;
     /** Extra classes on the panel, e.g. a width. */
@@ -303,7 +304,7 @@ export function Drawer({
      */
     resize?: { storeKey: string; initial: number; min: number };
 }) {
-    useEscape(open, onClose);
+    useEscape(open && closeOnEscape, onClose);
     const [width, setWidth] = useState(() => (resize ? readDrawerWidth(resize) : 0));
     const dragRef = useRef<{ x: number; width: number; max: number } | null>(null);
     const maxWidth = () => Math.max(resize?.min ?? 0, window.innerWidth - 64);

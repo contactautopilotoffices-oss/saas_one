@@ -48,6 +48,8 @@ it("keeps existing and new profiles searchable without consent review and preser
     const migration = readFileSync('supabase/migrations/20261129000011_remove_candidate_consent_review.sql', 'utf8');
     await db.exec(migration);
     await db.exec(migration);
+    await db.exec(readFileSync("supabase/migrations/20261201000001_recruitment_application_responses.sql", "utf8"));
+    await db.exec(readFileSync("supabase/migrations/20261201000006_recruitment_application_resumes.sql", "utf8"));
     assert.deepEqual(await visible(), ["Legacy Profile"]);
     assert.equal((await listRecords(client, orgId, {})).total, 1);
     assert.equal((await candidateConsent(client, orgId, added.record.candidateId))?.consent_status, "pending", "does not invent consent evidence");

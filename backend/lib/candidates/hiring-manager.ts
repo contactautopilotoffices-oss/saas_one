@@ -9,9 +9,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { recordAction, type Actor } from "./actions";
-import { createOffer, defaultFlowDeps, interviewExtras, type FlowDeps } from "./hiring";
+import { interviewExtras } from "./hiring";
 import { managerReviews, requireCompletedInterviews } from "./interview-plan";
-import { requireScreeningReview } from "./screening-review";
 import { canUseCandidate, candidateConsent, eligibleCandidateIds } from "./candidate-consent";
 import { allRows } from "./paged-rows";
 import { listMembers, moveMember } from "./positions";
@@ -91,7 +90,7 @@ export async function hiringManagerView(client: SupabaseClient, orgId: string, u
 }
 
 const managerTargets = (stage: string) => stage === "l1_pending" ? { select: "l1_select", reject: "l1_reject" }
-  : stage === "final_select" ? { select: "salary_pending", reject: "final_reject" } : null;
+  : stage === "final_select" ? { select: "pending_approval", reject: "final_reject" } : null;
 
 const Decision = z.object({
   positionId: z.uuid(), memberId: z.uuid(), expectedStage: z.string().min(1).max(40),
@@ -99,7 +98,7 @@ const Decision = z.object({
   proposedCtc: z.number().int().positive().max(1_000_000_000).optional(),
 });
 
-export async function recordHiringManagerDecision(client: SupabaseClient, orgId: string, by: Actor, body: unknown, deps: FlowDeps = defaultFlowDeps(orgId)) {
+export async function recordHiringManagerDecision(client: SupabaseClient, orgId: string, by: Actor, body: unknown) {
   const parsed = Decision.safeParse(body);
   if (!parsed.success) throw new CandidateActionError(400, "Check the candidate, decision and proposed CTC.");
   const input = parsed.data;
@@ -122,6 +121,7 @@ export async function recordHiringManagerDecision(client: SupabaseClient, orgId:
   if (input.proposedCtc && (input.decision !== "select" || reviewStage !== "final_select")) {
     throw new CandidateActionError(400, "Propose CTC when recording final selection.");
   }
+  let screeningNoteMissing = false;
   if (input.decision !== "feedback") {
     const target = input.decision === "hold" && managerTargets(reviewStage) ? "on_hold" : managerTargets(reviewStage)?.[input.decision as "select" | "reject"];
     if (!target) throw new CandidateActionError(409, "This stage is not waiting for a hiring manager decision.");
@@ -131,29 +131,19 @@ export async function recordHiringManagerDecision(client: SupabaseClient, orgId:
       if (i.error) throw i.error;
       if (!i.data) throw new CandidateActionError(409, "The interview must be marked done before selection.");
       if (reviewStage === "final_select") {
-        if (!input.proposedCtc || !m.application_id) throw new CandidateActionError(400, "Give the proposed annual CTC to select the candidate and start offer approval.");
+        if (!input.proposedCtc || !m.application_id) throw new CandidateActionError(400, "Give the proposed annual CTC to select the candidate.");
         await requireCompletedInterviews(client, orgId, input.positionId, m.candidate_id);
-        await requireScreeningReview(client, orgId, input.positionId, m.candidate_id, m.id);
-        const { data: existing, error } = await client.from("recruitment_offers").select("id, proposed_ctc")
-          .eq("organization_id", orgId).eq("position_id", input.positionId).eq("candidate_id", m.candidate_id)
-          .in("status", ["pending", "approved", "released", "accepted"]).limit(1).maybeSingle();
-        if (error) throw error;
-        if (existing && Number(existing.proposed_ctc) !== input.proposedCtc) throw new CandidateActionError(409, "An offer already exists with a different CTC. HR must revise it through offer approval.");
-        await recordAction(client, orgId, by, { candidateId: m.candidate_id, applicationId: m.application_id, positionId: input.positionId,
-          action: "remark", toValue: "Final selection: offer approval requested", remark: input.note || null,
-          meta: { kind: "hiring_manager_review", memberId: m.id, reviewStage, decision: "select", proposedCtc: input.proposedCtc } });
-        if (!existing) await createOffer(client, orgId, by, { applicationId: m.application_id, positionId: input.positionId, proposedCtc: input.proposedCtc, note: input.note }, deps);
-        await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
-        return;
       }
     }
-    await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
+    const moved = await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
+    screeningNoteMissing = Boolean(moved.screeningNoteMissing);
   }
   await recordAction(client, orgId, by, {
     candidateId: m.candidate_id, applicationId: m.application_id, positionId: input.positionId, action: "remark",
     toValue: input.proposedCtc ? `Hiring manager proposed ₹${input.proposedCtc.toLocaleString("en-IN")} annual CTC` : "Hiring manager review",
     remark: input.note || null, meta: { kind: "hiring_manager_review", memberId: m.id, reviewStage, decision: input.decision, proposedCtc: input.proposedCtc ?? null },
   });
+  return { screeningNoteMissing };
 }
 
 export async function departmentHiringSummary(client: SupabaseClient, orgId: string, userId: string) {

@@ -60,13 +60,15 @@ function suggestRound(stage: Stage | null, stages: StageDef[], calls: CallAnalys
     return `round_${next}` as CallRound;
 }
 
-export default function CallsTab({ orgId, record, onLogged, onRecord }: {
+export default function CallsTab({ orgId, record, onLogged, onRecord, currentPositionId, onSendApplication }: {
     orgId: string;
     record: CandidateRecord;
     /** A call was added, re-read or removed: the Activity count and history refetch. */
     onLogged: () => void;
     /** A fact was applied: the panel shows the saved record. */
     onRecord: (record: CandidateRecord) => void;
+    currentPositionId?: string;
+    onSendApplication?: (positionId: string) => void;
 }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<{ candidateId: string; calls: CallAnalysis[]; error: string } | null>(null);
@@ -147,7 +149,7 @@ export default function CallsTab({ orgId, record, onLogged, onRecord }: {
     return (
         <div className="space-y-4">
             {/* Owner 2026-11-24: the JD and the screening questions beside the call (option A: record on the phone, upload here) */}
-            <ScreeningPanel orgId={orgId} record={record} onChanged={onLogged} />
+            <ScreeningPanel orgId={orgId} record={record} currentPositionId={currentPositionId} onSendApplication={onSendApplication} onChanged={onLogged} />
             <AddCall orgId={orgId} record={record} calls={calls ?? []} onAdded={call => { setSelectedId(call.id); refresh(); onLogged(); }} />
 
             <section aria-label="Calls on this candidate">

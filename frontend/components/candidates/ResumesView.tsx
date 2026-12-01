@@ -1447,7 +1447,9 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
                                             {fmtSize(f.fileSize)} · downloaded <span className="tabular-nums">{f.downloadedAt ? formatDate(f.downloadedAt) : '—'}</span>
                                         </p>
                                         <p className="text-xs text-text-secondary">
-                                            {f.candidateName ? <>Linked to <span className="font-medium text-text-primary">{f.candidateName}</span></> : 'Not linked'} · <TextStatus f={f} />
+                                            {f.candidateName && f.candidateId && !f.removed
+                                                ? <>Linked to <button type="button" onClick={() => void profile.show(f.candidateId!, true)} className="font-medium text-text-primary underline-offset-2 hover:underline">{f.candidateName}</button></>
+                                                : f.candidateName || 'Not linked'} · <TextStatus f={f} />
                                         </p>
                                         <p className="text-xs text-text-tertiary">Uploaded by {f.deviceLabel ?? f.uploadedByEmail ?? 'someone'} · <span className="tabular-nums">{formatDate(f.createdAt)}</span></p>
                                         <p className="text-xs text-text-secondary">Source: {resumeSourceLabel({ kind: f.sourceKind, name: f.sourceName })} ? Role: {f.sourcedRole || 'Not assigned'}</p>

@@ -12,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { resetHistoryCheck } from "../../backend/lib/candidates/actions";
 import {
-  createOffer, decideOffer, editLetter, fileInterview, istToInstant, letterGaps, listOffers, recordJoining, recordResponse, releaseOffer,
+  createOffer, decideOffer, editLetter, fileInterview, istToInstant, letterGaps, listOffers, listScorecardInterviews, recordJoining, recordResponse, releaseOffer,
   rescheduleInterview, runInterviewJobs, runOfferJobs, scorecardContext, setInterviewStatus, shareScorecard, submitScorecard, type FlowDeps,
 } from "../../backend/lib/candidates/hiring";
 import { addMembers, createPosition, getPosition, listMembers } from "../../backend/lib/candidates/positions";
@@ -124,6 +124,10 @@ describe("the hiring flow after booking", () => {
     } finally { await db.exec("rollback"); }
     const first = await submitScorecard(client, mine.id, { ratings, overall: 4, recommendation: "proceed", comments: "Strong on Tally." });
     assert.equal(first.others.length, 0, "nobody else has submitted: nothing to see");
+    const overview = await listScorecardInterviews(client, ORG, farah.candidateId);
+    assert.equal(overview[0]?.positionTitle, "Accounts Executive");
+    assert.deepEqual(overview[0]?.scorecards.map(card => [card.overall, card.comments]), [[4, "Strong on Tally."]]);
+    assert.deepEqual(await listScorecardInterviews(client, PANEL, farah.candidateId), []);
     await assert.rejects(submitScorecard(client, mine.id, { ratings, overall: 4, recommendation: "proceed" }), /already submitted/);
     await assert.rejects(shareScorecard(client, ORG, mine.id, "email", deps), /already submitted/);
     const second = await submitScorecard(client, theirs.id, { ratings, overall: 3, recommendation: "hold", comments: "Check references." });
