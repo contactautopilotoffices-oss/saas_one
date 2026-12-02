@@ -64,6 +64,24 @@ function database(records, failId = '') {
     }) } };
 }
 
+/**
+ * Load a TypeScript module that has no imports of its own, compiled the same
+ * way the routes are. The cumulative summary is pure arithmetic over the
+ * requisitions and budgets it is handed, so the routes under test run the real
+ * function here: a hand-written stub could agree with a wrong expectation and
+ * hide the thing this test exists to catch.
+ */
+function realModule(path) {
+    const exports = {};
+    const compiled = ts.transpileModule(readFileSync(new URL('../' + path, import.meta.url), 'utf8'), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+    }).outputText;
+    vm.runInNewContext(compiled, { exports, console, require: name => {
+        throw new Error('Unexpected import ' + name);
+    } });
+    return exports;
+}
+
 function loadRoute(path, records, actor, sent = [], failId = '', uuid = '66666666-6666-4666-8666-666666666666') {
     const exports = {};
     const admin = database(records, failId);
@@ -85,6 +103,16 @@ function loadRoute(path, records, actor, sent = [], failId = '', uuid = '6666666
             if (name.endsWith('EmailService')) return { EmailService: { sendGenericNotificationEmail: async email => { records.__emails?.push(email); } } };
             if (name.endsWith('catalogAccess')) return { isMissingSchemaError: () => false };
             if (name.endsWith('requisitionSubmission')) return { prepareRequisitionArtifacts: async () => ({}) };
+            if (name.endsWith('cumulativeSummary')) return realModule('backend/lib/procurement/cumulativeSummary.ts');
+            // The workbook itself is ExcelJS's job and is not what these tests
+            // check; what they can check is that one was built, and from which
+            // rows, so the call is recorded rather than thrown away.
+            if (name.endsWith('requisitionExcelGenerator')) return {
+                generateCumulativeApprovalWorkbook: async (rows, totals, meta) => {
+                    (records.__workbooks ||= []).push({ rows, totals, meta });
+                    return Buffer.from('cumulative-approval-sheet');
+                },
+            };
             // The single-requisition GET checks sign-in and membership; the PATCH and DELETE tested here keep their own checks.
             if (name.endsWith('/auth/callerAccess')) return {
                 resolveCaller: async () => actor ? { userId: actor, isMasterAdmin: false, orgMemberships: [], propertyMemberships: [] } : Response.json({ error: 'Unauthorized' }, { status: 401 }),
