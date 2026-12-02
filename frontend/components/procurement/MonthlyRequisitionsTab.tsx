@@ -782,36 +782,46 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
 
             {(procurementStage === 'list' || !isProcurementTeam) && (
             <>
-            {/* Quick Month Selector Pills (clean month-wise view) */}
-            <div className="flex flex-wrap items-center gap-1.5">
+            {/* Quick Month & Year Selector Dropdown */}
+            <div className="flex flex-wrap items-center gap-2">
                 {(() => {
                     const now = new Date();
-                    const curM = now.getMonth() + 1;
                     const curY = now.getFullYear();
-                    const prevM = curM === 1 ? 12 : curM - 1;
-                    const prevY = curM === 1 ? curY - 1 : curY;
-                    const pills = [
-                        { label: `${MONTH_NAMES[curM - 1]} ${curY}`, m: String(curM), y: String(curY) },
-                        { label: `${MONTH_NAMES[prevM - 1]} ${prevY}`, m: String(prevM), y: String(prevY) },
-                        { label: 'All Months', m: 'all', y: 'all' },
-                    ];
-                    return pills.map(p => {
-                        const active = selectedMonthFilter === p.m && selectedYearFilter === p.y;
-                        return (
-                            <button
-                                key={p.label}
-                                type="button"
-                                onClick={() => { setSelectedMonthFilter(p.m); setSelectedYearFilter(p.y); }}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                                    active
-                                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
-                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
-                                }`}
-                            >
-                                {p.label}
-                            </button>
-                        );
+                    const years = Array.from(new Set([curY - 1, curY, curY + 1, ...requisitions.map(r => Number(r.requisition_year)).filter(Boolean)])).sort((a, b) => b - a);
+                    const currentValue = (selectedMonthFilter === 'all' || selectedYearFilter === 'all')
+                        ? 'all'
+                        : `${selectedYearFilter}-${selectedMonthFilter}`;
+                    const options: { value: string; label: string }[] = [{ value: 'all', label: 'All Months' }];
+                    years.forEach(y => {
+                        for (let m = 12; m >= 1; m--) {
+                            options.push({ value: `${y}-${m}`, label: `${MONTH_NAMES[m - 1]} ${y}` });
+                        }
                     });
+                    return (
+                        <div className="inline-flex items-center gap-2">
+                            <Calendar className="w-4 h-4 text-slate-400" />
+                            <select
+                                value={currentValue}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    if (val === 'all') {
+                                        setSelectedMonthFilter('all');
+                                        setSelectedYearFilter('all');
+                                    } else {
+                                        const [y, m] = val.split('-');
+                                        setSelectedYearFilter(y);
+                                        setSelectedMonthFilter(m);
+                                    }
+                                }}
+                                aria-label="Select requisition month"
+                                className="px-3.5 py-2 rounded-xl text-xs font-bold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+                            >
+                                {options.map(opt => (
+                                    <option key={opt.value} value={opt.value}>{opt.label}</option>
+                                ))}
+                            </select>
+                        </div>
+                    );
                 })()}
             </div>
 

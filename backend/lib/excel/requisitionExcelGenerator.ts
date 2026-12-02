@@ -916,19 +916,35 @@ export async function generateVendorRequisitionWorkbook(
             const secRow = ws.addRow([bucket.label]);
             ws.mergeCells(secRow.number, 1, secRow.number, 6);
             secRow.font = { bold: true, size: 11 };
+            secRow.alignment = { horizontal: 'center', vertical: 'middle' };
             secRow.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCE6F1' } };
+                c.border = {
+                    top: { style: 'thin', color: { argb: 'FF334155' } },
+                    bottom: { style: 'thin', color: { argb: 'FF334155' } },
+                    left: { style: 'thin', color: { argb: 'FF334155' } },
+                    right: { style: 'thin', color: { argb: 'FF334155' } },
+                };
             });
+
+            const colFillByIndex: Record<number, string> = {
+                2: 'FF00B0F0', // Product Name/Type
+                3: 'FF56C271', // Specific Brand if any
+                6: 'FFF8CBAD', // UOM
+            };
 
             const hdr = ws.addRow(['#', 'Product Name/Type', 'Specific Brand if any', 'Color, Size', 'Qty', 'UOM']);
             hdr.font = { bold: true, size: 10 };
-            hdr.eachCell(c => {
-                c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
+            hdr.alignment = { horizontal: 'center', vertical: 'middle' };
+            hdr.eachCell((c, colNum) => {
+                if (colFillByIndex[colNum]) {
+                    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: colFillByIndex[colNum] } };
+                }
                 c.border = {
-                    top: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    left: { style: 'thin', color: { argb: 'FF94A3B8' } },
-                    right: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                    top: { style: 'thin', color: { argb: 'FF334155' } },
+                    bottom: { style: 'thin', color: { argb: 'FF334155' } },
+                    left: { style: 'thin', color: { argb: 'FF334155' } },
+                    right: { style: 'thin', color: { argb: 'FF334155' } },
                 };
             });
 
@@ -942,13 +958,16 @@ export async function generateVendorRequisitionWorkbook(
                     item.uom || 'pcs',
                 ]);
                 row.eachCell((c, colNum) => {
+                    if (colFillByIndex[colNum]) {
+                        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: colFillByIndex[colNum] } };
+                    }
                     c.border = {
-                        top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-                        right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+                        top: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                        bottom: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                        left: { style: 'thin', color: { argb: 'FF94A3B8' } },
+                        right: { style: 'thin', color: { argb: 'FF94A3B8' } },
                     };
-                    if (colNum === 1 || colNum === 5) {
+                    if (colNum === 1 || colNum === 6) {
                         c.alignment = { horizontal: 'center' };
                     }
                 });

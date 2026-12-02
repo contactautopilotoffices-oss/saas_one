@@ -85,6 +85,8 @@ function loadRoute(path, records, actor, sent = [], failId = '', uuid = '6666666
             if (name.endsWith('EmailService')) return { EmailService: { sendGenericNotificationEmail: async email => { records.__emails?.push(email); } } };
             if (name.endsWith('catalogAccess')) return { isMissingSchemaError: () => false };
             if (name.endsWith('requisitionSubmission')) return { prepareRequisitionArtifacts: async () => ({}) };
+            if (name.endsWith('cumulativeSummary')) return { generateCumulativeSummaryExcel: async () => Buffer.from('cumulative-xlsx') };
+            if (name.endsWith('requisitionExcelGenerator')) return { generateCumulativeApprovalWorkbook: async () => Buffer.from('cumulative-xlsx') };
             // The single-requisition GET checks sign-in and membership; the PATCH and DELETE tested here keep their own checks.
             if (name.endsWith('/auth/callerAccess')) return {
                 resolveCaller: async () => actor ? { userId: actor, isMasterAdmin: false, orgMemberships: [], propertyMemberships: [] } : Response.json({ error: 'Unauthorized' }, { status: 401 }),
@@ -223,10 +225,15 @@ test('individual approval rejects forged identities, invalid actions, empty reje
     assert.equal(repeated.status, 409);
 });
 
-test('the retired bulk decision endpoint cannot update any requisition', async () => {
+test('bulk decision endpoint validates inputs and cannot update requisitions without valid selection', async () => {
     const records = fixture();
-    const response = await loadRoute('app/api/procurement/requisitions/bulk-approve-action/route.ts', records, reviewer).POST();
-    assert.equal(response.status, 410);
+    const invalidRequest = new Request('https://test.local/api/procurement/requisitions/bulk-approve-action', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ requisition_ids: [], action: 'approve' }),
+    });
+    const response = await loadRoute('app/api/procurement/requisitions/bulk-approve-action/route.ts', records, reviewer).POST(invalidRequest);
+    assert.equal(response.status, 400);
     assert.deepEqual(records.property_monthly_requisitions.map(record => record.status), ['submitted', 'submitted']);
 });
 
