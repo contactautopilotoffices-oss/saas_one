@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
+import postcss from 'postcss';
+import tailwind from '@tailwindcss/postcss';
 
 test('selection, approval, salary discussion and LOI controls work on desktop and phone', { timeout: 120000 }, async () => {
     const bundle = await build({ stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
@@ -25,9 +28,13 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             builder.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({ contents: path === 'next/dynamic' ? 'export default ()=>()=>null' : 'export default ()=>null; export const CandidateOffers=()=>null;' }));
         } }],
     });
-    const server = createServer((_request, response) => {
+    const globals = await readFile('app/globals.css', 'utf8');
+    const popupCss = (await postcss([tailwind()]).process(globals.replace('@import "tailwindcss";',
+        '@import "tailwindcss" source(none);\n@source "../frontend/components/candidates/CandidateApproval.tsx";\n@source "../frontend/components/candidates/SalaryCalculator.tsx";\n@source "../frontend/components/candidates/ui.tsx";'),
+    { from: resolve('app/globals.css') })).css;
+    const server = createServer((request, response) => {
         response.setHeader('Content-Type', 'text/html');
-        response.end(`<div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+        response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">${request.url === '/approval' ? `<style>${popupCss}</style>` : ''}<div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
     });
     await new Promise(done => server.listen(0, '127.0.0.1', done));
     let browser;
@@ -142,19 +149,32 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await summary.getByText('Hiring Manager', { exact: true }).waitFor();
             assert.equal(await summary.getByRole('button', { name: 'Send LOI', exact: true }).count(), 0);
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
-            assert.equal(await summary.getByLabel('Joining CTC Monthly', { exact: true }).inputValue(), '50000');
-            assert.equal(await summary.getByLabel('Last Net Monthly', { exact: true }).inputValue(), '22000');
-            await summary.getByLabel('Joining Net Monthly', { exact: true }).fill('29500');
-            assert.equal(await summary.getByLabel('Percentage Hike', { exact: true }).inputValue(), '34%');
-            await summary.getByRole('option', { name: 'Requisition raiser · Hiring Manager', exact: true }).waitFor({ state: 'attached' });
-            await summary.getByLabel('Send approval to').selectOption('tech');
-            await summary.getByRole('button', { name: 'Send team test', exact: true }).click();
+            const requestPopup = page.getByRole('dialog', { name: 'Candidate approval details' });
+            assert.equal(await requestPopup.getByLabel('Joining CTC Monthly', { exact: true }).inputValue(), '50000');
+            assert.equal(await requestPopup.getByLabel('Last Net Monthly', { exact: true }).inputValue(), '22000');
+            await requestPopup.getByLabel('Calculate from').selectOption('gross');
+            await requestPopup.getByLabel('Target (₹)', { exact: true }).fill('30000');
+            await requestPopup.getByLabel('Wage category').selectOption('Skilled');
+            await requestPopup.getByLabel('Payroll month').selectOption('2');
+            assert.equal(await requestPopup.getByLabel('Joining CTC Monthly', { exact: true }).inputValue(), '32458');
+            assert.equal(await requestPopup.getByLabel('Joining Gross Monthly', { exact: true }).inputValue(), '30000');
+            assert.equal(await requestPopup.getByLabel('Joining Net Monthly', { exact: true }).inputValue(), '27808');
+            assert.equal(await requestPopup.getByLabel('Percentage Hike', { exact: true }).inputValue(), '26%');
+            const frame = await requestPopup.boundingBox();
+            const footer = await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).boundingBox();
+            assert.ok(frame.width < width && footer.y + footer.height < 1000, 'the popup fits the viewport and keeps Submit visible');
+            await requestPopup.getByRole('option', { name: 'Requisition raiser · Hiring Manager', exact: true }).waitFor({ state: 'attached' });
+            await requestPopup.getByLabel('Send approval to').selectOption('tech');
+            await requestPopup.getByRole('button', { name: 'Send team test', exact: true }).click();
+            await requestPopup.waitFor({ state: 'detached' });
             await summary.getByRole('button', { name: 'Request approval', exact: true }).waitFor();
             assert.equal(saved.target, 'tech');
+            assert.equal(saved.details.proposedCtc, '389496');
+            assert.equal(saved.compensation.inputs.payrollMonth, 2);
             assert.equal(saved.reviewerId, undefined);
             assert.equal(approval.packet, null);
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
-            await summary.getByRole('button', { name: 'Send approval request', exact: true }).click();
+            await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).click();
             await summary.getByText('Awaiting approval', { exact: true }).waitFor();
             assert.equal(saved.target, 'raiser');
             approval.packet.state = 'approved'; approval.packet.reviewReason = 'Budget confirmed';
@@ -162,16 +182,19 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await summary.getByText('Budget confirmed', { exact: true }).waitFor();
             await summary.getByRole('button', { name: 'Schedule salary discussion' }).click();
-            await summary.getByLabel('Meeting date and time (IST)').fill('2026-12-15T11:30');
-            assert.equal(await summary.getByLabel('Work state').inputValue(), 'Maharashtra');
-            await summary.getByLabel('Wage skill category').selectOption('Skilled');
-            const schedule = summary.getByRole('button', { name: 'Schedule meeting' });
+            const sharePopup = page.getByRole('dialog', { name: 'Salary discussion and CTC calculator' });
+            await sharePopup.getByLabel('Meeting date and time (IST)').fill('2026-12-15T11:30');
+            assert.equal(await sharePopup.getByLabel('Work state').inputValue(), 'Maharashtra');
+            await sharePopup.getByLabel('Wage category').selectOption('Skilled');
+            const schedule = sharePopup.getByRole('button', { name: 'Schedule meeting' });
             assert.equal(await schedule.isDisabled(), true);
-            const basic = summary.getByLabel('Basic pay (₹)', { exact: true });
+            const basic = sharePopup.getByLabel('Basic pay (₹)', { exact: true });
             const basicBefore = Number(await basic.inputValue());
             assert.ok(basicBefore > 11632);
-            await summary.getByLabel('TDS (estimated) (₹)', { exact: true }).fill('500');
-            await summary.getByRole('checkbox', { name: /I checked the work site/ }).check();
+            await sharePopup.getByLabel('TDS (estimated) (₹)', { exact: true }).fill('500');
+            const balance = sharePopup.getByRole('button', { name: 'Balance to approved CTC' });
+            if (await balance.isVisible()) await balance.click();
+            await sharePopup.getByRole('checkbox', { name: /I checked the work site/ }).check();
             await schedule.click();
             await summary.getByRole('link', { name: 'Open the salary discussion link' }).waitFor();
             assert.equal(saved.breakup['Basic pay'], basicBefore);

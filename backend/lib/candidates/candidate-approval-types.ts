@@ -1,4 +1,5 @@
 import type { OfferStatus } from './types';
+import { ctcTotals, type CtcBreakup, type CtcInputs, type CtcScenario, type CtcSkill } from './ctc-calculator';
 
 export const APPROVAL_FIELDS = {
   candidateName: 'Candidate name', profile: 'Candidate profile', department: 'Department', location: 'Location',
@@ -30,6 +31,15 @@ export const APPROVAL_TARGETS: Record<ApprovalTarget, string> = { raiser: 'Requi
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';
 export type DeliveryChannels = { email: boolean; whatsapp: boolean };
+export type ApprovalCompensation = { scenario: CtcScenario; inputs: CtcInputs; skill: CtcSkill; lines: CtcBreakup };
+
+export function approvalCompensationFields(lines: CtcBreakup) {
+  const totals = ctcTotals(lines);
+  return {
+    proposedCtc: String(totals.annual), joiningCtcMonthly: monthlyCtc(String(totals.annual)),
+    joiningGrossMonthly: String(totals.gross), proposedSalary: String(totals.net),
+  };
+}
 
 export interface ApprovalPacket {
   id: string;
@@ -38,6 +48,7 @@ export interface ApprovalPacket {
   reviewReason: string | null;
   reviewedAt: string | null;
   details: ApprovalDetails;
+  compensation?: ApprovalCompensation | null;
   meetingUrl: string | null;
   meetingAt: string | null;
   breakup: Record<string, number> | null;
