@@ -420,6 +420,14 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         membership?.properties?.find(p => p.id === propertyId)?.organization_id ||
         ((membership?.all_org_memberships?.some(m => m.org_id === orgSlug) || membership?.org_id === orgSlug) ? orgSlug : undefined) ||
         membership?.org_id;
+    const scopedOrgRoles = [
+        ...(activeOrgId
+            ? (membership?.all_org_memberships?.filter(m => m.org_id === activeOrgId).map(m => m.role) || [])
+            : (membership?.all_org_memberships?.map(m => m.role) || [])),
+        ...(!activeOrgId || membership?.org_id === activeOrgId ? [membership?.org_role] : []),
+    ]
+        .filter(Boolean)
+        .map(r => (r || '').toLowerCase().replace(/\s+/g, '_'));
     // Owner 2026-11-04: the Meeting Assistant stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (openTab === 'meeting_assistant' && isOpsSuperAdmin && !assistantOpened) setAssistantOpened(true);
