@@ -119,6 +119,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
         userRoleLower === 'master_admin';
 
     const isApproverOnly = isSuperAdmin && !userRoleLower.includes('procurement');
+    const isProcurementTeam = userRoleLower.includes('procurement') || userRoleLower.includes('purchase');
     const [showAllPropertiesList, setShowAllPropertiesList] = useState<boolean>(() => !isApproverOnly);
 
     const canCreateRequisition = isPropertyAdmin || isSuperAdmin || isProcurementRole || properties.length > 0;
@@ -684,8 +685,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 </div>
             </div>
 
-            {/* Clean 3-Step Procurement Workflow Switcher */}
-            {(isProcurementRole || isSuperAdmin) && (
+            {/* Clean 3-Step Procurement Workflow Switcher (Procurement team only) */}
+            {isProcurementTeam && (
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs">
                     <div className="flex flex-wrap items-center gap-1.5">
                         {[
@@ -727,7 +728,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 </div>
             )}
 
-            {procurementStage === 'cumulative' && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
+            {procurementStage === 'cumulative' && isProcurementTeam && approverOrganizationId && (
                 <CumulativeApprovalSheet
                     organizationId={approverOrganizationId}
                     onSendForApproval={(rows) => {
@@ -738,14 +739,14 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 />
             )}
 
-            {procurementStage === 'dispatch' && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
+            {procurementStage === 'dispatch' && isProcurementTeam && approverOrganizationId && (
                 <VendorDispatchPanel
                     organizationId={approverOrganizationId}
                     onClose={() => setProcurementStage('list')}
                 />
             )}
 
-            {(procurementStage === 'list' || (!isProcurementRole && !isSuperAdmin)) && (
+            {(procurementStage === 'list' || !isProcurementTeam) && (
             <>
             {/* Quick Month Selector Pills (clean month-wise view) */}
             <div className="flex flex-wrap items-center gap-1.5">
