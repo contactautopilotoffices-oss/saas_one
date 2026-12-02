@@ -25,6 +25,8 @@ import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import ProcurementFeedbackTab from '../procurement/ProcurementFeedbackTab';
 import MonthlyRequisitionsTab from '../procurement/MonthlyRequisitionsTab';
+import RequisitionVendorsTab from '../procurement/RequisitionVendorsTab';
+import PropertyBudgetsTab from '../procurement/PropertyBudgetsTab';
 import dynamic from 'next/dynamic';
 import TabLoading from './TabLoading';
 import { SHOW_LEGACY_PER_PROPERTY_CONTROLS } from '../procurement/procurementFeatureFlags';
@@ -78,7 +80,7 @@ interface MaterialRequest {
     };
 }
 
-type Tab = 'overview' | 'vendor-discovery' | 'tasks' | 'payment-tracker' | 'invoice-control' | 'bounty' | 'requests' | 'vendor_tickets' | 'meeting-assistant' | 'monthly-requisitions' | 'monthly-feedback' | 'site-pricing' | 'history' | 'manage-items' | 'stock-settings' | 'po-generator' | 'settings' | 'profile' | 'grievance';
+type Tab = 'overview' | 'vendor-discovery' | 'tasks' | 'payment-tracker' | 'invoice-control' | 'bounty' | 'requests' | 'vendor_tickets' | 'meeting-assistant' | 'monthly-requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'history' | 'manage-items' | 'stock-settings' | 'po-generator' | 'settings' | 'profile' | 'grievance';
 
 // Shared by the Active Orders status pills and their counts so both read a request the same way.
 const matchesStatusTab = (r: { status?: string }, filter: string) => {
@@ -135,7 +137,7 @@ export default function ProcurementDashboard() {
 
     useEffect(() => {
         const tabParam = searchParams?.get('tab') as string | null;
-        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance'];
+        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance'];
         if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-pricing');
         if (canUseMeetingAssistant) linkableTabs.push('meeting-assistant');
         if (tabParam === 'urgency-tracker' || tabParam === 'task-sheet') {
@@ -711,6 +713,16 @@ export default function ProcurementDashboard() {
                                         icon: MessageSquarePlus, 
                                         label: 'Monthly Feedback Reports'
                                     },
+                                    {
+                                        id: 'site-budgets',
+                                        icon: IndianRupee,
+                                        label: 'Property Budgets'
+                                    },
+                                    {
+                                        id: 'requisition-vendors',
+                                        icon: Truck,
+                                        label: 'Requisition Vendors'
+                                    },
                                     // Per-property rates — superseded by the standard item master (see procurementFeatureFlags)
                                     ...(SHOW_LEGACY_PER_PROPERTY_CONTROLS ? [{
                                         id: 'site-pricing',
@@ -988,7 +1000,20 @@ export default function ProcurementDashboard() {
                                 user={user}
                                 organizationId={userOrgId || user?.user_metadata?.organization_id}
                                 userRole={isAdmin ? 'org_super_admin' : (user?.user_metadata?.role || 'procurement')}
+                                onNavigateToBudgets={() => setActiveTab('site-budgets')}
                                 onNavigateToFeedback={() => setActiveTab('monthly-feedback')}
+                            />
+                        )}
+                        {activeTab === 'site-budgets' && (userOrgId || user?.user_metadata?.organization_id) && (
+                            <PropertyBudgetsTab
+                                user={user}
+                                organizationId={userOrgId || user?.user_metadata?.organization_id}
+                                properties={allProperties}
+                            />
+                        )}
+                        {activeTab === 'requisition-vendors' && (userOrgId || user?.user_metadata?.organization_id) && (
+                            <RequisitionVendorsTab
+                                organizationId={userOrgId || user?.user_metadata?.organization_id}
                             />
                         )}
                         {activeTab === 'monthly-feedback' && (
