@@ -138,6 +138,11 @@ export default function ApproverBatchSummaryView({
 
     return (
         <div className="space-y-5">
+            <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
+                <span className="font-bold">
+                    Approval Required: {batches.length} monthly requisition batch{batches.length === 1 ? '' : 'es'} awaiting your review.
+                </span>
+            </div>
             {batches.map(batch => {
                 const monthLabel = `${MONTH_NAMES[(batch.month || 1) - 1] || 'Month'} ${batch.year}`;
                 const isExpanded = expandedKey === batch.key;

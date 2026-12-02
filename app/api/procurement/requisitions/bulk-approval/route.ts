@@ -207,6 +207,17 @@ export async function POST(request: NextRequest) {
                         error_message: error instanceof Error ? error.message : 'Batch summary enqueue failed' }).eq('id', batchId);
                     throw error;
                 }
+            })(),
+            (async () => {
+                await admin.from('notifications').insert({
+                    user_id: targetApproverId,
+                    organization_id: organizationId,
+                    notification_type: 'requisition_approval_requested',
+                    title: `Monthly Requisition Approval (${updatedRecords.length} Sites)`,
+                    message: `Combined est. ₹${summary.total.toLocaleString('en-IN')} — ready for your review with Cumulative Sheet.`,
+                    deep_link: '/dashboard?propertyId=all&tab=procurement&procurement_tab=requisitions',
+                    is_read: false,
+                });
             })()
         ]);
         const notificationWarning = notificationResults.some(result => result.status === 'rejected');

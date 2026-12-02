@@ -82,7 +82,7 @@ export default function ProcurementModule({
     const [activeTab, setActiveTab] = useState<TabType>('orders');
     const [properties, setProperties] = useState<any[]>(propProperties || []);
     const [isInitialLoading, setIsInitialLoading] = useState(!propProperties || propProperties.length === 0);
-    const [counts, setCounts] = useState({ orders: 0, pending_quotation: 0 });
+    const [counts, setCounts] = useState({ orders: 0, pending_quotation: 0, pending_requisitions: 0 });
     const isMountedRef = useRef(false);
 
     // Robust Role Hierarchy - check both organization role and property memberships
@@ -120,15 +120,30 @@ export default function ProcurementModule({
         try {
             let ordersUrl = `/api/procurement/requests?organizationId=${orgId}`;
             if (propertyId) ordersUrl += `&propertyId=${propertyId}`;
-            const ordersRes = await fetch(ordersUrl);
+            const [ordersRes, reqRes] = await Promise.all([
+                fetch(ordersUrl),
+                fetch(`/api/procurement/requisitions?organization_id=${orgId}&status=pending_approval`),
+            ]);
+            let ordersCount = 0;
+            let pendingQuoteCount = 0;
+            let pendingReqCount = 0;
             if (ordersRes.ok) {
                 const ordersData = await ordersRes.json();
                 const allOrders = Array.isArray(ordersData) ? ordersData : [];
-                setCounts({
-                    orders: allOrders.length,
-                    pending_quotation: allOrders.filter((r: any) => r.status === 'pending_quotation').length
-                });
+                ordersCount = allOrders.length;
+                pendingQuoteCount = allOrders.filter((r: any) => r.status === 'pending_quotation').length;
             }
+            if (reqRes.ok) {
+                const reqData = await reqRes.json();
+                if (Array.isArray(reqData?.requisitions)) {
+                    pendingReqCount = reqData.requisitions.length;
+                }
+            }
+            setCounts({
+                orders: ordersCount,
+                pending_quotation: pendingQuoteCount,
+                pending_requisitions: pendingReqCount,
+            });
         } catch (err) {
             console.error('Failed to fetch counts:', err);
         }
@@ -182,7 +197,7 @@ export default function ProcurementModule({
         { id: 'tasks', label: 'Tasks', icon: ClipboardList, show: true, count: 0 },
         { id: 'payment-tracker', label: 'Payment Tracker', icon: IndianRupee, show: canViewPaymentTracker, count: 0 },
         { id: 'invoices', label: 'Invoice Control', icon: FileCheck2, show: canViewPaymentTracker, count: 0 },
-        { id: 'requisitions', label: 'Monthly Requisitions', icon: FileSpreadsheet, show: true, count: 0 },
+        { id: 'requisitions', label: 'Monthly Requisitions', icon: FileSpreadsheet, show: true, count: counts.pending_requisitions },
         { id: 'monthly-feedback', label: 'Monthly Feedback', icon: FileText, show: true, count: 0 },
         // Per-property budgets & rates — superseded by the standard item master (see procurementFeatureFlags)
         { id: 'site-budgets', label: 'Property Budgets', icon: IndianRupee, show: canManageCatalogAndPricing, count: 0 },
@@ -227,7 +242,7 @@ export default function ProcurementModule({
                                 <span className={`ml-1 px-2 py-0.5 rounded-full text-[9px] font-black
                                     ${isActive 
                                         ? 'bg-white/20 text-white' 
-                                        : tab.id === 'orders' && counts.pending_quotation > 0
+                                        : (tab.id === 'orders' && counts.pending_quotation > 0) || (tab.id === 'requisitions' && counts.pending_requisitions > 0)
                                             ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 animate-pulse' 
                                             : 'bg-primary/10 text-primary dark:bg-primary/20'}`}>
                                     {tab.count}
