@@ -188,6 +188,9 @@ describe("screening and interview pages", () => {
   it("gives each interview a page with the job, the guidelines and Yes / No, and tells the booker about a No", async () => {
     const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
     await saveOutreachSettings(client, ORG, { ...settings, companyProfileUrl: "https://autopilotoffices.com/profile" });
+    const summary = "Help the operations team with data.";
+    const jd = "## Key Performance Indicators\nResolve reported issues within two days.\n\n## Candidate Profile\nExperience with dashboards.";
+    await db.query("update public.candidate_positions set summary = $1, jd_text = $2 where id = $3", [summary, jd, positionId]);
     const { record } = await memberFor({ fullName: "Asha Rao", phone: "9876512348" });
     const id = "00000000-0000-0000-0000-0000000000f1";
     const token = "t".repeat(32);
@@ -197,6 +200,8 @@ describe("screening and interview pages", () => {
     const page = await publicInterview(client, token);
     assert.deepEqual([page?.firstName, page?.role, page?.round, page?.online, page?.venue, page?.companyProfileUrl, page?.rsvp], ["Asha", "AI Intern", "L1", false, "3rd floor, Thane", "https://autopilotoffices.com/profile", null]);
     assert.ok(page?.guidelines.some((g) => /Dress formally/.test(g)), "the in-person guidelines");
+    assert.equal(page?.summary, summary);
+    assert.equal(page?.jd, jd);
     assert.equal(await publicInterview(client, "x".repeat(32)), null);
 
     const mails: { to: string; subject: string }[] = [];

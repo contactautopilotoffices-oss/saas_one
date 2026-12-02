@@ -56,11 +56,13 @@ export interface ApplicationFormConfig {
   fields: ApplicationField[];
   consentText: string;
   thanks: string;
+  allowEdits?: boolean;
 }
 
 /** The standard form, as HR's Google Form asked it (23 Nov meeting); HR edits it from here. */
 export const DEFAULT_APPLICATION_FORM: ApplicationFormConfig = {
   title: "Job application",
+  allowEdits: false,
   intro: "Thank you for your interest in working with us. It takes about three minutes.",
   fields: [
     { id: "full_name", label: "Full name", type: "text", required: true, target: "fullName" },
@@ -109,6 +111,7 @@ export const PLACEHOLDERS = {
   assignment_link: "The candidate's own link to the assignment (the brief, the files, and where to submit)",
   documents_link: "The candidate's own link to upload their documents",
   loi_link: "The candidate's own link to the letter of intent (the salary breakup, Accept / Decline)",
+  approval_link: 'The assigned reviewer’s candidate approval link',
 } as const;
 export type Placeholder = keyof typeof PLACEHOLDERS;
 
@@ -214,6 +217,11 @@ export const SELECTION_EMAIL: OutreachTemplate = {
   body: "Hello {{first_name}},\n\nThank you for your time so far. We are pleased to let you know that you are moving forward in the recruitment process for the {{role}} role at {{company}}. Our recruitment team will share the next steps with you.\n\nRegards,\n{{company}} Recruitment Team",
 };
 
+const CANDIDATE_APPROVAL_WHATSAPP: OutreachTemplate = {
+  id: 'wa_candidate_approval', name: 'Candidate approval request', channel: 'whatsapp', campaign: 'hr_candidate_approval_v1',
+  params: ['first_name', 'approval_link'], body: 'Hello {{first_name}}, a candidate is awaiting your approval. Review the request here: {{approval_link}}',
+};
+
 export function stageNotification(stage: StageDef, whatsappSupported: boolean, rejectionEmailTemplateId: string | null): StageNotification | null {
   const selected = isSelectionStage(stage);
   const whatsapp = whatsappSupported && (stage.whatsapp || selected);
@@ -232,7 +240,7 @@ export const EVENT_TEMPLATES:OutreachTemplate[]=[
  return [{id:`email_${event}`,name:event.replaceAll('_',' '),channel:'email' as const,subject:event==='offer_reminder'?'Your offer for {{role}}':'Interview update: {{role}}',body},
  ...(['interview_rescheduled','interview_cancelled','offer_reminder'].includes(event)?[{id:`wa_${event}`,name:event.replaceAll('_',' '),channel:'whatsapp' as const,campaign:`hr_candidate_${event}_v1`,params:(event==='offer_reminder'?['first_name','role','company','loi_link']:event==='interview_cancelled'?['first_name','role']:['first_name','role','interview_time','interview_page']) as Placeholder[],body:event==='interview_rescheduled'?'Hello {{first_name}},\n\nYour interview for the {{role}} role has been rescheduled to {{interview_time}}.\n\nPlease check the updated details and confirm your attendance here: {{interview_page}}':event==='interview_cancelled'?'Hello {{first_name}},\n\nYour interview for the {{role}} role has been cancelled.\n\nOur recruiter will contact you.':event==='offer_reminder'?'Hello {{first_name}},\n\nThis is a reminder to review your offer for the {{role}} role at {{company}}.\n\nPlease review your letter of intent and salary details, and submit your acceptance or decline using the link below:\n{{loi_link}}\n\nPlease contact our recruitment team if you need any clarification.\n\nRegards,\n{{company}} Recruitment Team':body}]:[])];
  })];
-export const DEFAULT_TEMPLATES: OutreachTemplate[] = [...BASE_TEMPLATES, ...FLOW_TEMPLATES, ...OFFER_TEMPLATES, SELECTION_EMAIL,...EVENT_TEMPLATES];
+export const DEFAULT_TEMPLATES: OutreachTemplate[] = [...BASE_TEMPLATES, ...FLOW_TEMPLATES, ...OFFER_TEMPLATES, CANDIDATE_APPROVAL_WHATSAPP, SELECTION_EMAIL,...EVENT_TEMPLATES];
 
 // Assignments, documents and offers (owner 2026-11-24) ---------------------------------------------------------------------
 
@@ -426,6 +434,7 @@ const FormInput = z.object({
   fields: z.array(FieldInput).min(3).max(40),
   consentText: z.string().trim().min(1, "Keep the consent line: a candidate must agree before applying.").max(1000),
   thanks: z.string().trim().min(1).max(500),
+  allowEdits: z.boolean().default(false),
 });
 const TemplateInput = z.object({
   id: z.string().regex(ID),
@@ -619,7 +628,7 @@ export function toOutreachSettings(raw: unknown): OutreachSettings {
   const r = raw as Partial<OutreachSettings>;
   const saved = Array.isArray(r.templates) ? (r.templates as OutreachTemplate[]) : null;
   // Restore the screening template removed by the internal-only version; sending remains opt-in.
-  const added = [...EVENT_TEMPLATES,...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
+  const added = [CANDIDATE_APPROVAL_WHATSAPP, ...EVENT_TEMPLATES,...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
   const templates = saved ? [...saved, ...added.filter((t) => !saved.some((x) => x.id === t.id))] : DEFAULT_TEMPLATES;
   try {
     return validateOutreachSettings({

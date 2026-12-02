@@ -104,17 +104,18 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
     const Separator = () => <ChevronRight className="h-4 w-4 text-muted-foreground/40 mx-1 md:mx-2 shrink-0" />;
 
     return (
-        <div className="w-full h-12 md:h-14 border-b border-border bg-white/50 backdrop-blur-sm flex items-center px-4 md:px-8 z-40 sticky top-0">
+        // Owner 2026-11-30: same bar as the unified app shell's AppHeader (h-14, surface, theme primary).
+        <div className="w-full h-14 border-b border-border bg-surface/90 backdrop-blur-md font-body flex items-center px-4 md:px-6 z-40 sticky top-0">
             <div className="flex items-center min-w-0 overflow-x-auto hide-scrollbar">
                 {!isSidebarOpen && onToggleSidebar && (
                     <button
                         type="button"
                         onClick={onToggleSidebar}
-                        className="mr-3 p-2 bg-slate-100 hover:bg-[#587e85] text-slate-700 hover:text-white dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-[#587e85] dark:hover:text-white rounded-xl border border-slate-200 dark:border-slate-700 transition-all shadow-2xs cursor-pointer group shrink-0"
+                        className="mr-3 p-2 bg-slate-100 hover:bg-primary text-slate-700 hover:text-white dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-primary dark:hover:text-white rounded-xl border border-slate-200 dark:border-slate-700 transition-all shadow-2xs cursor-pointer group shrink-0"
                         title="Open Sidebar"
                         aria-label="Open Sidebar"
                     >
-                        <Menu className="w-4 h-4 text-[#587e85] group-hover:text-white transition-colors shrink-0" />
+                        <Menu className="w-4 h-4 text-primary group-hover:text-white transition-colors shrink-0" />
                     </button>
                 )}
 
@@ -175,14 +176,15 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
 
             <div className="ml-auto flex items-center shrink-0 gap-3">
                 {/* Header Property Selector Dropdown */}
-                {properties.length > 0 && (
+                {/* Only worth showing with a choice to make (unified app shell) */}
+                {properties.length > 1 && (
                     <div className="relative" ref={dropdownRef}>
                         <button
                             type="button"
                             onClick={() => setIsOpen(!isOpen)}
-                            className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs hover:border-[#587e85] transition-all text-xs font-bold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
+                            className="flex items-center gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs hover:border-primary transition-all text-xs font-bold text-slate-800 dark:text-slate-200 outline-none cursor-pointer"
                         >
-                            <Building2 className="w-3.5 h-3.5 text-[#587e85] shrink-0" />
+                            <Building2 className="w-3.5 h-3.5 text-primary shrink-0" />
                             <span className="truncate max-w-[130px] sm:max-w-[170px]">
                                 {currentPropertyId === 'all'
                                     ? `All Properties (${properties.length})`
@@ -200,7 +202,7 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
                                         value={propertySearchQuery}
                                         onChange={(e) => setPropertySearchQuery(e.target.value)}
                                         placeholder="Search property..."
-                                        className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-[#587e85]"
+                                        className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs text-slate-900 dark:text-white border border-slate-200 dark:border-slate-700 outline-none focus:ring-2 focus:ring-primary"
                                         autoFocus
                                     />
                                     {propertySearchQuery && (
@@ -220,7 +222,7 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
                                         onClick={() => handleSelectProperty('all')}
                                         className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left transition-colors ${
                                             currentPropertyId === 'all'
-                                                ? 'bg-[#587e85]/10 text-[#587e85] font-bold'
+                                                ? 'bg-primary/10 text-primary font-bold'
                                                 : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                                         }`}
                                     >
@@ -232,7 +234,7 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
                                             <span className="px-1.5 py-0.5 rounded bg-slate-200/60 dark:bg-slate-700 text-[10px] font-bold">
                                                 {properties.length}
                                             </span>
-                                            {currentPropertyId === 'all' && <Check className="w-3.5 h-3.5 text-[#587e85]" />}
+                                            {currentPropertyId === 'all' && <Check className="w-3.5 h-3.5 text-primary" />}
                                         </div>
                                     </button>
 
@@ -250,7 +252,7 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
                                                     onClick={() => handleSelectProperty(p.id)}
                                                     className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs text-left transition-colors ${
                                                         isSelected
-                                                            ? 'bg-[#587e85]/10 text-[#587e85] font-bold'
+                                                            ? 'bg-primary/10 text-primary font-bold'
                                                             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                                                     }`}
                                                 >
@@ -258,7 +260,7 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
                                                         <Building2 className="w-3.5 h-3.5 opacity-60 shrink-0" />
                                                         <span className="truncate">{p.name}</span>
                                                     </div>
-                                                    {isSelected && <Check className="w-3.5 h-3.5 text-[#587e85] shrink-0 ml-2" />}
+                                                    {isSelected && <Check className="w-3.5 h-3.5 text-primary shrink-0 ml-2" />}
                                                 </button>
                                             );
                                         })
@@ -272,13 +274,6 @@ export function ContextBar({ isSidebarOpen = true, onToggleSidebar }: ContextBar
                 {/* Notification Bell */}
                 <NotificationBell align="right" />
 
-                {/* Status Indicator - Hidden on small mobile */}
-                <div className="hidden sm:flex items-center space-x-2 pl-2 border-l border-slate-200 dark:border-slate-800">
-                    <span className="h-2 w-2 rounded-full bg-success"></span>
-                    <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-widest">
-                        <span className="hidden md:inline">System </span>Operational
-                    </span>
-                </div>
             </div>
         </div>
     );

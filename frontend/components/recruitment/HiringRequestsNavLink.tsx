@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams, usePathname } from 'next/navigation';
 import { Briefcase } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
+import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
 /*
  * "Hiring requests" in a login's sidebar (owner 2026-11-20): shown only to the roles and people the Tech team picked in
@@ -28,7 +29,8 @@ function canRaise(orgId: string, key: string): Promise<boolean> {
     return p;
 }
 
-export default function HiringRequestsNavLink({ onNavigate, compact = false, rail = false }: { onNavigate?: () => void; compact?: boolean; rail?: boolean } = {}) {
+// shell: drawn as a row of the unified app shell (AppSidebar), owner 2026-11-30.
+export default function HiringRequestsNavLink({ onNavigate, compact = false, rail = false, shell = false }: { onNavigate?: () => void; compact?: boolean; rail?: boolean; shell?: boolean } = {}) {
     const pathname = usePathname();
     const params = useParams();
     const { membership, user } = useAuth();
@@ -52,10 +54,10 @@ export default function HiringRequestsNavLink({ onNavigate, compact = false, rai
             aria-current={active ? 'page' : undefined}
             title="Hiring requests"
             href={`/${org}/hiring-requests`}
-            className={`flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+            className={shell ? shellItemClass(active, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
         >
-            <Briefcase className="w-4 h-4 shrink-0" />
-            <span className={rail ? 'sr-only' : ''}>Hiring requests</span>
+            <Briefcase className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
+            <span className={shell ? shellLabelClass(rail) : (rail ? 'sr-only' : '')}>Hiring requests</span>
         </Link>
     );
 }

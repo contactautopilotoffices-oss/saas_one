@@ -11,7 +11,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { listActions, setBlacklist } from "../../backend/lib/candidates/actions";
-import { filterRecords, parseFilters, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
+import { filterRecords, getFullRecord, parseFilters, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
 import { APPLICATION_SOURCE, personalLink, openLink, publicForm, submitApplication, listApplications, FormError, recordFieldsFrom } from "../../backend/lib/candidates/applications";
 import {
   cancelCampaign, campaignSends, createAutoCampaign, createCampaign, getCampaign, previewCampaign, processCampaign, type CampaignSenders,
@@ -23,6 +23,9 @@ import { addMembers, createPosition, listMembers, listPositions, moveMember } fr
 import { DEFAULT_STAGES, findStage } from "../../backend/lib/candidates/stage-list";
 import { createRecord, getRecord, listRecords } from "../../backend/lib/candidates/records";
 import { loadRecruitmentConfig, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
+import { processResumeText } from "../../backend/lib/candidates/resume-text";
+import { processResumeExtraction } from "../../backend/lib/candidates/resume-extract";
+import { deleteResumeFile, type ResumeStorage } from "../../backend/lib/candidates/resumes";
 
 import { freshDb } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
@@ -121,7 +124,8 @@ describe("job application form and outreach", () => {
     const record = await getRecord(client, ORG, app.applicationId!);
     assert.deepEqual([record.fullName, record.candidateSource, record.role, record.totalExpMonths, record.expectedInhand, record.noticePeriodDays, record.location],
       ["Vikram Shah", APPLICATION_SOURCE, "Senior Graphic Designer", 78, 85000, 30, "Mumbai"]);
-    assert.ok((await listMembers(client, ORG, positionId)).some((m) => m.candidateId === record.candidateId), "added to the position's pipeline");
+    assert.equal(record.hasJobApplication, true);
+    assert.ok((await listMembers(client, ORG, positionId)).some(m => m.candidateId === record.candidateId && m.record?.hasJobApplication), "the applicant is marked in the pipeline");
     assert.ok((await listActions(client, ORG, record.candidateId)).some((a) => a.action === "remark" && a.meta.kind === "application_form"), "written in the history");
 
     // The same person applying again is matched (by email), not duplicated.
@@ -129,6 +133,101 @@ describe("job application form and outreach", () => {
     const again = (await listApplications(client, ORG, { positionId })).applications[0];
     assert.equal((await getRecord(client, ORG, again.applicationId!)).candidateId, record.candidateId);
     assert.deepEqual(recordFieldsFrom(DEFAULT_APPLICATION_FORM, { skills: "A, b, a", preferred_locations: "Pune; Thane" }), { skills: ["A", "b", "a"], preferredLocations: ["Pune", "Thane"] });
+
+    const queued = (await db.query<{ id: string; text_status: string; storage_path: string }>(
+      "select id,text_status,storage_path from candidate_resume_files where candidate_id=$1", [record.candidateId],
+    )).rows;
+    assert.deepEqual(queued.map(file => [file.storage_path, file.text_status]), [[stored[0], "pending"]], "the same bytes are queued once");
+    const other = await submitApplication(client, link.token, { answers: { ...answers, full_name: "Asha Rao", email: "asha.form@example.com", phone: "9876522991" },
+      consent: true, resume: pdf, ip: null, userAgent: null }, storage);
+    const otherApplication = (await listApplications(client, ORG, { positionId })).applications.find(a => a.id === other.applicationId)!;
+    assert.notEqual(otherApplication.candidateId, record.candidateId);
+    assert.ok(otherApplication.hasResume);
+    assert.ok((await listActions(client, ORG, otherApplication.candidateId!)).some(a => a.meta.kind === "application_resume_review"));
+    const removed: string[] = [];
+    const files: ResumeStorage = {
+      async download(path) { assert.equal(path, stored[0]); return { data: new Blob([pdf.bytes]), error: null }; },
+      async remove(paths) { removed.push(...paths); return { data: null, error: null }; },
+      async createSignedUploadUrl() { throw new Error("The original file should be reused"); },
+      async createSignedUrl() { throw new Error("Signing a link is outside this test"); },
+      async createSignedUrls() { throw new Error("Signing links is outside this test"); },
+      async list() { throw new Error("Listing files is outside this test"); },
+    };
+    await processResumeText(client, files, ORG, { read: async () => "Vikram Shah Resume\nvikram@example.com\nExperience\nEducation\nSkills: Typography" });
+    const extracted = await processResumeExtraction(client, ORG, { caller: async () => ({ model: "fixture", text: JSON.stringify({
+      fullName: "Vikram Shah", currentCompany: "Design Lab", currentDesignation: "Graphic Designer", location: "Pune", totalExperienceMonths: 75,
+      industry: "Design", skills: ["Typography"], education: { ug: "B.Des", pg: null, ppg: null, institute: "Design School", educationType: null, degreeYear: 2021 },
+      pastCompanies: [], preferredLocations: [], careerBreak: null, defenceBackground: null, summary: "Graphic designer specialising in typography.",
+    }) }) });
+    assert.equal(extracted.done, 1);
+    const updated = await getFullRecord(client, ORG, record.id);
+    assert.deepEqual([updated.currentOrganization, updated.currentDesignation, updated.location, updated.totalExpMonths], ["Design Lab", "Graphic Designer", "Mumbai", 78]);
+    assert.equal(updated.extras?.ugQualification, "B.Des");
+    assert.ok(updated.extras?.skills?.includes("Typography"));
+    assert.ok(updated.extras?.skills?.includes("Figma"));
+    await deleteResumeFile(client, files, ORG, queued[0].id);
+    assert.deepEqual(removed, [], "removing a library entry leaves the application attachment available");
+  });
+
+  it("updates the linked profile, keeps revisions in activity, and only reopens responses for their owner", async (t) => {
+    const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
+    t.after(() => saveOutreachSettings(client, ORG, settings, ME));
+    const enableEdits = (allowEdits: boolean) => saveOutreachSettings(client, ORG, {
+      ...settings, applicationForm: { ...settings.applicationForm, allowEdits },
+    }, ME);
+    const record = await add({ fullName: "Rina Shah", location: "Old city", noticePeriodDays: 60, candidateSource: "Referral" });
+    await saveOutreachSettings(client, ORG, {
+      ...settings, templates: settings.templates.map(template => template.id === "email_job_opening" ? { ...template, body: "Please apply." } : template),
+    }, ME);
+    await assert.rejects(createCampaign(client, ORG, ME, {
+      jobApplication: true, applicationIds: [record.id], positionId, emailTemplateId: "email_job_opening",
+    }), /template needs the application link/);
+    const link = await personalLink(client, ORG, { candidateId: record.candidateId, applicationId: record.id, positionId, createdBy: USER });
+    const storage = { async upload() { return { error: null }; } };
+    const input = {
+      answers: { full_name: "Rina Shah", email: "rina@example.com", phone: "9876522345", city: "Pune", total_exp: "5",
+        notice: "45", expected_salary: "85000", preferred_locations: "Pune" },
+      consent: true, ip: null, userAgent: null,
+      resume: { name: "rina.pdf", type: "application/pdf", bytes: new Uint8Array([37, 80, 68, 70]) },
+    };
+    await enableEdits(false);
+    const first = await submitApplication(client, link.token, input, storage);
+    assert.deepEqual((await getFullRecord(client, ORG, record.id)).extras?.preferredLocations, ["Pune"]);
+    assert.equal((await publicForm(client, link.token))?.submitted, true);
+    assert.equal((await publicForm(client, link.token))?.editResponse, undefined);
+    await assert.rejects(submitApplication(client, link.token, { ...input, revision: first.applicationId }, storage), { status: 409 });
+
+    await enableEdits(true);
+    assert.equal((await publicForm(client, link.token))?.editResponse?.answers.city, "Pune");
+    const edit = { ...input, resume: null, revision: first.applicationId,
+      answers: { ...input.answers, city: "Mumbai", notice: "30", preferred_locations: "" } };
+    const attempts = await Promise.allSettled([
+      submitApplication(client, link.token, edit, storage),
+      submitApplication(client, link.token, edit, storage),
+    ]);
+    assert.equal(attempts.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(attempts.filter(result => result.status === "rejected" && result.reason.status === 409).length, 1);
+    const current = await getFullRecord(client, ORG, record.id);
+    assert.deepEqual([current.location, current.noticePeriodDays, current.candidateSource, current.extras?.preferredLocations ?? []], ["Mumbai", 30, "Referral", []]);
+    const { applications } = await listApplications(client, ORG, { candidateId: record.candidateId });
+    assert.deepEqual(applications.map(r => [r.applicationId, r.answers.city, r.resumeName]), [[record.id, "Mumbai", "rina.pdf"], [record.id, "Pune", "rina.pdf"]]);
+    assert.equal(applications[0].questionLabels.city, "Current city");
+    assert.deepEqual((await listActions(client, ORG, record.candidateId)).filter(a => String(a.meta.kind).startsWith("application_form"))
+      .map(a => a.meta.kind), ["application_form_resubmitted", "application_form"]);
+
+    const open = await openLink(client, ORG, positionId, USER);
+    const publicInput = { ...input, answers: { ...input.answers, full_name: "Amita Rao", email: "amita@example.com", phone: "9876522346" } };
+    const publicSubmission = await submitApplication(client, open.token, publicInput, storage);
+    assert.equal((await publicForm(client, open.token))?.editResponse, undefined);
+    assert.equal((await publicForm(client, open.token, false, first.applicationId))?.editResponse, undefined);
+    assert.equal((await publicForm(client, open.token, false, publicSubmission.responseKey))?.editResponse?.answers.email, "amita@example.com");
+    await assert.rejects(submitApplication(client, open.token, { ...publicInput, revision: publicSubmission.applicationId }, storage), { status: 409 });
+    const publicEdit = await submitApplication(client, open.token, {
+      ...publicInput, resume: null, responseKey: publicSubmission.responseKey, revision: publicSubmission.applicationId,
+      answers: { ...publicInput.answers, city: "Delhi" },
+    }, storage);
+    assert.equal(publicEdit.responseKey, publicSubmission.responseKey);
+    assert.equal((await publicForm(client, open.token, false, publicSubmission.responseKey))?.editResponse?.answers.city, "Delhi");
   });
 
   it("queues a bulk send, sends each message once, and skips the blacklisted and those without a number", async () => {

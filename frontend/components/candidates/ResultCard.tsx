@@ -8,7 +8,7 @@ import { originLabel, recordOrigin, type CandidateRecord, type RecordStatus, typ
 import { telHref } from './export-csv';
 import { formatInr, formatMonths, formatNotice } from './format';
 import { BlacklistedTag } from './Remarks';
-import { BTN_GHOST, CopyButton, Dropdown, EASE_PATIENT, initials, Marked, NUM_SM, Spinner, STATUS_OPTIONS } from './ui';
+import { BTN_GHOST, CopyButton, Dropdown, EASE_PATIENT, initials, Marked, NUM_SM, Spinner, STATUS_OPTIONS, Tag } from './ui';
 
 /*
  * Revamp (owner 2026-11-30, after the reference reels): the same card content in the new skin: a round avatar, the
@@ -175,9 +175,14 @@ function Fact({ icon: Icon, label, children }: { icon: React.ComponentType<{ cla
 
 /** Where the record came from: the sheet, an uploaded resume, or typed in (owner 2026-11-11). */
 export function OriginTag({ record }: { record: CandidateRecord }) {
+    if (record.hasJobApplication) return <JobApplicationTag />;
     const origin = recordOrigin(record);
     const label = originLabel(record);
     return <Pill icon={origin === 'sheet' ? FileSpreadsheet : origin === 'resume' ? FileText : UserPlus} title={label}>{label}</Pill>;
+}
+
+export function JobApplicationTag() {
+    return <Tag icon={FileText} tone="info" title="Submitted a job application form">Job application</Tag>;
 }
 
 /** Skills shown on a card before "+N more". */

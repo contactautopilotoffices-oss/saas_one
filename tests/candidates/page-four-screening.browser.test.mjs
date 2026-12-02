@@ -6,11 +6,11 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
-test('recruiter completes screening with annual CTC on desktop and phone', { timeout: 60000 }, async () => {
+test('recruiter can send the application before saving an optional screening note', { timeout: 60000 }, async () => {
     const bundle = await build({ stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
 import ScreeningPanel from './frontend/components/candidates/ScreeningPanel';
 import {UiProvider} from './frontend/components/candidates/ui';
-createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}><ScreeningPanel orgId="org" record={{id:'application',candidateId:'candidate'}} /></UiProvider>);`,
+createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}><ScreeningPanel orgId="org" record={{id:'application',candidateId:'candidate'}} onSendApplication={id => { window.sentForPosition = id; }} /></UiProvider>);`,
         resolveDir: process.cwd(), loader: 'tsx' }, bundle: true, write: false, format: 'iife', tsconfig: resolve('tsconfig.json'), define: { 'process.env': '{}' } });
     const server = createServer((_request, response) => {
         response.setHeader('Content-Type', 'text/html');
@@ -35,17 +35,18 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     screening: { id: 'screening', status: 'answered', answers: {}, answeredAt: '2026-11-29T08:00:00Z' } }] } });
             });
             await page.goto(`http://127.0.0.1:${server.address().port}`);
-            const button = page.getByRole('button', { name: 'Complete screening review', exact: true });
+            const button = page.getByRole('button', { name: 'Save screening note', exact: true });
             await button.waitFor();
             assert.equal(await button.isDisabled(), true);
-            await page.getByLabel('Current annual CTC').fill('600000');
-            await page.getByLabel('Expected annual CTC').fill('750000');
+            await page.getByText('Screening note missing', { exact: true }).waitFor();
+            assert.equal(await page.getByLabel(/annual CTC/).count(), 0);
+            await page.getByRole('button', { name: 'Send job application', exact: true }).click();
+            assert.equal(await page.evaluate(() => window.sentForPosition), 'position');
+            assert.equal(saved, undefined);
             await page.getByLabel('Screening review note').fill('Reviewed answers and phone screening');
             await button.click();
             await page.getByText('Completed', { exact: true }).waitFor();
-            assert.equal(saved.action, 'complete_review');
-            assert.equal(saved.currentAnnualCtc, 600000);
-            assert.equal(saved.expectedAnnualCtc, 750000);
+            assert.deepEqual(saved, { orgId: 'org', applicationId: 'application', positionId: 'position', action: 'complete_review', note: 'Reviewed answers and phone screening' });
             assert.equal(await page.getByLabel('Screening review note').inputValue(), saved.note);
             await page.close();
         }

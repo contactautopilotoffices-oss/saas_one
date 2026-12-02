@@ -5,6 +5,7 @@ import { DEFAULT_OUTREACH, validateOutreachSettings } from "../../backend/lib/ca
 import { organisationsWithFlow } from "../../backend/lib/candidates/hiring";
 import type { JsonCaller } from "../../backend/lib/candidates/models";
 import { draftFromPosition } from "../../backend/lib/candidates/position-draft";
+import { generateRequisitionJd } from "../../backend/lib/candidates/requisition-jd";
 import { createPosition, updatePosition } from "../../backend/lib/candidates/positions";
 import { checkHeadcountPlan, createRequisition, decideRequisition, getRequisition, loadRecruitmentConfig, openRequisitionPosition, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { runRequisitionReminders, type NotifyDeps } from "../../backend/lib/candidates/requisition-notify";
@@ -115,7 +116,7 @@ it("reads an attached JD at approval and keeps the requested scope and criteria"
       }) };
     };
     const request = await createRequisition(client, org, by(manager), {
-      ...form, minExperienceYears: 0, maxExperienceYears: 1, qualification: "B.E.", requiredSkills: ["Design systems"],
+      ...form, minExperienceYears: 0, maxExperienceYears: 1, qualification: "B.E.", requiredSkills: ["Design systems"], goodToHaveSkills: ["Accessibility"],
     }, { jd: { fileName: "role.pdf", text: jd, pdfBase64: "" }, now: () => at("20") });
     await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { jdCaller, now: () => at("20") });
     const position = await openRequisitionPosition(client, org, by(head), request.id, jdCaller);
@@ -123,12 +124,34 @@ it("reads an attached JD at approval and keeps the requested scope and criteria"
     assert.deepEqual([position.title, position.department, position.location, position.openings], ["Engineer", "Operations", "Mumbai", 1]);
     assert.deepEqual([position.designation, position.employmentType, position.education, position.budgetMaxInhand], ["M2", "contract", "B.E.", null]);
     assert.deepEqual([position.filters.expMin, position.filters.expMax, position.filters.locations], [0, 1, ["Mumbai"]]);
-    assert.deepEqual(position.filters.keywords?.map(k => k.text), ["Design systems", "Prototyping", "Figma"]);
+    assert.deepEqual(position.filters.keywords?.map(k => [k.text, k.required]), [["Design systems", true], ["Accessibility", false], ["Prototyping", false], ["Figma", false]]);
     assert.deepEqual(draftFromPosition(position).tools, ["Figma"]);
     assert.deepEqual(position.prefer, { roles: ["Engineer"] });
     assert.match(position.summary ?? "", /Runs usability testing/);
     assert.equal(position.jdText, jd);
-    assert.deepEqual(position.approvedRequest, { openings: 1, hasEducation: true, hasExperience: true, hasSkills: true, hasBudget: true });
+    assert.deepEqual(position.approvedRequest?.scope, { title: "Engineer", department: "Operations", location: "Mumbai" });
+  } finally { await db.close(); }
+});
+
+it("keeps a generated JD editable and carries pasted text into the approved position without a PDF", async () => {
+  const { db, client } = await setup();
+  try {
+    const result = await generateRequisitionJd({ roleTitle: "Engineer", goodToHaveSkills: ["AutoCAD"] }, async call => {
+      assert.deepEqual(JSON.parse(call.user).goodToHaveSkills, ["AutoCAD"]);
+      return { model: "fixture", text: JSON.stringify({ jdText: "Draft duties for the Engineer role." }) };
+    });
+    assert.match(result.jdText, /Draft duties/);
+    const jdText = "Edited duties and AutoCAD as a good-to-have.";
+    const request = await createRequisition(client, org, by(manager), { ...form, jdText, goodToHaveSkills: ["AutoCAD"] }, { now: () => at("20") });
+    await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { now: () => at("20"), jdCaller: async call => {
+      assert.ok(call.user.includes(jdText));
+      return { model: "fixture", text: JSON.stringify(call.label === "position details" ? { title: "Different title", tools: [] } : { summary: "Engineer", must: {}, prefer: {}, keywords: [] }) };
+    } });
+    const position = await openRequisitionPosition(client, org, by(head), request.id);
+    assert.equal(position.jdText, jdText);
+    assert.equal(position.jdFileName, null);
+    assert.equal(position.title, form.roleTitle);
+    assert.deepEqual(position.filters.keywords?.find(skill => skill.text === "AutoCAD"), { text: "AutoCAD", required: false });
   } finally { await db.close(); }
 });
 

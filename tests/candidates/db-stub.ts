@@ -136,6 +136,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(REQUISITION_FOLLOWUPS_MIGRATION);
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(REQUISITION_HOD_MIGRATION);
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(readFileSync(path.join("supabase", "migrations", "20261128000001_hiring_request_details.sql"), "utf8"));
+  if (options.resumeFields !== false) await db.exec(readFileSync("supabase/migrations/20261201000004_recruitment_requisition_jd_skills.sql", "utf8"));
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(OUTREACH_CAMPAIGNS_MIGRATION);
   if (options.resumeFields !== false && options.trackers !== false) await db.exec(TRACKERS_MIGRATION);
   if (options.resumeFields !== false && options.trackers !== false) await db.exec(TRACKER_PREVIEW_MIGRATION);
@@ -170,6 +171,10 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
   if(options.identity!==false && options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000012_candidate_identity.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''));
   await db.exec("alter table candidate_resume_files add column if not exists mail_review_required boolean not null default false, add column if not exists source_candidate_id uuid references candidates(id)");
   if(options.identity!==false && options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false)await db.exec(readFileSync('supabase/migrations/20261129000016_candidate_enrichment.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''));
+  if (options.identity !== false && options.resumeFields !== false && options.hiringFlow !== false && options.requisitionFollowups !== false) {
+    await db.exec(readFileSync("supabase/migrations/20261201000001_recruitment_application_responses.sql", "utf8").replace(/grant\b[^;]*\bto service_role;/gi, ""));
+    await db.exec(readFileSync("supabase/migrations/20261201000006_recruitment_application_resumes.sql", "utf8").replace(/grant\b[^;]*\bto service_role;/gi, ""));
+  }
   return db;
 }
 

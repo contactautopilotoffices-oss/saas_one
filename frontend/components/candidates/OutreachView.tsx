@@ -505,6 +505,10 @@ function FormEditor({ value, targets, onChange }: { value: OutreachSettings['app
                 <label className="block sm:col-span-2"><span className={K_LABEL}>Introduction</span><textarea value={value.intro} onChange={e => set({ intro: e.target.value })} rows={2} maxLength={1000} className={`${K_AREA} mt-1`} /></label>
             </div>
             <FieldsEditor fields={value.fields} targets={targets} onChange={fields => set({ fields })} />
+            <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={value.allowEdits ?? false} onChange={e => set({ allowEdits: e.target.checked })} className="accent-primary" />
+                Allow candidates to edit their response
+            </label>
             <label className="block"><span className={K_LABEL}>Consent (the candidate must tick it)</span><textarea value={value.consentText} onChange={e => set({ consentText: e.target.value })} rows={2} maxLength={1000} className={`${K_AREA} mt-1`} /></label>
         </section>
     );

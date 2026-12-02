@@ -90,7 +90,8 @@ export async function GET(request: NextRequest) {
             unit_price: canSeePrice ? (item.unit_price ?? item.estimated_price ?? 0) : null,
             sort_order: Number(item.sort_order) || 0,
             lifecycle: item.lifecycle || 'standard',
-            assigned_property_ids: item.assigned_property_ids || []
+            assigned_property_ids: item.assigned_property_ids || [],
+            assigned_vendor_ids: item.assigned_vendor_ids || []
         }));
 
         // Sr. No. order, unnumbered items last. Sorted here rather than in the query
@@ -121,7 +122,7 @@ export async function POST(request: NextRequest) {
             name, description, category, estimated_price, unit,
             brand, color_size_details, unit_price, sort_order,
             organization_id: providedOrgId, photo_base64, photo_url: existingPhotoUrl,
-            assigned_property_ids
+            assigned_property_ids, assigned_vendor_ids
         } = body;
 
         const organization_id = await resolveOrganizationId(user.id, providedOrgId);
@@ -193,6 +194,7 @@ export async function POST(request: NextRequest) {
             lifecycle: 'standard',
             photo_url: finalPhotoUrl,
             assigned_property_ids: Array.isArray(assigned_property_ids) ? assigned_property_ids : [],
+            assigned_vendor_ids: Array.isArray(assigned_vendor_ids) ? assigned_vendor_ids : [],
             is_active: true,
         };
 
@@ -284,6 +286,9 @@ export async function PATCH(request: NextRequest) {
         if ('lifecycle' in body && CATALOG_LIFECYCLES.includes(body.lifecycle)) patch.lifecycle = body.lifecycle;
         if ('assigned_property_ids' in body && Array.isArray(body.assigned_property_ids)) {
             patch.assigned_property_ids = body.assigned_property_ids;
+        }
+        if ('assigned_vendor_ids' in body && Array.isArray(body.assigned_vendor_ids)) {
+            patch.assigned_vendor_ids = body.assigned_vendor_ids;
         }
 
         if ('sort_order' in body) {

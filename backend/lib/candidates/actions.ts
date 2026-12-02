@@ -158,8 +158,8 @@ export async function changeRecordWithHistory(client: SupabaseClient, orgId: str
   }
   if (nextStatus) {
     await recordAction(client, orgId, by, { ...common, action: "status_change", fromValue: before.status, toValue: nextStatus, remark: reason });
-  } else if (given) {
-    await recordAction(client, orgId, by, { ...common, action: "remark", remark: given });
+  } else if (reason) {
+    await recordAction(client, orgId, by, { ...common, action: "remark", remark: reason });
   }
   return saved;
 }

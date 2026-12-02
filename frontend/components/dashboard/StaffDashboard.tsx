@@ -6,11 +6,11 @@ import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringReque
 import React, { useState, useEffect } from 'react';
 import {
     LayoutDashboard, Ticket, Clock, CheckCircle2, AlertCircle, Plus,
-    LogOut, Settings, Search, UserCircle, Coffee, Fuel, UsersRound,
+    Settings, Search, UserCircle, Coffee, Fuel, UsersRound,
     ClipboardList, FolderKanban, Moon, Sun, ChevronRight, RefreshCw, Cog, X,
-    AlertOctagon, BarChart3, FileText, Camera, Menu, Pencil, Loader2, Zap, Activity, Filter, Calendar, Package, Scan, Droplets
+    AlertOctagon, BarChart3, FileText, Camera, Pencil, Loader2, Zap, Activity, Filter, Calendar, Package, Scan, Droplets
     ,
-    MessageSquarePlus, ShieldCheck, Wrench
+    MessageSquarePlus, ShieldCheck, Wrench, Wallet, Briefcase
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -24,8 +24,10 @@ import { ShiftToast } from '@/frontend/components/mst/ShiftStatus';
 import { checkInResolver } from '@/frontend/utils/resolver';
 import NavbarShiftStatus from '@/frontend/components/mst/NavbarShiftStatus';
 import TicketCard, { TICKET_GRID_CLASS } from '@/frontend/components/shared/TicketCard';
-import NotificationBell from './NotificationBell';
-import PendingActionsBell from './PendingActionsBell';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import StockMovementModal from '@/frontend/components/stock/StockMovementModal';
 import dynamic from 'next/dynamic';
 import type { QRScanResult } from '@/frontend/components/shared/UniversalQRScannerModal';
@@ -148,9 +150,10 @@ const StaffDashboard = () => {
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const { theme, toggleTheme } = useTheme();
     const isDarkMode = theme === 'dark';
-    const [showQuickActions, setShowQuickActions] = useState(true);
     const [userRole, setUserRole] = useState('Staff Professional');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('staff-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
     const [searchQuery, setSearchQuery] = useState('');
     const { getCachedData, setCachedData, invalidateCache } = useDataCache();
     const cacheKeyPrefix = `staff-${propertyId}`;
@@ -523,324 +526,81 @@ const StaffDashboard = () => {
         </div>
     );
 
+    const TAB_LABELS: Partial<Record<Tab, string>> = {
+        dashboard: 'Dashboard', requests: 'Requests', guest_experience: 'Client Support', create_request: 'New Request',
+        'flow-map': 'Live Flow Map', visitors: 'Visitors', rooms: 'Meeting Rooms', diesel: 'Diesel Logger',
+        electricity: 'Electricity Logger', water: 'Water Logger', stock: 'Stock Management', checklist: 'Checklists',
+        ppm: 'PPM Calendar', assets: 'Assets', grievance: 'My Grievances', settings: 'Settings', profile: 'Profile',
+    };
+    const tab = (id: Tab, label: string, group: ShellGroupId, icon: React.ComponentType<{ className?: string }>) =>
+        ({ id, label, group, icon, active: activeTab === id, onSelect: () => handleTabChange(id) });
+    const userName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User';
+
     return (
         <div className="min-h-screen bg-background flex font-inter text-text-primary">
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
 
-            {/* Sidebar */}
-            <aside className={`
-                w-64 bg-white border-r border-slate-300 flex flex-col h-screen z-50 transition-all duration-300
-                fixed top-0
-                ${sidebarOpen ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 lg:translate-y-0 lg:translate-x-0 lg:opacity-100'}
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-
-                {/* Logo */}
-                <div className="p-5 lg:p-6 pb-1">
-                    <div className="flex flex-col items-center gap-1.5 mb-3">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[9px] text-text-tertiary font-black uppercase tracking-[0.2em]">Staff Portal</p>
-                    </div>
-                </div>
-
-                {/* Quick Actions */}
-                <div className="px-3 pb-3">
-                    <div className="flex items-center justify-between mb-2 px-1">
-                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Quick Actions</span>
-                        <button onClick={() => setShowQuickActions(!showQuickActions)} className="text-slate-500 hover:text-slate-300">
-                            <X className="w-3 h-3" />
-                        </button>
-                    </div>
-                    {showQuickActions && (
-                        <div className="grid grid-cols-1 gap-2">
-                            <button
-                                onClick={() => setShowCreateTicketModal(true)}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border border-border group shadow-sm"
-                            >
-                                <div className="w-7 h-7 bg-primary/20 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <Plus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-center">New Request</span>
-                            </button>
-                            <button
-                                onClick={() => setShowUniversalScanner(true)}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border border-border group shadow-sm"
-                            >
-                                <div className="w-7 h-7 bg-primary/10 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <Scan className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-center">Scanner</span>
-                            </button>
-                        </div>
-                    )}
-                </div>
-
-                {/* Navigation */}
-                <nav className="flex-1 px-3 overflow-y-auto">
-                    {/* Daily Work */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-blue-500 rounded-full" />
-                            Daily Work
-                        </p>
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => handleTabChange('dashboard')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'dashboard'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Dashboard
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Client Support
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('flow-map')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'flow-map'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Activity className="w-4 h-4" />
-                                Live Flow Map
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Operations */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-blue-500 rounded-full" />
-                            Operations
-                        </p>
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitors
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('rooms')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'rooms'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Calendar className="w-4 h-4" />
-                                Meeting Rooms
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            {canAccessElectricityLogger(userRole) && (
-                                <button
-                                    onClick={() => handleTabChange('electricity')}
-                                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'electricity'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <Zap className="w-4 h-4" />
-                                    Electricity Logger
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('water')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'water'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('stock')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'stock'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Package className="w-4 h-4" />
-                                Stock Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardList className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ppm')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'ppm'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Calendar className="w-4 h-4" />
-                                PPM Calendar
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('assets')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'assets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Wrench className="w-4 h-4" />
-                                Assets
-                            </button>
-                        </div>
-                    </div>
-
-
-                    <div className="mb-6" data-navigation-section="management-hub">
-                        <p className="px-4 mb-3 text-[10px] font-bold uppercase tracking-widest text-text-secondary">Management Hub</p>
-                        <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                        <HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} />
-                    </div>
-                    {/* System & Personal */}
-                    <div className="mb-4">
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => {
-                                    handleTabChange('grievance');
-                                    setSidebarOpen(false);
-                                }}
-                                className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold text-text-secondary hover:bg-muted hover:text-text-primary group"
-                            >
-                                <ShieldCheck className="w-4 h-4 text-primary" />
-                                <span className="flex-1 text-left">My Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => { setShowFeedbackModal(true); setSidebarOpen(false); }}
-                                className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold text-text-secondary hover:bg-muted hover:text-text-primary group"
-                            >
-                                <MessageSquarePlus className="w-4 h-4 text-primary" />
-                                Feedback / Bug
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                {/* Footer */}
-                <div className="border-t border-border p-3">
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="flex items-center gap-2 px-2 py-1.5 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 rounded-lg w-full transition-all duration-200 text-[11px] font-bold uppercase tracking-wider group"
-                    >
-                        <LogOut className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                        Sign Out
-                    </button>
-                </div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30); its phone drawer replaces the old top slide-down */}
+            <AppSidebar
+                caption="Staff Portal"
+                ariaLabel="Staff portal"
+                quickActions={[
+                    { id: 'new-request', label: 'New Request', icon: Plus, onSelect: () => setShowCreateTicketModal(true) },
+                    { id: 'scanner', label: 'Scanner', icon: Scan, onSelect: () => setShowUniversalScanner(true) },
+                ]}
+                items={[
+                    tab('dashboard', 'Dashboard', 'home', LayoutDashboard),
+                    tab('requests', 'Requests', 'work', Ticket),
+                    tab('guest_experience', 'Client Support', 'work', Ticket),
+                    tab('flow-map', 'Live Flow Map', 'work', Activity),
+                    tab('visitors', 'Visitors', 'ops', UsersRound),
+                    tab('rooms', 'Meeting Rooms', 'ops', Calendar),
+                    tab('stock', 'Stock Management', 'ops', Package),
+                    tab('checklist', 'Checklists', 'ops', ClipboardList),
+                    tab('ppm', 'PPM Calendar', 'ops', Calendar),
+                    tab('assets', 'Assets', 'ops', Wrench),
+                    tab('diesel', 'Diesel Logger', 'util', Fuel),
+                    ...(canAccessElectricityLogger(userRole) ? [tab('electricity', 'Electricity Logger', 'util', Zap)] : []),
+                    tab('water', 'Water Logger', 'util', Droplets),
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: userName, detail: property.name }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             {/* Main Content */}
-            <div className="flex-1 min-w-0 overflow-x-hidden lg:ml-64 flex flex-col bg-background border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10">
-                {/* Top Header */}
-                <header className="h-14 bg-white border-b border-border flex items-center justify-between px-4 md:px-6 sticky top-0 z-30">
-                    <div className="flex items-center gap-4">
-                        {/* Mobile Menu Toggle */}
-                        <button
-                            onClick={() => setSidebarOpen(true)}
-                            className="p-2 -ml-2 lg:hidden text-text-tertiary hover:text-text-primary transition-colors"
-                        >
-                            <Menu className="w-6 h-6" />
-                        </button>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        {/* Notification Bell (Placeholder or Real if available) */}
-                        <PendingActionsBell />
-                        <NotificationBell />
-
-                        {/* Shift Status */}
+            <div className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-background relative transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={TAB_LABELS[activeTab] ?? 'Staff Portal'}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    showPendingBell
+                    actions={
+                        // Shift Status
                         <NavbarShiftStatus
                             isCheckedIn={isCheckedIn}
                             isLoading={isShiftLoading}
                             onToggle={handleShiftToggle}
                         />
-
-                        <div className="flex items-center gap-2 pl-3 border-l border-border">
-                            <span className="text-xs text-text-secondary font-medium">
-                                {user?.user_metadata?.full_name || user?.email?.split('@')[0]}
-                            </span>
-                        </div>
-                    </div>
-                </header>
+                    }
+                    hideTitleOnMobile
+                    user={{ name: userName }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
 
                 {/* Page Content */}
                 <main className={`flex-1 w-full min-h-0 overflow-y-auto overflow-x-hidden ${activeTab === 'checklist' || activeTab === 'ppm' ? 'p-0' : 'p-2 sm:p-4 md:p-6'} bg-slate-50/50`}>

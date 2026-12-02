@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { createClient } from '@/frontend/utils/supabase/client';
+import { disconnectBrowserPush, withPushRegistrationLock } from '@/frontend/lib/push-registration';
 import { User, Session } from '@supabase/supabase-js';
 
 // Cached membership data structure
@@ -407,7 +408,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 });
         } catch {}
 
-        await supabase.auth.signOut();
+        await withPushRegistrationLock(async () => {
+            try {
+                await disconnectBrowserPush(user?.id);
+            } finally {
+                await supabase.auth.signOut();
+            }
+        });
     }, [supabase, user?.id]);
 
     const resetPassword = useCallback(async (email: string) => {

@@ -36,10 +36,10 @@ function useOutreachChoices(orgId: string, open: boolean) {
     return { state, error };
 }
 
-export default function BulkOutreachDialog({ orgId, applicationIds, search, open, onClose }: OutreachSelection & { orgId: string; open: boolean; onClose: () => void }) {
+export default function BulkOutreachDialog({ orgId, applicationIds, search, open, onClose, candidate }: OutreachSelection & { orgId: string; open: boolean; onClose: () => void; candidate?: { name: string; positionId?: string } }) {
     const { notify } = useUi();
     const { state, error } = useOutreachChoices(orgId, open);
-    const [positionId, setPositionId] = useState('');
+    const [positionId, setPositionId] = useState(candidate?.positionId ?? '');
     const [whatsapp, setWhatsapp] = useState(false);
     const [email, setEmail] = useState(false);
     const [mailbox, setMailbox] = useState('');
@@ -55,14 +55,14 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
     }, [open]);
     if (open !== seenOpen) {
         setSeenOpen(open);
-        if (open) { setPreview(null); setProgress(null); setWhatsapp(false); setEmail(false); setPositionId(''); setMailbox(''); }
+        if (open) { setPreview(null); setProgress(null); setWhatsapp(false); setEmail(false); setPositionId(candidate?.positionId ?? ''); setMailbox(''); }
     }
     const wa = state?.settings.templates.find(t => t.id === 'wa_job_opening' && t.channel === 'whatsapp');
     const em = state?.settings.templates.find(t => t.id === 'email_job_opening' && t.channel === 'email');
     const chosenWa = whatsapp ? wa?.id : null;
     const chosenEm = email ? em?.id : null;
     const chosenMailbox = mailbox || state?.mailboxes[0]?.id || '';
-    const body = { orgId, ...(search ? { search } : { applicationIds }), positionId: positionId || null, whatsappTemplateId: chosenWa || null, emailTemplateId: chosenEm || null, mailConnectionId: chosenEm ? chosenMailbox || null : null };
+    const body = { orgId, ...(search ? { search } : { applicationIds }), ...(candidate ? { jobApplication: true } : {}), positionId: positionId || null, whatsappTemplateId: chosenWa || null, emailTemplateId: chosenEm || null, mailConnectionId: chosenEm ? chosenMailbox || null : null };
     const position = state?.positions.find(p => p.id === positionId);
     const ready = !!position?.location?.trim() && (!whatsapp || !!wa) && (!email || !!em) && (whatsapp || email);
     const needsMailbox = !!chosenEm && !state?.mailboxes.length;
@@ -103,12 +103,12 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
     const recipientCount = search?.total ?? applicationIds?.length ?? 0;
     const people = `${formatCount(recipientCount)} ${recipientCount === 1 ? 'candidate' : 'candidates'}`;
     return (
-        <Dialog open={open} onClose={() => { if (busy !== 'send' || progress) onClose(); }} labelId="bulk-outreach-title" size="lg" title={`Send a message to ${people}`}
-            description="Each person gets their own copy, and their own application form link. Blacklisted people and anyone without a valid number or email are skipped."
+        <Dialog open={open} onClose={() => { if (busy !== 'send' || progress) onClose(); }} labelId="bulk-outreach-title" size="lg" title={candidate ? `Send job application to ${candidate.name}` : `Send a message to ${people}`}
+            description={candidate ? 'Choose a position and how to send the application link.' : 'Each person gets their own copy, and their own application form link. Blacklisted people and anyone without a valid number or email are skipped.'}
             footer={progress ? <button type="button" onClick={onClose} className={BTN_PRIMARY}>Close</button> : <>
                 <button type="button" onClick={onClose} className={BTN_GHOST}>Cancel</button>
                 <button type="button" onClick={() => void doPreview()} disabled={!!busy || !ready} className={BTN_SECONDARY}>{busy === 'preview' ? <Spinner /> : <Eye className="h-4 w-4" />}Preview</button>
-                <button type="button" onClick={() => void send()} disabled={!!busy || !ready || needsMailbox} className={BTN_PRIMARY}><Send className="h-4 w-4" />Send to {people}</button>
+                <button type="button" onClick={() => void send()} disabled={!!busy || !ready || needsMailbox} className={BTN_PRIMARY}><Send className="h-4 w-4" />{candidate ? 'Send job application' : `Send to ${people}`}</button>
             </>}>
             {error && <p className="text-sm text-error">{error}</p>}
             {!state && !error && <p className="flex items-center gap-2 text-sm text-text-tertiary"><Spinner className="h-3.5 w-3.5" />Loading</p>}

@@ -1,5 +1,4 @@
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
-import { saveInterviewConsent } from './interview-consent';
 /**
  * Interviews (owner 2026-11-19; HRMS meeting: "FMS meeting integration … generate meeting links directly within the
  * platform, with interviews recorded and auto-transcribed natively", "both physical and online meeting scheduling in
@@ -25,7 +24,7 @@ import { saveInterviewConsent } from './interview-consent';
 import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { requireScreeningReview } from "./screening-review";
+import { screeningNoteMissing } from "./screening-review";
 import { requireInterviewSlot } from "./interview-availability";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { z } from "zod";
@@ -49,7 +48,7 @@ export const INTERVIEWS_MIGRATION_MESSAGE = "The WhatsApp invite needs a databas
 
 export interface InterviewDeps {
   /** Makes the meeting (MeetingService.create in the HR space): the video call, or a recording that starts now. Throws a sentence the form can show. */
-  createMeeting: (userId: string, input: { title: string; attendeeIds: string[]; extraNames: string[]; kind: "online" | "room"; scheduledFor?: string }) => Promise<{ id: string; joinPath: string | null }>;
+  createMeeting: (userId: string, input: { title: string; attendeeIds: string[]; extraNames: string[]; kind: "online" | "room"; scheduledFor?: string; confidential?: boolean }) => Promise<{ id: string; joinPath: string | null }>;
   /** The Task Manager people the interviewers are picked from (the Meeting Assistant's list). */
   people: () => Promise<{ id: string; name: string; department?: string | null }[]>;
   sendWhatsApp: (o: { phone: string; campaignName: string; templateParams: string[]; userName?: string }) => Promise<{ success: boolean; error?: string; providerReference?: string }>;
@@ -147,7 +146,7 @@ function emailHtml(heading: string, rows: [string, string][], link: string | nul
  * Schedules one interview. Returns it, and what was sent. Throws (and makes nothing) when the form is incomplete, the
  * person is not in the position, or the video call cannot be made.
  */
-export async function scheduleInterview(client: SupabaseClient, orgId: string, by: Actor, body: unknown, deps: InterviewDeps): Promise<{ interview: Interview; sent: InterviewSend[] }> {
+export async function scheduleInterview(client: SupabaseClient, orgId: string, by: Actor, body: unknown, deps: InterviewDeps): Promise<{ interview: Interview; sent: InterviewSend[]; screeningNoteMissing: boolean }> {
   const parsed = Input.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Check the form.");
   const input = parsed.data;
@@ -165,7 +164,6 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const { data: member, error: memberError } = await client.from("candidate_position_members").select("id")
     .eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();
   if (memberError || !member) throw new CandidateActionError(409, "Couldn't confirm the candidate's position. Refresh and try again.");
-  await requireScreeningReview(client, orgId, positionId, record.candidateId, member.id);
   const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
@@ -215,7 +213,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     ? await scorecardLinks(client, orgId, { sendEmail: deps.sendEmail, scorecardLink: deps.scorecardLink, appUrl: deps.appUrl }, interviewId, cards,
       { candidate: record.fullName, role, round: input.round, when: istLabel(input.at), designation: record.currentDesignation ?? null }, new Map(interviewers.map((p) => [p.id, p.name])), when)
     : new Map<string, string>();
-  if (input.moveTo) await moveMember(client, orgId, by, positionId, await memberId(client, orgId, positionId, record.candidateId), input.moveTo, null);
+  if (input.moveTo) await moveMember(client, orgId, by, positionId, member.id, input.moveTo, null);
 
   // The invites, only those HR ticked.
   const deliveries: Array<InterviewSend | Promise<InterviewSend>> = [];
@@ -269,15 +267,12 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     }
   }
 
-  const [sent, interviews] = await Promise.all([Promise.all(deliveries), listInterviews(client, orgId, record.candidateId, deps.appUrl), stakeholders]);
+  const [sent, interviews, noteMissing] = await Promise.all([
+    Promise.all(deliveries), listInterviews(client, orgId, record.candidateId, deps.appUrl),
+    screeningNoteMissing(client, orgId, positionId, record.candidateId, member.id), stakeholders,
+  ]);
   const [legacyInterview] = interviews.filter(i => i.meetingId === (meeting?.id ?? null) && i.at === input.at);
-  return { interview: interviews.find(i => i.followUpId === interviewId) ?? legacyInterview, sent };
-}
-
-async function memberId(client: SupabaseClient, orgId: string, positionId: string, candidateId: string): Promise<string> {
-  const { data } = await client.from("candidate_position_members").select("id").eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", candidateId).is("deleted_at", null).maybeSingle();
-  if (!data) throw new CandidateActionError(400, "This person is no longer in that position.");
-  return (data as { id: string }).id;
+  return { interview: interviews.find(i => i.followUpId === interviewId) ?? legacyInterview, sent, screeningNoteMissing: noteMissing };
 }
 
 export async function interviewPanelPeople(client: SupabaseClient, orgId: string, deps: Pick<InterviewDeps, "people">) {
@@ -500,7 +495,7 @@ export const isInterviewMode = (v: unknown): v is InterviewMode => typeof v === 
  * the interview. A recording still going is handed back instead of starting a second one.
  */
 export async function startInterviewRecording(client: SupabaseClient, orgId: string, by: Actor, body: unknown, deps: Pick<InterviewDeps, "createMeeting">): Promise<{ meetingId: string; title: string }> {
-  const parsed = z.object({ interviewId: z.string().regex(UUID), candidateId: z.string().regex(UUID), analysisConsent: z.boolean().optional() }).safeParse(body ?? {});
+  const parsed = z.object({ interviewId: z.string().regex(UUID), candidateId: z.string().regex(UUID) }).safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Pick the interview to record.");
   const interviewId = parsed.data.interviewId.toLowerCase();
   const candidateId = parsed.data.candidateId.toLowerCase();
@@ -510,11 +505,7 @@ export async function startInterviewRecording(client: SupabaseClient, orgId: str
   const interview = (await listInterviews(client, orgId, candidateId, "")).find((i) => i.id === interviewId)!;
   const name = await candidateName(client, orgId, candidateId);
   const title = `Interview: ${name} · ${interview.round ?? "Interview"}${interview.positionTitle ? ` · ${interview.positionTitle}` : ""}`.slice(0, 150);
-  const recording = async (meetingId: string) => {
-    if (parsed.data.analysisConsent) await saveInterviewConsent(client, orgId, candidateId, meetingId, by.id);
-    return { meetingId, title };
-  };
-  if (interview.meetingId && interview.meeting?.status === "recording") return recording(interview.meetingId);
+  if (interview.meetingId && interview.meeting?.status === "recording") return { meetingId: interview.meetingId, title };
   if (interview.meetingId && interview.meeting && !["failed", "deleted", "discarded"].includes(interview.meeting.status)) {
     throw new CandidateActionError(409, "This interview was already recorded. Its notes show in the Interviews tab.");
   }
@@ -524,7 +515,7 @@ export async function startInterviewRecording(client: SupabaseClient, orgId: str
     candidateId: entry.candidateId, applicationId: entry.applicationId, positionId: entry.positionId, action: "remark",
     toValue: "Interview recording started", remark: null, meta: { kind: "interview_recording", entryId: interviewId, meetingId: meeting.id },
   });
-  return recording(meeting.id);
+  return { meetingId: meeting.id, title };
 }
 
 async function candidateName(client: SupabaseClient, orgId: string, candidateId: string): Promise<string> {

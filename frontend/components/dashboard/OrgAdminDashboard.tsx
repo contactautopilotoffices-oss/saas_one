@@ -7,8 +7,8 @@ import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringReque
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     LayoutDashboard, Building2, Users, UserPlus, Ticket, Settings, UserCircle,
-    Search, Plus, Filter, LogOut, ChevronRight, MapPin, Edit, Trash2, X, Check, UsersRound,
-    Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Menu, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
+    Search, Plus, Filter, ChevronRight, MapPin, Edit, Trash2, X, Check, UsersRound,
+    Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
     Key, GitBranch, DoorOpen, MessageCircle, Send, Loader2, CalendarDays, Wrench, ShoppingCart, Sun, Moon, Droplets,
     TrendingUp, Smartphone, MessageSquarePlus, Bot, Gauge, Cpu, FolderLock, Layers, ShieldCheck, ClipboardList,
     FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target
@@ -20,7 +20,11 @@ import { useAuth } from '@/frontend/context/AuthContext';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { HapticCard } from '@/frontend/components/ui/HapticCard';
+import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import RequestsWorkspace, { RequestsNewButton, RequestsViewSwitcher, type RequestsView } from '@/frontend/components/tickets/RequestsWorkspace';
 import NotificationBell from './NotificationBell';
 import Image from 'next/image';
@@ -229,6 +233,12 @@ const OrgAdminDashboard = () => {
     };
     const [isSelectorOpen, setIsSelectorOpen] = useState(false); // Global toggle state
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Owner 2026-11-30: the desktop sidebar can shrink to icons, like every console's (remembered per browser).
+    const [collapsedFlag, writeCollapsed] = useStoredValue('org-admin-sidebar-collapsed', '0');
+    const sidebarCollapsed = collapsedFlag === '1';
+    const toggleSidebar = () => writeCollapsed(sidebarCollapsed ? '0' : '1');
+    const shellUserName: string = user?.user_metadata?.full_name || 'Super Admin';
+    const shellUserPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
     const [pendingStatusFilter, setPendingStatusFilter] = useState('all');
     const [requestsView, setRequestsView] = useState<'list' | 'board' | 'flow'>('list');
     // List / Board / Flow Map: same as the header switcher always did (state + ?view= in the address bar). Also used by
@@ -964,576 +974,89 @@ const OrgAdminDashboard = () => {
     const showCommandCenter: boolean = activeTab === 'overview';
 
     return (
-        <div className="min-h-screen bg-background flex font-inter text-foreground">
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
+        // Owner 2026-11-07 (Tech console, same shell): the console scrolls inside <main> (h-dvh + overflow-hidden here),
+        // not the page, so the sticky top bar works (<body> has overflow-x: hidden app-wide).
+        <div className="h-dvh overflow-hidden bg-background flex font-inter text-foreground">
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Super Admin Console"
+                ariaLabel="Super Admin console"
+                quickActions={[
+                    { id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreateModal(true) },
+                    { id: 'member', label: 'Member', icon: UserPlus, title: 'Add Organization Member', onSelect: () => setShowAddMemberModal(true) },
+                    // Needs a property: with "All Properties" selected it does nothing and says so on hover.
+                    { id: 'scanner', label: 'Scanner', icon: Scan, title: selectedPropertyId === 'all' ? 'Select a property first' : 'Stock Scanner', onSelect: () => { if (selectedPropertyId !== 'all') setIsScannerModalOpen(true); } },
+                ]}
+                items={[
+                    { id: 'overview', label: 'Dashboard', group: 'home', icon: LayoutDashboard, active: activeTab === 'overview', onSelect: () => handleTabChange('overview') },
+                    ...(!isOpsSuperAdmin ? [
+                        { id: 'org_progress', label: 'Organization Progress', group: 'insights' as const, icon: Gauge, active: activeTab === 'org_progress', onSelect: () => handleTabChange('org_progress') },
+                        { id: 'org_efficiency', label: 'Org Efficiency', group: 'insights' as const, icon: TrendingUp, active: activeTab === 'org_efficiency', onSelect: () => handleTabChange('org_efficiency') },
+                        { id: 'agent_console', label: 'Agent Console', group: 'insights' as const, icon: Cpu, active: activeTab === 'agent_console', onSelect: () => handleTabChange('agent_console') },
+                        { id: 'wiki', label: 'Wiki', group: 'work' as const, icon: BookOpen, active: activeTab === 'wiki', onSelect: () => handleTabChange('wiki') },
+                    ] : []),
+                    { id: 'requests', label: 'Requests', group: 'work', icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                    { id: 'reports', label: 'Reports', group: 'insights', icon: FileBarChart, active: activeTab === 'reports', onSelect: () => handleTabChange('reports') },
+                    { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
+                    // Both draw themselves and decide on their own whether to show (Hiring requests, owner 2026-11-21: only the people HR Configs picks)
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: IndianRupee, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: UserPlus, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'properties', label: 'Property Management', group: 'admin', icon: Building2, active: activeTab === 'properties', onSelect: () => handleTabChange('properties') },
+                    { id: 'users', label: 'User Management', group: 'people', icon: Users, active: activeTab === 'users', onSelect: () => handleTabChange('users') },
+                    { id: 'visitors', label: 'Visitor Management', group: 'ops', icon: UsersRound, active: activeTab === 'visitors', onSelect: () => handleTabChange('visitors') },
+                    { id: 'revenue', label: 'Cafeteria Revenue', group: 'ops', icon: Coffee, active: activeTab === 'revenue', onSelect: () => handleTabChange('revenue') },
+                    { id: 'water_logger', label: 'Water Logger', group: 'util', icon: Droplets, active: activeTab === 'water_logger', onSelect: () => handleTabChange('water_logger') },
+                    { id: 'water', label: 'Water Analytics', group: 'util', icon: Droplets, active: activeTab === 'water', onSelect: () => handleTabChange('water') },
+                    { id: 'diesel_logger', label: 'Diesel Logger', group: 'util', icon: Fuel, active: activeTab === 'diesel_logger', onSelect: () => handleTabChange('diesel_logger') },
+                    { id: 'diesel', label: 'Diesel Analytics', group: 'util', icon: Fuel, active: activeTab === 'diesel', onSelect: () => handleTabChange('diesel') },
+                    { id: 'electricity_logger', label: 'Electricity Logger', group: 'util', icon: Zap, active: activeTab === 'electricity_logger', onSelect: () => handleTabChange('electricity_logger') },
+                    { id: 'electricity', label: 'Electricity Analytics', group: 'util', icon: Zap, active: activeTab === 'electricity', onSelect: () => handleTabChange('electricity') },
+                    { id: 'roster', label: 'Roster Management', group: 'ops', icon: CalendarDays, active: activeTab === 'roster', onSelect: () => handleTabChange('roster') },
+                    { id: 'stock_reports', label: 'Stock Reports', group: 'ops', icon: Package, active: activeTab === 'stock_reports', onSelect: () => handleTabChange('stock_reports') },
+                    { id: 'procurement', label: 'Procurement', group: 'fin', icon: ShoppingCart, active: activeTab === 'procurement', onSelect: () => handleTabChange('procurement') },
+                    { id: 'payment-tracker', label: 'Payment Tracker', group: 'fin', icon: IndianRupee, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker') },
+                    { id: 'invoices', label: 'Invoice Control', group: 'fin', icon: FileCheck2, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'invoices') },
+                    ...(isOrgSuperAdmin ? [
+                        { id: 'po-approvals', label: 'PO Approvals', group: 'fin' as const, icon: FileCheck2, active: activeTab === 'po-approvals', onSelect: () => handleTabChange('po-approvals') },
+                    ] : []),
+                    { id: 'bounty', label: 'AOP Bounty', group: 'fin', icon: Target, active: activeTab === 'bounty', onSelect: () => handleTabChange('bounty') },
+                    { id: 'vendor-discovery', label: 'Vendor Discovery (Meera)', group: 'fin', icon: PhoneCall, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'vendor-discovery', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'vendor-discovery') },
+                    ...(org ? [
+                        { id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic, active: activeTab === 'meetings', onSelect: () => handleTabChange('meetings') },
+                    ] : []),
+                    // Owner 2026-10-29: Meeting Assistant — record a meeting, get notes + tasks (Super Admin's own meetings)
+                    ...(isOrgSuperAdmin ? [
+                        { id: 'meeting_assistant', label: 'Meeting Assistant', group: 'work' as const, icon: Mic, active: activeTab === 'meeting_assistant', onSelect: () => handleTabChange('meeting_assistant') },
+                    ] : []),
+                    { id: 'checklist', label: 'Checklists', group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
+                    { id: 'ppm', label: 'PPM', group: 'ops', icon: CalendarDays, active: activeTab === 'ppm', onSelect: () => handleTabChange('ppm') },
+                    { id: 'assets', label: 'Assets', group: 'ops', icon: Wrench, active: activeTab === 'assets', onSelect: () => handleTabChange('assets') },
+                    // The vault is reachable at PPM > Digital Audit > Document Bank — three stateful clicks with nothing on the
+                    // way naming "documents". This is a direct entry to the same component, not a second copy.
+                    { id: 'document_bank', label: 'Document Bank', group: 'work', icon: FolderLock, active: activeTab === 'document_bank', onSelect: () => handleTabChange('document_bank') },
+                    { id: 'escalation', label: 'Escalation', group: 'people', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
+                    { id: 'rooms', label: 'Meeting Rooms', group: 'ops', icon: DoorOpen, active: activeTab === 'rooms', onSelect: () => handleTabChange('rooms') },
+                    { id: 'crm', label: 'Business Development', group: 'work', icon: TrendingUp, onSelect: () => router.push(`/${org?.id}/crm`) },
+                    { id: 'tasks', label: 'Task Manager', group: 'work', icon: ClipboardList, active: activeTab === 'tasks', onSelect: () => handleTabChange('tasks') },
+                    { id: 'ai_tickets', label: 'AI Automation', group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
+                    { id: 'grievance', label: 'HR & Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: shellUserName, detail: user?.email, photoUrl: shellUserPhoto }}
+                showUser={user?.user_metadata?.role !== 'org_super_admin'}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={toggleSidebar}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
-            {/* Sidebar */}
-            <aside className={`
-                w-72 bg-white border-r border-border flex flex-col inset-y-0 z-50 transition-all duration-300
-                fixed left-0
-                ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}
-                overflow-hidden
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-
-                <div className="p-4 lg:p-5 pb-2 flex-shrink-0">
-                    <div className="flex flex-col items-center gap-1 mb-3">
-        <img src="/autopilot-logo-new.png" alt="Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[10px] text-text-tertiary font-black uppercase tracking-[0.2em]">Super Admin Console</p>
-                    </div>
-                </div>
-
-                <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                    {/* Quick Action Row */}
-                    <div className="mb-8">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-6 mb-4 flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 bg-primary rounded-full animate-pulse"></span>
-                            Quick Actions
-                        </p>
-                        <div className="px-4 grid grid-cols-3 gap-2.5">
-                            {/* Primary Action: New Ticket */}
-                            <button
-                                type="button"
-                                onClick={() => setShowTicketCreateModal(true)}
-                                className="w-full flex flex-col items-center justify-center gap-1.5 p-2.5 bg-primary text-text-inverse rounded-xl hover:brightness-110 transition-all border border-primary shadow-sm min-h-[64px] cursor-pointer group"
-                                title="Create New Ticket"
-                            >
-                                <div className="w-7 h-7 bg-white/20 rounded-lg flex items-center justify-center text-white group-hover:scale-110 transition-transform">
-                                    <Plus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-tight text-center">New</span>
-                            </button>
-
-                            {/* Secondary Action: Add Member */}
-                            <button
-                                type="button"
-                                onClick={() => setShowAddMemberModal(true)}
-                                className="w-full flex flex-col items-center justify-center gap-1.5 p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 rounded-xl transition-all border border-emerald-300 shadow-2xs min-h-[64px] cursor-pointer group"
-                                title="Add Organization Member"
-                            >
-                                <div className="w-7 h-7 bg-emerald-200/80 rounded-lg flex items-center justify-center text-emerald-800 group-hover:scale-110 transition-transform">
-                                    <UserPlus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-tight text-center">Member</span>
-                            </button>
-
-                            {/* Utility Action: Scanner */}
-                            <button
-                                type="button"
-                                onClick={() => selectedPropertyId !== 'all' && setIsScannerModalOpen(true)}
-                                disabled={selectedPropertyId === 'all'}
-                                className={`w-full flex flex-col items-center justify-center gap-1.5 p-2.5 bg-slate-50 text-slate-800 rounded-xl transition-all border border-slate-200 shadow-2xs min-h-[64px] group ${
-                                    selectedPropertyId === 'all' 
-                                        ? 'opacity-40 cursor-not-allowed' 
-                                        : 'hover:bg-slate-100 cursor-pointer'
-                                }`}
-                                title={selectedPropertyId === 'all' ? 'Select a property first' : 'Stock Scanner'}
-                            >
-                                <div className="w-7 h-7 bg-slate-200 rounded-lg flex items-center justify-center text-slate-700 group-hover:scale-110 transition-transform">
-                                    <Scan className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-bold uppercase tracking-tight text-center">Scanner</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Core Operations */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Core Operations
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('overview')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'overview'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Dashboard
-                            </button>
-                            {!isOpsSuperAdmin && (
-                                <>
-                                    <button
-                                        onClick={() => handleTabChange('org_progress')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'org_progress'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Gauge className="w-4 h-4" />
-                                        Organization Progress
-                                    </button>
-                                    <button
-                                        onClick={() => handleTabChange('org_efficiency')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'org_efficiency'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <TrendingUp className="w-4 h-4" />
-                                        Org Efficiency
-                                    </button>
-                                    <button
-                                        onClick={() => handleTabChange('agent_console')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'agent_console'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Cpu className="w-4 h-4" />
-                                        Agent Console
-                                    </button>
-                                    <button
-                                        onClick={() => handleTabChange('wiki')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'wiki'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <BookOpen className="w-4 h-4" />
-                                        Wiki
-                                    </button>
-                                </>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('reports')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'reports'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FileBarChart className="w-4 h-4" />
-                                Reports
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Smartphone className="w-4 h-4" />
-                                Client Support
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Management Hub */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Management Hub
-                        </p>
-                        <div className="space-y-1">
-                            <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                            <HiringRequestsNavLink onNavigate={() => setSidebarOpen(false)} />
-                            <button
-                                onClick={() => handleTabChange('properties')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'properties'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Building2 className="w-4 h-4" />
-                                Property Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('users')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'users'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Users className="w-4 h-4" />
-                                User Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitor Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('revenue')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'revenue'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Coffee className="w-4 h-4" />
-                                Cafeteria Revenue
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water_logger')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'water_logger'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'water'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel_logger')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'diesel_logger'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity_logger')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'electricity_logger'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'electricity'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('roster')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'roster'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                Roster Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('stock_reports')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'stock_reports'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Package className="w-4 h-4" />
-                                Stock Reports
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ShoppingCart className="w-4 h-4" />
-                                Procurement
-                            </button>
-
-                            <button
-                                onClick={() => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <IndianRupee className="w-4 h-4" />
-                                Payment Tracker
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement', 'all', undefined, undefined, 'invoices')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FileCheck2 className="w-4 h-4" />
-                                Invoice Control
-                            </button>
-                            {isOrgSuperAdmin && (
-                                <button
-                                    onClick={() => handleTabChange('po-approvals')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'po-approvals'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <FileCheck2 className="w-4 h-4" />
-                                    PO Approvals
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('bounty')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'bounty'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Target className="w-4 h-4" />
-                                AOP Bounty
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement', 'all', undefined, undefined, 'vendor-discovery')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement' && searchParams.get('procurement_tab') === 'vendor-discovery'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <PhoneCall className="w-4 h-4" />
-                                Vendor Discovery (Meera)
-                            </button>
-                            {org && (
-                                <button
-                                    onClick={() => handleTabChange('meetings')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'meetings'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <Mic className="w-4 h-4" />
-                                    Meetings (Ira)
-                                </button>
-                            )}
-                            {/* Owner 2026-10-29: Meeting Assistant — record a meeting, get notes + tasks (Super Admin's own meetings) */}
-                            {isOrgSuperAdmin && (
-                                <button
-                                    onClick={() => handleTabChange('meeting_assistant')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'meeting_assistant'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <Mic className="w-4 h-4" />
-                                    Meeting Assistant
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardCheck className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ppm')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'ppm'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                PPM
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('assets')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'assets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Wrench className="w-4 h-4" />
-                                Assets
-                            </button>
-                            {/* The vault is reachable at PPM > Digital Audit > Document Bank —
-                                three stateful clicks with nothing on the way naming "documents".
-                                This is a direct entry to the same component, not a second copy. */}
-                            <button
-                                onClick={() => handleTabChange('document_bank')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'document_bank'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FolderLock className="w-4 h-4" />
-                                Document Bank
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('escalation')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'escalation'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <GitBranch className="w-4 h-4" />
-                                Escalation
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('rooms')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'rooms'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <DoorOpen className="w-4 h-4" />
-                                Meeting Rooms
-                            </button>
-                            <button
-                                onClick={() => router.push(`/${org?.id}/crm`)}
-                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary"
-                            >
-                                <TrendingUp className="w-4 h-4" />
-                                Business Development
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* System & Personal */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            System & Personal
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('tasks')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${activeTab === 'tasks'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <ClipboardList className={`w-4 h-4 transition-transform ${activeTab === 'tasks' ? '' : 'group-hover:scale-110'}`} />
-                                <span className="flex-1 text-left">Task Manager</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ai_tickets')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${activeTab === 'ai_tickets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <Bot className={`w-4 h-4 transition-transform ${activeTab === 'ai_tickets' ? '' : 'group-hover:scale-110'}`} />
-                                AI Automation
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('grievance')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${activeTab === 'grievance'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <ShieldCheck className="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
-                                <span className="flex-1 text-left">HR & Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => setShowFeedbackModal(true)}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary`}
-                            >
-                                <MessageSquarePlus className="w-4 h-4" />
-                                Feedback / Bug
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                <div className="pt-3 border-t border-border px-4 pb-6 flex-shrink-0 bg-white">
-                    {/* User Profile Section */}
-                    {user?.user_metadata?.role !== 'org_super_admin' && (
-                        <div className="flex items-center gap-2 px-1 mb-2">
-                            <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center text-text-inverse font-bold text-xs">
-                                {user?.email?.[0].toUpperCase() || 'O'}
-                            </div>
-                            <div className="flex flex-col overflow-hidden">
-                                <span className="font-display font-semibold text-xs text-text-primary truncate">
-                                    {user?.user_metadata?.full_name || 'Super Admin'}
-                                </span>
-                                <span className="text-[9px] text-text-tertiary truncate font-body font-medium">
-                                    {user?.email}
-                                </span>
-                            </div>
-                        </div>
-                    )}
-
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="flex items-center gap-2 px-3 py-2 text-text-tertiary hover:text-red-400 hover:bg-red-500/10 rounded-lg w-full transition-smooth text-xs font-bold group"
-                    >
-                        <LogOut className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                        Sign Out
-                    </button>
-                </div>
-            </aside>
-
+            {/* Owner 2026-11-30: Feedback / Bug (sidebar row and avatar menu) opens the app-wide form */}
+            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
             <SignOutModal
                 isOpen={showSignOutModal}
                 onClose={() => setShowSignOutModal(false)}
@@ -1541,21 +1064,42 @@ const OrgAdminDashboard = () => {
             />
 
             {/* Main Content */}
-            {/* Owner 2026-10-26: globals.css redefines .p-4 (32px) after the utilities, so on phones it beat pt-16 and the top of
-                each tab sat under the fixed 64px bar; max-md:!pt-16 gives phones the full room back (md and up unchanged). */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 w-full lg:ml-72 bg-white transition-all duration-300 overflow-y-auto ${activeTab === 'overview' ? 'pt-16 px-4 pb-4 md:p-6 lg:p-8' : activeTab === 'requests' ? 'pt-16 lg:pt-0 lg:p-12' : 'pt-16 lg:pt-0 p-4 md:p-8 lg:p-12 max-md:!pt-16'}`}>
-                {(showCommandCenter || dashboardContent !== undefined) && (
-                    <div className="lg:hidden fixed top-0 inset-x-0 h-14 bg-white border-b border-border flex items-center gap-3 px-4 z-30">
-                        <button type="button" aria-label="Open menu" onClick={() => setSidebarOpen(true)} className="p-2 text-text-secondary"><Menu className="w-6 h-6" /></button>
-                        <span className="font-semibold">{dashboardContent !== undefined ? 'Petty Cash' : 'Dashboard'}</span>
-                    </div>
-                )}
+            <main id="main-scroll-container" className={`flex-1 min-w-0 w-full bg-white transition-[margin] duration-300 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30). Overview keeps its own title row (with the
+                    property selector) on desktop, and Petty Cash (shared content slot) draws its own page header, so on those
+                    two the bar is shown on phones and tablets only, where it carries the menu button. */}
+                <AppHeader
+                    className={showCommandCenter || dashboardContent !== undefined ? 'lg:hidden' : ''}
+                    title={dashboardContent !== undefined ? 'Petty Cash' : showCommandCenter ? 'Dashboard' : (
+                        <span className="capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</span>
+                    )}
+                    subtitle={showCommandCenter || dashboardContent !== undefined ? undefined : <span className="hidden md:inline">Manage your organization&apos;s resources.</span>}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    property={showCommandCenter || dashboardContent !== undefined ? undefined : (renderPropertySelector() || undefined)}
+                    actions={activeTab === 'requests' ? (
+                        <>
+                            {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
+                            <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreateModal(true)} />
+                            {/* Requests View Switcher (shared with the Tech console) */}
+                            <RequestsViewSwitcher view={requestsView} onChange={changeRequestsView} />
+                        </>
+                    ) : undefined}
+                    user={{ name: shellUserName, photoUrl: shellUserPhoto }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
+                {/* Content padding as before (globals.css redefines .p-4 as 32px). The old fixed phone bar needed pt-16 here
+                    (owner 2026-10-26); the shell's bar sits in the flow, so that is gone. Requests: the list sets its own
+                    phone padding (RequestsWorkspace), so none here below `lg`. */}
+                <div className={activeTab === 'overview' ? 'px-4 pt-2 pb-4 md:p-6 lg:p-8' : activeTab === 'requests' ? 'lg:p-12' : 'p-4 md:p-8 lg:p-12'}>
                 {dashboardContent ?? (<>
 
 
             {/* Overview IS the Command Center board — same tab, same URL, same chrome;
-                only what sits inside <main> changes. It gets its own thin header (not the
-                shared one below, which is skipped for this tab) so the property selector
+                only what sits inside <main> changes. It gets its own thin header (the shell's
+                top bar is phone/tablet only on this tab) so the property selector
                 that scopes every other tab is available here too — the board's cards read
                 the same selectedPropertyId via the propertyId prop. */}
             {showCommandCenter ? (
@@ -1583,44 +1127,6 @@ const OrgAdminDashboard = () => {
                 </div>
             ) : (
             <>
-
-                {/* Shared Header for all tabs except Overview (which has its own high-fidelity header) */}
-                {activeTab !== 'overview' && (
-                    <header className="fixed top-0 left-0 right-0 lg:static h-16 bg-white border-b border-border/10 flex justify-between items-center px-4 md:px-8 lg:px-0 mb-10 z-30">
-                        <div className="flex items-center gap-4">
-                            {/* Mobile Menu Toggle */}
-                            <button
-                                onClick={() => setSidebarOpen(true)}
-                                className="p-2 -ml-2 lg:hidden text-text-tertiary hover:text-text-primary transition-colors"
-                            >
-                                <Menu className="w-6 h-6" />
-                            </button>
-                            <div>
-                                <h1 className="text-2xl md:text-3xl font-display font-semibold text-text-primary tracking-tight capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</h1>
-                                <p className="hidden md:block text-text-tertiary text-xs font-body font-medium mt-1">Manage your organization's resources.</p>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-4">
-
-                            {/* Property Selector for Requests/Other tabs */}
-                            {renderPropertySelector()}
-
-                            {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
-                            {activeTab === 'requests' && (
-                                <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreateModal(true)} />
-                            )}
-
-                            {/* Requests View Switcher (shared with the Tech console) */}
-                            {activeTab === 'requests' && (
-                                <RequestsViewSwitcher view={requestsView} onChange={changeRequestsView} />
-                            )}
-                            <div className={`flex flex-col items-end ${activeTab === 'requests' ? 'max-md:hidden' : ''}`}>
-                                <span className="text-sm font-display font-semibold text-text-primary tracking-tight">System Status</span>
-                                <span className="text-[10px] text-primary font-bold uppercase tracking-widest">Online</span>
-                            </div>
-                        </div>
-                    </header>
-                )}
 
                 <AnimatePresence mode="wait">
                     <motion.div
@@ -2080,6 +1586,7 @@ const OrgAdminDashboard = () => {
             )}
 
                 </>)}
+                </div>
 </main>
 
             {/* Modals — outside the tab branches so they stay mounted on every tab */}

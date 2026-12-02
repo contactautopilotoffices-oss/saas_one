@@ -19,6 +19,7 @@ export default function HiringManagerCandidates({ orgId, refreshVersion = 0 }: {
     const [departments, setDepartments] = useState<{ department: string; open: number; waiting: number; onHold: number }[]>([]);
     const [reload, setReload] = useState(0);
     const [review, setReview] = useState<{ positionId: string; candidate: HmPosition['candidates'][number] } | null>(null);
+    const [warning, setWarning] = useState('');
     useEffect(() => {
         const ctrl = new AbortController();
         void api<{ positions: HmPosition[]; departments?: typeof departments }>(`/api/recruitment/hiring-manager${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
@@ -33,6 +34,7 @@ export default function HiringManagerCandidates({ orgId, refreshVersion = 0 }: {
                 <h2 className="flex items-center gap-2 font-display text-base font-semibold text-text-primary"><Users className="h-4 w-4" aria-hidden />Candidates for your roles</h2>
                 <p className="text-xs text-text-secondary">Where each candidate stands, the interviews, the panel&rsquo;s scorecards and their assignment. Salary figures stay with HR.</p>
             </div>}
+            {warning && <p role="status" className="rounded-lg bg-warning/15 px-3 py-2 text-sm text-text-primary">{warning}</p>}
             {departments.map(d => <div key={d.department} className={`${CARD} px-4 py-3`}>
                 <h2 className="font-semibold">{d.department} hiring</h2>
                 <p className="text-sm text-text-secondary">{d.open} approved · {d.waiting} awaiting approval · {d.onHold} on hold</p>
@@ -67,13 +69,17 @@ export default function HiringManagerCandidates({ orgId, refreshVersion = 0 }: {
                 </div>
             ))}
             {review && <ManagerReview orgId={orgId} {...review} onClose={() => setReview(null)}
-                onSaved={() => { setReview(null); setReload(n => n + 1); }} />}
+                onSaved={noteMissing => {
+                    setWarning(noteMissing ? `${review.candidate.name} moved forward. Screening note hasn’t been saved.` : '');
+                    setReview(null);
+                    setReload(n => n + 1);
+                }} />}
         </section>
     );
 }
 
 function ManagerReview({ orgId, positionId, candidate, onClose, onSaved }: {
-    orgId: string; positionId: string; candidate: HmPosition['candidates'][number]; onClose: () => void; onSaved: () => void;
+    orgId: string; positionId: string; candidate: HmPosition['candidates'][number]; onClose: () => void; onSaved: (screeningNoteMissing: boolean) => void;
 }) {
     const [decision, setDecision] = useState('feedback');
     const [note, setNote] = useState('');
@@ -83,15 +89,15 @@ function ManagerReview({ orgId, positionId, candidate, onClose, onSaved }: {
     const propose = decision === 'select' && (candidate.reviewStage ?? candidate.stage) === 'final_select';
     const save = async () => {
         setBusy(true); setError('');
-        const res = await api<{ ok: true }>('/api/recruitment/hiring-manager', { json: {
+        const res = await api<{ ok: true; screeningNoteMissing: boolean }>('/api/recruitment/hiring-manager', { json: {
             orgId, positionId, memberId: candidate.memberId, expectedStage: candidate.stage, decision, note,
             ...(propose && amount ? { proposedCtc: Number(amount) } : {}),
         } });
         setBusy(false);
-        if (res.ok) onSaved(); else setError(res.error);
+        if (res.ok) onSaved(res.data.screeningNoteMissing); else setError(res.error);
     };
     return <Dialog open onClose={() => { if (!busy) onClose(); }} title={`Review ${candidate.name}`} labelId="hiring-manager-review"
-        footer={<button type="button" className={BTN_PRIMARY} disabled={busy || decision !== 'select' && !note.trim() || propose && (!amount || Number(amount) <= 0)} onClick={() => void save()}>{propose ? 'Select and start offer approval' : 'Save review'}</button>}>
+        footer={<button type="button" className={BTN_PRIMARY} disabled={busy || decision !== 'select' && !note.trim() || propose && (!amount || Number(amount) <= 0)} onClick={() => void save()}>{propose ? 'Select and move to Pending Approval' : 'Save review'}</button>}>
         <div className="space-y-3">
             <label className="block"><span className={LABEL}>Decision</span>
                 <select value={decision} onChange={e => setDecision(e.target.value)} className={`${INPUT} mt-1 w-full`}>

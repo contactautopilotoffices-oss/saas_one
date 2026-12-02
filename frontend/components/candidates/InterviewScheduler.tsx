@@ -14,7 +14,7 @@ import CallInsightsView from './CallInsightsView';
 import { CandidateOffers } from './OffersView';
 import { REMARK_MAX } from './Remarks';
 import { StageOptions } from './stage-ui';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 import { FormGroup, K_FORM_LABEL } from './page-kit';
 
 // The Meeting Assistant's call and recorder, loaded only when opened (they bring the video library with them).
@@ -71,7 +71,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     orgId: string; record: CandidateRecord; position: Position; member: PositionMember; stages: StageDef[];
     onCancel: () => void;
     /** The interview was made (the history and the board refetch). `moved` is the stage's name when they were moved too. */
-    onSaved: (moved: string | null) => void;
+    onSaved: (moved: string | null, screeningNoteMissing: boolean) => void;
 }) {
     const { notify, reportError } = useUi();
     const [round,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:round`,() => position.interviewRounds?.[0] ?? roundFor(stages, member.stage));
@@ -90,7 +90,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [toEmail, setToEmail] = useState(canEmail);
     const [toInterviewers, setToInterviewers] = useState(true);
     const [busy, setBusy] = useState(false);
-    const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null } | null>(null);
+    const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null; screeningNoteMissing: boolean } | null>(null);
 
     const [people, setPeople] = useState<Person[] | null>(null);
     useEffect(() => {
@@ -121,7 +121,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const save = async () => {
         if (!at || !round.trim() || busy) return;
         setBusy(true);
-        const res = await api<{ interview: Interview; sent: InterviewSend[] }>('/api/candidates/interviews', {
+        const res = await api<{ interview: Interview; sent: InterviewSend[]; screeningNoteMissing: boolean }>('/api/candidates/interviews', {
             json: {
                 orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode,
                 ...(venue.trim() ? { venue: venue.trim() } : {}), interviewerIds: [...picked], ...(note.trim() ? { note: note.trim() } : {}),
@@ -133,7 +133,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         const moved = moveTo ? findStage(stages, moveTo)?.name ?? null : null;
         clearround();clearat();clearmode();clearvenue();clearnote();clearmoveTo();
         setDone({ ...res.data, moved });
-        onSaved(moved);
+        onSaved(moved, res.data.screeningNoteMissing);
     };
 
     if (done) {
@@ -141,6 +141,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         return (
             <div className={`${WELL} mt-3 space-y-3 px-3 py-3`}>
                 <p className="flex items-center gap-x-2 text-sm font-semibold text-text-primary"><Check className="h-4 w-4 text-green-700" aria-hidden />Interview scheduled: {done.interview?.round ?? round}, {interviewWhen(at)}{done.moved ? ` · moved to ${done.moved}` : ''}</p>
+                {done.screeningNoteMissing && <Tag tone="warn">Screening note missing</Tag>}
                 {done.interview?.joinUrl && (
                     <div>
                         <p className={LABEL}>The link, for everyone: interviewers go straight in, {first} waits to be let in</p>
@@ -307,17 +308,15 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
         notify('Analysing the interview again', 'info');
         setReload(n => n + 1);
     };
-    const [analysisConsentFor, setAnalysisConsentFor] = useState<string | null>(null);
     const record_ = async (i: Interview) => {
         if (starting) return;
         setStarting(i.id);
         const [res, people] = await Promise.all([
-            api<{ meetingId: string; title: string }>('/api/candidates/interviews/record', { json: { orgId, candidateId: record.candidateId, interviewId: i.id, analysisConsent: analysisConsentFor === i.id } }),
+            api<{ meetingId: string; title: string }>('/api/candidates/interviews/record', { json: { orgId, candidateId: record.candidateId, interviewId: i.id } }),
             api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: '1' })}`),
         ]);
         setStarting(null);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        setAnalysisConsentFor(null);
         setOpened({ kind: 'record', meetingId: res.data.meetingId, title: res.data.title, people: (people.ok ? people.data.people : []).map(p => ({ id: p.id, name: p.name, department: p.department ?? null })) });
     };
     // `at`: when the list was loaded (the links of interviews more than 3 hours past are not shown)
@@ -404,7 +403,6 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                         )}
                         {i.status !== 'cancelled' && i.status !== 'no_show' && i.mode === 'in_person' && (!i.meeting || ['recording', 'failed', 'deleted', 'discarded'].includes(i.meeting.status)) && (
                             <div className="mt-2.5">
-                                <label className="mb-2 flex items-center gap-2 text-sm text-text-secondary"><input type="checkbox" checked={analysisConsentFor === i.id} onChange={e => setAnalysisConsentFor(e.target.checked ? i.id : null)} />The candidate agreed to AI analysis of this recorded interview.</label>
                                 <button type="button" onClick={() => void record_(i)} disabled={!!starting} className={BTN_PRIMARY}>
                                     {starting === i.id ? <Spinner /> : <Mic className="h-4 w-4" />}{i.meeting?.status === 'recording' ? 'Continue recording' : 'Record interview'}
                                 </button>

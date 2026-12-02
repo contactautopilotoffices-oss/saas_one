@@ -93,6 +93,7 @@ const CreateInput = z.object({
   emailTemplateId: z.string().nullish(),
   mailConnectionId: z.string().regex(UUID).nullish(),
   expectedStage: z.string().min(1).max(80).optional(),
+  jobApplication: z.boolean().optional(),
 }).refine(input => Boolean(input.applicationIds) !== Boolean(input.search) && !(input.search && input.expectedStage),
   "Choose candidates from the list or use all matches in the search.");
 
@@ -112,6 +113,13 @@ const templateOf = (s: OutreachSettings, id: string | null | undefined, channel:
   return t;
 };
 
+function requireApplicationLink(whatsapp: OutreachTemplate | null, email: OutreachTemplate | null) {
+  if ((whatsapp && !whatsapp.params?.includes("application_link")) ||
+      (email && !/\{\{\s*application_link\s*\}\}/.test(email.body))) {
+    throw new CandidateActionError(400, "The selected template needs the application link. Update it in Outreach → Templates.");
+  }
+}
+
 /** Queues a bulk send to the people picked; returns it (nothing has gone out yet). */
 export async function createCampaign(client: SupabaseClient, orgId: string, by: Actor, body: unknown, opts: { source?: "manual" | "auto"; requisitionId?: string | null } = {}): Promise<CampaignSummary> {
   const parsed = CreateInput.safeParse(body ?? {});
@@ -120,6 +128,7 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   const wa = templateOf(settings, input.whatsappTemplateId, "whatsapp");
   const em = templateOf(settings, input.emailTemplateId, "email");
+  if (input.jobApplication) requireApplicationLink(wa, em);
   if (!wa && !em) throw new CandidateActionError(400, "Pick a WhatsApp template, an email template, or both.");
   let mailConnectionId: string | null = null;
   if (em) {
@@ -391,6 +400,7 @@ export async function previewCampaign(client: SupabaseClient, orgId: string, bod
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   const wa = templateOf(settings, input.data.whatsappTemplateId, "whatsapp");
   const em = templateOf(settings, input.data.emailTemplateId, "email");
+  if (input.data.jobApplication) requireApplicationLink(wa, em);
   let ids = [...new Set(input.data.applicationIds)];
   let recipients = ids.length;
   if (input.data.search) {

@@ -3,6 +3,7 @@ import { after, NextResponse } from "next/server";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/candidates/interview-analysis";
+import { listScorecardInterviews } from "@/backend/lib/candidates/hiring";
 import { defaultInterviewDeps, interviewPanelPeople, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
 import { interviewsBetween } from "@/backend/lib/candidates/recruitment-dashboard";
 import { suggestInterviewSlots } from "@/backend/lib/candidates/interview-availability";
@@ -48,15 +49,15 @@ export async function GET(request: Request) {
     }
     const candidateId = params.get("candidateId") ?? "";
     if (!UUID.test(candidateId)) return NextResponse.json({ error: "candidateId is required" }, { status: 400 });
+    if (params.get("view") === "scorecards") {
+      return NextResponse.json({ interviews: await listScorecardInterviews(auth.admin, auth.orgId, candidateId.toLowerCase()) });
+    }
     const interviews = await listInterviews(auth.admin, auth.orgId, candidateId.toLowerCase(), defaultInterviewDeps(url.origin, auth.orgId).appUrl);
     if (!meetingLinkKnownMissing()) {
-      const missing = interviews.filter((i) => i.meetingId && i.meeting?.status === "ready" && !i.analysis).map((i) => i.meetingId!);
-      const allowed = missing.length ? await auth.admin.from('interview_analysis_consents').select('meeting_id')
-        .eq('organization_id', auth.orgId).eq('candidate_id', candidateId).in('meeting_id', missing).limit(3) : null;
-      if (allowed?.data?.length) {
-        const consented = allowed.data.map(row => String(row.meeting_id));
+      const pending = [...new Set(interviews.flatMap(i => i.meetingId && i.meeting?.status === "ready" && (!i.analysis || i.analysis.status === "uploaded") ? [i.meetingId] : []))].slice(0, 3);
+      if (pending.length) {
         after(async () => {
-          for (const meetingId of consented) {
+          for (const meetingId of pending) {
             await ensureInterviewAnalysis(auth.admin, meetingId, { orgId: auth.orgId });
           }
         });

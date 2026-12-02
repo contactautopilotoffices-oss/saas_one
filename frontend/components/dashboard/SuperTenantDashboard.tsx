@@ -2,9 +2,9 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-    LayoutDashboard, Ticket as TicketIcon, Settings, LogOut, Plus,
+    LayoutDashboard, Ticket as TicketIcon, Settings, Plus,
     CheckCircle2, UsersRound, UserCircle,
-    Calendar, Building2, ChevronRight, Menu, X,
+    Calendar, Building2, ChevronRight,
     ChevronDown, Briefcase, Clock, Activity, AlertCircle,
   MessageSquarePlus
 } from 'lucide-react';
@@ -17,8 +17,9 @@ import TenantTicketingDashboard from '@/frontend/components/tickets/TenantTicket
 import TenantRoomBooking from '@/frontend/components/meeting-rooms/TenantRoomBooking';
 import SettingsView from './SettingsView';
 import TicketCard, { TICKET_GRID_CLASS } from '@/frontend/components/shared/TicketCard';
-import NotificationBell from './NotificationBell';
-import PendingActionsBell from './PendingActionsBell';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Filter } from 'lucide-react';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
@@ -161,6 +162,11 @@ const SuperTenantDashboard = () => {
 
     const [activeTab, setActiveTabState] = useState<Tab>((searchParams.get('tab') as Tab) || 'overview');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Unified app shell (owner 2026-11-30): on desktop the sidebar can shrink to an icon rail (remembered per browser).
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('super-tenant-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
+    const shellUserName = (user?.user_metadata?.full_name as string | undefined) || user?.email || 'Super Client';
+    const shellUserPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
     const [showSignOutModal, setShowSignOutModal] = useState(false);
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const [showPropDropdown, setShowPropDropdown] = useState(false);
@@ -464,96 +470,6 @@ const SuperTenantDashboard = () => {
         <div className="min-h-screen bg-background flex items-center justify-center">
             <Loader size="lg" />
         </div>
-    );
-
-    // ── Sidebar nav ─────────────────────────────────────────────────────────────
-
-    const navGroups = [
-        {
-            label: 'Core',
-            items: [
-                { id: 'overview' as Tab, label: 'Dashboard', icon: LayoutDashboard },
-                { id: 'requests' as Tab, label: 'My Requests', icon: TicketIcon },
-            ],
-        },
-        {
-            label: 'Services',
-            items: [
-                { id: 'visitors' as Tab, label: 'Visitor Management', icon: UsersRound },
-                { id: 'room_booking' as Tab, label: 'Meeting Rooms', icon: Calendar },
-            ],
-        },
-        {
-            label: 'Account',
-            items: [
-                { id: 'settings' as Tab, label: 'Settings', icon: Settings },
-                { id: 'profile' as Tab, label: 'Profile', icon: UserCircle },
-            ],
-        },
-    ];
-
-    const SidebarContent = () => (
-        <>
-            {/* Quick Action */}
-            <div className="px-4 pt-4 pb-3">
-                
-                    <button
-                        onClick={() => setShowFeedbackModal(true)}
-                        className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${active ? 'bg-primary text-white font-semibold' : 'text-text-secondary hover:text-text-primary hover:bg-muted' } group"
-                    >
-                        <MessageSquarePlus className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                        Feedback / Bug
-                    </button>
-
-            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-
-<button
-                    onClick={() => { setActiveTab('create_request'); setSidebarOpen(false); }}
-                    disabled={!selectedPropertyId}
-                    className="w-full flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-xl text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-50"
-                >
-                    <Plus className="w-4 h-4" />
-                    New Request
-                </button>
-            </div>
-
-            {/* Nav */}
-            <nav className="flex-1 px-4 py-3 space-y-5 overflow-y-auto min-h-0 custom-scrollbar">
-                {navGroups.map(group => (
-                    <div key={group.label}>
-                        <p className="text-[10px] font-bold uppercase tracking-widest text-text-secondary mb-1.5 px-2">{group.label}</p>
-                        <div className="space-y-0.5">
-                            {group.items.map(item => {
-                                const active = activeTab === item.id;
-                                return (
-                                    <button
-                                        key={item.id}
-                                        onClick={() => { setActiveTab(item.id); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${active ? 'bg-primary text-white font-semibold'
-                                            : 'text-text-secondary hover:text-text-primary hover:bg-muted'
-                                            }`}
-                                    >
-                                        <item.icon className="w-4 h-4 flex-shrink-0" />
-                                        {item.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </div>
-                ))}
-            </nav>
-
-            {/* Footer */}
-            <div className="px-4 pb-12 pt-4 border-t border-border flex-shrink-0 bg-surface">
-                <button
-                    onClick={() => setShowSignOutModal(true)}
-                    className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm text-error hover:bg-error/10 transition-colors"
-                >
-                    <LogOut className="w-4 h-4" />
-                    Sign Out
-                </button>
-            </div>
-        </>
     );
 
     // ── Overview Tab ─────────────────────────────────────────────────────────────
@@ -977,148 +893,116 @@ const SuperTenantDashboard = () => {
 
     return (
         <div className="h-screen w-full bg-background text-foreground flex overflow-hidden">
+            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
 
-            {/* Mobile overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/20 z-[60]" onClick={() => setSidebarOpen(false)} />
-                )}
-            </AnimatePresence>
-
-            {/* Mobile Sidebar */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.aside initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }}
-                        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                        className="fixed left-0 inset-y-0 w-72 bg-surface border-r border-border flex flex-col z-[70] shadow-2xl overflow-hidden">
-                        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-                            <div className="flex items-center gap-2">
-                                <div className="w-7 h-7 bg-primary rounded-lg flex items-center justify-center">
-                                    <Building2 className="w-4 h-4 text-white" />
-                                </div>
-                                <span className="text-sm font-bold text-text-primary">Super Client</span>
-                            </div>
-                            <button onClick={() => setSidebarOpen(false)} className="p-1.5 rounded-lg hover:bg-muted text-text-secondary">
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-                        <div className="flex-1 flex flex-col min-h-0"><SidebarContent /></div>
-                    </motion.aside>
-                )}
-            </AnimatePresence>
-
-            {/* Desktop Sidebar */}
-            <aside className="hidden md:flex flex-col w-60 lg:w-64 xl:w-72 border-r border-border bg-surface sticky top-0 h-screen overflow-hidden min-h-0">
-                <div className="px-5 py-5 border-b border-border">
-                    <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 bg-primary rounded-xl flex items-center justify-center">
-                            <Building2 className="w-4 h-4 text-white" />
-                        </div>
-                        <div>
-                            <p className="text-[10px] font-bold uppercase tracking-widest text-text-secondary leading-none">Super Client</p>
-                            <p className="text-sm font-bold text-text-primary">Portfolio Portal</p>
-                        </div>
-                    </div>
-                </div>
-                <div className="flex-1 flex flex-col min-h-0"><SidebarContent /></div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30). Always shown on desktop (collapsible to a rail), a drawer on phones. */}
+            <AppSidebar
+                caption="Super Client"
+                ariaLabel="Super client portal"
+                zClass="z-[60]"
+                quickActions={[{
+                    id: 'new-request', label: 'New Request', icon: Plus,
+                    onSelect: () => { if (selectedPropertyId) setActiveTab('create_request'); },
+                }]}
+                items={[
+                    { id: 'overview', label: 'Dashboard', group: 'home', icon: LayoutDashboard, active: activeTab === 'overview', onSelect: () => setActiveTab('overview') },
+                    { id: 'requests', label: 'My Requests', group: 'work', icon: TicketIcon, active: activeTab === 'requests', onSelect: () => setActiveTab('requests') },
+                    { id: 'visitors', label: 'Visitor Management', group: 'ops', icon: UsersRound, active: activeTab === 'visitors', onSelect: () => setActiveTab('visitors') },
+                    { id: 'room_booking', label: 'Meeting Rooms', group: 'ops', icon: Calendar, active: activeTab === 'room_booking', onSelect: () => setActiveTab('room_booking') },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => setActiveTab('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => setActiveTab('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: shellUserName, detail: user?.email || undefined, photoUrl: shellUserPhoto }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             {/* Main Area */}
-            <div id="main-scroll-container" className="flex-1 flex flex-col min-w-0 overflow-y-auto">
+            <div id="main-scroll-container" className={`flex-1 flex flex-col min-w-0 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
-                {/* Header */}
-                <header className="sticky top-0 z-40 bg-surface border-b border-border">
-                    <div className="h-14 px-4 sm:px-6 flex items-center justify-between gap-2">
-
-                        {/* Left: mobile menu + title */}
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                            <button onClick={() => setSidebarOpen(true)} className="md:hidden shrink-0 p-2 rounded-lg border border-border text-text-secondary hover:bg-muted transition-colors">
-                                <Menu className="w-4 h-4" />
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={tabInfo[activeTab].title}
+                    subtitle={tabInfo[activeTab].subtitle}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    actions={activeTab === 'overview' ? (
+                        /* Time Period Filter — desktop only; mobile shown inside overview content */
+                        <div className="hidden md:flex items-center bg-slate-600/80 backdrop-blur-sm rounded-full p-1 shadow-inner">
+                            <button
+                                onClick={() => setTimePeriod('today')}
+                                className={`px-3 py-1 text-[9px] font-black uppercase tracking-widest rounded-full transition-all ${timePeriod === 'today'
+                                    ? 'bg-yellow-400 text-slate-900 shadow-md'
+                                    : 'text-white/80 hover:text-white'}`}
+                            >
+                                Today
                             </button>
-                            <div className="min-w-0">
-                                <h1 className="text-sm font-bold text-text-primary leading-tight truncate">{tabInfo[activeTab].title}</h1>
-                                <p className="text-xs text-text-secondary leading-tight truncate hidden sm:block">{tabInfo[activeTab].subtitle}</p>
-                            </div>
+                            <button
+                                onClick={() => setTimePeriod('thismonth')}
+                                className={`px-3 py-1 text-[9px] font-black uppercase tracking-widest rounded-full transition-all ${timePeriod === 'thismonth'
+                                    ? 'bg-yellow-400 text-slate-900 shadow-md'
+                                    : 'text-white/80 hover:text-white'}`}
+                            >
+                                This Month
+                            </button>
+                            <button
+                                onClick={() => setTimePeriod('all')}
+                                className={`px-3 py-1 text-[9px] font-black uppercase tracking-widest rounded-full transition-all ${timePeriod === 'all'
+                                    ? 'bg-yellow-400 text-slate-900 shadow-md'
+                                    : 'text-white/80 hover:text-white'}`}
+                            >
+                                All Time
+                            </button>
                         </div>
+                    ) : undefined}
+                    property={
+                        /* Property dropdown — always visible in header */
+                        <div className="relative">
+                            <button
+                                onClick={() => setShowPropDropdown(v => !v)}
+                                className="flex items-center gap-2 px-3 py-2 bg-surface border border-border rounded-xl text-sm font-semibold text-text-primary hover:bg-muted transition-colors shadow-sm"
+                            >
+                                <Building2 className="w-4 h-4 text-primary" />
+                                <span className="max-w-[140px] truncate hidden sm:block">{selectedPropertyName}</span>
+                                <ChevronDown className={`w-3.5 h-3.5 text-text-secondary transition-transform ${showPropDropdown ? 'rotate-180' : ''}`} />
+                            </button>
 
-                        {/* Right: Property dropdown + desktop time filter + avatar */}
-                        <div className="flex items-center gap-4 shrink-0">
-                            <PendingActionsBell />
-                            <NotificationBell />
-
-                            {/* Time Period Filter — desktop only; mobile shown inside overview content */}
-                            {activeTab === 'overview' && (
-                                <div className="hidden md:flex items-center bg-slate-600/80 backdrop-blur-sm rounded-full p-1 shadow-inner">
-                                    <button
-                                        onClick={() => setTimePeriod('today')}
-                                        className={`px-3 py-1 text-[9px] font-black uppercase tracking-widest rounded-full transition-all ${timePeriod === 'today'
-                                            ? 'bg-yellow-400 text-slate-900 shadow-md'
-                                            : 'text-white/80 hover:text-white'}`}
-                                    >
-                                        Today
-                                    </button>
-                                    <button
-                                        onClick={() => setTimePeriod('thismonth')}
-                                        className={`px-3 py-1 text-[9px] font-black uppercase tracking-widest rounded-full transition-all ${timePeriod === 'thismonth'
-                                            ? 'bg-yellow-400 text-slate-900 shadow-md'
-                                            : 'text-white/80 hover:text-white'}`}
-                                    >
-                                        This Month
-                                    </button>
-                                    <button
-                                        onClick={() => setTimePeriod('all')}
-                                        className={`px-3 py-1 text-[9px] font-black uppercase tracking-widest rounded-full transition-all ${timePeriod === 'all'
-                                            ? 'bg-yellow-400 text-slate-900 shadow-md'
-                                            : 'text-white/80 hover:text-white'}`}
-                                    >
-                                        All Time
-                                    </button>
-                                </div>
-                            )}
-
-                            {/* Property dropdown — always visible in header */}
-                            <div className="relative">
-                                <button
-                                    onClick={() => setShowPropDropdown(v => !v)}
-                                    className="flex items-center gap-2 px-3 py-2 bg-surface border border-border rounded-xl text-sm font-semibold text-text-primary hover:bg-muted transition-colors shadow-sm"
-                                >
-                                    <Building2 className="w-4 h-4 text-primary" />
-                                    <span className="max-w-[140px] truncate hidden sm:block">{selectedPropertyName}</span>
-                                    <ChevronDown className={`w-3.5 h-3.5 text-text-secondary transition-transform ${showPropDropdown ? 'rotate-180' : ''}`} />
-                                </button>
-
-                                {showPropDropdown && (
-                                    <>
-                                        <div className="fixed inset-0 z-10" onClick={() => setShowPropDropdown(false)} />
-                                        <div className="absolute right-0 top-full mt-1.5 z-20 bg-surface border border-border rounded-xl shadow-lg py-1.5 min-w-[200px] max-h-60 overflow-y-auto">
-                                            <button
-                                                onClick={() => { setSelectedPropertyId('all'); setShowPropDropdown(false); }}
-                                                className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${selectedPropertyId === 'all' ? 'bg-primary/10 text-primary font-semibold' : 'text-text-primary hover:bg-muted'}`}>
-                                                <div className="font-medium">All Properties</div>
-                                                <div className="text-[10px] text-text-secondary">Portfolio View</div>
+                            {showPropDropdown && (
+                                <>
+                                    <div className="fixed inset-0 z-10" onClick={() => setShowPropDropdown(false)} />
+                                    <div className="absolute right-0 top-full mt-1.5 z-20 bg-surface border border-border rounded-xl shadow-lg py-1.5 min-w-[200px] max-h-60 overflow-y-auto">
+                                        <button
+                                            onClick={() => { setSelectedPropertyId('all'); setShowPropDropdown(false); }}
+                                            className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${selectedPropertyId === 'all' ? 'bg-primary/10 text-primary font-semibold' : 'text-text-primary hover:bg-muted'}`}>
+                                            <div className="font-medium">All Properties</div>
+                                            <div className="text-[10px] text-text-secondary">Portfolio View</div>
+                                        </button>
+                                        <div className="my-1 border-t border-border" />
+                                        {assignedProperties.map(p => (
+                                            <button key={p.property_id}
+                                                onClick={() => { setSelectedPropertyId(p.property_id); setShowPropDropdown(false); }}
+                                                className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${selectedPropertyId === p.property_id ? 'bg-primary/10 text-primary font-semibold' : 'text-text-primary hover:bg-muted'}`}>
+                                                <div className="font-medium truncate">{p.properties?.name}</div>
+                                                {p.properties?.code && <div className="text-[10px] text-text-secondary">{p.properties.code}</div>}
                                             </button>
-                                            <div className="my-1 border-t border-border" />
-                                            {assignedProperties.map(p => (
-                                                <button key={p.property_id}
-                                                    onClick={() => { setSelectedPropertyId(p.property_id); setShowPropDropdown(false); }}
-                                                    className={`w-full text-left px-4 py-2.5 text-sm transition-colors ${selectedPropertyId === p.property_id ? 'bg-primary/10 text-primary font-semibold' : 'text-text-primary hover:bg-muted'}`}>
-                                                    <div className="font-medium truncate">{p.properties?.name}</div>
-                                                    {p.properties?.code && <div className="text-[10px] text-text-secondary">{p.properties.code}</div>}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </>
-                                )}
-                            </div>
-
-                            {/* Avatar */}
-                            <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
-                                {user?.email?.charAt(0).toUpperCase() || 'S'}
-                            </div>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
                         </div>
-                    </div>
-                </header>
+                    }
+                    showPendingBell
+                    user={{ name: shellUserName, photoUrl: shellUserPhoto }}
+                    onProfile={() => setActiveTab('profile')}
+                    onSettings={() => setActiveTab('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
 
                 {/* Content */}
                 <main className="flex-1 p-3 sm:p-4 pb-20 md:pb-6 overflow-y-auto bg-background">

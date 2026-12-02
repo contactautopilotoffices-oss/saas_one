@@ -1,6 +1,7 @@
 import { fillTemplate } from "./outreach-settings";
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
+import { CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
 /**
  * The hiring flow after an interview is booked (owner 2026-11-21, "go on with all the steps"; migration
  * 20261121000003). The Recruitment Module spec, followed as written where the owner did not decide otherwise:
@@ -41,10 +42,12 @@ import { moveMember } from "./positions";
 import { requireInterviewSlot } from "./interview-availability";
 import { addWorkingDays, workingHoursBetween } from "./workdays";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
+import { candidateIdentityIds } from "./identity";
+import type { DeliveryChannels } from "./candidate-approval-types";
 import { canActAtApprovalLevel, candidateRoleFacts } from "./access";
 import {
   INTERVIEW_STATUS_LABELS, RECOMMENDATIONS, SCORECARD_SKILLS,
-  type InterviewStatus, type Offer, type OfferHandover, type OfferStatus, type RecruitmentConfig, type Scorecard,
+  type InterviewStatus, type Offer, type OfferHandover, type OfferStatus, type RecruitmentConfig, type Scorecard, type ScorecardInterview,
 } from "./types";
 
 export const HIRING_FLOW_MIGRATION_MESSAGE = "This needs a database update first: run 20261121000003_recruitment_hiring_flow.sql in Supabase.";
@@ -59,6 +62,7 @@ const DAY = 86_400_000;
 export const missingFlow = (error: { code?: string; message?: string } | null | undefined) =>
   Boolean(error) && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error?.code ?? "") || /recruitment_(interviews|scorecards|offers|offer_events)|does not exist|schema cache/i.test(error?.message ?? ""));
 function fail(what: string, error: { code?: string; message?: string }): never {
+  if (error.code === "P4201") throw new CandidateActionError(409, error.message ?? "The candidate is not ready for this step.");
   if (/handover/.test(what) && missingFlow(error)) throw new CandidateActionError(503, "Onboarding handover needs a database update first: apply 20261124000004_recruitment_assignment_loi_audit.sql.");
   if (/hod_approver_id|approval_revision/.test(error.message ?? "")) throw new CandidateActionError(503, "Apply the recruitment selection gates migration before using offers.");
   if (missingFlow(error)) throw new CandidateActionError(503, HIRING_FLOW_MIGRATION_MESSAGE);
@@ -101,7 +105,7 @@ export interface FlowDeps {
   /** Stops the unused decision links of an offer (before the next level's link goes out). */
   revokeOfferLinks?: (offerId: string) => Promise<void>;
   /** The bell in the app (NotificationService); none in tests unless a fake is passed. */
-  notifyInApp?: (userIds: string[], n: { organizationId: string; title: string; message: string }) => Promise<void>;
+  notifyInApp?: (userIds: string[], n: { organizationId: string; title: string; message: string; deepLink?: string }) => Promise<void>;
 }
 
 /** Owner 2026-11-24: who approves an offer's annexure, in order. */
@@ -147,7 +151,7 @@ export function defaultFlowDeps(mailOrgId?: string): FlowDeps {
     },
     async notifyInApp(userIds, n) {
       const { NotificationService } = await import("@/backend/services/NotificationService");
-      await NotificationService.sendToMany(userIds, { organizationId: n.organizationId, type: "recruitment_update", title: n.title.slice(0, 120), message: n.message.slice(0, 500), deepLink: "/hr-tickets" });
+      await NotificationService.sendToMany(userIds, { organizationId: n.organizationId, type: "recruitment_update", title: n.title.slice(0, 120), message: n.message.slice(0, 500), deepLink: n.deepLink ?? "/hr-tickets" });
     },
     async revokeOfferLinks(offerId) {
       const { revokeTokensForEntity } = await import("@/backend/lib/emailActions/tokens");
@@ -359,6 +363,36 @@ const toScorecard = (c: Record<string, unknown>): Scorecard => ({
   id: c.id as string, interviewId: c.interview_id as string, panelName: (c.panel_name as string | null) ?? null, ratings: (c.ratings as Record<string, number>) ?? {},
   overall: num(c.overall), recommendation: (c.recommendation as Scorecard["recommendation"]) ?? null, comments: (c.comments as string | null) ?? null, submittedAt: iso(c.submitted_at),
 });
+
+export async function listScorecardInterviews(client: SupabaseClient, orgId: string, candidateId: string): Promise<ScorecardInterview[]> {
+  if (!canUseCandidate(await candidateConsent(client, orgId, candidateId))) return [];
+  const identities = await candidateIdentityIds(client, orgId, candidateId);
+  type Row = { id: string; position_id: string | null; round: string | null; at_local: string; status: InterviewStatus };
+  const rows = await allRows<Row>((from, to) => client.from(INTERVIEWS).select("id, position_id, round, at_local, status")
+    .eq("organization_id", orgId).in("candidate_id", identities).order("created_at", { ascending: false }).order("id").range(from, to));
+  const titles = new Map<string, string>();
+  const cardsByInterview = new Map<string, Scorecard[]>();
+  for (let i = 0; i < rows.length; i += 200) {
+    const batch = rows.slice(i, i + 200);
+    const positionIds = [...new Set(batch.flatMap(row => row.position_id ? [row.position_id] : []))];
+    const [cards, positions] = await Promise.all([
+      allRows<Record<string, unknown>>((from, to) => client.from(CARDS)
+        .select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at")
+        .eq("organization_id", orgId).in("interview_id", batch.map(row => row.id)).not("submitted_at", "is", null).order("id").range(from, to)),
+      positionIds.length ? client.from("candidate_positions").select("id, title").eq("organization_id", orgId).in("id", positionIds) : null,
+    ]);
+    if (positions?.error) fail("load the scorecard positions", positions.error);
+    for (const position of positions?.data ?? []) titles.set(position.id, position.title);
+    for (const row of cards) {
+      const card = toScorecard(row);
+      const group = cardsByInterview.get(card.interviewId) ?? [];
+      group.push(card);
+      cardsByInterview.set(card.interviewId, group);
+    }
+  }
+  return rows.map(row => ({ positionId: row.position_id, positionTitle: row.position_id ? titles.get(row.position_id) ?? null : null,
+    round: row.round, at: row.at_local, status: row.status, scorecards: cardsByInterview.get(row.id) ?? [] }));
+}
 
 export async function getScorecard(client: SupabaseClient, id: string): Promise<Scorecard & { organizationId: string; panelUserId: string | null }> {
   const { data, error } = await client.from(CARDS).select("id, organization_id, interview_id, panel_user_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("id", id).maybeSingle();
@@ -614,13 +648,15 @@ const OFFER_COLUMNS = "id, candidate_id, application_id, position_id, requisitio
 const OFFER_EXTRA = ", public_token, responded_via";
 const OFFER_FILES = ", letter_file_name, letter_release_started_at, approval_submitted_by";
 const OFFER_JOINING = ", approval_started_at, last_response_at, unanswered_since";
+const OFFER_WORKFLOW = ", candidate_approval_id";
 const joiningFieldsMissing = (error: { message?: string } | null | undefined) => /approval_started_at|last_response_at|unanswered_since/.test(error?.message ?? "");
 const filesMissing = (error: { message?: string } | null | undefined) => /letter_file_name|letter_pdf_base64|letter_release_started_at|approval_submitted_by/.test(error?.message ?? "");
 const OFFER_FILE_MIGRATION = "Apply the recruitment documents and offer letter migration before uploading an offer PDF.";
 const canApproveOffer = (row: Record<string, unknown>, userId: string) => row.created_by !== userId && row.approval_submitted_by !== userId;
 const extrasMissing = (error: { message?: string } | null | undefined) => /public_token|responded_via/.test(error?.message ?? "");
 async function withExtras<T extends { error: { code?: string; message?: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
-  let result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING);
+  let result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING + OFFER_WORKFLOW);
+  if (/candidate_approval_id/.test(result.error?.message ?? "")) result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING);
   if (joiningFieldsMissing(result.error)) result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES);
   if (filesMissing(result.error)) result = await run(OFFER_COLUMNS + OFFER_EXTRA);
   if (extrasMissing(result.error)) result = await run(OFFER_COLUMNS);
@@ -630,18 +666,22 @@ export const offerPageUrl = (token: string, base = APP_URL) => `${base}/offer/${
 
 /** The breakup grouped by HR's rows (earnings and deductions per month, benefits per year); unknown rows under "other". */
 export function breakupGroups(breakup: Record<string, number>, cfg: Pick<OfferConfig, "earnings" | "deductions" | "benefits">) {
-  const pick = (labels: string[]) => labels.filter((l) => breakup[l] !== undefined && breakup[l] !== null).map((l) => [l, Number(breakup[l])] as [string, number]);
-  const known = new Set([...cfg.earnings, ...cfg.deductions, ...cfg.benefits]);
+  const calculated = ctcSnapshot(breakup);
+  if (calculated) cfg = CTC_ROWS;
+  const pick = (labels: string[]) => labels.filter((l) => breakup[l] !== undefined && breakup[l] !== null && (!calculated || breakup[l] > 0)).map((l) => [l, Number(breakup[l])] as [string, number]);
+  const known = new Set([...cfg.earnings, ...cfg.deductions, ...cfg.benefits, ...(calculated ? CTC_REVIEW_ROWS : [])]);
   const earnings = pick(cfg.earnings);
   const deductions = pick(cfg.deductions);
   const benefits = pick(cfg.benefits);
   const other = Object.entries(breakup).filter(([k]) => !known.has(k)).map(([k, v]) => [k, Number(v)] as [string, number]);
   const sum = (rows: [string, number][]) => rows.reduce((t, [, v]) => t + (Number.isFinite(v) ? v : 0), 0);
-  const gross = sum(earnings);
-  const totalDeductions = sum(deductions);
-  return { earnings, deductions, benefits, other, gross, totalDeductions, net: gross - totalDeductions, benefitsTotal: sum(benefits) };
+  const totals = calculated ? ctcTotals(breakup) : null;
+  const gross = totals?.gross ?? sum(earnings);
+  const totalDeductions = totals?.deductions ?? sum(deductions);
+  return { earnings, deductions, benefits, other, gross, totalDeductions, net: totals?.net ?? gross - totalDeductions, benefitsTotal: totals?.benefits ?? sum(benefits),
+    netLabel: calculated && !breakup['TDS (estimated)'] ? 'Estimated monthly take-home before TDS' : 'Estimated monthly take-home' };
 }
-const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+const inr = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 function breakupHtml(breakup: Record<string, number>, cfg: Pick<OfferConfig, "earnings" | "deductions" | "benefits">): string {
   const g = breakupGroups(breakup, cfg);
   if (!g.earnings.length && !g.deductions.length && !g.benefits.length && !g.other.length) return "";
@@ -649,7 +689,7 @@ function breakupHtml(breakup: Record<string, number>, cfg: Pick<OfferConfig, "ea
     ? `<tr><td colspan="2" style="padding:10px 0 4px;font-weight:bold">${esc(title)}</td></tr>${list.map(([k, v]) => `<tr><td style="padding:3px 16px 3px 0;color:#475569">${esc(k)}</td><td style="padding:3px 0;text-align:right">${inr(v)}</td></tr>`).join("")}${total ? `<tr><td style="padding:3px 16px 3px 0;font-weight:bold">${esc(total[0])}</td><td style="padding:3px 0;text-align:right;font-weight:bold">${inr(total[1])}</td></tr>` : ""}`
     : "";
   return `<table style="border-collapse:collapse;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;margin:12px 0">
-    ${rows("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${rows("Deductions (per month)", g.deductions, ["Net per month (estimated)", g.net])}${rows("Benefits (per year)", g.benefits, null)}${rows("Other", g.other, null)}</table>`;
+    ${rows("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${rows("Deductions (per month)", g.deductions, [g.netLabel, g.net])}${rows("Benefits (per year)", g.benefits, null)}${rows("Other", g.other, null)}</table>`;
 }
 
 /** Blanks left in a letter: placeholders not filled, and "{{…}}" HR typed. */
@@ -686,6 +726,8 @@ async function toOffers(client: SupabaseClient, orgId: string, rows: Record<stri
       proposedCtc: ctc, bandMin: num(r.band_min), bandMax: max, variancePct: max && ctc > max ? Math.round(((ctc - max) / max) * 1000) / 10 : null,
       breakup: (r.breakup as Record<string, number>) ?? {}, joiningDate: iso(r.joining_date)?.slice(0, 10) ?? null, status: r.status as OfferStatus,
       approvalRevision: Number(r.approval_revision), currentLevel: level, currentApproverName: r.current_approver_id ? names.get(r.current_approver_id as string)?.name ?? null : null, needsDirector: Boolean(r.needs_director),
+      releaseFromProfile: "candidate_approval_id" in r,
+      managedLoi: Boolean(r.candidate_approval_id),
       letter: (r.letter as string | null) ?? null, letterFileName: (r.letter_file_name as string | null) ?? null, letterGaps: letterGaps(r.letter as string | null), releasedAt: iso(r.released_at), responseAt: iso(r.response_at),
       responseReason: (r.response_reason as string | null) ?? null, joinedAt: iso(r.joined_at), droppedReason: (r.dropped_reason as string | null) ?? null,
       lastContactAt: iso(r.last_contact_at), selectedNote: (r.selected_note as string | null) ?? null, createdByName: (r.created_by_name as string | null) ?? null,
@@ -924,13 +966,24 @@ function matchReleaseClaim<T extends { eq(column: string, value: string): T; is(
   return claim ? query.eq("letter_release_started_at", claim) : query.is("letter_release_started_at", null);
 }
 
-export async function attachOfferPdf(client: SupabaseClient, orgId: string, by: Actor, id: string, name: string, bytes: Buffer): Promise<Offer> {
+export async function attachOfferPdf(client: SupabaseClient, orgId: string, by: Actor, id: string, name: string, bytes: Buffer, final = false): Promise<Offer> {
   const fileName = name.trim();
   if (!/\.pdf$/i.test(fileName) || /[\x00-\x1f\x7f/\\]/.test(fileName) || fileName.length > 180
       || bytes.subarray(0, 5).toString() !== "%PDF-" || bytes.length > OFFER_PDF_MAX) {
     throw new CandidateActionError(400, "Choose an offer letter PDF up to 4 MB, with a valid filename.");
   }
   const row = await loadOffer(client, orgId, id);
+  if (final) {
+    if (!row.candidate_approval_id || row.status !== "accepted") throw new CandidateActionError(409, "The candidate must accept the LOI before you can upload the offer letter.");
+    if (!canUseCandidate(await candidateConsent(client, orgId, row.candidate_id as string))) throw new CandidateActionError(404, "This candidate is unavailable.");
+    const { data, error } = await client.from(OFFERS).update({ updated_by: by.id, final_offer_file_name: fileName,
+      final_offer_pdf_base64: bytes.toString("base64"), updated_at: new Date().toISOString() }).eq("organization_id", orgId).eq("id", id)
+      .eq("status", "accepted").eq("updated_at", iso(row.updated_at)).select("id");
+    if (error) fail("attach the final offer letter", error);
+    if (!data?.length) throw new CandidateActionError(409, "The offer changed. Reload it before attaching the PDF.");
+    await event(client, orgId, id, by, "final_letter_attached", null, fileName);
+    return one(client, orgId, id, by.id);
+  }
   if (!("letter_file_name" in row)) throw new CandidateActionError(503, OFFER_FILE_MIGRATION);
   if (row.status !== "approved" || releaseInProgress(row)) throw new CandidateActionError(409, "Attach the PDF after approval and before release.");
   const update = client.from(OFFERS).update({ updated_by: by.id, letter_file_name: fileName, letter_pdf_base64: bytes.toString("base64"), updated_at: new Date().toISOString() })
@@ -959,8 +1012,50 @@ export function offerPdfDownload(file: OfferEmailAttachment): Response {
   } });
 }
 
-export async function staffOfferPdf(client: SupabaseClient, orgId: string, id: string) {
-  return offerPdf(client, orgId, await loadOffer(client, orgId, id));
+export async function staffOfferPdf(client: SupabaseClient, orgId: string, id: string, final = false): Promise<OfferEmailAttachment | null> {
+  const row = await loadOffer(client, orgId, id);
+  if (!final) return offerPdf(client, orgId, row);
+  if (!row.candidate_approval_id || !canUseCandidate(await candidateConsent(client, orgId, row.candidate_id as string))) return null;
+  const { data, error } = await client.from(OFFERS).select("final_offer_file_name,final_offer_pdf_base64").eq("organization_id", orgId).eq("id", id).maybeSingle();
+  if (error) fail("read the final offer letter", error);
+  return data?.final_offer_file_name && data.final_offer_pdf_base64
+    ? { filename: data.final_offer_file_name, content: Buffer.from(data.final_offer_pdf_base64, "base64"), contentType: "application/pdf" } : null;
+}
+
+const FinalOfferEmailInput = z.object({
+  email: z.email().trim(), subject: z.string().trim().min(1).max(200).refine(v => !/[\r\n]/.test(v), 'Use a single-line subject.'),
+  message: z.string().trim().min(1).max(8000),
+});
+
+export async function sendFinalOfferEmail(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps) {
+  const parsed = FinalOfferEmailInput.safeParse(body);
+  if (!parsed.success) throw new CandidateActionError(400, 'Enter the candidate’s email, a subject and a message.');
+  const { email, subject, message } = parsed.data;
+  const row = await loadOffer(client, orgId, id);
+  const breakup = row.breakup as Record<string, number> | null;
+  const annexure = breakup && ctcSnapshot(breakup) ? breakupHtml(breakup, CTC_ROWS) : '';
+  const claim = await client.rpc('recruitment_claim_final_offer_email', { p_org: orgId, p_offer: id, p_email: email });
+  if (claim.error) fail('prepare the offer letter email', claim.error);
+  const letter = claim.data as { candidateId: string; applicationId: string | null; positionId: string; fileName: string; pdf: string };
+  const html = `<div style="white-space:pre-wrap">${esc(message)}</div>${annexure && `<h2>Salary annexure</h2>${annexure}`}`;
+  try {
+    await deps.sendEmail(email, subject, html, [{ filename: letter.fileName, content: Buffer.from(letter.pdf, 'base64'), contentType: 'application/pdf' }]);
+  } catch (error) {
+    const blocked = error instanceof CandidateActionError;
+    const state = await client.from(OFFERS).update({ final_offer_email_state: blocked ? null : 'unknown' })
+      .eq('organization_id', orgId).eq('id', id).eq('final_offer_email_state', 'pending');
+    if (blocked && !state.error) throw error;
+    throw new CandidateActionError(502, 'Email delivery could not be confirmed. Check the sent mailbox before sending another copy.');
+  }
+  const sentAt = new Date().toISOString();
+  const saved = await client.from(OFFERS).update({ final_offer_email_state: 'sent', final_offer_emailed_at: sentAt })
+    .eq('organization_id', orgId).eq('id', id).eq('final_offer_email_state', 'pending').select('id').maybeSingle();
+  if (saved.error || !saved.data) throw new CandidateActionError(503, 'Delivery succeeded, but its status could not be saved. Check the sent mailbox before trying again.');
+  await logMessage(client, orgId, { candidateId: letter.candidateId, kind: 'final_offer_letter', channel: 'email', recipient: email, subject, content: message, senderId: by.id, by: by.name, ok: true });
+  await recordAction(client, orgId, by, { candidateId: letter.candidateId, applicationId: letter.applicationId, positionId: letter.positionId,
+    action: 'remark', toValue: 'Offer letter emailed', meta: { kind: 'final_offer_letter_emailed', offerId: id } })
+    .catch(() => console.error('[candidates] Could not add the offer letter email to activity', id));
+  return { sentAt };
 }
 const LetterInput = z.object({ letter: z.string().trim().min(20, "The letter is too short.").max(20_000), joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional() });
 
@@ -980,8 +1075,9 @@ export async function editLetter(client: SupabaseClient, orgId: string, by: Acto
 }
 
 /** Releases the letter to the candidate by email (T10: by a person). Blocked until approved and with no blanks left. */
-export async function releaseOffer(client: SupabaseClient, orgId: string, by: Actor, id: string, deps: FlowDeps): Promise<Offer> {
+export async function releaseOffer(client: SupabaseClient, orgId: string, by: Actor, id: string, deps: FlowDeps, channels?: DeliveryChannels, warnings?: string[]): Promise<Offer> {
   const row = await loadOffer(client, orgId, id);
+  if ("candidate_approval_id" in row && (!row.candidate_approval_id || !channels)) throw new CandidateActionError(409, "Send the LOI from the candidate profile at Salary Discussion Completed.");
   if (row.status === "pending") throw new CandidateActionError(409, "This offer is still waiting for approval: it cannot be released until every approval is in.");
   if (row.status !== "approved") throw new CandidateActionError(409, "Only an approved offer can be released.");
   const gaps = letterGaps(row.letter as string | null);
@@ -990,7 +1086,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   if ((person as { blacklisted_at?: string | null } | null)?.blacklisted_at) throw new CandidateActionError(409, "This person is blacklisted. No message goes to them, so the letter cannot be released.");
   if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check contact restrictions before releasing the letter.");
   const email = (person as { email?: string | null } | null)?.email;
-  if (!email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
+  if ((!channels || channels.email) && !email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
   const offer = (await toOffers(client, orgId, [row]))[0];
   const config = await loadRecruitmentConfig(client, orgId);
   if (releaseInProgress(row)) throw new CandidateActionError(409, "This offer is already being released.");
@@ -1004,9 +1100,22 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   }
   let token = (row.public_token as string | null | undefined) ?? null;
   let pageUrl: string | null = null;
-  let emailed = false;
+  let delivered = false;
+  const whatsapp = async () => {
+    const t = config.outreach.templates.find((x) => x.id === config.outreach.offer.loiTemplateId && x.channel === "whatsapp");
+    const phoneKey = parsePhone((person as { phone?: string | null } | null)?.phone ?? "").key;
+    if (!pageUrl || !deps.sendWhatsApp || !t?.campaign || !phoneKey) return false;
+    const { params, gaps } = whatsappParams(t, { first_name: firstName(offer.candidateName), full_name: offer.candidateName, role: offer.positionTitle, company: config.outreach.companyName, loi_link: pageUrl });
+    if (gaps.length) return false;
+    let ok = false;
+    let why: string | null = null;
+    try { const r = await deps.sendWhatsApp({ phone: `91${phoneKey}`, campaignName: t.campaign, templateParams: params, userName: offer.candidateName }); ok = r.success; why = r.error ?? null; }
+    catch (e) { why = e instanceof Error ? e.message : "WhatsApp failed"; }
+    await logMessage(client, orgId, { candidateId: row.candidate_id as string, channel: "whatsapp", kind: "offer_letter", templateId:t.id,content:JSON.stringify({template:t.body,params}),senderId:by.id,recipient:`91${phoneKey}`,ok, error: why, by: by.name });
+    return ok;
+  };
   try {
-    const attachment = await offerPdf(client, orgId, row);
+    const attachment = !channels || channels.email ? await offerPdf(client, orgId, row) : null;
     if (!token && "public_token" in row) {
       token = randomBytes(24).toString("base64url");
       const { error: tokenError } = await client.from(OFFERS).update({ updated_by: by.id, public_token: token }).eq("organization_id", orgId).eq("id", id);
@@ -1015,8 +1124,17 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
     pageUrl = token ? offerPageUrl(token, deps.appUrl || APP_URL) : null;
     const html = `<div style="font-family:Georgia,serif;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap">${esc(row.letter)}</div>${breakupHtml(offer.breakup, config.outreach.offer)}${pageUrl ? `<p style="margin-top:16px;font-family:system-ui,sans-serif"><a href="${esc(pageUrl)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Accept or decline</a></p>` : ""}`;
     const subject = `Letter of intent: ${offer.positionTitle ?? "your new role"} at ${config.outreach.companyName || "Autopilot Offices"}`;
-    emailed = (await send(deps, [email], subject, html, attachment ? [attachment] : undefined)) > 0;
-    if (emailed) {
+    if (channels && !pageUrl) throw new CandidateActionError(503, "The candidate’s LOI link could not be created.");
+    if (!channels || channels.email) {
+      delivered = (await send(deps, [email], subject, html, attachment ? [attachment] : undefined)) > 0;
+      await logMessage(client, orgId, { candidateId: row.candidate_id as string, channel: "email", kind: "offer_letter", recipient: email!, subject,templateId:`offer_letter_revision_${row.approval_revision}`,content:html,senderId:by.id, ok: delivered, error: delivered ? null : "The email could not be sent", by: by.name });
+      if (!delivered) warnings?.push("LOI email could not be sent.");
+    }
+    if (channels?.whatsapp) {
+      if (await whatsapp()) delivered = true;
+      else warnings?.push("LOI WhatsApp could not be sent. Check the configured template and the candidate’s number.");
+    }
+    if (delivered) {
       const now = (deps.now?.() ?? new Date()).toISOString();
       let update = client.from(OFFERS).update({ updated_by: by.id, status: "released", released_at: now, updated_at: now, ...(claim ? { letter_release_started_at: null } : {}) })
         .eq("organization_id", orgId).eq("id", id).eq("status", "approved");
@@ -1025,30 +1143,17 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
       if (error) fail("record the release", error);
       if (!data?.length) throw new CandidateActionError(409, "Delivery succeeded but the offer state changed. Check the sent email before retrying.");
     }
-    await logMessage(client, orgId, { candidateId: row.candidate_id as string, channel: "email", kind: "offer_letter", recipient: email, subject,templateId:`offer_letter_revision_${row.approval_revision}`,content:html,senderId:by.id, ok: emailed, error: emailed ? null : "The email could not be sent", by: by.name });
-    if (!emailed) throw new CandidateActionError(502, "The email could not be sent. Try again.");
+    if (!delivered) throw new CandidateActionError(502, warnings?.join(" ") || "The email could not be sent. Try again.");
   } finally {
-    if (claim && !emailed) {
+    if (claim && !delivered) {
       const { error } = await client.from(OFFERS).update({ updated_by: by.id, letter_release_started_at: null }).eq("organization_id", orgId).eq("id", id).eq("letter_release_started_at", claim);
       if (error) console.error("[candidates] offer release claim could not be cleared", error);
     }
   }
-  if (pageUrl && deps.sendWhatsApp) {
-    const t = config.outreach.templates.find((x) => x.id === config.outreach.offer.loiTemplateId && x.channel === "whatsapp");
-    const phoneKey = parsePhone((person as { phone?: string | null } | null)?.phone ?? "").key;
-    if (t && phoneKey) {
-      const { params, gaps } = whatsappParams(t, { first_name: firstName(offer.candidateName), full_name: offer.candidateName, role: offer.positionTitle, company: config.outreach.companyName, loi_link: pageUrl });
-      if (!gaps.length) {
-        let ok = false;
-        let why: string | null = null;
-        try { const r = await deps.sendWhatsApp({ phone: `91${phoneKey}`, campaignName: t.campaign ?? "", templateParams: params, userName: offer.candidateName }); ok = r.success; why = r.error ?? null; } catch (e) { why = e instanceof Error ? e.message : "WhatsApp failed"; }
-        await logMessage(client, orgId, { candidateId: row.candidate_id as string, channel: "whatsapp", kind: "offer_letter", templateId:t.id,content:JSON.stringify({template:t.body,params}),senderId:by.id,recipient:`91${phoneKey}`,ok, error: why, by: by.name });
-      }
-    }
-  }
+  if (!channels) await whatsapp();
   await event(client, orgId, row.id as string, by, "released", null, null);
-  await recordAction(client, orgId, by, { candidateId: row.candidate_id as string, applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null, action: "remark", toValue: "Offer letter released", remark: null, meta: { kind: "offer_released", offerId: row.id } });
-  await moveTo(client, orgId, by, row, "offer", null);
+  await recordAction(client, orgId, by, { candidateId: row.candidate_id as string, applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null, action: "remark", toValue: row.candidate_approval_id ? "LOI sent" : "Offer letter released", remark: null, meta: { kind: "offer_released", offerId: row.id } });
+  if (!row.candidate_approval_id) await moveTo(client, orgId, by, row, "offer", null);
   return one(client, orgId, row.id as string, by.id);
 }
 

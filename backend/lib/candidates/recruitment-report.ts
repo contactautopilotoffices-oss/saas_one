@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadRecruitmentConfig } from "./requisitions";
 import { allRows } from "./paged-rows";
-import { boardColumns, findStage, firstStage } from "./stage-list";
+import { boardColumns, CANDIDATE_APPROVAL_STAGES, findStage, firstStage } from "./stage-list";
 import { loadStages } from "./stages";
 import type { OfferStatus, RecruitmentReport } from "./types";
 import { DAY, workingDaysBetween } from "./workdays";
@@ -111,7 +111,7 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
   const columns = boardColumns(stages, () => true);
   const columnOf = new Map(columns.flatMap((col, i) => col.stages.map(s => [s.key, i] as const)));
   const funnel = columns.map((c, i) => ({ column: c.name, reached: 0, rejected: 0, advanced: i < columns.length - 1 ? 0 as number | null : null }));
-  const shortlisted = (stage: string) => ["shortlisted", "interview", "offer", "joined", "salary_pending", "final_select", "director_pending"].includes(stage) || /^l[1-3]_(?:pending|select)$/.test(stage);
+  const shortlisted = (stage: string) => ["shortlisted", "interview", "offer", "joined", "final_select", "director_pending", ...CANDIDATE_APPROVAL_STAGES].includes(stage) || /^l[1-3]_(?:pending|select)$/.test(stage);
   const sourceCounts = new Map<string, RecruitmentReport["metrics"]["sourceEffectiveness"][number]>();
   const countSource = (source: string, measure: "sourced" | "shortlisted" | "interviewed" | "joined") => {
     const totals = sourceCounts.get(source) ?? { source, sourced: 0, shortlisted: 0, interviewed: 0, joined: 0 };

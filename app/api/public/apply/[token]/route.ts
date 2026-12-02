@@ -18,6 +18,7 @@ export const dynamic = "force-dynamic";
 
 const ipOf = (request: NextRequest) => request.headers.get("x-forwarded-for")?.split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown";
 const noStore = { "Cache-Control": "no-store" };
+const responseCookie = "application-response";
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const limited = rateLimited("apply-open", ipOf(request), { maxRequests: 60, windowMs: 60_000 });
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { token } = await params;
   try {
     const download = request.nextUrl.searchParams.get("download") === "brief";
-    const form = await publicForm(getCandidatesAdmin(), token, download);
+    const form = await publicForm(getCandidatesAdmin(), token, download, request.cookies.get(responseCookie)?.value);
     if (!form) return NextResponse.json({ error: "This application link is no longer open." }, { status: 404, headers: noStore });
     if (download) {
       const url = form.assignment?.downloadUrl;
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const { token } = await params;
   let answers: Record<string, unknown> = {};
   let consent = false;
+  let revision: string | undefined;
   let resume: { name: string; type: string; bytes: Uint8Array } | null = null;
   // Owner 2026-11-24: the assignment and documents pages send more than one file, as "file_<question id>".
   const files: Record<string, { name: string; type: string; bytes: Uint8Array }> = {};
@@ -54,6 +56,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     answers = JSON.parse(String(form.get("answers") ?? "{}")) as Record<string, unknown>;
     if (!answers || typeof answers !== "object" || Array.isArray(answers)) answers = {};
     consent = form.get("consent") === "true";
+    const requestedRevision = form.get("revision");
+    if (typeof requestedRevision === "string") revision = requestedRevision.slice(0, 36);
     const file = form.get("resume");
     if (file && typeof file === "object" && "arrayBuffer" in file && (file as File).size > 0) {
       const f = file as File;
@@ -74,7 +78,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   }
   try {
     const client = getCandidatesAdmin();
-    const result = await submitApplication(client, token, { answers, consent, resume, files, ip, userAgent: request.headers.get("user-agent") });
+    const result = await submitApplication(client, token, { answers, consent, resume, files, ip, userAgent: request.headers.get("user-agent"),
+      revision, responseKey: request.cookies.get(responseCookie)?.value });
     if (result.assignmentId && result.organizationId) {
       // The AI score (HR only) after the reply, so the candidate does not wait for it.
       const { assignmentId, organizationId } = result;
@@ -83,7 +88,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
         await scoreAssignment(client, organizationId, assignmentId);
       });
     }
-    return NextResponse.json({ thanks: result.thanks }, { headers: noStore });
+    const response = NextResponse.json({ thanks: result.thanks, editResponse: result.editResponse }, { headers: noStore });
+    if (result.responseKey) response.cookies.set(responseCookie, result.responseKey, {
+      path: `/api/public/apply/${token}`, httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", maxAge: 60 * 60 * 24 * 365,
+    });
+    return response;
   } catch (error) {
     if (error instanceof FormError) return NextResponse.json({ error: error.message, field: error.fieldId }, { status: 400 });
     if (error instanceof CandidateActionError) return NextResponse.json({ error: error.status >= 500 ? "Your application could not be saved. Please try again in a moment." : error.message }, { status: error.status });

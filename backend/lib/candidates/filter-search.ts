@@ -459,8 +459,13 @@ export async function getFullRecord(client: SupabaseClient, orgId: string, id: s
     const { data, error } = await readRecordColumns(columns=>client.from(FILTER_VIEW).select(`${columns}, ${RESUME_COLUMNS}`).eq("organization_id", orgId).eq("id", id).maybeSingle());
     if (!error && data) {
       const full = toRecord(data as unknown as RecordRow);
-      await attachInferred(client, orgId, [full]);
-      full.blacklist = await loadBlacklist(client, orgId, full.candidateId);
+      const [, blacklist, profile] = await Promise.all([
+        attachInferred(client, orgId, [full]),
+        loadBlacklist(client, orgId, full.candidateId),
+        client.from("candidates").select("profile_data").eq("organization_id", orgId).eq("id", full.candidateId).maybeSingle(),
+      ]);
+      full.blacklist = blacklist;
+      if (!profile.error) full.customFields = profile.data?.profile_data ?? {};
       full.blacklisted = full.blacklist !== null && full.blacklist !== undefined;
       return full;
     }

@@ -57,6 +57,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
                 const { pathname } = new URL(route.request().url());
                 if (pathname === '/api/hr-assistant') return route.fulfill({ json: { canUse: true, isAdmin: false } });
                 if (pathname.endsWith('/hiring-manager')) return route.fulfill({ json: { positions: [] } });
+                if (pathname.endsWith('/generate-jd')) return route.fulfill({ json: { jdText: 'Draft duties for the Facility Executive.' } });
                 if (route.request().method() === 'POST') {
                     submitted = route.request().postData();
                     return route.fulfill({ json: { requisition: { id: 'request', requisitionNo: 'REQ-001', status: 'submitted', currentLevel: 'hr_head', roleTitle: 'Facility Executive', department: 'Operations', positions: 1, ageDays: 0, budgetMinCtc: null, budgetMaxCtc: 600000, requiredSkills: [] } } });
@@ -86,6 +87,11 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             assert.equal(await form.getByLabel(/^Department/).getAttribute('readonly'), '');
             assert.deepEqual(await form.getByLabel('Role title').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'Facility Executive', '__other__']);
             await form.getByLabel('Role title').selectOption('Facility Executive');
+            await form.getByLabel(/^Good-to-have skills/).fill('Vendor management');
+            await form.getByRole('button', { name: 'Generate JD with AI' }).click();
+            const jdText = form.getByLabel('Job description text');
+            await page.waitForFunction(() => document.getElementById('req-jd-text')?.value === 'Draft duties for the Facility Executive.');
+            await jdText.fill('Edited JD for the Facility Executive.');
             await form.getByLabel(/Budget band, maximum/).fill('6');
             await form.getByLabel('Minimum', { exact: true }).fill('0');
             await form.getByLabel('Maximum', { exact: true }).fill('1');
@@ -100,6 +106,8 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             assert.match(submitted, /"minExperienceYears":0,"maxExperienceYears":1/);
             assert.match(submitted, /"requestedInPlan":false/);
             assert.match(submitted, /filename="training.pdf"/);
+            assert.match(submitted, /"goodToHaveSkills":\["Vendor management"\]/);
+            assert.match(submitted, /"jdText":"Edited JD for the Facility Executive\."/);
             await page.goto(`http://127.0.0.1:${server.address().port}/hiring-requests?tracker=1`);
             await page.getByRole('heading', { name: 'Requisitions', exact: true }).waitFor();
             assert.equal(await page.getByRole('button', { name: 'Raise a request' }).count(), 0);

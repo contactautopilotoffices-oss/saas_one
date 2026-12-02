@@ -6,10 +6,9 @@
  *   - The questions are HR's (Recruitment → Outreach → Application form; outreach-settings.ts).
  *   - A link is "personal" (one per candidate and position; it goes in that candidate's WhatsApp or email) or "open"
  *     (one per position, for job postings). The link is the only key: it opens the form and accepts an application,
- *     and shows nothing about anyone (a personal link greets the person by first name only).
- *   - A submitted form becomes a record (createRecord: matched to the person by email, then mobile, else a new person),
- *     is added to the position's pipeline when the link names one, keeps the answers and the resume file, and writes a
- *     line in the candidate's history.
+ *     and can reopen their last response when the organization enables edits. Shared links use a browser cookie
+ *     to identify the response that browser submitted.
+ *   - A personal response updates the linked candidate. Each submission keeps its own answers and activity entry.
  *
  * Nobody is shortlisted or rejected by a form: HR reads it like any other record.
  */
@@ -24,7 +23,8 @@ import { RESUME_BUCKET } from "./config";
 import { parseEmail, parsePhone } from "./normalize";
 import { DEFAULT_OUTREACH, REQUIRED_TARGETS, type ApplicationField, type ApplicationFormConfig, type ApplicationTarget, type OutreachSettings } from "./outreach-settings";
 import { addMembers } from "./positions";
-import { CandidateActionError, createRecord, updateRecord } from "./records";
+import { CandidateActionError, personColumns, recordColumns, refreshSearchText, updateRecord, validateInput } from "./records";
+import { canonicalCandidateId, CandidateIdentityReview } from "./identity";
 import { loadRecruitmentConfig } from "./requisitions";
 import { ownQuestions, questionsFor } from "./screening-questions";
 import { canUseCandidate, candidateConsent, recordPublicConsent } from "./candidate-consent";
@@ -134,12 +134,30 @@ interface LinkRow {
   id: string; organization_id: string; token: string; kind: "personal" | "open" | "screening" | "assignment" | "documents"; candidate_id: string | null; application_id: string | null;
   position_id: string | null; created_by: string | null; disabled_at: string | null; posting_source?: string | null;
 }
+type Answers = Record<string, string | number | null>;
+type SavedResponse = {
+  id: string; candidate_id: string | null; answers: Answers; resume_path: string | null; resume_name: string | null;
+};
+
+async function previousResponse(client: SupabaseClient, link: LinkRow, responseKey?: string): Promise<SavedResponse | null> {
+  const query = client.from(APPLICATIONS).select("id, candidate_id, answers, resume_path, resume_name")
+    .eq("organization_id", link.organization_id).eq("link_id", link.id);
+  if (link.kind === "personal" && link.candidate_id) {
+    query.eq("candidate_id", await canonicalCandidateId(client, link.organization_id, link.candidate_id));
+  } else if (link.kind === "open" && responseKey && UUID.test(responseKey)) {
+    query.eq("response_key", responseKey);
+  } else return null;
+  const { data, error } = await query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle();
+  if (error) fail("load the previous response", error);
+  return data as SavedResponse | null;
+}
+
 async function linkByToken(client: SupabaseClient, token: string): Promise<LinkRow | null> {
   if (!TOKEN.test(token)) return null;
   const { data, error } = await client.from(LINKS).select("*").eq("token", token).maybeSingle();
   if (error) fail("open the form", error);
   const row = data as LinkRow | null;
-  if (!row || row.disabled_at) return null;
+  if (!row || row.disabled_at || (row.kind === "personal" && !row.candidate_id)) return null;
   if (row.posting_source && row.position_id) {
     const position = await client.from("candidate_positions").select("id").eq("organization_id", row.organization_id)
       .eq("id", row.position_id).eq("status", "open").is("deleted_at", null).maybeSingle();
@@ -163,6 +181,8 @@ export interface PublicForm {
   firstName: string | null;
   /** Owner 2026-11-24: "screening" for the screening questions (no resume, the person is known); "assignment"; "documents". */
   kind?: "application" | "screening" | "assignment" | "documents";
+  submitted?: true;
+  editResponse?: { revision: string; answers: Answers; resumeName: string | null };
   /** Owner 2026-11-24: the company profile link HR set, when any. */
   companyProfileUrl?: string | null;
   /** Owner 2026-11-24: the assignment's brief (kind "assignment"). */
@@ -211,7 +231,7 @@ export const screeningForm = (s: OutreachSettings, own: ApplicationField[] | nul
 });
 
 /** What the public page shows for a link, or null when the link is unknown or switched off. Marks the link opened. */
-export async function publicForm(client: SupabaseClient, token: string, downloadBrief = false): Promise<PublicForm | null> {
+export async function publicForm(client: SupabaseClient, token: string, downloadBrief = false, responseKey?: string): Promise<PublicForm | null> {
   const link = await linkByToken(client, token);
   if (!link) return null;
   const [config, position, person] = await Promise.all([
@@ -231,6 +251,8 @@ export async function publicForm(client: SupabaseClient, token: string, download
     if ((s as { status?: string } | null)?.status === "answered") return null;
   }
   const form = screening ? screeningForm(config.outreach, await ownQuestions(client, link.organization_id, link.position_id)) : config.outreach.applicationForm ?? DEFAULT_OUTREACH.applicationForm;
+  const previous = !screening ? await previousResponse(client, link, responseKey) : null;
+  if (previous && (!previous.candidate_id || !canUseCandidate(await candidateConsent(client, link.organization_id, previous.candidate_id)))) return null;
   return {
     form: { ...form, intro: `${form.intro}\n\nWe collect contact details, work history and answers to assess your application. To ask us to remove your data, contact the recruitment team using the contact from your job posting or invitation.` },
     companyName: config.outreach.companyName,
@@ -238,6 +260,10 @@ export async function publicForm(client: SupabaseClient, token: string, download
     location: p?.location ?? null,
     firstName: name.trim().split(/\s+/)[0] || null,
     kind: screening ? "screening" : "application",
+    ...(previous ? { submitted: true as const } : {}),
+    ...(previous && form.allowEdits ? {
+      editResponse: { revision: previous.id, answers: previous.answers, resumeName: previous.resume_path ? previous.resume_name || "Resume" : null },
+    } : {}),
     companyProfileUrl: config.outreach.companyProfileUrl || null,
   };
 }
@@ -282,12 +308,19 @@ const list = (v: unknown) => String(v ?? "").split(/[,\n;]/).map((x) => x.trim()
 const whole = (v: unknown, max: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.min(max, Math.max(0, n)) : null; };
 
 /** The record's fields from the answers (only the questions that fill one). */
-export function recordFieldsFrom(form: ApplicationFormConfig, answers: Record<string, string | number | null>): Record<string, unknown> {
+export function recordFieldsFrom(form: ApplicationFormConfig, answers: Answers, previous?: Answers): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const field of form.fields) {
     const v = answers[field.id];
-    if (!field.target || field.target === "resume" || v === null || v === undefined || v === "") continue;
+    if (!field.target || field.target === "resume") continue;
     const t = field.target as Exclude<ApplicationTarget, "resume">;
+    if (v === null || v === undefined || v === "") {
+      if (previous?.[field.id] != null) {
+        const key = t === "totalExpYears" ? "totalExpMonths" : t === "relevantExpYears" ? "relevantExpMonths" : t;
+        out[key] = t === "skills" || t === "preferredLocations" ? [] : null;
+      }
+      continue;
+    }
     switch (t) {
       case "totalExpYears": out.totalExpMonths = whole(Number(v) * 12, 720); break;
       case "relevantExpYears": out.relevantExpMonths = whole(Number(v) * 12, 720); break;
@@ -324,9 +357,9 @@ const defaultStorage = (client: SupabaseClient): ApplicationStorage => ({
 export async function submitApplication(
   client: SupabaseClient,
   token: string,
-  input: { answers: Record<string, unknown>; consent: boolean; resume: ResumeUpload | null; ip: string | null; userAgent: string | null; files?: Record<string, ResumeUpload> },
+  input: { answers: Record<string, unknown>; consent: boolean; resume: ResumeUpload | null; ip: string | null; userAgent: string | null; files?: Record<string, ResumeUpload>; responseKey?: string; revision?: string },
   storage?: ApplicationStorage,
-): Promise<{ thanks: string; applicationId: string; assignmentId?: string; organizationId?: string }> {
+): Promise<{ thanks: string; applicationId: string; assignmentId?: string; organizationId?: string; responseKey?: string; editResponse?: PublicForm["editResponse"] }> {
   const link = await linkByToken(client, token);
   if (!link) throw new CandidateActionError(404, "This application link is no longer open.");
   const orgId = link.organization_id;
@@ -336,62 +369,71 @@ export async function submitApplication(
   if (link.kind === "assignment") return submitAssignment(client, link, input.answers, input.files ?? {}, storage ?? defaultStorage(client));
   if (link.kind === "documents") return submitDocuments(client, link, config.outreach, input.files ?? {}, storage ?? defaultStorage(client));
   const form = config.outreach.applicationForm;
+  const previous = await previousResponse(client, link, input.responseKey);
+  if (previous && (!form.allowEdits || input.revision !== previous.id)) {
+    throw new CandidateActionError(409, "This response has already been submitted. Reopen the form to see the latest response.");
+  }
+  if (input.revision && !previous) throw new CandidateActionError(409, "Reopen the form before editing your response.");
 
-  const answers: Record<string, string | number | null> = {};
+  const answers: Answers = {};
   for (const field of form.fields) answers[field.id] = answerOf(field, input.answers[field.id]);
   const fileField = form.fields.find((f) => f.type === "file") ?? null;
-  if (fileField?.required && !input.resume) throw new FormError(fileField.id, `Please attach your ${fileField.label.toLowerCase()}.`);
+  if (fileField?.required && !input.resume && !previous?.resume_path) throw new FormError(fileField.id, `Please attach your ${fileField.label.toLowerCase()}.`);
   if (input.resume) {
     if (!fileField) throw new FormError(null, "This form does not take a file.");
     if (!RESUME_TYPES[input.resume.type]) throw new FormError(fileField.id, "Attach a PDF or Word file.");
     if (input.resume.bytes.byteLength > MAX_RESUME_BYTES) throw new FormError(fileField.id, "The file is over 4 MB. Attach a smaller one.");
     if (!input.resume.bytes.byteLength) throw new FormError(fileField.id, "The file is empty.");
   }
-  const fields = recordFieldsFrom(form, answers);
+  const fields = recordFieldsFrom(form, answers, previous?.answers);
   for (const target of REQUIRED_TARGETS) if (!fields[target]) throw new FormError(form.fields.find((f) => f.target === target)?.id ?? null, `Please answer "${form.fields.find((f) => f.target === target)?.label ?? target}".`);
 
-  // The role on the record is the position's title, when the link names one.
-  let role: string | null = null;
-  if (link.position_id) {
-    const { data } = await client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", link.position_id).maybeSingle();
-    role = (data as { title?: string } | null)?.title ?? null;
-  }
-  const { record } = await createRecord(client, orgId, null, {
-    ...fields, candidateSource: link.posting_source ?? APPLICATION_SOURCE, sourcingDate: new Date().toISOString().slice(0, 10), ...(role ? { role } : {}),
-  }, {kind:'application',reference:`${link.id}:${fields.email??fields.phone??fields.fullName}`});
-
-  // The answers and the resume, kept as given.
-  const { data: saved, error } = await client.from(APPLICATIONS).insert({
-    organization_id: orgId, link_id: link.id, position_id: link.position_id, candidate_id: record.candidateId, application_id: record.id,
-    answers, consent: true, ip: input.ip?.slice(0, 80) ?? null, user_agent: input.userAgent?.slice(0, 300) ?? null,
-  }).select("id").single();
-  if (error) fail("save the application", error);
-  await recordPublicConsent(client, orgId, record.candidateId, "Job application form");
-  const applicationRowId = (saved as { id: string }).id;
+  const validated = validateInput(fields, false);
+  const applicationRowId = randomUUID();
+  const store = storage ?? defaultStorage(client);
+  let path: string | null = null;
   if (input.resume) {
     const ext = RESUME_TYPES[input.resume.type];
-    const path = `applications/${orgId}/${applicationRowId}.${ext}`;
-    const up = await (storage ?? defaultStorage(client)).upload(path, input.resume.bytes, input.resume.type);
-    if (up.error) console.error("[candidates] application resume upload failed", up.error);
-    else await client.from(APPLICATIONS).update({ resume_path: path, resume_name: input.resume.name.slice(0, 200) }).eq("id", applicationRowId);
+    path = `applications/${orgId}/${applicationRowId}.${ext}`;
+    const up = await store.upload(path, input.resume.bytes, input.resume.type);
+    if (up.error) fail("save the resume", up.error);
   }
-  const now = new Date().toISOString();
-  const { data: counted } = await client.from(LINKS).select("submissions").eq("id", link.id).maybeSingle();
-  await client.from(LINKS).update({ submitted_at: now, submissions: (((counted as { submissions?: number } | null)?.submissions) ?? 0) + 1 }).eq("id", link.id);
+  const resumeName = input.resume?.name.slice(0, 200) || previous?.resume_name || (previous?.resume_path ? "Resume" : null);
+  const { data: saved, error } = await client.rpc("recruitment_save_application_with_resume", {
+    p_link: link.id, p_id: applicationRowId, p_previous: previous?.id ?? null,
+    p_response_key: link.kind === "open" && input.responseKey && UUID.test(input.responseKey) ? input.responseKey : null,
+    p_allow_edits: form.allowEdits ?? false, p_profile: personColumns(validated), p_facts: recordColumns(validated),
+    p_resume_sha: input.resume ? createHash("sha256").update(input.resume.bytes).digest("hex") : null,
+    p_resume_size: input.resume?.bytes.byteLength ?? null,
+    p_submission: { answers, question_labels: Object.fromEntries(form.fields.map(field => [field.id, field.label])),
+      resume_path: path, resume_name: resumeName, ip: input.ip?.slice(0, 80) ?? null, user_agent: input.userAgent?.slice(0, 300) ?? null },
+  });
+  const result = saved as { candidateId: string; applicationId: string; responseKey: string; reviewId?: string } | null;
+  if ((error?.code || result?.reviewId) && path) await store.remove?.(path);
+  if (error?.code === "P0002") throw new CandidateActionError(404, error.message);
+  if (error?.code === "P4210" || error?.code === "23505") throw new CandidateActionError(409, error.message);
+  if (error?.code === "PGRST202" || error?.code === "42883") throw new CandidateActionError(503, "Apply the application résumé database migration to save responses.");
+  if (error) fail("save the application", error);
+  if (result?.reviewId) throw new CandidateIdentityReview(result.reviewId);
+  if (!result) fail("save the application", { message: "No response saved" });
 
   const by = systemActor(APPLICATION_SOURCE, link.created_by);
-  if (link.position_id) {
+  try {
+    await refreshSearchText(client, orgId, [result.candidateId]);
+  } catch (e) {
+    console.error("[candidates] application: could not refresh search", e);
+  }
+  if (link.position_id && !previous) {
     try {
-      await addMembers(client, orgId, by, link.position_id, [record.id]);
+      await addMembers(client, orgId, by, link.position_id, [result.applicationId]);
     } catch (e) {
       console.error("[candidates] application: could not add to the position", e);
     }
   }
-  await recordAction(client, orgId, systemActor(APPLICATION_SOURCE), {
-    candidateId: record.candidateId, applicationId: record.id, positionId: link.position_id, action: "remark",
-    toValue: `Applied through the job application form${role ? ` for ${role}` : ""}`, meta: { kind: "application_form", applicationFormId: applicationRowId, link: link.kind },
-  });
-  return { thanks: form.thanks, applicationId: applicationRowId };
+  return {
+    thanks: form.thanks, applicationId: applicationRowId, responseKey: link.kind === "open" ? result.responseKey : undefined,
+    editResponse: form.allowEdits ? { revision: applicationRowId, answers, resumeName } : undefined,
+  };
 }
 
 // Assignments and documents (owner 2026-11-24) -------------------------------------------------------------------------
@@ -613,18 +655,24 @@ async function submitScreening(client: SupabaseClient, link: LinkRow, settings: 
 export interface ApplicationEntry {
   id: string; createdAt: string; candidateId: string | null; applicationId: string | null; positionId: string | null; positionTitle: string | null;
   name: string; email: string | null; phone: string | null; answers: Record<string, string | number | null>; hasResume: boolean; resumeName: string | null; via: "personal" | "open" | null;
+  questionLabels: Record<string, string>;
 }
 
 /** The applications received, newest first (Recruitment → Outreach → Applications). */
-export async function listApplications(client: SupabaseClient, orgId: string, opts: { positionId?: string | null; page?: number } = {}): Promise<{ applications: ApplicationEntry[]; total: number; form: ApplicationFormConfig }> {
+export async function listApplications(client: SupabaseClient, orgId: string, opts: { positionId?: string | null; candidateId?: string | null; page?: number } = {}): Promise<{ applications: ApplicationEntry[]; total: number; form: ApplicationFormConfig }> {
   const page = Math.max(1, Math.min(1000, Math.floor(opts.page ?? 1)));
-  let q = client.from(APPLICATIONS).select("id, created_at, candidate_id, application_id, position_id, answers, resume_path, resume_name, link_id", { count: "exact" }).eq("organization_id", orgId);
-  if (opts.positionId && UUID.test(opts.positionId)) q = q.eq("position_id", opts.positionId);
-  const { data, error, count } = await q.order("created_at", { ascending: false }).range((page - 1) * 30, page * 30 - 1);
+  const q = client.from(APPLICATIONS).select("id, created_at, candidate_id, application_id, position_id, answers, resume_path, resume_name, link_id, question_labels", { count: "exact" }).eq("organization_id", orgId);
+  if (opts.positionId && UUID.test(opts.positionId)) q.eq("position_id", opts.positionId);
+  if (opts.candidateId !== null && opts.candidateId !== undefined) {
+    if (!UUID.test(opts.candidateId)) throw new CandidateActionError(400, "Choose a valid candidate.");
+    q.eq("candidate_id", opts.candidateId);
+  }
+  const { data, error, count } = await q.order("created_at", { ascending: false }).order("id", { ascending: false }).range((page - 1) * 30, page * 30 - 1);
   if (error) fail("load the applications", error);
-  const rows = (data ?? []) as { id: string; created_at: string; candidate_id: string | null; application_id: string | null; position_id: string | null; answers: Record<string, string | number | null>; resume_path: string | null; resume_name: string | null; link_id: string | null }[];
+  const rows = (data ?? []) as { id: string; created_at: string; candidate_id: string | null; application_id: string | null; position_id: string | null; answers: Answers; resume_path: string | null; resume_name: string | null; link_id: string | null; question_labels: Record<string, string> | null }[];
   const config = await loadRecruitmentConfig(client, orgId);
   const form = config.outreach.applicationForm;
+  const currentLabels = Object.fromEntries(form.fields.map(field => [field.id, field.label]));
   const positionIds = [...new Set(rows.map((r) => r.position_id).filter((x): x is string => Boolean(x)))];
   const linkIds = [...new Set(rows.map((r) => r.link_id).filter((x): x is string => Boolean(x)))];
   const [titles, links] = await Promise.all([
@@ -645,6 +693,7 @@ export async function listApplications(client: SupabaseClient, orgId: string, op
       id: r.id, createdAt: (r.created_at as unknown) instanceof Date ? (r.created_at as unknown as Date).toISOString() : String(r.created_at), candidateId: r.candidate_id, applicationId: r.application_id,
       positionId: r.position_id, positionTitle: r.position_id ? titleOf.get(r.position_id) ?? null : null,
       name: by("fullName", r.answers) ?? "Applicant", email: by("email", r.answers), phone: by("phone", r.answers), answers: r.answers,
+      questionLabels: r.question_labels ?? currentLabels,
       hasResume: Boolean(r.resume_path), resumeName: r.resume_name, via: r.link_id ? kindOf.get(r.link_id) ?? null : null,
     })),
   };

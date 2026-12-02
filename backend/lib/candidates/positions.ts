@@ -25,7 +25,7 @@ import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
 import { loadStages } from "./stages";
-import { requireScreeningReview } from "./screening-review";
+import { screeningNoteMissing } from "./screening-review";
 import { loadRecruitmentConfig } from "./requisitions";
 import { workingDaysBetween } from "./workdays";
 import {
@@ -53,6 +53,7 @@ function withoutDetails(row: Record<string, unknown>): Record<string, unknown> {
 }
 
 function fail(what: string, error: { code?: string; message?: string }): never {
+  if (error.code === "P4201") throw new CandidateActionError(409, error.message ?? "The candidate is not ready for this stage.");
   if (/interview_rounds/.test(error.message ?? "")) throw new CandidateActionError(503, "Interview plans need database migration 20261129000004.");
   if (error.code === "P4090") throw new CandidateActionError(409, error.message ?? "An approved hiring request is required.");
   if (missingRelation(error)) throw new CandidateActionError(409, "Positions need a database update first (migration 20261115000002).");
@@ -188,16 +189,17 @@ export async function getPosition(client: SupabaseClient, orgId: string, id: str
   if (error) fail("load the position", error);
   if (!data) throw new CandidateActionError(404, "That position no longer exists.");
   const row = data as unknown as Record<string, unknown>;
+  const approved = client.from("recruitment_requisitions")
+    .select("role_title, department, location, positions, qualification, required_skills, good_to_have_skills, min_experience_years, max_experience_years, budget_min_ctc, budget_max_ctc")
+    .eq("organization_id", orgId).eq("status", "approved").is("deleted_at", null);
   const [counts, names, jds, request] = await Promise.all([
     countsFor(client, orgId, [id]), namesOf(client, [row.recruiter_id as string].filter(Boolean)), jdLinksFor(client, orgId, [id]),
-    row.requisition_id ? client.from("recruitment_requisitions")
-      .select("positions, qualification, required_skills, min_experience_years, max_experience_years, budget_min_ctc, budget_max_ctc")
-      .eq("organization_id", orgId).eq("id", row.requisition_id).single() : null,
+    (row.requisition_id ? approved.eq("id", row.requisition_id) : approved.eq("position_id", id).order("decided_at", { ascending: false, nullsFirst: false }).limit(1)).maybeSingle(),
   ]);
-  if (request?.error) fail("read the approved hiring request", request.error);
+  if (request.error && (row.requisition_id || !missingRelation(request.error))) fail("read the approved hiring request", request.error);
   return {
     ...toPosition(row, counts.get(id) ?? emptyCounts(), true, names, outreach.holidays), jd: jds.get(id) ?? null,
-    ...(request?.data ? { approvedRequest: approvedPositionInputs(request.data) } : {}),
+    ...(request.data ? { approvedRequest: approvedPositionInputs(request.data) } : {}),
   };
 }
 
@@ -518,14 +520,6 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
   if (why && !remark) throw new CandidateActionError(400, why === "reject" ? `Pick the reason for moving to "${target.name}".` : `Moving back to "${target.name}" needs a reason.`);
   const now = new Date().toISOString();
   const changed = before.stage !== stage;
-  if (changed && target.kind === "progress") {
-    const config = await loadRecruitmentConfig(client, orgId);
-    const screeningIndex = stages.findIndex(s => s.key === config.outreach.screening.stageKey);
-    const boundary = screeningIndex >= 0 ? screeningIndex : stages.findIndex(s => s.key === "screening");
-    if (stages.indexOf(target) > Math.max(0, boundary) && target.column !== stages[boundary]?.column) {
-      await requireScreeningReview(client, orgId, positionId, before.candidate_id as string, memberId);
-    }
-  }
   const { data, error } = await client
     .from("candidate_position_members")
     .update({ updated_by: by.id, stage, ...(changed ? { stage_changed_at: now, stage_changed_by: by.id } : {}), ...(remark ? { remark } : {}), updated_at: now })
@@ -548,7 +542,21 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
     await recordAction(client, orgId, by, { candidateId, applicationId, positionId, action: "remark", remark });
   }
   const [row] = applicationId ? await getRecordRows(client, orgId, [applicationId]) : [];
-  return toMember(data as Record<string, unknown>, row ? toRecord(row) : null, new Map([[by.id, by.name]]));
+  const member = toMember(data as Record<string, unknown>, row ? toRecord(row) : null, new Map([[by.id, by.name]]));
+  if (changed && target.kind === "progress" && why !== "back") {
+    try {
+      const config = await loadRecruitmentConfig(client, orgId);
+      const screening = findStage(stages, config.outreach.screening.stageKey) ?? findStage(stages, "screening");
+      const boundary = screening ? stages.indexOf(screening) : -1;
+      if (stages.indexOf(target) > Math.max(0, boundary) && target.column !== screening?.column &&
+          await screeningNoteMissing(client, orgId, positionId, candidateId, memberId)) {
+        member.screeningNoteMissing = true;
+      }
+    } catch (error) {
+      console.error("[candidates] could not check the screening stage for a warning", error);
+    }
+  }
+  return member;
 }
 
 /** Takes one person out of the position (the row is kept, marked deleted; the history says why). */
