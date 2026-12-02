@@ -95,7 +95,7 @@ export default function CatalogManagerTable({
 
     // Properties state
     const [availableProperties, setAvailableProperties] = useState<PropertyOption[]>(propsProperties || []);
-    const [availableVendors, setAvailableVendors] = useState<Array<{ id: string; vendor_name: string }>>([]);
+    const [availableVendors, setAvailableVendors] = useState<Array<{ id: string; vendor_name: string; contact_email?: string | null; contact_phone?: string | null; whatsapp_number?: string | null }>>([]);
     const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
 
     // Property Assignment Modal State
@@ -825,6 +825,16 @@ export default function CatalogManagerTable({
         }
     };
 
+    const vendorMissingContact = (v?: { contact_email?: string | null; contact_phone?: string | null; whatsapp_number?: string | null }) => {
+        if (!v) return 'Missing vendor details';
+        const noEmail = !v.contact_email?.trim();
+        const noWa = !(v.whatsapp_number?.trim() || v.contact_phone?.trim());
+        if (noEmail && noWa) return 'Missing Email & WhatsApp';
+        if (noEmail) return 'Missing Email';
+        if (noWa) return 'Missing WhatsApp';
+        return '';
+    };
+
     const renderVendorBadge = (item: CatalogManagerItem) => {
         const assigned = item.assigned_vendor_ids || [];
         if (assigned.length === 0) {
@@ -839,15 +849,29 @@ export default function CatalogManagerTable({
                 </button>
             );
         }
+        const missingWarnings = assigned
+            .map(id => {
+                const v = availableVendors.find(av => av.id === id);
+                const msg = vendorMissingContact(v);
+                return msg ? `${v?.vendor_name || 'Vendor'}: ${msg}` : '';
+            })
+            .filter(Boolean);
+        const hasMissing = missingWarnings.length > 0;
+
         if (assigned.length === 1) {
             const vName = availableVendors.find(v => v.id === assigned[0])?.vendor_name || '1 Vendor';
             return (
                 <button
                     onClick={() => canManage && setVendorModalState({ isOpen: true, targetItemIds: [item.id], initialVendorIds: assigned })}
                     disabled={!canManage}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 font-bold text-[11px] border border-sky-200 max-w-[160px] truncate"
+                    title={hasMissing ? missingWarnings.join('; ') : 'Click to edit vendor assignment'}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-[11px] border max-w-[180px] truncate ${
+                        hasMissing
+                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                            : 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+                    }`}
                 >
-                    <Truck className="w-3 h-3 text-sky-700 shrink-0" />
+                    {hasMissing ? <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" /> : <Truck className="w-3 h-3 text-sky-700 shrink-0" />}
                     <span className="truncate">{vName}</span>
                 </button>
             );
@@ -856,9 +880,14 @@ export default function CatalogManagerTable({
             <button
                 onClick={() => canManage && setVendorModalState({ isOpen: true, targetItemIds: [item.id], initialVendorIds: assigned })}
                 disabled={!canManage}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 font-bold text-[11px] border border-sky-200"
+                title={hasMissing ? missingWarnings.join('; ') : 'Click to edit vendor assignments'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
+                    hasMissing
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+                }`}
             >
-                <Truck className="w-3 h-3 text-sky-700 shrink-0" />
+                {hasMissing ? <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" /> : <Truck className="w-3 h-3 text-sky-700 shrink-0" />}
                 <span>{assigned.length} Vendors</span>
             </button>
         );
@@ -2099,7 +2128,7 @@ function VendorAssignmentModal({
     targetItemCount: number;
     sampleItemName?: string;
     initialAssignedIds: string[];
-    availableVendors: Array<{ id: string; vendor_name: string }>;
+    availableVendors: Array<{ id: string; vendor_name: string; contact_email?: string | null; contact_phone?: string | null; whatsapp_number?: string | null }>;
     isSaving: boolean;
     onClose: () => void;
     onSave: (assignedVendorIds: string[], strategy?: 'replace' | 'append') => void;
@@ -2176,19 +2205,36 @@ function VendorAssignmentModal({
                         <div className="space-y-1.5">
                             {filtered.map(v => {
                                 const checked = selectedIds.has(v.id);
+                                const noEmail = !v.contact_email?.trim();
+                                const noWa = !(v.whatsapp_number?.trim() || v.contact_phone?.trim());
+                                const missingLabel = noEmail && noWa
+                                    ? 'Missing Email & WhatsApp'
+                                    : noEmail
+                                        ? 'Missing Email'
+                                        : noWa
+                                            ? 'Missing WhatsApp'
+                                            : '';
                                 return (
                                     <label
                                         key={v.id}
-                                        className={`flex items-center gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs ${checked ? 'bg-sky-50 border-sky-300 font-bold text-sky-950' : 'border-slate-200 hover:bg-slate-50'}`}
+                                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs ${checked ? 'bg-sky-50 border-sky-300 font-bold text-sky-950' : 'border-slate-200 hover:bg-slate-50'}`}
                                     >
-                                        <input
-                                            type="checkbox"
-                                            checked={checked}
-                                            onChange={() => toggle(v.id)}
-                                            className="rounded border-slate-300 text-sky-600"
-                                        />
-                                        <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                                        <span>{v.vendor_name}</span>
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() => toggle(v.id)}
+                                                className="rounded border-slate-300 text-sky-600 shrink-0"
+                                            />
+                                            <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                            <span className="truncate">{v.vendor_name}</span>
+                                        </div>
+                                        {missingLabel && (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+                                                <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                                {missingLabel}
+                                            </span>
+                                        )}
                                     </label>
                                 );
                             })}

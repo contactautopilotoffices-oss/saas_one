@@ -153,6 +153,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
     const [isExportingAll, setIsExportingAll] = useState<boolean>(false);
     const [showBulkApprovalModal, setShowBulkApprovalModal] = useState<boolean>(false);
     const [showCumulativeSheet, setShowCumulativeSheet] = useState<boolean>(false);
+    const [editedCumulativeRows, setEditedCumulativeRows] = useState<any[] | null>(null);
     const [showVendorDispatch, setShowVendorDispatch] = useState<boolean>(false);
     const [movingMonthReqId, setMovingMonthReqId] = useState<string | null>(null);
     const [moveMonthVal, setMoveMonthVal] = useState<number>(new Date().getMonth() + 1);
@@ -713,7 +714,10 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
             {showCumulativeSheet && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
                 <CumulativeApprovalSheet
                     organizationId={approverOrganizationId}
-                    onSendForApproval={() => setShowBulkApprovalModal(true)}
+                    onSendForApproval={(rows) => {
+                        setEditedCumulativeRows(rows);
+                        setShowBulkApprovalModal(true);
+                    }}
                     onClose={() => setShowCumulativeSheet(false)}
                 />
             )}
@@ -1553,7 +1557,9 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 onRetryApprovers={fetchApprovers}
                 organizationId={approverOrganizationId}
                 currentUser={user}
+                cumulativeRows={editedCumulativeRows}
                 onSuccess={() => {
+                    setEditedCumulativeRows(null);
                     fetchRequisitions();
                 }}
             />

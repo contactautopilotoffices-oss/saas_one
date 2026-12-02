@@ -84,12 +84,40 @@ export async function POST(request: NextRequest) {
         } else if (autoAttachCumulative) {
             const targetMonth = records[0]?.requisition_month || (new Date().getMonth() + 1);
             const targetYear = records[0]?.requisition_year || new Date().getFullYear();
-            const { data: budgets } = await admin
-                .from('property_monthly_requisition_budgets')
-                .select('*')
-                .eq('organization_id', organizationId)
-                .eq('is_active', true);
-            const { rows: summaryRows, totals } = buildCumulativeSummary(records, budgets || [], targetMonth, targetYear);
+            let summaryRows: any[] = [];
+            let totals: any = null;
+            const customRowsRaw = form.get('cumulative_rows');
+            if (typeof customRowsRaw === 'string' && customRowsRaw.trim().startsWith('[')) {
+                try {
+                    const parsed = JSON.parse(customRowsRaw);
+                    if (Array.isArray(parsed) && parsed.length > 0) {
+                        summaryRows = parsed;
+                        totals = parsed.reduce(
+                            (acc: any, r: any) => ({
+                                beverage_pi: acc.beverage_pi + (Number(r.beverage_pi) || 0),
+                                beverage_variance: acc.beverage_variance + (Number(r.beverage_variance) || 0),
+                                beverage_budget: acc.beverage_budget + (Number(r.beverage_budget) || 0),
+                                hk_tissue_pi: acc.hk_tissue_pi + (Number(r.hk_tissue_pi) || 0),
+                                hk_tissue_variance: acc.hk_tissue_variance + (Number(r.hk_tissue_variance) || 0),
+                                hk_tissue_budget: acc.hk_tissue_budget + (Number(r.hk_tissue_budget) || 0),
+                            }),
+                            { beverage_pi: 0, beverage_variance: 0, beverage_budget: 0, hk_tissue_pi: 0, hk_tissue_variance: 0, hk_tissue_budget: 0 }
+                        );
+                    }
+                } catch {
+                    // fall back to computed summary
+                }
+            }
+            if (!totals) {
+                const { data: budgets } = await admin
+                    .from('property_monthly_requisition_budgets')
+                    .select('*')
+                    .eq('organization_id', organizationId)
+                    .eq('is_active', true);
+                const computed = buildCumulativeSummary(records, budgets || [], targetMonth, targetYear);
+                summaryRows = computed.rows;
+                totals = computed.totals;
+            }
             const monthName = new Date(targetYear, targetMonth - 1, 1).toLocaleString('en-US', { month: 'long' });
             const buffer = await generateCumulativeApprovalWorkbook(summaryRows, totals, { monthName, year: targetYear });
             const generatedName = `Cumulative_Approval_Sheet_${monthName}_${targetYear}.xlsx`;

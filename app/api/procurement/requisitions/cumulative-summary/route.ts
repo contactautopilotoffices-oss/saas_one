@@ -96,3 +96,48 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
     }
 }
+
+export async function POST(request: NextRequest) {
+    try {
+        const body = await request.json();
+        const { organization_id, rows = [], month, year } = body;
+        if (!organization_id || !Array.isArray(rows)) {
+            return NextResponse.json({ error: 'organization_id and rows are required' }, { status: 400 });
+        }
+
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
+        if (!(await isInternalOrgMember(caller, organization_id))) {
+            return forbidden('Forbidden: no access to this organization');
+        }
+
+        const totals = rows.reduce(
+            (acc: any, r: any) => ({
+                beverage_pi: acc.beverage_pi + (Number(r.beverage_pi) || 0),
+                beverage_variance: acc.beverage_variance + (Number(r.beverage_variance) || 0),
+                beverage_budget: acc.beverage_budget + (Number(r.beverage_budget) || 0),
+                hk_tissue_pi: acc.hk_tissue_pi + (Number(r.hk_tissue_pi) || 0),
+                hk_tissue_variance: acc.hk_tissue_variance + (Number(r.hk_tissue_variance) || 0),
+                hk_tissue_budget: acc.hk_tissue_budget + (Number(r.hk_tissue_budget) || 0),
+            }),
+            { beverage_pi: 0, beverage_variance: 0, beverage_budget: 0, hk_tissue_pi: 0, hk_tissue_variance: 0, hk_tissue_budget: 0 }
+        );
+
+        const targetMonth = Number(month) || (new Date().getMonth() + 1);
+        const targetYear = Number(year) || new Date().getFullYear();
+        const monthName = MONTH_NAMES[targetMonth - 1] || 'Month';
+        const buffer = await generateCumulativeApprovalWorkbook(rows, totals, { monthName, year: targetYear });
+        const filename = `Cumulative_Approval_Sheet_${monthName}_${targetYear}.xlsx`;
+
+        return new NextResponse(new Uint8Array(buffer), {
+            status: 200,
+            headers: {
+                'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                'Content-Disposition': `attachment; filename="${filename}"`,
+            },
+        });
+    } catch (err: any) {
+        console.error('[Cumulative Summary POST Error]:', err);
+        return NextResponse.json({ error: err.message || 'Internal server error' }, { status: 500 });
+    }
+}

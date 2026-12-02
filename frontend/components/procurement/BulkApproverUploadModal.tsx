@@ -22,6 +22,7 @@ interface BulkApproverUploadModalProps {
     onRetryApprovers?: () => void;
     organizationId: string;
     currentUser: any;
+    cumulativeRows?: any[] | null;
     onSuccess: () => void;
 }
 
@@ -40,6 +41,7 @@ export default function BulkApproverUploadModal({
     onRetryApprovers,
     organizationId,
     currentUser,
+    cumulativeRows,
     onSuccess
 }: BulkApproverUploadModalProps) {
     // Selection state: set of selected requisition IDs
@@ -124,6 +126,9 @@ export default function BulkApproverUploadModal({
                 formData.append('quote_file', quoteFile);
             } else if (autoAttachCumulative) {
                 formData.append('auto_attach_cumulative', 'true');
+                if (Array.isArray(cumulativeRows) && cumulativeRows.length > 0) {
+                    formData.append('cumulative_rows', JSON.stringify(cumulativeRows));
+                }
             }
 
             const res = await fetch('/api/procurement/requisitions/bulk-approval', {
