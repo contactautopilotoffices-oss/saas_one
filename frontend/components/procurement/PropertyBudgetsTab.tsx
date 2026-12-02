@@ -362,7 +362,7 @@ export default function PropertyBudgetsTab({
     // Filtered list
     const filteredBudgets = useMemo(() => {
         return budgets.filter(b => {
-            const matchesQuery = 
+            const matchesQuery =
                 (b.property_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                 (b.site_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                 (b.floor_tag || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -414,11 +414,10 @@ export default function PropertyBudgetsTab({
                 <div className="flex items-center gap-3">
                     <button
                         onClick={() => setShowAddForm(!showAddForm)}
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${
-                            showAddForm 
-                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200' 
+                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${showAddForm
+                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
                                 : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
-                        }`}
+                            }`}
                     >
                         <Plus className="w-4 h-4" />
                         <span>{showAddForm ? 'Close Add Form' : 'Add Floor Allocation'}</span>
@@ -437,10 +436,9 @@ export default function PropertyBudgetsTab({
 
             {/* Toast Notification */}
             {toast && (
-                <div className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-xs ${
-                    toast.type === 'success' ? 'bg-emerald-500 text-white' :
-                    toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
-                }`}>
+                <div className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-xs ${toast.type === 'success' ? 'bg-emerald-500 text-white' :
+                        toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
+                    }`}>
                     {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
                     <span>{toast.message}</span>
                 </div>
@@ -720,11 +718,10 @@ export default function PropertyBudgetsTab({
                                     const globalIndex = budgets.findIndex(b => b.property_id === item.property_id && b.floor_tag === item.floor_tag);
 
                                     return (
-                                        <tr 
+                                        <tr
                                             key={`${item.property_id}_${item.floor_tag}_${idx}`}
-                                            className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
-                                                !item.is_active ? 'opacity-50 bg-slate-50 dark:bg-slate-900/40' : ''
-                                            } ${item.is_modified ? 'bg-amber-50/30 dark:bg-amber-950/10' : ''}`}
+                                            className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${!item.is_active ? 'opacity-50 bg-slate-50 dark:bg-slate-900/40' : ''
+                                                } ${item.is_modified ? 'bg-amber-50/30 dark:bg-amber-950/10' : ''}`}
                                         >
                                             <td className="py-4 px-4 text-center text-slate-400 font-bold">
                                                 {idx + 1}
@@ -748,11 +745,10 @@ export default function PropertyBudgetsTab({
                                                             </span>
                                                         )}
                                                         {selectedMonth !== 0 && (
-                                                            <span className={`inline-block mt-0.5 ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                                                item.is_fallback
+                                                            <span className={`inline-block mt-0.5 ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold ${item.is_fallback
                                                                     ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                                                                     : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                                            }`}>
+                                                                }`}>
                                                                 {item.is_fallback ? 'Default Fallback' : `${MONTH_OPTIONS.find(m => m.value === selectedMonth)?.label.slice(0, 3)} ${selectedYear}`}
                                                             </span>
                                                         )}
@@ -824,11 +820,10 @@ export default function PropertyBudgetsTab({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleToggleActive(globalIndex)}
-                                                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${
-                                                        item.is_active 
+                                                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${item.is_active
                                                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
                                                             : 'bg-slate-200 text-slate-600 border border-slate-300 dark:bg-slate-800 dark:text-slate-400'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {item.is_active ? 'Active' : 'Off'}
                                                 </button>

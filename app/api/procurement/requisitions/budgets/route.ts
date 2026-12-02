@@ -23,8 +23,8 @@ export async function GET(request: NextRequest) {
             // Reading: internal members of the property (which must be in this organisation) or of the organisation.
             {
                 const denied = propertyId
-                        ? (await guardProperty(request, propertyId)) || ((await propertyOrgId(propertyId)) !== organizationId ? NextResponse.json({ error: 'Property does not belong to this organization' }, { status: 400 }) : null)
-                        : await guardOrg(request, organizationId);
+                    ? (await guardProperty(request, propertyId)) || ((await propertyOrgId(propertyId)) !== organizationId ? NextResponse.json({ error: 'Property does not belong to this organization' }, { status: 400 }) : null)
+                    : await guardOrg(request, organizationId);
                 if (denied) return denied;
             }
         }
@@ -102,8 +102,8 @@ export async function POST(request: NextRequest) {
         for (const b of rawBudgets) {
             const hkBudget = Number(b.hk_budget) || 0;
             const beverageBudget = Number(b.beverage_budget) || 0;
-            const totalBudget = Number(b.total_budget) !== undefined && !isNaN(Number(b.total_budget)) && Number(b.total_budget) > 0 
-                ? Number(b.total_budget) 
+            const totalBudget = Number(b.total_budget) !== undefined && !isNaN(Number(b.total_budget)) && Number(b.total_budget) > 0
+                ? Number(b.total_budget)
                 : (hkBudget + beverageBudget);
 
             const floorTag = (b.floor_tag || 'All Floors').trim();

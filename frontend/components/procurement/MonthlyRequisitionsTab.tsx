@@ -20,6 +20,7 @@ import PropertyBudgetManagerModal from './PropertyBudgetManagerModal';
 import BulkApproverUploadModal from './BulkApproverUploadModal';
 import CumulativeApprovalSheet from './CumulativeApprovalSheet';
 import VendorDispatchPanel from './VendorDispatchPanel';
+import ApproverBatchSummaryView from './ApproverBatchSummaryView';
 import ReplaceComparisonFileModal, { type ReplaceableUpload } from './ReplaceComparisonFileModal';
 import MonthlyFeedbackFormModal from './MonthlyFeedbackFormModal';
 import DeliveryChallanModal from './DeliveryChallanModal';
@@ -116,6 +117,9 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
         userRoleLower === 'org_super_admin' ||
         userRoleLower === 'ops_super_admin' ||
         userRoleLower === 'master_admin';
+
+    const isApproverOnly = isSuperAdmin && !userRoleLower.includes('procurement');
+    const [showAllPropertiesList, setShowAllPropertiesList] = useState<boolean>(() => !isApproverOnly);
 
     const canCreateRequisition = isPropertyAdmin || isSuperAdmin || isProcurementRole || properties.length > 0;
 
@@ -596,6 +600,18 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                     {(isProcurementRole || isSuperAdmin) && (
                         <>
                             <button
+                                onClick={() => setShowAllPropertiesList(v => !v)}
+                                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                                    !showAllPropertiesList
+                                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
+                                }`}
+                                title="Switch between Approver Batch Summary (1 row per month) and full property list"
+                            >
+                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>{showAllPropertiesList ? 'Approver Batch View' : 'Show All Properties'}</span>
+                            </button>
+                            <button
                                 onClick={() => setShowCumulativeSheet(v => !v)}
                                 className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
                                     showCumulativeSheet
@@ -854,7 +870,15 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 </div>
             </div>
 
-            {/* Requisitions List Table & Enhanced Empty State with Drag-and-Drop Dropzone */}
+            {/* Approver Batch Summary (1 row per batch) OR Full Property List */}
+            {!showAllPropertiesList && (isSuperAdmin || isProcurementRole) ? (
+                <ApproverBatchSummaryView
+                    requisitions={requisitions}
+                    organizationId={approverOrganizationId}
+                    onOpenRequisition={(req) => setApproverModalReq(req)}
+                    onBatchActioned={() => fetchRequisitions(false)}
+                />
+            ) : (
             <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-700 shadow-xs overflow-hidden">
                 {isLoading && requisitions.length === 0 ? (
                     <div className="p-4 space-y-3 animate-pulse">
@@ -1286,6 +1310,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                     </div>
                 )}
             </div>
+            )}
 
             {/* Modal: Upload Vendor Quotation & Assign Approver */}
             <ModalPortal>
