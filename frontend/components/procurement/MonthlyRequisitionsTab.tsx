@@ -597,20 +597,22 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                         <RefreshCw className={`w-3.5 h-3.5 ${isLoading || isRefreshing ? 'animate-spin' : ''}`} />
                     </button>
 
+                    {isSuperAdmin && (
+                        <button
+                            onClick={() => setShowAllPropertiesList(v => !v)}
+                            className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
+                                !showAllPropertiesList
+                                    ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
+                            }`}
+                            title="Switch between Approver Batch Summary (1 row per month) and full property list"
+                        >
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>{showAllPropertiesList ? 'Approver Batch View' : 'Show All Properties'}</span>
+                        </button>
+                    )}
                     {(isProcurementRole || isSuperAdmin) && (
                         <>
-                            <button
-                                onClick={() => setShowAllPropertiesList(v => !v)}
-                                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                                    !showAllPropertiesList
-                                        ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 border-emerald-300 dark:border-emerald-700'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
-                                }`}
-                                title="Switch between Approver Batch Summary (1 row per month) and full property list"
-                            >
-                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>{showAllPropertiesList ? 'Approver Batch View' : 'Show All Properties'}</span>
-                            </button>
                             <button
                                 onClick={() => setShowCumulativeSheet(v => !v)}
                                 className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
@@ -929,7 +931,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
             </div>
 
             {/* Approver Batch Summary (1 row per batch) OR Full Property List */}
-            {!showAllPropertiesList && (isSuperAdmin || isProcurementRole) ? (
+            {!showAllPropertiesList && isSuperAdmin ? (
                 <ApproverBatchSummaryView
                     requisitions={requisitions}
                     organizationId={approverOrganizationId}
