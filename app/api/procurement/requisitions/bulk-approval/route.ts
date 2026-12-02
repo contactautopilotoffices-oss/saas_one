@@ -72,6 +72,7 @@ export async function POST(request: NextRequest) {
         try { allocations = prepareBulkApproval(records, { vendor_name: vendorName, notes: vendorNotes, batch_id: batchId, uploaded_at: timestamp }); }
         catch { return NextResponse.json({ error: 'A selected requisition has an invalid estimated amount. Correct it before submitting.' }, { status: 400 }); }
         let fileUrl = '', fileName = '';
+        let savedCumulativeRows: any[] | null = null;
         const quoteFile = form.get('quote_file') as File | null;
         const autoAttachCumulative = String(form.get('auto_attach_cumulative') || '') === 'true';
         if (quoteFile && quoteFile.size > 0) {
@@ -127,6 +128,7 @@ export async function POST(request: NextRequest) {
             if (error || !data) throw error || new Error('Cumulative sheet upload failed');
             fileUrl = admin.storage.from('procurement_requisitions').getPublicUrl(data.path).data.publicUrl;
             fileName = generatedName;
+            savedCumulativeRows = summaryRows;
         }
         const approverInfo = { id: targetApproverId, name: approver.full_name || 'Approver', email: approver.email || '',
             phone: approver.phone || '', assigned_at: timestamp, status: 'pending' };
@@ -146,6 +148,7 @@ export async function POST(request: NextRequest) {
             const mergedNotes = JSON.stringify({
                 ...notes,
                 vendor_quotation: { ...allocation.vendor_quotation, file_url: fileUrl, file_name: fileName },
+                ...(savedCumulativeRows ? { cumulative_summary_rows: savedCumulativeRows } : {}),
                 approver_info: approverInfo, batch_id: batchId, updated_at: timestamp,
                 status_history: [...(Array.isArray(notes.status_history) ? notes.status_history : []),
                     { status: 'pending_approval', by_id: user.id, by_name: user.user_metadata?.full_name || 'Procurement Team',

@@ -1,17 +1,20 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
     FileSpreadsheet, Download, CheckCircle2, XCircle, ChevronDown, ChevronUp,
     Building2, Eye, Loader2, Calendar, MessageSquare
 } from 'lucide-react';
-import { siteEstimatedAmount, siteVendorQuotation, quoteBatchId } from '@/backend/lib/procurement/requisition-approval.mjs';
+import { siteEstimatedAmount, siteVendorQuotation, quoteBatchId, requisitionNotes } from '@/backend/lib/procurement/requisition-approval.mjs';
 import { maskStorageUrl } from '@/frontend/utils/storageUrl';
+import type { CumulativeSummaryRow } from '@/backend/lib/procurement/cumulativeSummary';
 
 const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
     'July', 'August', 'September', 'October', 'November', 'December',
 ];
+
+const fmt = (n: number) => (n ? Math.round(n).toLocaleString('en-IN') : '0');
 
 interface ApproverBatchSummaryViewProps {
     requisitions: any[];
@@ -29,6 +32,8 @@ export default function ApproverBatchSummaryView({
     const [expandedKey, setExpandedKey] = useState<string | null>(null);
     const [commentsByBatch, setCommentsByBatch] = useState<Record<string, string>>({});
     const [busyBatchKey, setBusyBatchKey] = useState<string | null>(null);
+    const [fetchedRowsByBatch, setFetchedRowsByBatch] = useState<Record<string, CumulativeSummaryRow[]>>({});
+    const [loadingBatchKey, setLoadingBatchKey] = useState<string | null>(null);
 
     const batches = useMemo(() => {
         const pending = requisitions.filter(r => r.status === 'pending_approval');
@@ -39,7 +44,7 @@ export default function ApproverBatchSummaryView({
             fileUrl: string | null;
             fileName: string | null;
             vendorNotes: string;
-            submittedAt: string;
+            savedRows: CumulativeSummaryRow[] | null;
             items: any[];
             totalAmount: number;
         }>();
@@ -48,6 +53,7 @@ export default function ApproverBatchSummaryView({
             const bId = quoteBatchId(req);
             const key = bId || `period_${req.requisition_year}_${req.requisition_month}`;
             const vq = siteVendorQuotation(req);
+            const notesObj = requisitionNotes(req);
             if (!map.has(key)) {
                 map.set(key, {
                     key,
@@ -56,7 +62,7 @@ export default function ApproverBatchSummaryView({
                     fileUrl: vq?.file_url || null,
                     fileName: vq?.file_name || null,
                     vendorNotes: vq?.notes || '',
-                    submittedAt: req.updated_at || req.created_at,
+                    savedRows: Array.isArray(notesObj?.cumulative_summary_rows) ? notesObj.cumulative_summary_rows : null,
                     items: [],
                     totalAmount: 0,
                 });
@@ -68,10 +74,32 @@ export default function ApproverBatchSummaryView({
                 grp.fileUrl = vq.file_url;
                 grp.fileName = vq.file_name || null;
             }
+            if (!grp.savedRows && Array.isArray(notesObj?.cumulative_summary_rows)) {
+                grp.savedRows = notesObj.cumulative_summary_rows;
+            }
         }
 
         return Array.from(map.values());
     }, [requisitions]);
+
+    // Fetch live cumulative summary rows for any batch that doesn't have savedRows embedded
+    useEffect(() => {
+        if (!organizationId) return;
+        for (const batch of batches) {
+            if (batch.savedRows || fetchedRowsByBatch[batch.key]) continue;
+            const ids = batch.items.map(r => r.id).join(',');
+            setLoadingBatchKey(batch.key);
+            fetch(`/api/procurement/requisitions/cumulative-summary?organization_id=${organizationId}&month=${batch.month}&year=${batch.year}&requisition_ids=${encodeURIComponent(ids)}`)
+                .then(r => r.json())
+                .then(d => {
+                    if (Array.isArray(d?.rows)) {
+                        setFetchedRowsByBatch(prev => ({ ...prev, [batch.key]: d.rows }));
+                    }
+                })
+                .catch(err => console.error('Failed to load batch cumulative sheet:', err))
+                .finally(() => setLoadingBatchKey(prev => (prev === batch.key ? null : prev)));
+        }
+    }, [batches, organizationId, fetchedRowsByBatch]);
 
     const handleBatchAction = async (batch: (typeof batches)[number], action: 'approve' | 'reject') => {
         const remarks = (commentsByBatch[batch.key] || '').trim();
@@ -109,11 +137,23 @@ export default function ApproverBatchSummaryView({
     }
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-5">
             {batches.map(batch => {
                 const monthLabel = `${MONTH_NAMES[(batch.month || 1) - 1] || 'Month'} ${batch.year}`;
                 const isExpanded = expandedKey === batch.key;
                 const isBusy = busyBatchKey === batch.key;
+                const sheetRows = batch.savedRows || fetchedRowsByBatch[batch.key] || [];
+                const totals = sheetRows.reduce(
+                    (acc, r) => ({
+                        beverage_pi: acc.beverage_pi + (Number(r.beverage_pi) || 0),
+                        beverage_variance: acc.beverage_variance + (Number(r.beverage_variance) || 0),
+                        beverage_budget: acc.beverage_budget + (Number(r.beverage_budget) || 0),
+                        hk_tissue_pi: acc.hk_tissue_pi + (Number(r.hk_tissue_pi) || 0),
+                        hk_tissue_variance: acc.hk_tissue_variance + (Number(r.hk_tissue_variance) || 0),
+                        hk_tissue_budget: acc.hk_tissue_budget + (Number(r.hk_tissue_budget) || 0),
+                    }),
+                    { beverage_pi: 0, beverage_variance: 0, beverage_budget: 0, hk_tissue_pi: 0, hk_tissue_variance: 0, hk_tissue_budget: 0 }
+                );
                 const excelHref = batch.fileUrl
                     ? (maskStorageUrl(batch.fileUrl) || batch.fileUrl)
                     : `/api/procurement/requisitions/cumulative-summary?organization_id=${organizationId}&month=${batch.month}&year=${batch.year}&format=xlsx`;
@@ -123,9 +163,9 @@ export default function ApproverBatchSummaryView({
                         key={batch.key}
                         className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-xs overflow-hidden"
                     >
-                        {/* Single Compact Batch Row */}
-                        <div className="p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                            <div className="space-y-1.5">
+                        {/* Batch Header Row */}
+                        <div className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-700">
+                            <div className="space-y-1">
                                 <div className="flex flex-wrap items-center gap-2.5">
                                     <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 text-xs font-black">
                                         <Calendar className="w-3.5 h-3.5" />
@@ -146,31 +186,84 @@ export default function ApproverBatchSummaryView({
                                 )}
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-2">
                                 <a
                                     href={excelHref}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="h-9 px-3.5 inline-flex items-center gap-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold"
+                                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold"
                                 >
-                                    <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                                    <span>{batch.fileName || 'Cumulative Sheet (.xlsx)'}</span>
-                                    <Download className="w-3.5 h-3.5" />
+                                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+                                    <span>Excel</span>
+                                    <Download className="w-3 h-3" />
                                 </a>
 
                                 <button
                                     type="button"
                                     onClick={() => setExpandedKey(isExpanded ? null : batch.key)}
-                                    className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+                                    className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
                                 >
                                     {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                                    <span>{isExpanded ? 'Hide Sites' : `View Sites (${batch.items.length})`}</span>
+                                    <span>{isExpanded ? 'Hide Individual Sites' : `View Sites (${batch.items.length})`}</span>
                                 </button>
                             </div>
                         </div>
 
+                        {/* Inline Cumulative Sheet Table (no download needed) */}
+                        {loadingBatchKey === batch.key && sheetRows.length === 0 ? (
+                            <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+                                <Loader2 className="w-4 h-4 animate-spin" /> Loading cumulative sheet...
+                            </div>
+                        ) : sheetRows.length > 0 && (
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-xs border-collapse">
+                                    <thead>
+                                        <tr className="bg-yellow-300 text-slate-950 font-bold border-b border-slate-400">
+                                            <th className="py-2 px-3 text-left border-r border-slate-400">Site</th>
+                                            <th className="py-2 px-3 text-right border-r border-slate-400">Beverage (Pi)</th>
+                                            <th className="py-2 px-3 text-right border-r border-slate-400">Variance</th>
+                                            <th className="py-2 px-3 text-right border-r border-slate-400">Beverage Bud</th>
+                                            <th className="py-2 px-3 text-center border-r border-slate-400">Remark</th>
+                                            <th className="py-2 px-3 text-right border-r border-slate-400">Hk+Tissue (PI)</th>
+                                            <th className="py-2 px-3 text-right border-r border-slate-400">Variance</th>
+                                            <th className="py-2 px-3 text-right border-r border-slate-400">HK &amp; Tissue Budget</th>
+                                            <th className="py-2 px-3 text-center">Remark</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
+                                        {sheetRows.map((r, idx) => (
+                                            <tr key={r.requisition_id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                                                <td className="py-2 px-3 font-semibold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-700">{r.site_name}</td>
+                                                <td className="py-2 px-3 text-right tabular-nums border-r border-slate-200 dark:border-slate-700">{fmt(r.beverage_pi)}</td>
+                                                <td className={`py-2 px-3 text-right tabular-nums border-r border-slate-200 dark:border-slate-700 ${r.beverage_variance < 0 ? 'text-rose-600 font-semibold' : ''}`}>{fmt(r.beverage_variance)}</td>
+                                                <td className="py-2 px-3 text-right tabular-nums border-r border-slate-200 dark:border-slate-700">{fmt(r.beverage_budget)}</td>
+                                                <td className={`py-2 px-3 text-center border-r border-slate-200 dark:border-slate-700 ${r.beverage_remark === 'Overbudget' ? 'text-rose-600 font-bold' : 'text-slate-700 dark:text-slate-300'}`}>{r.beverage_remark}</td>
+                                                <td className="py-2 px-3 text-right tabular-nums border-r border-slate-200 dark:border-slate-700">{fmt(r.hk_tissue_pi)}</td>
+                                                <td className={`py-2 px-3 text-right tabular-nums border-r border-slate-200 dark:border-slate-700 ${r.hk_tissue_variance < 0 ? 'text-rose-600 font-semibold' : ''}`}>{fmt(r.hk_tissue_variance)}</td>
+                                                <td className="py-2 px-3 text-right tabular-nums border-r border-slate-200 dark:border-slate-700">{fmt(r.hk_tissue_budget)}</td>
+                                                <td className={`py-2 px-3 text-center ${r.hk_tissue_remark === 'Overbudget' ? 'text-rose-600 font-bold' : 'text-slate-700 dark:text-slate-300'}`}>{r.hk_tissue_remark}</td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                    <tfoot>
+                                        <tr className="bg-slate-100 dark:bg-slate-800 font-bold border-t-2 border-slate-400">
+                                            <td className="py-2 px-3 border-r border-slate-300 dark:border-slate-700">Total</td>
+                                            <td className="py-2 px-3 text-right tabular-nums border-r border-slate-300 dark:border-slate-700">{fmt(totals.beverage_pi)}</td>
+                                            <td className="py-2 px-3 text-right tabular-nums border-r border-slate-300 dark:border-slate-700">{fmt(totals.beverage_variance)}</td>
+                                            <td className="py-2 px-3 text-right tabular-nums border-r border-slate-300 dark:border-slate-700">{fmt(totals.beverage_budget)}</td>
+                                            <td className="py-2 px-3 border-r border-slate-300 dark:border-slate-700" />
+                                            <td className="py-2 px-3 text-right tabular-nums border-r border-slate-300 dark:border-slate-700">{fmt(totals.hk_tissue_pi)}</td>
+                                            <td className="py-2 px-3 text-right tabular-nums border-r border-slate-300 dark:border-slate-700">{fmt(totals.hk_tissue_variance)}</td>
+                                            <td className="py-2 px-3 text-right tabular-nums border-r border-slate-300 dark:border-slate-700">{fmt(totals.hk_tissue_budget)}</td>
+                                            <td className="py-2 px-3" />
+                                        </tr>
+                                    </tfoot>
+                                </table>
+                            </div>
+                        )}
+
                         {/* Comment & Batch Approve/Reject Bar */}
-                        <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                        <div className="px-4 py-3 bg-slate-50 dark:bg-slate-800/60 border-t border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
                             <input
                                 type="text"
                                 placeholder="Add approver comment / remarks (required if rejecting)..."
