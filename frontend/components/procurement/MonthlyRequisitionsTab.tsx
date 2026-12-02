@@ -151,8 +151,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
     // Filters
     const [selectedPropertyFilter, setSelectedPropertyFilter] = useState<string>('all');
     const [selectedStatusFilter, setSelectedStatusFilter] = useState<string>('all');
-    const [selectedMonthFilter, setSelectedMonthFilter] = useState<string>('all');
-    const [selectedYearFilter, setSelectedYearFilter] = useState<string>('all');
+    const [selectedMonthFilter, setSelectedMonthFilter] = useState<string>(() => String(new Date().getMonth() + 1));
+    const [selectedYearFilter, setSelectedYearFilter] = useState<string>(() => String(new Date().getFullYear()));
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [isExportingAll, setIsExportingAll] = useState<boolean>(false);
     const [showBulkApprovalModal, setShowBulkApprovalModal] = useState<boolean>(false);
@@ -745,6 +745,64 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 />
             )}
 
+            {/* Quick Month Selector Pills (clean month-wise view) */}
+            <div className="flex flex-wrap items-center gap-1.5">
+                {(() => {
+                    const now = new Date();
+                    const curM = now.getMonth() + 1;
+                    const curY = now.getFullYear();
+                    const prevM = curM === 1 ? 12 : curM - 1;
+                    const prevY = curM === 1 ? curY - 1 : curY;
+                    const pills = [
+                        { label: `${MONTH_NAMES[curM - 1]} ${curY}`, m: String(curM), y: String(curY) },
+                        { label: `${MONTH_NAMES[prevM - 1]} ${prevY}`, m: String(prevM), y: String(prevY) },
+                        { label: 'All Months', m: 'all', y: 'all' },
+                    ];
+                    return pills.map(p => {
+                        const active = selectedMonthFilter === p.m && selectedYearFilter === p.y;
+                        return (
+                            <button
+                                key={p.label}
+                                type="button"
+                                onClick={() => { setSelectedMonthFilter(p.m); setSelectedYearFilter(p.y); }}
+                                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                                    active
+                                        ? 'bg-slate-900 text-white border-slate-900 dark:bg-white dark:text-slate-900'
+                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50'
+                                }`}
+                            >
+                                {p.label}
+                            </button>
+                        );
+                    });
+                })()}
+            </div>
+
+            {/* Approver Decision Comment Banner (when approver left remarks in this month) */}
+            {(() => {
+                const withRemarks = requisitions.filter(
+                    r => (r.status === 'approved' || r.status === 'rejected') && r.approver_info?.remarks
+                );
+                if (withRemarks.length === 0) return null;
+                const latest = withRemarks[0];
+                const isRejected = latest.status === 'rejected';
+                return (
+                    <div className={`p-3.5 rounded-2xl border text-xs flex items-start gap-2.5 ${
+                        isRejected
+                            ? 'bg-rose-50 border-rose-200 text-rose-900 dark:bg-rose-950/30 dark:border-rose-800 dark:text-rose-200'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-900 dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-200'
+                    }`}>
+                        <MessageSquare className="w-4 h-4 shrink-0 mt-0.5" />
+                        <div>
+                            <span className="font-bold">
+                                Approver Comment ({latest.approver_info?.name || 'Approver'} · {latest.status.toUpperCase()}):
+                            </span>{' '}
+                            <span>&quot;{latest.approver_info.remarks}&quot;</span>
+                        </div>
+                    </div>
+                );
+            })()}
+
             {/* Segmented Status Tabs Bar */}
             <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-900 p-1 rounded-xl overflow-x-auto scrollbar-hide text-xs font-semibold">
                 {[
@@ -1156,6 +1214,19 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                     {req.status === 'pending_approval' && req.approver_info?.name && (
                                                         <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 whitespace-nowrap truncate max-w-[140px]" title={req.approver_info.name}>
                                                             Approver: <strong className="text-slate-600 dark:text-slate-300 font-semibold">{req.approver_info.name}</strong>
+                                                        </span>
+                                                    )}
+                                                    {(req.status === 'approved' || req.status === 'rejected' || req.status === 'ordered') && req.approver_info?.remarks && (
+                                                        <span
+                                                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold max-w-[200px] truncate ${
+                                                                req.status === 'rejected'
+                                                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                                                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                                            }`}
+                                                            title={`${req.approver_info?.name || 'Approver'}: ${req.approver_info.remarks}`}
+                                                        >
+                                                            <MessageSquare className="w-2.5 h-2.5 shrink-0" />
+                                                            <span className="truncate">{req.approver_info.remarks}</span>
                                                         </span>
                                                     )}
                                                     {req.status === 'ordered' && req.po_info?.po_number && (
