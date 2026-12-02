@@ -340,14 +340,14 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const urlPropertyId = params?.propertyId as string;
     const searchParams = useSearchParams();
 
-    const explicitPropId = propPropertyId || urlPropertyId || searchParams.get('propertyId') || dashboardPropertyId;
+    const explicitPropId = propPropertyId || urlPropertyId || searchParams.get('propertyId');
     const userOrgRole = (membership?.org_role || (user?.user_metadata?.role as string) || '').toLowerCase();
     const isOpsSuperAdmin = userOrgRole === 'ops_super_admin';
     const isElevatedRole = Boolean(membership?.is_master_admin) || ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin'].includes(userOrgRole);
 
-    // Resolved active property id: explicit prop/url -> 'all' for elevated org/ops admins -> dashboardPropertyId
+    // Resolved active property id: explicit prop/url -> 'all' for elevated org/ops admins -> dashboardPropertyId fallback
     const [activePropId, setActivePropId] = useState<string | undefined>(
-        explicitPropId || (isElevatedRole ? 'all' : undefined)
+        explicitPropId || (isElevatedRole ? 'all' : (dashboardPropertyId || undefined))
     );
 
     useEffect(() => {
