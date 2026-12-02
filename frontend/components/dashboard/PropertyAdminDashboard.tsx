@@ -355,9 +355,15 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const searchParams = useSearchParams();
 
     const explicitPropId = propPropertyId || urlPropertyId || searchParams.get('propertyId');
-    const userOrgRole = (membership?.org_role || (user?.user_metadata?.role as string) || '').toLowerCase();
-    const isOpsSuperAdmin = userOrgRole === 'ops_super_admin';
-    const isElevatedRole = Boolean(membership?.is_master_admin) || ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin'].includes(userOrgRole);
+    const orgRolesForDefault = [
+        ...(membership?.all_org_memberships?.map(m => m.role) || []),
+        membership?.org_role,
+        user?.user_metadata?.role as string | undefined,
+    ]
+        .filter(Boolean)
+        .map(r => (r || '').toLowerCase().replace(/\s+/g, '_'));
+    const isOpsSuperAdmin = orgRolesForDefault.includes('ops_super_admin');
+    const isElevatedRole = Boolean(membership?.is_master_admin) || orgRolesForDefault.some(r => ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin', 'owner'].includes(r));
 
     // Resolved active property id: explicit prop/url -> 'all' for elevated org/ops admins -> dashboardPropertyId fallback
     const [activePropId, setActivePropId] = useState<string | undefined>(
@@ -414,16 +420,6 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         membership?.properties?.find(p => p.id === propertyId)?.organization_id ||
         ((membership?.all_org_memberships?.some(m => m.org_id === orgSlug) || membership?.org_id === orgSlug) ? orgSlug : undefined) ||
         membership?.org_id;
-    const scopedOrgRoles = [
-        ...(activeOrgId
-            ? (membership?.all_org_memberships?.filter(m => m.org_id === activeOrgId).map(m => m.role) || [])
-            : (membership?.all_org_memberships?.map(m => m.role) || [])),
-        ...(!activeOrgId || membership?.org_id === activeOrgId ? [membership?.org_role] : []),
-    ]
-        .filter(Boolean)
-        .map(r => (r || '').toLowerCase().replace(/\s+/g, '_'));
-    const isOpsSuperAdmin = scopedOrgRoles.includes('ops_super_admin');
-    const isElevatedRole = Boolean(membership?.is_master_admin) || scopedOrgRoles.some(r => ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin', 'owner'].includes(r));
     // Owner 2026-11-04: the Meeting Assistant stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (openTab === 'meeting_assistant' && isOpsSuperAdmin && !assistantOpened) setAssistantOpened(true);
