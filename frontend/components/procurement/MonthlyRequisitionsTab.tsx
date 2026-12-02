@@ -156,9 +156,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [isExportingAll, setIsExportingAll] = useState<boolean>(false);
     const [showBulkApprovalModal, setShowBulkApprovalModal] = useState<boolean>(false);
-    const [showCumulativeSheet, setShowCumulativeSheet] = useState<boolean>(false);
+    const [procurementStage, setProcurementStage] = useState<'list' | 'cumulative' | 'dispatch'>('list');
     const [editedCumulativeRows, setEditedCumulativeRows] = useState<any[] | null>(null);
-    const [showVendorDispatch, setShowVendorDispatch] = useState<boolean>(false);
     const [movingMonthReqId, setMovingMonthReqId] = useState<string | null>(null);
     const [moveMonthVal, setMoveMonthVal] = useState<number>(new Date().getMonth() + 1);
     const [moveYearVal, setMoveYearVal] = useState<number>(new Date().getFullYear());
@@ -611,52 +610,6 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                             <span>{showAllPropertiesList ? 'Approver Batch View' : 'Show All Properties'}</span>
                         </button>
                     )}
-                    {(isProcurementRole || isSuperAdmin) && (
-                        <>
-                            <button
-                                onClick={() => setShowCumulativeSheet(v => !v)}
-                                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                                    showCumulativeSheet
-                                        ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-900 dark:text-amber-200 border-amber-300 dark:border-amber-700'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
-                                }`}
-                                title="View cumulative Budget vs PI sheet for approver"
-                            >
-                                <FileSpreadsheet className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span>Cumulative Sheet</span>
-                            </button>
-                            <button
-                                onClick={() => setShowVendorDispatch(v => !v)}
-                                className={`h-9 px-3 inline-flex items-center gap-1.5 rounded-xl border font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0 ${
-                                    showVendorDispatch
-                                        ? 'bg-sky-100 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 border-sky-300 dark:border-sky-700'
-                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:bg-slate-200'
-                                }`}
-                                title="View approved requisitions grouped by vendor and dispatch via Email/WhatsApp"
-                            >
-                                <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                                <span>Vendor Dispatch</span>
-                            </button>
-                            <button
-                                onClick={() => setShowBulkApprovalModal(true)}
-                                className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 hover:bg-slate-200 font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-                                title="Upload vendor quote and assign approver for multiple properties in 1 click"
-                            >
-                                <Upload className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                                <span>Upload Quote (Multi-Site)</span>
-                            </button>
-                            {isProcurementRole && (
-                                <button
-                                    onClick={() => { setReplaceTarget(null); setShowReplaceModal(true); }}
-                                    className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-                                    title="Upload a corrected comparison file for a batch already sent for approval"
-                                >
-                                    <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Replace Comparison File</span>
-                                </button>
-                            )}
-                        </>
-                    )}
 
                     {/* Per-property price/budget/export controls — superseded by the standard item master */}
                     {SHOW_LEGACY_PER_PROPERTY_CONTROLS && (isProcurementRole || isSuperAdmin) && (
@@ -708,14 +661,16 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                         </>
                     )}
 
-                    <button
-                        onClick={() => isPropertyAdmin ? setIsFeedbackModalOpen(true) : onNavigateToFeedback?.()}
-                        className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/40 hover:bg-amber-500/20 font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
-                        title={isPropertyAdmin ? "Submit monthly requisition feedback" : "View monthly feedback reports"}
-                    >
-                        <FileText className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                        <span>{isPropertyAdmin ? "Monthly Feedback" : "Feedback Reports"}</span>
-                    </button>
+                    {isPropertyAdmin && (
+                        <button
+                            onClick={() => setIsFeedbackModalOpen(true)}
+                            className="h-9 px-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-500/10 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-900/40 hover:bg-amber-500/20 font-bold text-xs whitespace-nowrap transition-all cursor-pointer shrink-0"
+                            title="Submit monthly requisition feedback"
+                        >
+                            <FileText className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>Monthly Feedback</span>
+                        </button>
+                    )}
 
                     {canCreateRequisition && (
                         <button
@@ -729,24 +684,69 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                 </div>
             </div>
 
-            {showCumulativeSheet && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
+            {/* Clean 3-Step Procurement Workflow Switcher */}
+            {(isProcurementRole || isSuperAdmin) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-slate-900 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-2xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {[
+                            { id: 'list' as const, label: '1. Site Requisitions', icon: FileText },
+                            { id: 'cumulative' as const, label: '2. Cumulative Sheet & Approval', icon: FileSpreadsheet },
+                            { id: 'dispatch' as const, label: '3. Vendor Dispatch', icon: Truck },
+                        ].map(step => {
+                            const Icon = step.icon;
+                            const active = procurementStage === step.id;
+                            return (
+                                <button
+                                    key={step.id}
+                                    type="button"
+                                    onClick={() => setProcurementStage(step.id)}
+                                    className={`h-9 px-3.5 inline-flex items-center gap-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                                        active
+                                            ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                >
+                                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                                    <span>{step.label}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+
+                    {procurementStage === 'cumulative' && isProcurementRole && (
+                        <button
+                            type="button"
+                            onClick={() => { setReplaceTarget(null); setShowReplaceModal(true); }}
+                            className="h-8 px-3 inline-flex items-center gap-1.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 font-bold text-xs cursor-pointer"
+                            title="Replace comparison file for a batch already sent for approval"
+                        >
+                            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                            <span>Replace Comparison File</span>
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {procurementStage === 'cumulative' && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
                 <CumulativeApprovalSheet
                     organizationId={approverOrganizationId}
                     onSendForApproval={(rows) => {
                         setEditedCumulativeRows(rows);
                         setShowBulkApprovalModal(true);
                     }}
-                    onClose={() => setShowCumulativeSheet(false)}
+                    onClose={() => setProcurementStage('list')}
                 />
             )}
 
-            {showVendorDispatch && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
+            {procurementStage === 'dispatch' && (isProcurementRole || isSuperAdmin) && approverOrganizationId && (
                 <VendorDispatchPanel
                     organizationId={approverOrganizationId}
-                    onClose={() => setShowVendorDispatch(false)}
+                    onClose={() => setProcurementStage('list')}
                 />
             )}
 
+            {(procurementStage === 'list' || (!isProcurementRole && !isSuperAdmin)) && (
+            <>
             {/* Quick Month Selector Pills (clean month-wise view) */}
             <div className="flex flex-wrap items-center gap-1.5">
                 {(() => {
@@ -886,32 +886,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                         </select>
                     )}
 
-                    {/* Month Filter */}
-                    <select
-                        value={selectedMonthFilter}
-                        onChange={e => setSelectedMonthFilter(e.target.value)}
-                        className="py-2 px-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-primary/20 font-medium cursor-pointer"
-                    >
-                        <option value="all">All Months</option>
-                        {MONTH_NAMES.map((month, idx) => (
-                            <option key={idx + 1} value={idx + 1}>{month}</option>
-                        ))}
-                    </select>
-
-                    {/* Year Filter */}
-                    <select
-                        value={selectedYearFilter}
-                        onChange={e => setSelectedYearFilter(e.target.value)}
-                        className="py-2 px-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-primary/20 font-medium cursor-pointer"
-                    >
-                        <option value="all">All Years</option>
-                        <option value="2025">2025</option>
-                        <option value="2026">2026</option>
-                        <option value="2027">2027</option>
-                    </select>
-
                     {/* Active Filter Clear Tag */}
-                    {(searchQuery || selectedPropertyFilter !== 'all' || selectedMonthFilter !== 'all' || selectedYearFilter !== 'all' || selectedStatusFilter !== 'all') && (
+                    {(searchQuery || selectedPropertyFilter !== 'all' || selectedStatusFilter !== 'all') && (
                         <button
                             type="button"
                             onClick={() => {
@@ -1267,21 +1243,6 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                         <span>Download .xlsx</span>
                                                     </a>
 
-                                                    {/* Procurement: Upload Vendor Quotation & Request Approval */}
-                                                    {isProcurementRole && req.status === 'submitted' && (
-                                                        <button
-                                                            onClick={() => {
-                                                                setVendorQuoteModalReq(req);
-                                                                setVendorName(req.vendor_quotation?.vendor_name || '');
-                                                                setVendorQuotedAmount(String(siteVendorQuotation(req)?.total_quoted_amount ?? siteEstimatedAmount(req)));
-                                                            }}
-                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold whitespace-nowrap transition-all shadow-xs shrink-0 cursor-pointer"
-                                                        >
-                                                            <Upload className="w-3.5 h-3.5 text-white shrink-0" />
-                                                            <span>Upload Quote & Approver</span>
-                                                        </button>
-                                                    )}
-
                                                     {/* Procurement: correct the comparison file already sent and ask for re-approval */}
                                                     {canReplaceFile(req) && (
                                                         <button
@@ -1383,6 +1344,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                     </div>
                 )}
             </div>
+            )}
+            </>
             )}
 
             {/* Modal: Upload Vendor Quotation & Assign Approver */}
