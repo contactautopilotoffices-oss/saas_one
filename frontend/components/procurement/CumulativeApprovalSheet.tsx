@@ -97,6 +97,7 @@ export default function CumulativeApprovalSheet({
                 hk_tissue_budget: 0,
                 hk_tissue_variance: 0,
                 hk_tissue_remark: '',
+                status: 'submitted',
             },
         ]);
     };
