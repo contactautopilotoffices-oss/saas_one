@@ -126,7 +126,6 @@ export async function PATCH(
             .select('id, full_name, email, is_master_admin, deleted_at').eq('id', user.id).maybeSingle();
         if (profileError) throw profileError;
         if (!profile || profile.deleted_at) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-
         const isMultipart = contentType.includes('multipart/form-data');
         const isJson = contentType.includes('application/json');
         if (!isMultipart && !isJson) {
@@ -138,6 +137,35 @@ export async function PATCH(
         const requestAction = isMultipart
             ? ((formData!.get('action') as string) || 'submit_for_approval')
             : (jsonBody?.action || '');
+
+        if (requestAction === 'move_month') {
+            if (!profile.is_master_admin) {
+                const { data: memberships, error } = await adminSupabase.from('organization_memberships')
+                    .select('role').eq('organization_id', existing.organization_id).eq('user_id', user.id).eq('is_active', true);
+                if (error) throw error;
+                const roles = ['procurement', 'purchase_manager', 'purchase_executive', 'org_super_admin', 'ops_super_admin', 'master_admin'];
+                if (!memberships?.some(member => roles.includes(member.role))) {
+                    return NextResponse.json({ error: 'Procurement or administrator access is required.' }, { status: 403 });
+                }
+            }
+            const newMonth = Number(jsonBody?.requisition_month);
+            const newYear = Number(jsonBody?.requisition_year);
+            if (!Number.isInteger(newMonth) || newMonth < 1 || newMonth > 12 || !Number.isInteger(newYear) || newYear < 2020 || newYear > 2100) {
+                return NextResponse.json({ error: 'Valid requisition_month (1-12) and requisition_year are required.' }, { status: 400 });
+            }
+            const { data: moved, error: moveErr } = await adminSupabase
+                .from('property_monthly_requisitions')
+                .update({
+                    requisition_month: newMonth,
+                    requisition_year: newYear,
+                    updated_at: new Date().toISOString(),
+                })
+                .eq('id', id)
+                .select('*')
+                .single();
+            if (moveErr) throw moveErr;
+            return NextResponse.json({ success: true, requisition: moved });
+        }
 
         let propertyObj: any = null;
         if (existing.property_id) {

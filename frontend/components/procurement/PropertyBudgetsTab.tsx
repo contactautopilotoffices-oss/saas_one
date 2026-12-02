@@ -16,6 +16,9 @@ export interface PropertyBudgetItem {
     property_location?: string;
     floor_tag: string;
     site_name: string;
+    budget_month?: number;
+    budget_year?: number;
+    is_fallback?: boolean;
     hk_budget: number;
     beverage_budget: number;
     total_budget: number;
@@ -23,6 +26,22 @@ export interface PropertyBudgetItem {
     is_new?: boolean;
     is_modified?: boolean;
 }
+
+const MONTH_OPTIONS = [
+    { value: 0, label: 'Default (Fallback)' },
+    { value: 1, label: 'January' },
+    { value: 2, label: 'February' },
+    { value: 3, label: 'March' },
+    { value: 4, label: 'April' },
+    { value: 5, label: 'May' },
+    { value: 6, label: 'June' },
+    { value: 7, label: 'July' },
+    { value: 8, label: 'August' },
+    { value: 9, label: 'September' },
+    { value: 10, label: 'October' },
+    { value: 11, label: 'November' },
+    { value: 12, label: 'December' }
+];
 
 interface PropertyBudgetsTabProps {
     user: any;
@@ -59,6 +78,8 @@ export default function PropertyBudgetsTab({
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [isSaving, setIsSaving] = useState<boolean>(false);
     const [searchQuery, setSearchQuery] = useState<string>('');
+    const [selectedMonth, setSelectedMonth] = useState<number>(() => new Date().getMonth() + 1);
+    const [selectedYear, setSelectedYear] = useState<number>(() => new Date().getFullYear());
     const [selectedPropertyFilter, setSelectedPropertyFilter] = useState<string>('all');
     const [selectedStatusFilter, setSelectedStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' } | null>(null);
@@ -82,8 +103,13 @@ export default function PropertyBudgetsTab({
         if (!organizationId) return;
         setIsLoading(true);
         try {
-            // 1. Fetch live properties directly to guarantee we have all properties
-            let resolvedProps: any[] = properties && properties.length > 0 ? [...properties] : [];
+            // 1. Fetch live properties directly to guarantee we have all properties (excluding CAPEX-only properties)
+            let resolvedProps: any[] = (properties && properties.length > 0 ? [...properties] : []).filter(
+                (p: any) => p.operation_type !== 'capex'
+            );
+            const capexPropertyIds = new Set<string>(
+                (properties || []).filter((p: any) => p.operation_type === 'capex').map((p: any) => p.id)
+            );
             try {
                 const propRes = await fetch(`/api/properties?organization_id=${organizationId}`);
                 if (propRes.ok) {
@@ -91,12 +117,20 @@ export default function PropertyBudgetsTab({
                     if (Array.isArray(propData) && propData.length > 0) {
                         const propMap = new Map<string, any>();
                         resolvedProps.forEach(p => propMap.set(p.id, p));
-                        propData.forEach(p => propMap.set(p.id, {
-                            id: p.id,
-                            name: p.name,
-                            location: p.location || p.city || p.address || '',
-                            address: p.address || ''
-                        }));
+                        propData.forEach(p => {
+                            if (p.operation_type === 'capex') {
+                                capexPropertyIds.add(p.id);
+                                propMap.delete(p.id);
+                                return;
+                            }
+                            propMap.set(p.id, {
+                                id: p.id,
+                                name: p.name,
+                                location: p.location || p.city || p.address || '',
+                                address: p.address || '',
+                                operation_type: p.operation_type
+                            });
+                        });
                         resolvedProps = Array.from(propMap.values());
                     }
                 }
@@ -109,26 +143,33 @@ export default function PropertyBudgetsTab({
                 setNewPropertyId(resolvedProps[0].id);
             }
 
-            // 2. Fetch configured budgets from API
-            const res = await fetch(`/api/procurement/requisitions/budgets?organization_id=${organizationId}`);
+            const effMonth = selectedMonth;
+            const effYear = selectedMonth === 0 ? 0 : selectedYear;
+
+            // 2. Fetch configured budgets from API for selected month & year
+            const res = await fetch(`/api/procurement/requisitions/budgets?organization_id=${organizationId}&budget_month=${effMonth}&budget_year=${effYear}`);
             const data = await res.json();
             const existingBudgets: any[] = data.budgets || [];
 
             // 3. Map all properties and existing budgets into the table
             const budgetMap = new Map<string, PropertyBudgetItem>();
 
-            // Add existing saved budgets
+            // Add existing saved budgets (excluding CAPEX properties)
             existingBudgets.forEach((b: any) => {
+                if (capexPropertyIds.has(b.property_id) || b.property?.operation_type === 'capex') return;
                 const key = `${b.property_id}_${b.floor_tag}`;
                 const prop = resolvedProps.find(p => p.id === b.property_id) || b.property;
                 budgetMap.set(key, {
-                    id: b.id,
+                    id: b.is_fallback ? undefined : b.id,
                     organization_id: b.organization_id || organizationId,
                     property_id: b.property_id,
                     property_name: prop?.name || b.property?.name || 'Property',
                     property_location: prop?.location || prop?.address || b.property?.address || '',
                     floor_tag: b.floor_tag || 'All Floors',
                     site_name: b.site_name || prop?.name || 'Site',
+                    budget_month: effMonth,
+                    budget_year: effYear,
+                    is_fallback: Boolean(b.is_fallback),
                     hk_budget: Number(b.hk_budget) || 0,
                     beverage_budget: Number(b.beverage_budget) || 0,
                     total_budget: Number(b.total_budget) || ((Number(b.hk_budget) || 0) + (Number(b.beverage_budget) || 0)),
@@ -166,7 +207,7 @@ export default function PropertyBudgetsTab({
         } finally {
             setIsLoading(false);
         }
-    }, [organizationId, properties, newPropertyId]);
+    }, [organizationId, properties, newPropertyId, selectedMonth, selectedYear]);
 
     useEffect(() => {
         fetchBudgetsAndProperties();
@@ -262,11 +303,15 @@ export default function PropertyBudgetsTab({
 
     const handleSaveAll = async () => {
         setIsSaving(true);
+        const effMonth = selectedMonth;
+        const effYear = selectedMonth === 0 ? 0 : selectedYear;
         try {
             const payload = budgets.map(b => ({
                 organization_id: organizationId,
                 property_id: b.property_id,
                 floor_tag: b.floor_tag || 'All Floors',
+                budget_month: effMonth,
+                budget_year: effYear,
                 site_name: b.site_name || b.property_name || '',
                 hk_budget: Number(b.hk_budget) || 0,
                 beverage_budget: Number(b.beverage_budget) || 0,
@@ -294,12 +339,15 @@ export default function PropertyBudgetsTab({
                     return {
                         ...b,
                         id: saved?.id || b.id,
+                        budget_month: effMonth,
+                        budget_year: effYear,
+                        is_fallback: false,
                         is_modified: false,
                         is_new: false
                     };
                 }));
             } else {
-                setBudgets(prev => prev.map(b => ({ ...b, is_modified: false, is_new: false })));
+                setBudgets(prev => prev.map(b => ({ ...b, is_fallback: false, is_modified: false, is_new: false })));
             }
 
             showNotification('✅ All Property Monthly Requisition Budgets saved instantly!', 'success');
@@ -314,7 +362,7 @@ export default function PropertyBudgetsTab({
     // Filtered list
     const filteredBudgets = useMemo(() => {
         return budgets.filter(b => {
-            const matchesQuery = 
+            const matchesQuery =
                 (b.property_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                 (b.site_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
                 (b.floor_tag || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -366,11 +414,10 @@ export default function PropertyBudgetsTab({
                 <div className="flex items-center gap-3">
                     <button
                         onClick={() => setShowAddForm(!showAddForm)}
-                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${
-                            showAddForm 
-                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200' 
+                        className={`flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-bold transition-all cursor-pointer ${showAddForm
+                                ? 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200'
                                 : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100'
-                        }`}
+                            }`}
                     >
                         <Plus className="w-4 h-4" />
                         <span>{showAddForm ? 'Close Add Form' : 'Add Floor Allocation'}</span>
@@ -389,10 +436,9 @@ export default function PropertyBudgetsTab({
 
             {/* Toast Notification */}
             {toast && (
-                <div className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-xs ${
-                    toast.type === 'success' ? 'bg-emerald-500 text-white' :
-                    toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
-                }`}>
+                <div className={`p-4 rounded-2xl text-xs font-bold flex items-center gap-2 shadow-xs ${toast.type === 'success' ? 'bg-emerald-500 text-white' :
+                        toast.type === 'error' ? 'bg-rose-600 text-white' : 'bg-slate-900 text-white'
+                    }`}>
                     {toast.type === 'success' ? <CheckCircle2 className="w-4 h-4" /> : <AlertCircle className="w-4 h-4" />}
                     <span>{toast.message}</span>
                 </div>
@@ -453,6 +499,28 @@ export default function PropertyBudgetsTab({
                             className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
                         />
                     </div>
+
+                    <select
+                        value={selectedMonth}
+                        onChange={e => setSelectedMonth(Number(e.target.value))}
+                        className="py-2.5 px-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                    >
+                        {MONTH_OPTIONS.map(m => (
+                            <option key={m.value} value={m.value}>{m.label}</option>
+                        ))}
+                    </select>
+
+                    {selectedMonth !== 0 && (
+                        <select
+                            value={selectedYear}
+                            onChange={e => setSelectedYear(Number(e.target.value))}
+                            className="py-2.5 px-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs font-bold text-emerald-800 dark:text-emerald-300 focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                        >
+                            {[2026, 2027, 2028].map(y => (
+                                <option key={y} value={y}>{y}</option>
+                            ))}
+                        </select>
+                    )}
 
                     <select
                         value={selectedPropertyFilter}
@@ -650,11 +718,10 @@ export default function PropertyBudgetsTab({
                                     const globalIndex = budgets.findIndex(b => b.property_id === item.property_id && b.floor_tag === item.floor_tag);
 
                                     return (
-                                        <tr 
+                                        <tr
                                             key={`${item.property_id}_${item.floor_tag}_${idx}`}
-                                            className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
-                                                !item.is_active ? 'opacity-50 bg-slate-50 dark:bg-slate-900/40' : ''
-                                            } ${item.is_modified ? 'bg-amber-50/30 dark:bg-amber-950/10' : ''}`}
+                                            className={`hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${!item.is_active ? 'opacity-50 bg-slate-50 dark:bg-slate-900/40' : ''
+                                                } ${item.is_modified ? 'bg-amber-50/30 dark:bg-amber-950/10' : ''}`}
                                         >
                                             <td className="py-4 px-4 text-center text-slate-400 font-bold">
                                                 {idx + 1}
@@ -675,6 +742,14 @@ export default function PropertyBudgetsTab({
                                                         {item.property_location && (
                                                             <span className="block text-[11px] text-slate-400 font-medium px-2 truncate">
                                                                 {item.property_location}
+                                                            </span>
+                                                        )}
+                                                        {selectedMonth !== 0 && (
+                                                            <span className={`inline-block mt-0.5 ml-2 px-1.5 py-0.5 rounded text-[10px] font-bold ${item.is_fallback
+                                                                    ? 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                                                                    : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                                                }`}>
+                                                                {item.is_fallback ? 'Default Fallback' : `${MONTH_OPTIONS.find(m => m.value === selectedMonth)?.label.slice(0, 3)} ${selectedYear}`}
                                                             </span>
                                                         )}
                                                     </div>
@@ -745,11 +820,10 @@ export default function PropertyBudgetsTab({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleToggleActive(globalIndex)}
-                                                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${
-                                                        item.is_active 
+                                                    className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${item.is_active
                                                             ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 dark:bg-emerald-950 dark:text-emerald-300'
                                                             : 'bg-slate-200 text-slate-600 border border-slate-300 dark:bg-slate-800 dark:text-slate-400'
-                                                    }`}
+                                                        }`}
                                                 >
                                                     {item.is_active ? 'Active' : 'Off'}
                                                 </button>

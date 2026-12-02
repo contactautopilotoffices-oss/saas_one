@@ -6,7 +6,8 @@ export interface WhatsAppOptions {
     message: string;
     deepLink?: string;
     mediaUrl?: string;
-    mediaType?: 'image' | 'video';
+    mediaType?: 'image' | 'video' | 'document';
+    mediaFilename?: string;
     moduleName?: 'ticketing' | 'meeting_room' | 'ppm' | 'procurement' | 'crm';
     templateName?: string;
     templateParams?: string[];
@@ -63,6 +64,7 @@ export class WhatsAppService {
             campaignName,
             templateParams,
             mediaUrl: options.mediaUrl,
+            mediaFilename: options.mediaFilename,
         });
 
         if (!res.success) {
