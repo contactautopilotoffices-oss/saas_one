@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
             .from('property_monthly_requisition_budgets')
             .select(`
                 *,
-                property:properties!property_id(id, name, address, city)
+                property:properties!property_id(id, name, address, city, operation_type)
             `)
             .order('site_name', { ascending: true });
 
@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: error.message, budgets: [] }, { status: 500 });
         }
 
-        const rows = data || [];
+        const rows = (data || []).filter((r: any) => r.property?.operation_type !== 'capex');
         if (budgetMonth !== null && budgetYear !== null && !Number.isNaN(budgetMonth) && !Number.isNaN(budgetYear)) {
             // Prefer exact (budget_year, budget_month) row; fall back to default (0, 0) per property+floor.
             const merged = new Map<string, any>();

@@ -103,8 +103,13 @@ export default function PropertyBudgetsTab({
         if (!organizationId) return;
         setIsLoading(true);
         try {
-            // 1. Fetch live properties directly to guarantee we have all properties
-            let resolvedProps: any[] = properties && properties.length > 0 ? [...properties] : [];
+            // 1. Fetch live properties directly to guarantee we have all properties (excluding CAPEX-only properties)
+            let resolvedProps: any[] = (properties && properties.length > 0 ? [...properties] : []).filter(
+                (p: any) => p.operation_type !== 'capex'
+            );
+            const capexPropertyIds = new Set<string>(
+                (properties || []).filter((p: any) => p.operation_type === 'capex').map((p: any) => p.id)
+            );
             try {
                 const propRes = await fetch(`/api/properties?organization_id=${organizationId}`);
                 if (propRes.ok) {
@@ -112,12 +117,20 @@ export default function PropertyBudgetsTab({
                     if (Array.isArray(propData) && propData.length > 0) {
                         const propMap = new Map<string, any>();
                         resolvedProps.forEach(p => propMap.set(p.id, p));
-                        propData.forEach(p => propMap.set(p.id, {
-                            id: p.id,
-                            name: p.name,
-                            location: p.location || p.city || p.address || '',
-                            address: p.address || ''
-                        }));
+                        propData.forEach(p => {
+                            if (p.operation_type === 'capex') {
+                                capexPropertyIds.add(p.id);
+                                propMap.delete(p.id);
+                                return;
+                            }
+                            propMap.set(p.id, {
+                                id: p.id,
+                                name: p.name,
+                                location: p.location || p.city || p.address || '',
+                                address: p.address || '',
+                                operation_type: p.operation_type
+                            });
+                        });
                         resolvedProps = Array.from(propMap.values());
                     }
                 }
@@ -141,8 +154,9 @@ export default function PropertyBudgetsTab({
             // 3. Map all properties and existing budgets into the table
             const budgetMap = new Map<string, PropertyBudgetItem>();
 
-            // Add existing saved budgets
+            // Add existing saved budgets (excluding CAPEX properties)
             existingBudgets.forEach((b: any) => {
+                if (capexPropertyIds.has(b.property_id) || b.property?.operation_type === 'capex') return;
                 const key = `${b.property_id}_${b.floor_tag}`;
                 const prop = resolvedProps.find(p => p.id === b.property_id) || b.property;
                 budgetMap.set(key, {
