@@ -34,9 +34,16 @@ export default function ApproverBatchSummaryView({
     const [busyBatchKey, setBusyBatchKey] = useState<string | null>(null);
     const [fetchedRowsByBatch, setFetchedRowsByBatch] = useState<Record<string, CumulativeSummaryRow[]>>({});
     const [loadingBatchKey, setLoadingBatchKey] = useState<string | null>(null);
+    const [selectedMonth, setSelectedMonth] = useState<string>('all');
+    const [selectedYear, setSelectedYear] = useState<string>('all');
 
     const batches = useMemo(() => {
-        const pending = requisitions.filter(r => r.status === 'pending_approval');
+        const pending = requisitions.filter(r => {
+            if (r.status !== 'pending_approval') return false;
+            if (selectedMonth !== 'all' && String(r.requisition_month) !== selectedMonth) return false;
+            if (selectedYear !== 'all' && String(r.requisition_year) !== selectedYear) return false;
+            return true;
+        });
         const map = new Map<string, {
             key: string;
             month: number;
@@ -80,7 +87,7 @@ export default function ApproverBatchSummaryView({
         }
 
         return Array.from(map.values());
-    }, [requisitions]);
+    }, [requisitions, selectedMonth, selectedYear]);
 
     // Fetch live cumulative summary rows for any batch that doesn't have savedRows embedded
     useEffect(() => {
@@ -128,16 +135,48 @@ export default function ApproverBatchSummaryView({
         }
     };
 
+    const filterBar = (
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200 dark:border-slate-700">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300">Filter Pending Approvals by Period:</span>
+            <div className="flex items-center gap-2">
+                <select
+                    value={selectedMonth}
+                    onChange={e => setSelectedMonth(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                    <option value="all">All Months</option>
+                    {MONTH_NAMES.map((m, idx) => (
+                        <option key={m} value={String(idx + 1)}>{m}</option>
+                    ))}
+                </select>
+                <select
+                    value={selectedYear}
+                    onChange={e => setSelectedYear(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                    <option value="all">All Years</option>
+                    {[2025, 2026, 2027, 2028].map(y => (
+                        <option key={y} value={String(y)}>{y}</option>
+                    ))}
+                </select>
+            </div>
+        </div>
+    );
+
     if (batches.length === 0) {
         return (
-            <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-                No pending approval batches right now.
+            <div className="space-y-4">
+                {filterBar}
+                <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 p-10 text-center text-xs text-slate-500 dark:text-slate-400">
+                    No pending approval batches for the selected period.
+                </div>
             </div>
         );
     }
 
     return (
         <div className="space-y-5">
+            {filterBar}
             <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-2">
                 <span className="font-bold">
                     Approval Required: {batches.length} monthly requisition batch{batches.length === 1 ? '' : 'es'} awaiting your review.
