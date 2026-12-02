@@ -4,9 +4,9 @@ import { z } from 'zod';
 import type { Actor } from './actions';
 import { canContactCandidate, canUseCandidate, candidateConsent } from './candidate-consent';
 import type { ApprovalDetails, ApprovalPacket, ApprovalPosition, DeliveryChannels } from './candidate-approval-types';
-import { DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalFormField } from './candidate-approval-types';
+import { approvalCompensationFields, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalCompensation, type ApprovalFormField } from './candidate-approval-types';
 import { CANDIDATE_ACCESS_ROLES } from './config';
-import { CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, ctcReviewIssue, ctcSnapshot } from './ctc-calculator';
+import { calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, ctcReviewIssue, ctcSnapshot, type CtcMode } from './ctc-calculator';
 import { interviewCalendar } from './flow-message';
 import { breakupGroups, DEFAULT_OFFER_LETTER, instantToIst, istText, istToInstant, letterGaps, lpa, releaseOffer, type FlowDeps } from './hiring';
 import type { InterviewDeps } from './interviews';
@@ -29,7 +29,7 @@ const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 const newToken = () => randomBytes(32).toString('base64url');
 const validToken = (token: string) => /^[A-Za-z0-9_-]{43}$/.test(token);
 type PacketRow = {
-  id: string; organization_id: string; member_id: string; state: ApprovalPacket['state']; details: ApprovalDetails & { _form?: ApprovalFormField[] };
+  id: string; organization_id: string; member_id: string; state: ApprovalPacket['state']; details: ApprovalDetails & { _form?: ApprovalFormField[]; _compensation?: ApprovalCompensation };
   reviewer_id: string | null; reviewer_name: string | null; reviewed_at: string | null; review_reason: string | null; review_expires_at: string;
   salary_hash: string | null; salary_expires_at: string | null; meeting_url: string | null; salary_meeting_id: string | null;
   salary_meeting_at: string | null; breakup: ApprovalPacket['breakup'];
@@ -59,7 +59,10 @@ async function memberFor(client: SupabaseClient, orgId: string, memberId: string
 }
 
 function toPacket(row: PacketRow): ApprovalPacket {
-  return { id: row.id, state: row.state, details: row.details, reviewer: row.reviewer_name, reviewReason: row.review_reason, reviewedAt: row.reviewed_at,
+  const details = { ...row.details };
+  delete details._form;
+  delete details._compensation;
+  return { id: row.id, state: row.state, details, compensation: row.details._compensation, reviewer: row.reviewer_name, reviewReason: row.review_reason, reviewedAt: row.reviewed_at,
     meetingUrl: row.meeting_url, meetingAt: row.salary_meeting_at, breakup: row.breakup, salaryResponse: row.salary_response, salaryReason: row.salary_reason, salaryRespondedAt: row.salary_responded_at };
 }
 
@@ -150,8 +153,18 @@ const detailsSchema = z.object({
   if (details.budgetMax && Number(details.budgetMin) > Number(details.budgetMax)) ctx.addIssue({ code: 'custom', message: 'The budget minimum is above the maximum.' });
 });
 const channelsSchema = z.object({ email: z.boolean(), whatsapp: z.boolean() }).refine(c => c.email || c.whatsapp, 'Select Email or WhatsApp.');
+const payrollAmount = z.number().min(0).max(1_000_000);
+const compensationSchema = z.object({
+  skill: z.enum(CTC_SKILLS),
+  scenario: z.object({ mode: z.enum(Object.keys(CTC_MODES) as CtcMode[]), target: z.number().min(-1_000_000_000).max(1_000_000_000),
+    previousGross: payrollAmount.optional(), previousAnnual: z.number().min(0).max(1_000_000_000).optional() }),
+  inputs: z.object({ state: z.enum(CTC_STATES), basicFloor: payrollAmount.positive(), vda: payrollAmount, pf: z.boolean(), esi: z.enum(['auto', 'off']),
+    maharashtraExemption: z.boolean(), statutoryBonus: z.boolean(), mediclaim: payrollAmount, payrollMonth: z.number().int().min(1).max(12),
+    ptOverride: payrollAmount.optional(), otherDeductions: payrollAmount, monthlyBonus: payrollAmount.optional() }),
+});
 const actions = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
+  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema,
+    compensation: compensationSchema.optional() }),
   z.object({ action: z.literal('share'), meetingAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick the salary discussion date and time.').optional(),
     breakup: z.record(z.string().max(60), z.number().min(0).max(1_000_000_000)), email: z.boolean(),
     payrollReview: z.object({ state: z.enum(CTC_STATES), skill: z.enum(CTC_SKILLS), basicFloor: z.number().positive().max(1_000_000),
@@ -190,9 +203,14 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     if (member.stage !== 'pending_approval') throw new CandidateActionError(409, 'Move the candidate to Pending Approval first.');
     const config = await loadRecruitmentConfig(client, orgId);
     const fields = config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM;
-    const hike = salaryHike(input.details.previousSalary, input.details.proposedSalary);
-    const details = { ...input.details, joiningCtcMonthly: input.details.joiningCtcMonthly || monthlyCtc(input.details.proposedCtc),
-      percentageHike: hike === null ? '' : String(Math.round(hike)), replacementOf: input.details.replacementOf ?? input.details.replacement, _form: fields };
+    const draft = input.compensation;
+    const calculation = draft && calculateCompensation(draft.scenario, draft.inputs);
+    if (draft && (!calculation || calculation.issue)) throw new CandidateActionError(400, calculation?.issue || 'Check the compensation inputs.');
+    const proposal = calculation ? approvalCompensationFields(calculation.lines) : input.details;
+    const hike = salaryHike(input.details.previousSalary, proposal.proposedSalary);
+    const details = { ...input.details, ...proposal, joiningCtcMonthly: proposal.joiningCtcMonthly || monthlyCtc(proposal.proposedCtc),
+      percentageHike: hike === null ? '' : String(Math.round(hike)), replacementOf: input.details.replacementOf ?? input.details.replacement, _form: fields,
+      ...(draft && calculation ? { _compensation: { ...draft, lines: calculation.lines } } : {}) };
     const missing = fields.find(field => field.visible && field.required && !details[field.key]?.trim());
     if (missing) throw new CandidateActionError(400, `Fill in ${missing.label}.`);
     if (input.target !== 'raiser') {

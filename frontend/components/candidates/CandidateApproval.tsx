@@ -1,14 +1,14 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, type LucideIcon } from 'lucide-react';
-import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, APPROVAL_TARGETS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition, type ApprovalTarget } from '@/backend/lib/candidates/candidate-approval-types';
-import { ctcSnapshot, ctcTotals } from '@/backend/lib/candidates/ctc-calculator';
+import { CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
+import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, APPROVAL_TARGETS, DEFAULT_APPROVAL_FORM, approvalCompensationFields, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition, type ApprovalTarget } from '@/backend/lib/candidates/candidate-approval-types';
+import { calculateCompensation, ctcSnapshot, ctcStateFor, CTC_WAGES, type CtcScenario } from '@/backend/lib/candidates/ctc-calculator';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { formatDateTime, formatInr } from './format';
 import { ReadMore } from './CandidateOverview';
-import { SalaryCalculator, SalaryTotals, draftLines, salaryDraft } from './SalaryCalculator';
+import { SalaryCalculator, SalaryTotals, draftLines, draftRates, salaryDraft } from './SalaryCalculator';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, INPUT, LABEL, Tag, useUi } from './ui';
 
 type Workflow = { positions: ApprovalPosition[]; fields?: ApprovalFormField[] };
@@ -221,6 +221,7 @@ function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetin
     onClose: () => void; onSaved: (url: string | undefined, warnings: string[], test: boolean) => void;
 }) {
     const id = useId();
+    const dialog = useRef<HTMLDialogElement>(null);
     const [details, setDetails] = useState<ApprovalDetails>(() => {
         const proposedCtc = p.packet?.details.proposedCtc ?? (p.defaults.proposedCtc || String(record.expectedAnnualCtc ?? ''));
         return {
@@ -235,11 +236,20 @@ function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetin
     const [email, setEmail] = useState(true);
     const [whatsapp, setWhatsapp] = useState(false);
     const [meetingAt, setMeetingAt] = useState('');
-    const [salary, setSalary] = useState(() => salaryDraft(details.location, p.packet?.breakup));
+    const [salary, setSalary] = useState(() => salaryDraft(details.location, p.packet?.breakup, p.packet?.compensation, details.joiningDate));
+    const [scenario, setScenario] = useState<CtcScenario>(() => p.packet?.compensation?.scenario ?? {
+        mode: 'annualCtc', target: Number(details.proposedCtc) || NaN, previousAnnual: Number(details.previousCtc) || undefined,
+    });
     const [letter, setLetter] = useState<string | null>(null);
     const [joiningDate, setJoiningDate] = useState(p.packet?.details.joiningDate ?? '');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        const popup = dialog.current;
+        popup?.showModal();
+        return () => popup?.close();
+    }, []);
 
     useEffect(() => {
         if (step !== 'loi' && target === 'raiser') return;
@@ -252,17 +262,29 @@ function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetin
     }, [orgId, p.memberId, step, target]);
 
     const hike = salaryHike(details.previousCtc, details.proposedCtc);
-    const netHike = salaryHike(details.previousSalary, details.proposedSalary);
     const annual = Number(details.proposedCtc);
-    const previewLines = step === 'request' ? draftLines(salary, annual) : null;
+    const rates = step === 'request' ? draftRates(salary) : null;
+    const calculation = rates ? calculateCompensation(scenario, rates.inputs) : null;
+    const autoFill = calculation && !calculation.issue ? approvalCompensationFields(calculation.lines) : null;
+    const formDetails = { ...details, ...autoFill };
+    const netHike = salaryHike(formDetails.previousSalary, formDetails.proposedSalary);
     const teamTest = step === 'request' && target !== 'raiser';
+    function changeLocation(location: string) {
+        setDetails(d => ({ ...d, location }));
+        setSalary(s => {
+            const state = ctcStateFor(location);
+            if (state === s.state) return s;
+            const wage = state && s.skill ? CTC_WAGES[state][s.skill] : undefined;
+            return { ...s, state, basicFloor: String(wage?.[0] ?? ''), vda: String(wage?.[1] ?? ''), lines: null, reviewed: false };
+        });
+    }
     const submit = async (event: FormEvent) => {
         event.preventDefault();
         const breakup = step === 'share' ? draftLines(salary, annual) : null;
         if (step === 'share' && (!breakup || !salary.reviewed)) return;
         setBusy(true); setError('');
         const channels = { email, whatsapp };
-        const input = step === 'request' ? { details, target, channels }
+        const input = step === 'request' ? { details: formDetails, target, channels, ...(rates && autoFill ? { compensation: { ...rates, scenario } } : {}) }
             : step === 'share' ? { ...(upcomingMeetingAt ? {} : { meetingAt }), breakup, email, payrollReview: {
                 state: salary.state, skill: salary.skill, basicFloor: Number(salary.basicFloor), vdaFloor: Number(salary.vda), confirmed: salary.reviewed,
             } } : { letter, joiningDate, channels };
@@ -272,15 +294,21 @@ function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetin
         else setError(res.error);
     };
     const heading = step === 'request' ? 'Candidate approval details' : step === 'share' ? 'Salary discussion and CTC calculator' : 'Edit and send letter of intent';
-    return <form onSubmit={submit} aria-labelledby={id} className={`${CARD} space-y-4 p-3`}>
-        <h5 id={id} className="font-semibold">{heading}</h5>
-        <fieldset disabled={busy} className="space-y-3">
+    const popup = step !== 'loi';
+    const form = <form onSubmit={submit} aria-labelledby={id} className={popup ? 'flex h-full min-h-0 flex-col' : `${CARD} space-y-4 p-3`}>
+        <header className={popup ? 'flex items-start justify-between gap-3 border-b border-border-subtle bg-indigo-50/70 px-4 py-3 sm:px-6 dark:bg-indigo-400/10' : ''}>
+            <div><h3 id={id} className="font-display text-lg font-semibold">{heading}</h3>{popup && <p className="text-sm text-text-secondary">{record.fullName} · {p.title}</p>}</div>
+            {popup && <button type="button" className={BTN_GHOST} aria-label="Close" onClick={onClose} disabled={busy}><X aria-hidden className="size-5" /></button>}
+        </header>
+        <fieldset disabled={busy} className={popup ? 'min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-6' : 'space-y-3'}>
             {step === 'request' && <>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <SalaryCalculator draft={salary} onChange={setSalary} annual={annual} location={details.location} scenario={scenario}
+                    onScenarioChange={setScenario} onLocationChange={fields.some(field => field.visible && field.key === 'location') ? changeLocation : undefined} />
+                <div className="grid gap-3 rounded-2xl border border-border-subtle p-4 sm:grid-cols-2 xl:grid-cols-3">
                     {fields.filter(field => field.visible).map(({ key, label, required }) => {
                         const change = (value: string) => {
-                            if (key === 'location') setSalary(salaryDraft(value));
-                            if (key === 'joiningCtcMonthly') setSalary(s => ({ ...s, lines: null, reviewed: false }));
+                            if (key === 'location') { changeLocation(value); return; }
+                            if (key === 'joiningCtcMonthly' && scenario.mode === 'annualCtc') setScenario(s => ({ ...s, target: value ? Number(value) * 12 : NaN }));
                             setDetails(d => ({ ...d, [key]: value, ...(key === 'joiningCtcMonthly' ? { proposedCtc: value ? (Number(value) * 12).toFixed(2) : '' } : {}) }));
                         };
                         const options = key === 'hiringType' ? ['Internal', 'External'] : key === 'positionType' ? ['New Position', 'Replacement'] : null;
@@ -291,19 +319,10 @@ function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetin
                                 : key === 'reason' ? <textarea className={INPUT} maxLength={2000} required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />
                                 : <input className={INPUT} type={amount ? 'number' : key === 'joiningDate' ? 'date' : 'text'} min={amount ? 0 : undefined}
                                     max={key === 'consultantFees' ? 100 : undefined} step={amount ? key === 'serialNumber' ? '1' : '0.01' : undefined}
-                                    required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />}
+                                    readOnly={!!autoFill && key in autoFill} required={required} value={formDetails[key] ?? ''} onChange={e => change(e.target.value)} />}
                         </label>;
                     })}
                 </div>
-                <details className="rounded-xl border border-border p-3">
-                    <summary className="cursor-pointer text-sm font-medium">Preview the salary breakdown</summary>
-                    <div className="mt-3"><SalaryCalculator draft={salary} onChange={setSalary} annual={annual} location={details.location} preview /></div>
-                    <button type="button" className={`${BTN_GHOST} mt-2`} disabled={!previewLines} onClick={() => {
-                        if (!previewLines) return;
-                        const totals = ctcTotals(previewLines);
-                        setDetails(d => ({ ...d, joiningGrossMonthly: String(totals.gross), proposedSalary: String(totals.net) }));
-                    }}>Use calculated gross and net</button>
-                </details>
                 <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={target} onChange={e => setTarget(e.target.value as ApprovalTarget)}>
                     {Object.entries(APPROVAL_TARGETS).map(([key, name]) => <option key={key} value={key}>{key === 'raiser' ? `${name} · ${p.raiser ?? 'No requester recorded'}` : name}</option>)}</select></label>
                 {target !== 'raiser' && <p role="status" className="text-sm text-text-secondary">
@@ -327,12 +346,16 @@ function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetin
                 <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email{step === 'share' && ' the calendar invite and salary annexure to the candidate'}</label>
                 {step !== 'share' && <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>}
             </div>
+            {error && <p role="alert" className="text-sm text-error">{error}</p>}
         </fieldset>
-        {error && <p role="alert" className="text-sm text-error">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2"><button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
+        <div className={popup ? 'flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface px-4 py-3 sm:px-6' : 'flex flex-wrap justify-end gap-2'}><button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
             <button type="submit" className={BTN_PRIMARY} disabled={busy || step === 'share' && !salary.reviewed || step !== 'share' && !email && !whatsapp || step === 'loi' && letter === null
-                || step === 'request' && (target === 'raiser' ? !p.raiser : !teams?.[target].length)}>
+                || step === 'request' && (!!rates && !autoFill || (target === 'raiser' ? !p.raiser : !teams?.[target].length))}>
                 {busy ? 'Saving…' : step === 'request' ? teamTest ? 'Send team test' : 'Send approval request' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : 'Send LOI'}
             </button></div>
     </form>;
+    return popup ? <dialog ref={dialog} aria-labelledby={id} aria-modal="true"
+        className="m-auto h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] w-[calc(100%-1rem)] max-w-[78rem] overflow-hidden rounded-2xl border border-indigo-200/60 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] dark:border-indigo-400/20"
+        onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
+        onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>{form}</dialog> : form;
 }

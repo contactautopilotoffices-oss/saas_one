@@ -1,54 +1,66 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { balancePersonalAllowance, calculateCtc, CTC_STATES, CTC_WAGES, ctcReviewIssue, ctcStateFor, ctcTotals, workbookProfessionalTax, type CtcInputs } from '../../backend/lib/candidates/ctc-calculator';
+import { balancePersonalAllowance, calculateCompensation, calculateCtc, CTC_STATES, CTC_WAGES, ctcReviewIssue, ctcStateFor, ctcTotals, type CtcInputs, type CtcScenario, type CtcState } from '../../backend/lib/candidates/ctc-calculator';
 
-const [basicFloor, vda] = CTC_WAGES['Madhya Pradesh'].Skilled!;
-const mp: CtcInputs = { state: 'Madhya Pradesh', basicFloor, vda, pf: true, esi: 'auto',
-    maharashtraExemption: false, statutoryBonus: false, mediclaim: 408 };
+function inputs(state: CtcState): CtcInputs {
+    const [basicFloor, vda] = CTC_WAGES[state].Skilled!;
+    return { state, basicFloor, vda, pf: true, esi: 'auto', maharashtraExemption: false, statutoryBonus: false, mediclaim: 408,
+        payrollMonth: 11, otherDeductions: 0 };
+}
+const mp = inputs('Madhya Pradesh');
 
-test('reproduces the workbook’s MP gross, PF, medical insurance and annual CTC', () => {
-    const lines = calculateCtc(579996, mp)!;
-    assert.equal(lines['Basic pay'], 19650);
-    assert.equal(lines['Variable dearness allowance'], 2850);
-    assert.equal(lines['Employee PF'], 2700);
-    assert.equal(lines['Employer PF'], 32400);
-    assert.equal(lines['Medical insurance'], 4896);
-    assert.equal(lines['Professional tax (monthly average)'], 208.33);
-    assert.equal(ctcTotals(lines).gross, 45000);
-    assert.equal(ctcTotals(lines).net, 42091.67);
-    assert.equal(ctcTotals(lines).annual, 579996);
-});
-
-test('selects the specific work site, applies state slabs, and allows a manually verified wage floor', () => {
-    assert.equal(ctcStateFor('Noida, Delhi NCR'), 'Uttar Pradesh');
-    assert.equal(ctcStateFor('Gurgaon, Delhi NCR'), '');
-    assert.equal(ctcStateFor('Bengaluru'), 'Karnataka');
-    assert.deepEqual(workbookProfessionalTax('Karnataka', 50000, false), [200, 300]);
-    assert.deepEqual(workbookProfessionalTax('Maharashtra', 25000, true), [0, 0]);
-    for (const state of CTC_STATES) {
-        const [basicFloor, vda] = CTC_WAGES[state].Skilled!;
-        const lines = calculateCtc(4_000_000, { ...mp, state, basicFloor, vda })!;
-        assert.equal(ctcTotals(lines).annual, 4_000_000, state);
-        assert.equal(ctcReviewIssue(lines, 4_000_000, basicFloor, vda), '');
-        assert.match(ctcReviewIssue({ ...lines, 'Basic pay': 1 }, 4_000_000, basicFloor, vda), /wage floors/);
-        assert.equal(calculateCtc(1, { ...mp, state, basicFloor, vda }), null);
+test('matches the cached Basic, HRA, monthly tax, gross, take-home and CTC cells on all six Excel tabs', () => {
+    // Cached cells B8, B10, B19, B14, B22, B31 and C31 from the supplied workbook.
+    const examples = [
+        [11632, 5816, 200, 30000, 27908, 32458, 389496],
+        [19650, 9825, 208, 45000, 42092, 48333, 579996],
+        [22500, 11250, 200, 45000, 42100, 48333, 579996],
+        [21508, 10754, 0, 45000, 42300, 48333, 579996],
+        [18080, 9040, 0, 45000, 42300, 48333, 579996],
+        [28285, 14143, 200, 50000, 46800, 53658, 643896],
+    ];
+    for (const [index, state] of CTC_STATES.entries()) {
+        const expected = examples[index];
+        const result = calculateCompensation({ mode: 'gross', target: expected[3] }, inputs(state))!;
+        const { lines } = result;
+        const { gross, net, annual } = ctcTotals(lines);
+        assert.equal(result.issue, '');
+        assert.deepEqual([lines['Basic pay'], lines['House rent allowance'], lines['Professional tax'], gross, net, annual / 12, annual], expected, state);
     }
 });
 
-test('searches both sides of the ESI threshold and keeps continuing coverage selectable', () => {
-    const auto = calculateCtc(288708, mp)!;
-    assert.ok(ctcTotals(auto).gross > 21000);
-    assert.equal(auto['Employer ESI'], 0);
-    const continuing = calculateCtc(288708, { ...mp, esi: 'continuing' })!;
-    assert.ok(continuing['Employer ESI'] > 0);
-    assert.equal(ctcTotals(continuing).annual, 288708);
+test('all seven modes reach the same Excel example from equivalent inputs', () => {
+    const modes: CtcScenario[] = [
+        { mode: 'gross', target: 45000 }, { mode: 'net', target: 42092 }, { mode: 'monthlyCtc', target: 48333 },
+        { mode: 'annualCtc', target: 579996 }, { mode: 'grossHike', target: 12.5, previousGross: 40000 },
+        { mode: 'ctcHike', target: 50, previousAnnual: 386664 }, { mode: 'ctcIncrease', target: 50000, previousAnnual: 529996 },
+    ];
+    for (const scenario of modes) assert.equal(calculateCompensation(scenario, mp)?.targetGross, 45000, scenario.mode);
+    assert.equal(ctcTotals(calculateCtc(579997, mp)!).annual, 579996);
+    assert.equal(calculateCompensation({ mode: 'grossHike', target: 5 }, mp), null);
+    assert.equal(calculateCtc(1, mp), null);
 });
 
-test('keeps the approved CTC exact after editing a cost that cannot be split evenly into 12 months', () => {
+test('reserves bonus before HRA, applies ESI rounding and honors payroll month and tax override', () => {
+    const lines = calculateCompensation({ mode: 'gross', target: 20000 }, { ...mp, statutoryBonus: true })!.lines;
+    assert.equal(lines['Statutory bonus'], 1024);
+    assert.equal(lines['House rent allowance'], 3832);
+    assert.equal(lines['Employee ESI'], 150);
+    assert.equal(lines['Employer ESI'], 650 * 12);
+    assert.equal(calculateCompensation({ mode: 'gross', target: 21001 }, mp)!.lines['Employer ESI'], 0);
+    const feb = calculateCompensation({ mode: 'gross', target: 45000 }, { ...mp, payrollMonth: 2 })!.lines;
+    assert.equal(feb['Professional tax'], 212);
+    const override = calculateCompensation({ mode: 'gross', target: 45000 }, { ...mp, payrollMonth: 2, ptOverride: 0, otherDeductions: 75 })!.lines;
+    assert.equal(ctcTotals(override).net, 42225);
+    assert.equal(ctcStateFor('Noida, Delhi NCR'), 'Uttar Pradesh');
+    assert.equal(ctcStateFor('Gurgaon, Delhi NCR'), '');
+});
+
+test('balances an editable legacy annexure back to its approved amount, including paise', () => {
     const lines = calculateCtc(579996, mp)!;
     const updated = balancePersonalAllowance({ ...lines, Gratuity: 1000.03 }, 579996)!;
     assert.equal(ctcTotals(updated).annual, 579996);
     assert.equal(updated.Gratuity, 1000.03);
-    assert.ok(updated['Personal allowance'] < lines['Personal allowance']);
+    assert.equal(ctcReviewIssue(updated, 579996, mp.basicFloor, mp.vda), '');
     assert.equal(balancePersonalAllowance({ ...lines, Gratuity: 579996 }, 579996), null);
 });

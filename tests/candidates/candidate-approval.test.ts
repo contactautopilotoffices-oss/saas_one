@@ -92,11 +92,19 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal(review.row.details.percentageHike, '34');
     assert.deepEqual(review.row.details._form, fields);
     const countBeforeTest = email.length;
-    await approvalAction(client, org, hr, { ...request, target: 'tech', latestId: review.row.id }, deps);
+    await approvalAction(client, org, hr, { ...request, target: 'tech', latestId: review.row.id, compensation: {
+      skill: 'Skilled', scenario: { mode: 'gross', target: 45000 }, inputs: { state: 'Uttar Pradesh', basicFloor: 15876, vda: 992,
+        pf: true, esi: 'auto', mediclaim: 408, maharashtraExemption: false, statutoryBonus: false, payrollMonth: 11, otherDeductions: 0 },
+    } }, deps);
     assert.deepEqual(new Set(email.slice(countBeforeTest).map(mail => mail.to)), new Set(['tech@example.test', 'tech2@example.test']));
     const testToken = getToken(email.find(mail => mail.to === 'tech@example.test')!.html);
     const testLink = (await openApprovalLink(client, testToken, 'review'))!;
     assert.equal(testLink.test, true);
+    assert.equal(testLink.row.details.joiningCtcMonthly, '48333');
+    assert.equal(testLink.row.details.joiningGrossMonthly, '45000');
+    assert.equal(testLink.row.details.proposedSalary, '42300');
+    assert.equal(testLink.row.details.proposedCtc, '579996');
+    assert.equal(testLink.row.details._compensation?.lines['Professional tax'], 0);
     assert.equal(await openApprovalLink(client, testToken, 'salary'), null);
     await assert.rejects(respondToApprovalLink(client, testLink, testToken, 'review', tech2, { decision: 'approved', reason: '' }, deps), /assigned account/);
     await respondToApprovalLink(client, testLink, testToken, 'review', tech, { decision: 'approved', reason: '' }, deps);
@@ -125,6 +133,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const payrollReview = { state: 'Uttar Pradesh', skill: 'Skilled', basicFloor: 15876, vdaFloor: 992, confirmed: true } as const;
     const breakup = calculateCtc(Number(details.proposedCtc), {
       ...payrollReview, vda: payrollReview.vdaFloor, pf: true, esi: 'auto', mediclaim: 408, maharashtraExemption: false, statutoryBonus: false,
+      payrollMonth: 11, otherDeductions: 0,
     })!;
     const salary = { action: 'share', memberId: member.id, latestId: second.row.id, meetingAt, breakup, email: true, payrollReview };
     await assert.rejects(approvalAction(client, org, hr, { ...salary, payrollReview: undefined }, deps), /Confirm payroll/);
