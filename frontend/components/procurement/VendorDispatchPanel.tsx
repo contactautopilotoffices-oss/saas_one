@@ -263,38 +263,46 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-2">
-                                            <button
-                                                onClick={() => handleDownload(grp)}
-                                                disabled={isBusy}
-                                                className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
-                                            >
-                                                <Download className="w-3.5 h-3.5 text-emerald-600" />
-                                                <span>Excel</span>
-                                            </button>
-                                            <button
-                                                onClick={() => handleDispatch(grp, true, false)}
-                                                disabled={isBusy || !grp.vendor.contact_email}
-                                                className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                                            >
-                                                <Mail className="w-3.5 h-3.5" />
-                                                <span>Email</span>
-                                            </button>
-                                            <button
-                                                onClick={() => handleDispatch(grp, false, true)}
-                                                disabled={isBusy || !(grp.vendor.whatsapp_number || grp.vendor.contact_phone)}
-                                                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                                            >
-                                                <MessageSquare className="w-3.5 h-3.5" />
-                                                <span>WhatsApp</span>
-                                            </button>
-                                            <button
-                                                onClick={() => handleDispatch(grp, true, true)}
-                                                disabled={isBusy}
-                                                className="h-8 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                                            >
-                                                {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                                                <span>Submit to Vendor</span>
-                                            </button>
+                                            {grp.sites.some((s: any) => s.status === 'approved' || s.status === 'ordered') ? (
+                                                <>
+                                                    <button
+                                                        onClick={() => handleDownload(grp)}
+                                                        disabled={isBusy}
+                                                        className="h-8 px-3 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold inline-flex items-center gap-1.5 hover:bg-slate-100 cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        <Download className="w-3.5 h-3.5 text-emerald-600" />
+                                                        <span>Excel</span>
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleDispatch(grp, true, false)}
+                                                        disabled={isBusy || !grp.vendor.contact_email}
+                                                        className="h-8 px-3 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                                                    >
+                                                        <Mail className="w-3.5 h-3.5" />
+                                                        <span>Email</span>
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleDispatch(grp, false, true)}
+                                                        disabled={isBusy || !(grp.vendor.whatsapp_number || grp.vendor.contact_phone)}
+                                                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                                                    >
+                                                        <MessageSquare className="w-3.5 h-3.5" />
+                                                        <span>WhatsApp</span>
+                                                    </button>
+                                                    <button
+                                                        onClick={() => handleDispatch(grp, true, true)}
+                                                        disabled={isBusy}
+                                                        className="h-8 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                                                    >
+                                                        {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                                                        <span>Submit to Vendor</span>
+                                                    </button>
+                                                </>
+                                            ) : (
+                                                <span className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 text-[11px] font-bold">
+                                                    Awaiting Approver Approval
+                                                </span>
+                                            )}
                                         </div>
                                     </div>
 
