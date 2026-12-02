@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
                 is_requisition_vendor: true,
                 is_active: true,
                 notes: notes?.trim() || null,
-                created_by: caller.user.id,
+                created_by: caller.userId,
             })
             .select()
             .single();

@@ -327,7 +327,7 @@ export async function POST(request: NextRequest) {
             email_error: emailError,
             whatsapp_error: whatsappError,
             payload: { sites },
-            sent_by: caller.user.id,
+            sent_by: caller.userId,
         });
 
         return NextResponse.json({
