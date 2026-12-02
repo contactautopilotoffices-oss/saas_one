@@ -23,6 +23,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
     const [loading, setLoading] = useState(true);
     const [groups, setGroups] = useState<any[]>([]);
     const [unassigned, setUnassigned] = useState<any[]>([]);
+    const [approvedCount, setApprovedCount] = useState<number>(0);
     const [busyVendorId, setBusyVendorId] = useState<string | null>(null);
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -40,6 +41,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
             if (res.ok) {
                 setGroups(data.vendor_groups || []);
                 setUnassigned(data.unassigned_items || []);
+                setApprovedCount(Number(data.approved_requisitions_count) || 0);
             }
         } catch (err) {
             console.error(err);
@@ -232,7 +234,9 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
 
                     {groups.length === 0 ? (
                         <div className="py-10 text-center text-xs text-slate-500">
-                            No vendor-assigned items found in approved requisitions for {MONTH_NAMES[month - 1]} {year}.
+                            {approvedCount === 0
+                                ? `No approved requisitions found for ${MONTH_NAMES[month - 1]} ${year} yet. Approve requisitions in Step 2 (Cumulative Sheet & Approval) first, then their vendor-assigned items will appear here.`
+                                : `No vendor-assigned items found in the ${approvedCount} approved requisition(s) for ${MONTH_NAMES[month - 1]} ${year}.`}
                         </div>
                     ) : (
                         groups.map((grp, vIdx) => {
