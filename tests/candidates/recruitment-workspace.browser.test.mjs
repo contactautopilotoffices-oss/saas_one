@@ -111,7 +111,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/screening?')) body={questions:[],views:[{positionId:position.id,positionTitle:position.title,review:null,
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
-    else if(url.includes('/approval-workflow?')) body={positions:[],calculator:null};
+    else if(url.includes('/approval-workflow?')) body={positions:[]};
     else if(url.includes('/actions?')) body={actions:[
      {id:'sheet-note',action:'remark',remark:'Imported salary notes',meta:{source:'sheet'},at:'2026-11-30'},
      {id:'manual-note',action:'remark',remark:'Recruiter feedback',meta:{bullets:[{label:'Feedback',value:'Good candidate'}]},at:'2026-11-30',byName:'Aditi Rao'},
@@ -329,6 +329,13 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await less.click();
      await profile.getByRole('button',{name:'View application details'}).click();
      await profile.getByText('Notice period (days)',{exact:true}).waitFor();
+     assert.equal(await profile.getByRole('region',{name:'Approval & Offer',exact:true}).count(),0);
+     const profileTabs=await profile.getByRole('tab').allTextContents();
+     const offersTab=profileTabs.findIndex(name=>name.trim()==='Approval & Offer');
+     assert.match(profileTabs[offersTab-1],/^Interviews/);
+     assert.match(profileTabs[offersTab+1],/^Calls/);
+     await profile.getByRole('tab',{name:'Approval & Offer',exact:true}).click();
+     await profile.getByRole('region',{name:'Approval & Offer',exact:true}).getByText(/Add this candidate to a position/).waitFor();
      await profile.getByRole('tab',{name:'Calls',exact:true}).click();
      const screening=profile.getByRole('form',{name:'Recruiter screening review'});
      await screening.getByRole('button',{name:'Send job application',exact:true}).click();
@@ -445,6 +452,40 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:'Switch to light theme'}).click();
    assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('dark')),false);
    assert.equal(await page.getByRole('link',{name:'Autopilot',exact:true}).getAttribute('href'),'/test-org/hr-tickets');
+   const zoom=width===1440?0.8:1;
+   const applyZoom=zoom=>{
+    const apply=()=>{
+     document.documentElement.dataset.appZoom=String(zoom);
+     document.documentElement.style.setProperty('--app-zoom',String(zoom));
+     document.documentElement.style.zoom=String(zoom);
+    };
+    if(document.documentElement) apply();
+    else document.addEventListener('DOMContentLoaded',apply,{once:true});
+   };
+   await page.evaluate(applyZoom,zoom);
+   await page.addInitScript(applyZoom,zoom);
+   const echo=page.getByRole('button',{name:'Talk to ECHO',exact:true});
+   await echo.waitFor();
+   const start=await echo.boundingBox();
+   const x=start.x+start.width/2, y=start.y+start.height/2;
+   if(width===390) {
+    const cdp=await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:width/2,y:50}]});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   } else {
+    await page.mouse.move(x,y);
+    await page.mouse.down();
+    await page.mouse.move(width/2,50,{steps:12});
+    await page.mouse.up();
+   }
+   assert.equal(Math.round((await echo.boundingBox()).y),20*zoom);
+   await echo.press('ArrowLeft');
+   await echo.press('Shift+ArrowDown');
+   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('echo:test-org:user')).dock),{edge:'left',offset:0.6});
+   await page.reload();
+   await echo.waitFor();
+   assert.equal(Math.round((await echo.boundingBox()).x),20*zoom);
    assert.deepEqual(errors,[]);
    if(width===1440){await page.goto(`http://127.0.0.1:${server.address().port}/test-org/hiring-requests`);await page.waitForURL('**/test-org/recruitment?view=requisitions');}
    await page.close();

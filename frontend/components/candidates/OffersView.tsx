@@ -58,7 +58,7 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
                     <div key={positionId} className={`${K_WELL} mt-2 px-3 py-2.5`}>
                         <p className="text-sm font-semibold text-text-primary">{title}</p>
                         <p className="text-xs text-text-secondary">{cards.length ? `Combined scorecard: ${avg}/5 over ${cards.length} card${cards.length === 1 ? '' : 's'} · ${cards.map(c => `${c.round ?? 'Round'}: ${c.recommendation ? RECOMMENDATION_LABELS[c.recommendation] : '—'}`).join(' · ')}` : 'No scorecard submitted yet.'}</p>
-                        {!live && <p className="mt-2 text-sm text-text-secondary">Complete the required interviews and record final selection. HR can send the approval request from the candidate’s Overview at Pending Approval.</p>}
+                        {!live && <p className="mt-2 text-sm text-text-secondary">Complete the required interviews and record final selection. HR can send the approval request from the candidate’s Approval &amp; Offer tab at Pending Approval.</p>}
                     </div>
                 );
             })}
@@ -243,7 +243,7 @@ function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: {
             {canManage && o.status === 'rejected' && !step && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_PRIMARY}>Revise offer</button>}
             {o.letterFileName && <a className="inline-block max-w-full break-all text-sm font-medium text-primary underline-offset-2 hover:underline" href={letterPath}>{o.letterFileName}</a>}
 
-            {canManage && o.status === 'approved' && o.releaseFromProfile && <p className="mt-2 text-sm text-text-secondary">Send the LOI from the candidate’s Overview at Salary Discussion Completed.</p>}
+            {canManage && o.status === 'approved' && o.releaseFromProfile && <p className="mt-2 text-sm text-text-secondary">Send the LOI from the candidate’s Approval &amp; Offer tab at Salary Discussion Completed.</p>}
             {canManage && o.status === 'approved' && !o.releaseFromProfile && !step && (
                 <div className="mt-2 space-y-2">
                     <div className={`${K_WELL} flex flex-wrap items-end gap-2 px-3 py-2.5`}>

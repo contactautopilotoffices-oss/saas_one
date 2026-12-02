@@ -1,5 +1,3 @@
-import { consentFromInvite } from '../../backend/lib/candidates/interview-page';
-import { retryCall } from '../../backend/lib/candidates/calls';
 import { readFileSync } from 'node:fs';
 /**
  * Schedule interview (owner 2026-11-19; migration 20261119000002): the video meeting made for an online interview,
@@ -15,7 +13,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { listActions, resetHistoryCheck, setBlacklist } from "../../backend/lib/candidates/actions";
 import type { PipelineDeps } from "../../backend/lib/callInsights/pipeline";
-import { listCalls } from "../../backend/lib/candidates/calls";
+import { listCalls, retryCall } from "../../backend/lib/candidates/calls";
 import { ensureInterviewAnalysis, mapInterviewRoundToCallRound, resetInterviewAnalysisChecks, segmentsFromMeetingTranscript } from "../../backend/lib/candidates/interview-analysis";
 import { inviteInterviewInterviewer, istLabel, listInterviews, scheduleInterview, startInterviewRecording, type InterviewDeps } from "../../backend/lib/candidates/interviews";
 import { addMembers, createPosition, listMembers } from "../../backend/lib/candidates/positions";
@@ -248,7 +246,7 @@ describe("schedule interview", () => {
 
     // Still recording: the same one comes back. Done: no second recording.
     await db.query("insert into public.meeting_notes (id, status, summary) values ($1, 'recording', null)", [RECORDING]);
-    assert.equal((await startInterviewRecording(client, ORG, ME, { candidateId: farah.candidateId, interviewId: inPerson.id, analysisConsent: true }, deps)).meetingId, RECORDING);
+    assert.equal((await startInterviewRecording(client, ORG, ME, { candidateId: farah.candidateId, interviewId: inPerson.id }, deps)).meetingId, RECORDING);
     assert.equal(log.meetings.length, 1);
     await db.query("update public.meeting_notes set status = 'ready', summary = $2 where id = $1", [RECORDING, JSON.stringify({ summary: "Calm, clear on GST.", decisions: [], openQuestions: [] })]);
     await assert.rejects(startInterviewRecording(client, ORG, ME, { candidateId: farah.candidateId, interviewId: inPerson.id }, deps), /already recorded/);
@@ -323,11 +321,8 @@ describe("schedule interview", () => {
         return { result: sample, model: "test-model", usage: { input: 100, output: 50 } };
       },
     };
-    assert.equal(await ensureInterviewAnalysis(client, dedicatedMeeting, { orgId: ORG, pipeline }), null);
+    assert.equal(await ensureInterviewAnalysis(client, dedicatedMeeting, { orgId: USER, pipeline }), null);
     assert.equal(runs, 0);
-    const invite = (await db.query<{ public_token: string }>('select public_token from recruitment_interviews where join_path=$1', ['/guest/l1-link'])).rows[0];
-    await consentFromInvite(client, invite.public_token, NOW());
-    await consentFromInvite(client, invite.public_token, NOW());
     const first = await ensureInterviewAnalysis(client, dedicatedMeeting, { orgId: ORG, pipeline });
     const second = await ensureInterviewAnalysis(client, dedicatedMeeting, { orgId: ORG, pipeline });
     assert.equal(first?.status, "done");
@@ -357,13 +352,12 @@ describe("schedule interview", () => {
     assert.deepEqual(online.analysis?.result?.notCovered, ["TDS"]);
     assert.equal(inPerson.analysis?.status, "done");
     assert.equal(inPerson.analysis?.round, "round_2");
-    const evidence = await db.query<{ source: string; witnessed_by: string | null }>('select source, witnessed_by from interview_analysis_consents order by source');
-    assert.deepEqual(evidence.rows, [{ source: 'candidate_invite', witnessed_by: null }, { source: 'in_person_verbal', witnessed_by: USER }]);
-    await db.query('delete from interview_analysis_consents where meeting_id=$1', [dedicatedMeeting]);
-    await assert.rejects(retryCall(client, ORG, online.analysis!.id), /consent/i);
-    assert.equal(await ensureInterviewAnalysis(client, dedicatedMeeting, { orgId: ORG, retry: true, pipeline }), null);
+    assert.deepEqual((await db.query('select meeting_id from interview_analysis_consents')).rows, []);
+    assert.equal((await retryCall(client, ORG, online.analysis!.id)).status, "uploaded");
+    assert.equal((await ensureInterviewAnalysis(client, dedicatedMeeting, { orgId: ORG, pipeline }))?.status, "done");
     const calls = await listCalls(client, ORG, farah.candidateId);
     assert.equal(calls.length, 2);
+    assert.ok(calls.every(c => !c.consentConfirmed));
     assert.ok(calls.some((c) => c.id === online.analysis?.id && c.fileName === "Video interview · L1"));
     assert.ok(calls.some((c) => c.id === inPerson.analysis?.id && c.fileName === "In-person interview · L2"));
   });

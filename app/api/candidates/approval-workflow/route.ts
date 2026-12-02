@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { approvalAction, approvalLetter, approvalTeams, candidateApprovalOverview } from '@/backend/lib/candidates/candidate-approval';
+import { DEFAULT_APPROVAL_FORM } from '@/backend/lib/candidates/candidate-approval-types';
 import { WRITE_RATE_LIMIT } from '@/backend/lib/candidates/config';
 import { defaultFlowDeps } from '@/backend/lib/candidates/hiring';
+import { defaultInterviewDeps } from '@/backend/lib/candidates/interviews';
 import { loadRecruitmentConfig } from '@/backend/lib/candidates/requisitions';
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from '../_lib/auth';
 
@@ -22,10 +24,10 @@ export async function GET(request: Request) {
     }
     const candidateId = query.get('candidateId') ?? '';
     if (!UUID.test(candidateId)) return NextResponse.json({ error: 'Choose a candidate.' }, { status: 400, headers });
-    const positions = await candidateApprovalOverview(auth.admin, auth.orgId, candidateId);
-    const config = positions.some(p => p.stage === 'approval_granted') ? (await loadRecruitmentConfig(auth.admin, auth.orgId)).outreach.offer : null;
-    const calculator = config ? { earnings: config.earnings, deductions: config.deductions, benefits: config.benefits } : null;
-    return NextResponse.json({ positions, calculator }, { headers });
+    const [positions, config] = await Promise.all([
+      candidateApprovalOverview(auth.admin, auth.orgId, candidateId), loadRecruitmentConfig(auth.admin, auth.orgId),
+    ]);
+    return NextResponse.json({ positions, fields: config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM }, { headers });
   } catch (error) { return errorResponse(error, 'Could not load candidate approvals.'); }
 }
 
@@ -40,6 +42,14 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Choose a valid candidate and approval request.' }, { status: 400, headers });
   }
   try {
-    return NextResponse.json(await approvalAction(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body, defaultFlowDeps(auth.orgId)), { headers });
+    const deps = defaultFlowDeps(auth.orgId);
+    return NextResponse.json(await approvalAction(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body, {
+      ...deps,
+      createMeeting: defaultInterviewDeps(new URL(request.url).origin, auth.orgId).createMeeting,
+      async discardMeeting(userId, meetingId) {
+        const { MeetingService } = await import('@/task-manager/meetings/MeetingService');
+        await MeetingService.discard(userId, meetingId);
+      },
+    }), { headers });
   } catch (error) { return errorResponse(error, 'Could not save this recruitment step.'); }
 }

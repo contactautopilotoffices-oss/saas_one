@@ -1,6 +1,7 @@
 import { fillTemplate } from "./outreach-settings";
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
+import { CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
 /**
  * The hiring flow after an interview is booked (owner 2026-11-21, "go on with all the steps"; migration
  * 20261121000003). The Recruitment Module spec, followed as written where the owner did not decide otherwise:
@@ -665,18 +666,22 @@ export const offerPageUrl = (token: string, base = APP_URL) => `${base}/offer/${
 
 /** The breakup grouped by HR's rows (earnings and deductions per month, benefits per year); unknown rows under "other". */
 export function breakupGroups(breakup: Record<string, number>, cfg: Pick<OfferConfig, "earnings" | "deductions" | "benefits">) {
-  const pick = (labels: string[]) => labels.filter((l) => breakup[l] !== undefined && breakup[l] !== null).map((l) => [l, Number(breakup[l])] as [string, number]);
-  const known = new Set([...cfg.earnings, ...cfg.deductions, ...cfg.benefits]);
+  const calculated = ctcSnapshot(breakup);
+  if (calculated) cfg = CTC_ROWS;
+  const pick = (labels: string[]) => labels.filter((l) => breakup[l] !== undefined && breakup[l] !== null && (!calculated || breakup[l] > 0)).map((l) => [l, Number(breakup[l])] as [string, number]);
+  const known = new Set([...cfg.earnings, ...cfg.deductions, ...cfg.benefits, ...(calculated ? CTC_REVIEW_ROWS : [])]);
   const earnings = pick(cfg.earnings);
   const deductions = pick(cfg.deductions);
   const benefits = pick(cfg.benefits);
   const other = Object.entries(breakup).filter(([k]) => !known.has(k)).map(([k, v]) => [k, Number(v)] as [string, number]);
   const sum = (rows: [string, number][]) => rows.reduce((t, [, v]) => t + (Number.isFinite(v) ? v : 0), 0);
-  const gross = sum(earnings);
-  const totalDeductions = sum(deductions);
-  return { earnings, deductions, benefits, other, gross, totalDeductions, net: gross - totalDeductions, benefitsTotal: sum(benefits) };
+  const totals = calculated ? ctcTotals(breakup) : null;
+  const gross = totals?.gross ?? sum(earnings);
+  const totalDeductions = totals?.deductions ?? sum(deductions);
+  return { earnings, deductions, benefits, other, gross, totalDeductions, net: totals?.net ?? gross - totalDeductions, benefitsTotal: totals?.benefits ?? sum(benefits),
+    netLabel: calculated && !breakup['TDS (estimated)'] ? 'Estimated monthly take-home before TDS' : 'Estimated monthly take-home' };
 }
-const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+const inr = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 function breakupHtml(breakup: Record<string, number>, cfg: Pick<OfferConfig, "earnings" | "deductions" | "benefits">): string {
   const g = breakupGroups(breakup, cfg);
   if (!g.earnings.length && !g.deductions.length && !g.benefits.length && !g.other.length) return "";
@@ -684,7 +689,7 @@ function breakupHtml(breakup: Record<string, number>, cfg: Pick<OfferConfig, "ea
     ? `<tr><td colspan="2" style="padding:10px 0 4px;font-weight:bold">${esc(title)}</td></tr>${list.map(([k, v]) => `<tr><td style="padding:3px 16px 3px 0;color:#475569">${esc(k)}</td><td style="padding:3px 0;text-align:right">${inr(v)}</td></tr>`).join("")}${total ? `<tr><td style="padding:3px 16px 3px 0;font-weight:bold">${esc(total[0])}</td><td style="padding:3px 0;text-align:right;font-weight:bold">${inr(total[1])}</td></tr>` : ""}`
     : "";
   return `<table style="border-collapse:collapse;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;margin:12px 0">
-    ${rows("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${rows("Deductions (per month)", g.deductions, ["Net per month (estimated)", g.net])}${rows("Benefits (per year)", g.benefits, null)}${rows("Other", g.other, null)}</table>`;
+    ${rows("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${rows("Deductions (per month)", g.deductions, [g.netLabel, g.net])}${rows("Benefits (per year)", g.benefits, null)}${rows("Other", g.other, null)}</table>`;
 }
 
 /** Blanks left in a letter: placeholders not filled, and "{{…}}" HR typed. */
@@ -1026,10 +1031,13 @@ export async function sendFinalOfferEmail(client: SupabaseClient, orgId: string,
   const parsed = FinalOfferEmailInput.safeParse(body);
   if (!parsed.success) throw new CandidateActionError(400, 'Enter the candidate’s email, a subject and a message.');
   const { email, subject, message } = parsed.data;
+  const row = await loadOffer(client, orgId, id);
+  const breakup = row.breakup as Record<string, number> | null;
+  const annexure = breakup && ctcSnapshot(breakup) ? breakupHtml(breakup, CTC_ROWS) : '';
   const claim = await client.rpc('recruitment_claim_final_offer_email', { p_org: orgId, p_offer: id, p_email: email });
   if (claim.error) fail('prepare the offer letter email', claim.error);
   const letter = claim.data as { candidateId: string; applicationId: string | null; positionId: string; fileName: string; pdf: string };
-  const html = `<div style="white-space:pre-wrap">${esc(message)}</div>`;
+  const html = `<div style="white-space:pre-wrap">${esc(message)}</div>${annexure && `<h2>Salary annexure</h2>${annexure}`}`;
   try {
     await deps.sendEmail(email, subject, html, [{ filename: letter.fileName, content: Buffer.from(letter.pdf, 'base64'), contentType: 'application/pdf' }]);
   } catch (error) {

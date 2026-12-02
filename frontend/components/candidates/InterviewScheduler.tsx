@@ -308,17 +308,15 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
         notify('Analysing the interview again', 'info');
         setReload(n => n + 1);
     };
-    const [analysisConsentFor, setAnalysisConsentFor] = useState<string | null>(null);
     const record_ = async (i: Interview) => {
         if (starting) return;
         setStarting(i.id);
         const [res, people] = await Promise.all([
-            api<{ meetingId: string; title: string }>('/api/candidates/interviews/record', { json: { orgId, candidateId: record.candidateId, interviewId: i.id, analysisConsent: analysisConsentFor === i.id } }),
+            api<{ meetingId: string; title: string }>('/api/candidates/interviews/record', { json: { orgId, candidateId: record.candidateId, interviewId: i.id } }),
             api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: '1' })}`),
         ]);
         setStarting(null);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        setAnalysisConsentFor(null);
         setOpened({ kind: 'record', meetingId: res.data.meetingId, title: res.data.title, people: (people.ok ? people.data.people : []).map(p => ({ id: p.id, name: p.name, department: p.department ?? null })) });
     };
     // `at`: when the list was loaded (the links of interviews more than 3 hours past are not shown)
@@ -405,7 +403,6 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                         )}
                         {i.status !== 'cancelled' && i.status !== 'no_show' && i.mode === 'in_person' && (!i.meeting || ['recording', 'failed', 'deleted', 'discarded'].includes(i.meeting.status)) && (
                             <div className="mt-2.5">
-                                <label className="mb-2 flex items-center gap-2 text-sm text-text-secondary"><input type="checkbox" checked={analysisConsentFor === i.id} onChange={e => setAnalysisConsentFor(e.target.checked ? i.id : null)} />The candidate agreed to AI analysis of this recorded interview.</label>
                                 <button type="button" onClick={() => void record_(i)} disabled={!!starting} className={BTN_PRIMARY}>
                                     {starting === i.id ? <Spinner /> : <Mic className="h-4 w-4" />}{i.meeting?.status === 'recording' ? 'Continue recording' : 'Record interview'}
                                 </button>

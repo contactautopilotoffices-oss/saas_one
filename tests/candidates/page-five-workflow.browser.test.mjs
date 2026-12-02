@@ -6,18 +6,19 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
-test('selection, approval, salary discussion and LOI controls work on desktop and phone', { timeout: 60000 }, async () => {
+test('selection, approval, salary discussion and LOI controls work on desktop and phone', { timeout: 120000 }, async () => {
     const bundle = await build({ stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
 import PositionForm from './frontend/components/candidates/PositionForm';
 import {ScheduleInterviewForm} from './frontend/components/candidates/InterviewScheduler';
 import HiringManagerCandidates from './frontend/components/recruitment/HiringManagerCandidates';
 import {CandidateOffers} from './frontend/components/candidates/OffersView';
 import CandidateApproval from './frontend/components/candidates/CandidateApproval';
+import ApprovalFormSettings from './frontend/components/candidates/ApprovalFormSettings';
 import {DEFAULT_STAGES} from './backend/lib/candidates/stage-list';
 import {UiProvider} from './frontend/components/candidates/ui';
 const position={id:'position',title:'Engineer',department:'Operations',location:'Mumbai',status:'open',interviewRounds:['Manager','HR'],filters:{expMin:0,expMax:1},prefer:{},openings:1,approvedRequest:{openings:1,hasExperience:true}};
 const record={id:'application',candidateId:'candidate',fullName:'Candidate',email:'candidate@example.test'};
-createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}>{location.pathname==='/position' ? <PositionForm open orgId="org" position={position} onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/slots' ? <ScheduleInterviewForm orgId="org" position={position} record={record} member={{stage:'l1_pending'}} stages={DEFAULT_STAGES} onCancel={()=>{}} onSaved={()=>{}}/> : location.pathname==='/offer' ? <CandidateOffers orgId="org" record={record} interviews={[{id:'interview',positionId:'position',positionTitle:'Engineer',status:'done',scorecards:[]}]}/> : location.pathname==='/approval' ? <CandidateApproval orgId="org" record={{...record,currentAnnualCtc:480000}} nonce={0} onChanged={()=>{}}/> : <HiringManagerCandidates orgId="org"/>}</UiProvider>);`, resolveDir: process.cwd(), loader: 'tsx' },
+createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}>{location.pathname==='/position' ? <PositionForm open orgId="org" position={position} onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/slots' ? <ScheduleInterviewForm orgId="org" position={position} record={record} member={{stage:'l1_pending'}} stages={DEFAULT_STAGES} onCancel={()=>{}} onSaved={()=>{}}/> : location.pathname==='/offer' ? <CandidateOffers orgId="org" record={record} interviews={[{id:'interview',positionId:'position',positionTitle:'Engineer',status:'done',scorecards:[]}]}/> : location.pathname==='/approval' ? <CandidateApproval orgId="org" record={{...record,currentAnnualCtc:480000,currentInhand:22000}} nonce={0} onChanged={()=>{}}/> : location.pathname==='/approval-settings' ? <ApprovalFormSettings orgId="org"/> : <HiringManagerCandidates orgId="org"/>}</UiProvider>);`, resolveDir: process.cwd(), loader: 'tsx' },
         bundle: true, write: false, format: 'iife', tsconfig: resolve('tsconfig.json'), define: { 'process.env': '{}' },
         plugins: [{ name: 'skip-recording-ui', setup(builder) {
             builder.onResolve({ filter: /^(next\/dynamic|.*\/(VideoCall|MeetingRecorder|MeetingReview|CallInsightsView))$/ }, args => ({ path: args.path, namespace: 'stub' }));
@@ -34,20 +35,25 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
         browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/chromium'].find(existsSync) });
         for (const width of [1440, 390]) {
             const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
-            page.setDefaultTimeout(5000);
+            page.setDefaultTimeout(12000);
             let saved;
+            let fields = [{ key: 'candidateName', label: 'Candidate Name', visible: true, required: true }, { key: 'reason', label: 'Reason', visible: true, required: false }];
             const workflow = { positions: [{ memberId: 'member', positionId: 'position', title: 'Engineer', stage: 'pending_approval', stageName: 'Pending Approval',
-                raiser: 'Hiring Manager', packet: null, defaults: { profile: 'Engineer', proposedCtc: '600000' }, loi: null }],
-                calculator: { earnings: ['Basic'], deductions: [], benefits: [] } };
+                raiser: 'Hiring Manager', packet: null, defaults: { profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
             const approval = workflow.positions[0];
             await page.route('**/api/**', route => {
                 const req = new URL(route.request().url());
+                if (req.pathname.endsWith('/approval-form')) {
+                    if (route.request().method() === 'PUT') fields = route.request().postDataJSON().fields;
+                    return route.fulfill({ json: { fields } });
+                }
                 if (req.pathname.endsWith('/approval-workflow')) {
                     if (req.searchParams.get('view') === 'teams') return route.fulfill({ json: { hr: [], tech: [{ id: 'tech', name: 'Tech Reviewer' }] } });
                     if (req.searchParams.get('view') === 'letter') return route.fulfill({ json: { letter: 'Dear Candidate, here are your offer terms.', joiningDate: '2026-12-15' } });
                     if (route.request().method() === 'GET') return route.fulfill({ json: workflow });
                     saved = route.request().postDataJSON();
-                    if (saved.action === 'request') approval.packet = { id: 'request', state: 'pending', reviewer: 'Tech Reviewer', details: saved.details };
+                    if (saved.action === 'request' && saved.target === 'raiser') approval.packet = { id: 'request', state: 'pending', reviewer: 'Hiring Manager', details: saved.details };
+                    if (saved.action === 'share') Object.assign(approval.packet, { meetingAt: new Date(saved.meetingAt + ':00+05:30').toISOString(), meetingUrl: 'https://app.test/guest/meeting' });
                     if (saved.action === 'loi') approval.loi = { status: 'released' };
                     return route.fulfill({ json: { warnings: [], ...(saved.action === 'share' ? { url: 'https://app.test/salary-discussion/demo' } : {}) } });
                 }
@@ -132,27 +138,47 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.getByText(/HR can send the approval request/).waitFor();
             assert.equal(await page.getByRole('button', { name: 'Select and make an offer' }).count(), 0);
             await page.goto(`${base}/approval`);
-            const summary = page.getByRole('region', { name: 'Approval, salary discussion and LOI' });
+            const summary = page.getByRole('region', { name: 'Approval & Offer', exact: true });
             await summary.getByText('Hiring Manager', { exact: true }).waitFor();
             assert.equal(await summary.getByRole('button', { name: 'Send LOI', exact: true }).count(), 0);
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
-            assert.equal(await summary.getByLabel('Previous CTC (₹ / year)', { exact: true }).inputValue(), '480000');
+            assert.equal(await summary.getByLabel('Joining CTC Monthly', { exact: true }).inputValue(), '50000');
+            assert.equal(await summary.getByLabel('Last Net Monthly', { exact: true }).inputValue(), '22000');
+            await summary.getByLabel('Joining Net Monthly', { exact: true }).fill('29500');
+            assert.equal(await summary.getByLabel('Percentage Hike', { exact: true }).inputValue(), '34%');
+            await summary.getByRole('option', { name: 'Requisition raiser · Hiring Manager', exact: true }).waitFor({ state: 'attached' });
             await summary.getByLabel('Send approval to').selectOption('tech');
-            await summary.getByRole('option', { name: 'Tech Reviewer', exact: true }).waitFor({ state: 'attached' });
-            await summary.getByLabel('Test reviewer').selectOption('tech');
+            await summary.getByRole('button', { name: 'Send team test', exact: true }).click();
+            await summary.getByRole('button', { name: 'Request approval', exact: true }).waitFor();
+            assert.equal(saved.target, 'tech');
+            assert.equal(saved.reviewerId, undefined);
+            assert.equal(approval.packet, null);
+            await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
             await summary.getByRole('button', { name: 'Send approval request', exact: true }).click();
-            await summary.getByText('Awaiting approval · Tech Reviewer', { exact: true }).waitFor();
-            assert.equal(saved.reviewerId, 'tech');
+            await summary.getByText('Awaiting approval', { exact: true }).waitFor();
+            assert.equal(saved.target, 'raiser');
             approval.packet.state = 'approved'; approval.packet.reviewReason = 'Budget confirmed';
             approval.stage = 'approval_granted'; approval.stageName = 'Approval Granted';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await summary.getByText('Budget confirmed', { exact: true }).waitFor();
-            await summary.getByRole('button', { name: 'Share meeting link and salary annexure' }).click();
-            await summary.getByLabel('Meeting link').fill('https://meet.example.test/call');
-            await summary.getByLabel('Basic (₹)').fill('50000');
-            await summary.getByRole('button', { name: 'Create salary discussion link' }).click();
+            await summary.getByRole('button', { name: 'Schedule salary discussion' }).click();
+            await summary.getByLabel('Meeting date and time (IST)').fill('2026-12-15T11:30');
+            assert.equal(await summary.getByLabel('Work state').inputValue(), 'Maharashtra');
+            await summary.getByLabel('Wage skill category').selectOption('Skilled');
+            const schedule = summary.getByRole('button', { name: 'Schedule meeting' });
+            assert.equal(await schedule.isDisabled(), true);
+            const basic = summary.getByLabel('Basic pay (₹)', { exact: true });
+            const basicBefore = Number(await basic.inputValue());
+            assert.ok(basicBefore > 11632);
+            await summary.getByLabel('TDS (estimated) (₹)', { exact: true }).fill('500');
+            await summary.getByRole('checkbox', { name: /I checked the work site/ }).check();
+            await schedule.click();
             await summary.getByRole('link', { name: 'Open the salary discussion link' }).waitFor();
-            assert.equal(saved.breakup.Basic, 50000);
+            assert.equal(saved.breakup['Basic pay'], basicBefore);
+            assert.equal(saved.breakup['TDS (estimated)'], 500);
+            assert.deepEqual(saved.payrollReview, { state: 'Maharashtra', skill: 'Skilled', basicFloor: 11632, vdaFloor: 4134, confirmed: true });
+            assert.equal(saved.meetingAt, '2026-12-15T11:30');
+            assert.equal(await summary.getByRole('link', { name: 'Join salary discussion' }).getAttribute('href'), 'https://app.test/guest/meeting');
             approval.packet.salaryResponse = 'agreed'; approval.stage = 'salary_pending'; approval.stageName = 'Salary Discussion Pending';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await summary.getByText('Agreed', { exact: true }).waitFor();
@@ -183,6 +209,15 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await offerLetter.getByRole('status').getByText(/Emailed/).waitFor();
             assert.equal(saved.subject, 'Your Engineer offer');
             assert.equal(saved.email, 'candidate@example.test');
+            await page.goto(`${base}/approval-settings`);
+            await page.getByLabel('Label for Reason', { exact: true }).fill('Hiring reason');
+            await page.getByLabel('Require Reason', { exact: true }).check();
+            await page.getByLabel('Show Candidate Name', { exact: true }).uncheck();
+            await page.getByRole('button', { name: 'Move Reason up' }).click();
+            await page.getByRole('button', { name: 'Save form' }).click();
+            await page.getByRole('button', { name: 'Save form' }).locator('xpath=self::*[@disabled]').waitFor();
+            assert.deepEqual(fields, [{ key: 'reason', label: 'Hiring reason', visible: true, required: true },
+                { key: 'candidateName', label: 'Candidate Name', visible: false, required: true }]);
             await page.close();
         }
     } finally {

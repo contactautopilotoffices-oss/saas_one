@@ -1,0 +1,132 @@
+export const CTC_STATES = ['Maharashtra', 'Madhya Pradesh', 'West Bengal', 'Uttar Pradesh', 'Delhi', 'Karnataka'] as const;
+export const CTC_SKILLS = ['Unskilled', 'Semi-skilled', 'Skilled', 'Highly skilled'] as const;
+export type CtcState = typeof CTC_STATES[number];
+export type CtcSkill = typeof CTC_SKILLS[number];
+type Wage = [basic: number, vda: number];
+
+// WorkSquare workbook samples. HR confirms the wage schedule for the actual site before sharing.
+export const CTC_WAGES: Record<CtcState, Partial<Record<CtcSkill, Wage>>> = {
+    Maharashtra: { Unskilled: [10021, 4134], 'Semi-skilled': [10856, 4134], Skilled: [11632, 4134] },
+    'Madhya Pradesh': { 'Semi-skilled': [7057, 3975], Skilled: [12294, 2850] },
+    'West Bengal': { Skilled: [12777, 0] },
+    'Uttar Pradesh': { Unskilled: [15876, 1031], Skilled: [15876, 992] },
+    Delhi: { Skilled: [17991, 4420] },
+    Karnataka: { Unskilled: [21251, 1031], 'Semi-skilled': [25714, 1031], Skilled: [28285, 1031], 'Highly skilled': [15423.4, 3518.4] },
+};
+
+export function ctcStateFor(location: string): CtcState | '' {
+    // Delhi NCR spans states. A site in a specific city takes precedence over “Delhi NCR”.
+    if (/\b(noida|greater noida|ghaziabad|lucknow|kanpur|uttar pradesh)\b/i.test(location)) return 'Uttar Pradesh';
+    if (/\b(gurugram|gurgaon|faridabad|haryana|delhi ncr)\b/i.test(location)) return '';
+    return CTC_STATES.find(state => location.toLowerCase().includes(state.toLowerCase()))
+        ?? (/\b(mumbai|navi mumbai|pune|thane|nagpur)\b/i.test(location) ? 'Maharashtra'
+            : /\b(indore|bhopal)\b/i.test(location) ? 'Madhya Pradesh'
+            : /\b(kolkata|howrah)\b/i.test(location) ? 'West Bengal'
+            : /\b(bangalore|bengaluru|mysore|mysuru|mangaluru)\b/i.test(location) ? 'Karnataka' : '');
+}
+
+export const CTC_ROWS = {
+    earnings: ['Basic pay', 'Variable dearness allowance', 'House rent allowance', 'Leave travel allowance', 'Statutory bonus', 'Personal allowance'],
+    deductions: ['Employee PF', 'Employee ESI', 'Professional tax (monthly average)', 'Employee welfare fund (monthly average)', 'TDS (estimated)', 'Other deductions'],
+    benefits: ['Employer PF', 'Employer ESI', 'PF administration and EDLI', 'Medical insurance', 'Employer welfare fund', 'Gratuity', 'Other benefits', 'Annual CTC rounding adjustment'],
+};
+const [BASIC, VDA, HRA, LTA, BONUS, PERSONAL] = CTC_ROWS.earnings;
+const [PF, ESI, PT, LWF, TDS, OTHER_DEDUCTION] = CTC_ROWS.deductions;
+const [ER_PF, ER_ESI, ADMIN, MEDICAL, ER_LWF, GRATUITY, OTHER_BENEFIT, ADJUSTMENT] = CTC_ROWS.benefits;
+export const CTC_SNAPSHOT = 'CTC calculator snapshot';
+export const CTC_REVIEW_ROWS = [CTC_SNAPSHOT, 'CTC work state', 'CTC wage category', 'CTC basic floor', 'CTC VDA floor'];
+export type CtcBreakup = Record<string, number>;
+export const ctcSnapshot = (lines: CtcBreakup | null | undefined) => lines?.[CTC_SNAPSHOT] === 1;
+export const ctcRound = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+export const CTC_MAX_ROUNDING = 24;
+const total = (rows: string[], lines: CtcBreakup) => ctcRound(rows.reduce((sum, name) => sum + (lines[name] ?? 0), 0));
+
+export function ctcTotals(lines: CtcBreakup) {
+    const gross = total(CTC_ROWS.earnings, lines);
+    const deductions = total(CTC_ROWS.deductions, lines);
+    const benefits = total(CTC_ROWS.benefits, lines);
+    return { gross, deductions, benefits, net: ctcRound(gross - deductions), annual: ctcRound(gross * 12 + benefits) };
+}
+
+export function balancePersonalAllowance(lines: CtcBreakup, annual: number): CtcBreakup | null {
+    const gap = Math.round((annual - ctcTotals(lines).annual + (lines[ADJUSTMENT] ?? 0)) * 100);
+    const cents = Math.round(lines[PERSONAL] * 100) + Math.floor(gap / 12);
+    if (!Number.isFinite(cents) || cents < 0) return null;
+    return { ...lines, [PERSONAL]: cents / 100, [ADJUSTMENT]: (gap - 12 * Math.floor(gap / 12)) / 100 };
+}
+
+export function workbookProfessionalTax(state: CtcState, gross: number, exemption: boolean): [regular: number, february: number] {
+    switch (state) {
+        case 'Maharashtra': return exemption && gross <= 25_000 || gross <= 7500 ? [0, 0] : gross <= 10_000 ? [175, 175] : [200, 300];
+        case 'Madhya Pradesh': return gross <= 18_750 ? [0, 0] : gross <= 25_000 ? [125, 125] : gross <= 33_333 ? [167, 167] : [208, 212];
+        case 'West Bengal': return gross <= 10_000 ? [0, 0] : gross <= 15_000 ? [110, 110] : gross <= 25_000 ? [130, 130] : gross <= 40_000 ? [150, 150] : [200, 300];
+        case 'Karnataka': return gross >= 25_000 ? [200, 300] : [0, 0];
+        default: return [0, 0];
+    }
+}
+
+export type CtcInputs = {
+    state: CtcState;
+    basicFloor: number;
+    vda: number;
+    pf: boolean;
+    esi: 'auto' | 'continuing' | 'off';
+    maharashtraExemption: boolean;
+    statutoryBonus: boolean;
+    mediclaim: number;
+};
+
+function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
+    const basic = Math.max(input.basicFloor, Math.round(gross / 2) - input.vda);
+    const hra = ctcRound(Math.min(basic / 2, Math.max(0, gross - basic - input.vda)));
+    const lta = gross >= 50_000 ? ctcRound(Math.min(basic / 10, Math.max(0, gross - basic - input.vda - hra))) : 0;
+    const bonus = input.statutoryBonus && gross <= 21_000 ? Math.round(input.basicFloor * 0.0833) : 0;
+    const personal = ctcRound(gross - basic - input.vda - hra - lta - bonus);
+    const pfWage = Math.min(basic + input.vda, 25_000);
+    const pf = input.pf ? Math.round(pfWage * 0.12) : 0;
+    const esi = input.esi === 'continuing' || (input.esi === 'auto' && gross <= 21_000);
+    const [pt, ptFeb] = workbookProfessionalTax(input.state, gross, input.maharashtraExemption);
+    return {
+        [CTC_SNAPSHOT]: 1, [BASIC]: basic, [VDA]: input.vda, [HRA]: hra, [LTA]: lta, [BONUS]: bonus, [PERSONAL]: personal,
+        [PF]: pf, [ESI]: esi ? Math.ceil(gross * 0.0075) : 0, [PT]: ctcRound((pt * 11 + ptFeb) / 12), [LWF]: 0, [TDS]: 0, [OTHER_DEDUCTION]: 0,
+        [ER_PF]: pf * 12, [ER_ESI]: esi ? Math.round(gross * 0.0325) * 12 : 0, [ADMIN]: input.pf ? Math.round(pfWage * 0.01) * 12 : 0,
+        [MEDICAL]: ctcRound(input.mediclaim * 12), [ER_LWF]: 0, [GRATUITY]: 0, [OTHER_BENEFIT]: 0, [ADJUSTMENT]: 0,
+    };
+}
+
+/** Find the highest monthly gross within annual CTC, searching separately across the ESI cliff. */
+export function calculateCtc(annual: number, input: CtcInputs): CtcBreakup | null {
+    if (!Number.isFinite(annual) || annual <= 0 || annual > 1_000_000_000 || input.basicFloor <= 0) return null;
+    const bonus = input.statutoryBonus ? Math.round(input.basicFloor * 0.0833) : 0;
+    const floor = Math.ceil((input.basicFloor + input.vda) * 100);
+    const upper = Math.floor(annual * 100 / 12);
+    const boundary = 2_100_000;
+    let best = 0;
+    for (const [min, max] of [[floor + bonus * 100, Math.min(boundary, upper)], [Math.max(floor, boundary + 1), upper]]) {
+        let low = min;
+        let high = max;
+        while (low <= high) {
+            const mid = Math.floor((low + high) / 2);
+            if (ctcTotals(salaryLines(mid / 100, input)).annual <= annual) { best = Math.max(mid, best); low = mid + 1; }
+            else high = mid - 1;
+        }
+    }
+    if (!best) return null;
+    const lines = salaryLines(best / 100, input);
+    if (lines[PERSONAL] < 0) {
+        lines[HRA] = ctcRound(lines[HRA] + lines[PERSONAL]);
+        lines[PERSONAL] = 0;
+    }
+    lines[ADJUSTMENT] = ctcRound(annual - ctcTotals(lines).annual);
+    // A large gap between both ESI branches is unallocated CTC, not currency rounding.
+    return lines[ADJUSTMENT] <= CTC_MAX_ROUNDING ? lines : null;
+}
+
+export function ctcReviewIssue(lines: CtcBreakup, annual: number, basicFloor: number, vdaFloor: number) {
+    const sums = ctcTotals(lines);
+    if (basicFloor <= 0 || (lines[BASIC] ?? 0) < basicFloor || (lines[VDA] ?? -1) < vdaFloor) return 'Basic pay and VDA must meet the confirmed wage floors.';
+    if (Math.abs(sums.annual - annual) > 0.05 || sums.net < 0 || (lines[ADJUSTMENT] ?? 0) > CTC_MAX_ROUNDING) {
+        return 'The annual calculator total must match the approved CTC and take-home must be zero or higher.';
+    }
+    return '';
+}

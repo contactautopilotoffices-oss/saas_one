@@ -1,3 +1,5 @@
+import { APPROVAL_FORM_LABELS, DEFAULT_APPROVAL_FORM, type ApprovalFormKey } from './candidate-approval-types';
+
 /**
  * Manpower requisitions and their approval (owner 2026-11-17; migration 20261117000003). Stages 1 and 2 of the
  * Recruitment Module spec (12 Nov 2026), followed as written:
@@ -116,6 +118,13 @@ const ConfigInput = z.object({
   targetDays: z.number().int().min(1).max(365).optional(),
 });
 
+const approvalFormSchema = z.array(z.object({
+  key: z.enum(Object.keys(APPROVAL_FORM_LABELS) as ApprovalFormKey[]),
+  label: z.string().trim().min(1).max(80), visible: z.boolean(), required: z.boolean(),
+})).length(DEFAULT_APPROVAL_FORM.length).refine(fields =>
+  new Set(fields.map(field => field.key)).size === fields.length && fields.some(field => field.visible),
+  'Keep each approval field once and show at least one field.');
+
 function toConfig(raw: unknown): RecruitmentConfig {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const slot = (v: unknown) => {
@@ -124,6 +133,7 @@ function toConfig(raw: unknown): RecruitmentConfig {
     return { userId: id(s.userId), backupUserId: id(s.backupUserId) };
   };
   const overrides = r.requisitionApprovers as Partial<Pick<RecruitmentConfig, "hrHead" | "director">> | undefined;
+  const approvalForm = approvalFormSchema.safeParse(r.candidateApprovalForm);
   return {
     hrHead: slot(r.hrHead),
     director: slot(r.director),
@@ -134,9 +144,28 @@ function toConfig(raw: unknown): RecruitmentConfig {
     departmentHeads: toDepartmentHeads(r.departmentHeads),
     rejectionReasons: toReasons(r.rejectionReasons),
     offerLetter: typeof r.offerLetter === "string" ? r.offerLetter.slice(0, 20_000) : "",
+    ...(approvalForm.success ? { candidateApprovalForm: approvalForm.data } : {}),
     hierarchy: toHierarchy(r.hierarchy),
     outreach: toOutreachSettings(r.outreach),
   };
+}
+
+export async function saveCandidateApprovalForm(client: SupabaseClient, orgId: string, input: unknown) {
+  const parsed = approvalFormSchema.safeParse(input);
+  if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? 'Check the approval fields.');
+  const { data, error } = await client.from(SETTINGS).select('recruitment_config, updated_at').eq('organization_id', orgId).maybeSingle();
+  if (error) fail('save the candidate approval form', error);
+  const values = { recruitment_config: { ...data?.recruitment_config, candidateApprovalForm: parsed.data }, updated_at: new Date().toISOString() };
+  if (data) {
+    const update = client.from(SETTINGS).update(values).eq('organization_id', orgId);
+    const result = await (data.updated_at ? update.eq('updated_at', data.updated_at) : update.is('updated_at', null)).select('organization_id').maybeSingle();
+    if (result.error) fail('save the candidate approval form', result.error);
+    if (!result.data) throw new CandidateActionError(409, 'Recruitment settings changed. Reload them and try again.');
+  } else {
+    const result = await client.from(SETTINGS).insert({ organization_id: orgId, ...values });
+    if (result.error) fail('save the candidate approval form', result.error);
+  }
+  return parsed.data;
 }
 
 /**
@@ -615,6 +644,7 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
     departmentHeads: current.departmentHeads,
     rejectionReasons: current.rejectionReasons,
     offerLetter: current.offerLetter,
+    candidateApprovalForm: current.candidateApprovalForm,
     hierarchy: current.hierarchy,
     outreach: current.outreach,
   };

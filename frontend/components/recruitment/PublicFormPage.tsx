@@ -2,12 +2,16 @@ import { Building2 } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { FormattedAnswer } from '@/frontend/components/hr-assistant/FormattedAnswer';
 
-export function PublicFormPage({ company, title, children }: { company?: string; title: string; children: ReactNode }) {
-    return <main className="rf">
+export function PublicFormPage({ company, title, className = '', children }: { company?: string; title: string; className?: string; children: ReactNode }) {
+    return <main className={`rf ${className}`}>
         <link rel="stylesheet" href="/apply/assets/recruitment-forms.css" precedence="recruitment" />
         <div className="rf-bar"><div className="rf-brand"><span className="rf-mark"><Building2 size={18} aria-hidden /></span>{company || 'Recruitment'}</div><span>{title}</span></div>
         <div className="rf-content">{children}</div>
     </main>;
+}
+
+export function readFormDocumentFact(line: string) {
+    return /^([\p{L}][\p{L}\p{N} &()/'–-]{0,38}):\s+(.+)$/u.exec(line.trim());
 }
 
 // HR supplies plain text, often pasted with WhatsApp-style headings and one role fact per line.
@@ -28,7 +32,7 @@ export function FormDocument({ text }: { text: string }) {
     for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
         const clean = line.trim();
         const heading = /^(?:#{1,6}\s+(.+)|(\*{1,2})([^*]+)\2)$/.exec(clean);
-        const fact = /^([\p{L}][\p{L}\p{N} &()/'–-]{0,38}):\s+(.+)$/u.exec(clean);
+        const fact = readFormDocumentFact(clean);
         if (heading) {
             flushProse(); flushFacts();
             blocks.push(<h3 key={blocks.length}>{heading[1] || heading[3]}</h3>);

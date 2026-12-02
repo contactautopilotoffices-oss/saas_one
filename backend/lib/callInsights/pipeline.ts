@@ -1,4 +1,4 @@
-import { callMayRun } from '@/backend/lib/candidates/interview-consent';
+import { canUseCandidate, candidateConsent } from '@/backend/lib/candidates/candidate-consent';
 /**
  * Call Insights, the pipeline (owner 2026-11-16, plan P3 + P7): one uploaded call from 'uploaded' to 'done'.
  *
@@ -89,7 +89,9 @@ export async function runCallAnalysis(client: SupabaseClient, storage: CallAudio
     return { status: "skipped", why: "another run is working on it" };
   }
 
-  if (!await callMayRun(client, orgId, callId, row.candidate_id)) return { status: "skipped", why: "Interview analysis consent is missing" };
+  if (row.candidate_id && !canUseCandidate(await candidateConsent(client, orgId, row.candidate_id))) {
+    return { status: "skipped", why: "Candidate record is unavailable" };
+  }
 
   // Claim it: only the run whose conditional update lands owns the row from here.
   const hasTranscript = Boolean(row.transcript_text?.trim());

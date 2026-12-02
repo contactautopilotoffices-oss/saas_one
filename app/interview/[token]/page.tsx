@@ -1,9 +1,9 @@
 'use client';
 
-import React, { use, useEffect, useState } from 'react';
+import React, { use, useEffect, useRef, useState } from 'react';
 import type { PublicInterview } from '@/backend/lib/candidates/interview-page';
-import { ChevronDown, FileText, Video } from 'lucide-react';
-import { FormDocument, PublicFormPage } from '@/frontend/components/recruitment/PublicFormPage';
+import { ArrowUpRight, BookOpen, BriefcaseBusiness, Building2, CalendarCheck, Check, ClipboardList, Clock3, Coins, FileText, Globe2, MapPin, Network, Star, Video, X } from 'lucide-react';
+import { FormDocument, PublicFormPage, readFormDocumentFact } from '@/frontend/components/recruitment/PublicFormPage';
 
 /**
  * A candidate's interview page: /interview/<token> (owner 2026-11-24). No sign-in; the link is the key. The role, when,
@@ -30,17 +30,6 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
         return () => { cancelled = true; };
     }, [token]);
 
-    const agreeToAnalysis = async () => {
-        setBusy(true); setError(null);
-        try {
-            const res = await fetch('/api/public/interview/' + encodeURIComponent(token), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ analysisConsent: true }) });
-            const data = await res.json();
-            if (res.ok && data.analysisConsent) setPage(p => p && { ...p, analysisConsent: true });
-            else setError(data.error || 'Your consent could not be saved.');
-        } catch { setError('Your consent could not be saved. Please try again.'); }
-        finally { setBusy(false); }
-    };
-
     const answer = async (value: 'yes' | 'no') => {
         if (!page || busy) return;
         setBusy(true);
@@ -61,43 +50,40 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
     const showGuidelines = page && page.guidelines.length > 0 && page.status === 'scheduled';
     const open = page && page.status === 'scheduled' && !page.past;
     return (
-        <PublicFormPage company={page?.companyName} title="Interview invitation">
+        <PublicFormPage company={page?.companyName} title="Interview invitation" className="rf-invite">
             <div className="rf-column">
                 {!page && !loadError && <p className="rf-status" role="status">Loading your invitation…</p>}
                 {loadError && <div className="rf-status" role="alert"><h1>Link not valid</h1><p className="rf-sub">{loadError}</p></div>}
                 {page && (
                     <>
-                        <section className="rf-card rf-hero">
-                            <p className="rf-kicker">{page.round ? `${page.round} interview` : 'Interview'}</p>
-                            <h1>{page.role || 'Your interview'}</h1>
-                            {page.firstName && <p className="rf-sub">Hello {page.firstName}.</p>}
+                        <section className="rf-card rf-invite-hero">
+                            <div className="rf-invite-intro">
+                                <div>
+                                    <p className="rf-kicker">{[page.round ? `${page.round} interview` : 'Interview', page.online ? 'Video call' : 'In person'].join(' · ')}</p>
+                                    <h1>{page.role || 'Your interview'}</h1>
+                                    {page.firstName && <p className="rf-sub">Hello {page.firstName}.</p>}
+                                </div>
+                                {page.joinUrl && <div className="rf-invite-join">
+                                    <a href={page.joinUrl} className="rf-primary"><Video size={18} aria-hidden />Join the video call</a>
+                                    <p>Join a few minutes early. The call is recorded.</p>
+                                </div>}
+                            </div>
                             {page.status === 'cancelled' && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">This interview was cancelled. The recruiter will be in touch.</p>}
-                            <dl className="rf-facts">
-                                <div><dt className="text-xs font-semibold text-slate-500">When</dt><dd>{page.when}</dd></div>
-                                <div><dt className="text-xs font-semibold text-slate-500">How</dt><dd>{page.online ? 'Video call' : 'In person'}</dd></div>
-                                {!page.online && page.venue && <div><dt className="text-xs font-semibold text-slate-500">Where</dt><dd className="whitespace-pre-wrap">{page.venue}</dd></div>}
-                                {page.location && page.online && <div><dt className="text-xs font-semibold text-slate-500">Role location</dt><dd>{page.location}</dd></div>}
-                            </dl>
-                            {page.analysisConsent !== undefined && <div className="mt-4 rounded-xl border p-3 text-sm">
-                                {page.analysisConsent ? 'You agreed to AI analysis of this recorded interview.' : <>
-                                    <p>HR can use AI to review your answers and suggest follow-up questions. You can join the interview either way.</p>
-                                    <button type="button" disabled={busy} onClick={() => void agreeToAnalysis()} className="mt-2 font-semibold underline">I agree to AI analysis of this interview</button>
-                                </>}
-                            </div>}
-                            {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
-                            {page.joinUrl && <a href={page.joinUrl} className="rf-primary mt-4"><Video size={17} aria-hidden />Join the video call</a>}
-                            {page.joinUrl && <p className="rf-sub text-sm">Open it a few minutes early. You will be let in when the interview starts. The call is recorded.</p>}
+                            <div className="rf-invite-meta">
+                                <span><CalendarCheck size={17} aria-hidden />{page.when}</span>
+                                {!page.online && page.venue && <span className="whitespace-pre-wrap"><MapPin size={17} aria-hidden />{page.venue}</span>}
+                            </div>
                         </section>
 
-                        <div className={(page.jd || page.companyProfileUrl) && (open || showGuidelines) ? 'rf-columns' : 'rf-column'}>
-                            {(open || showGuidelines) && <div className="rf-column rf-interview-aside">
+                        <div className={open || showGuidelines ? 'rf-columns' : 'rf-column'}>
+                            {(open || showGuidelines) && <div className="rf-column rf-invite-aside">
                                 {open && (
-                                    <section className="rf-card" aria-label="Will you attend?">
-                                        <h2 className="text-lg font-bold">Will you attend?</h2>
-                                        {page.rsvp && <p className="mt-1 text-sm text-slate-600">{page.rsvp === 'yes' ? 'You said yes. Thank you, see you then.' : 'You said you cannot attend. The recruiter will be in touch.'} You can change your answer.</p>}
+                                    <section className="rf-card" aria-labelledby="interview-rsvp-heading">
+                                        <h2 id="interview-rsvp-heading" className="rf-invite-heading"><span className="rf-invite-icon"><CalendarCheck size={21} aria-hidden /></span>Will you attend?</h2>
+                                        {page.rsvp && <p role="status" className="mt-2 text-sm text-slate-600">{page.rsvp === 'yes' ? 'Attendance confirmed.' : 'The recruiter will be in touch.'} You can change your answer.</p>}
                                         {!askNo ? (
                                             <div className="mt-3 grid grid-cols-2 gap-2">
-                                                <button type="button" onClick={() => void answer('yes')} disabled={busy} aria-pressed={page.rsvp === 'yes'} className="rf-primary">Yes, I will attend</button>
+                                                <button type="button" onClick={() => void answer('yes')} disabled={busy} aria-pressed={page.rsvp === 'yes'} className="rf-primary"><Check size={17} aria-hidden />Yes, I will attend</button>
                                                 <button type="button" onClick={() => setAskNo(true)} disabled={busy} aria-pressed={page.rsvp === 'no'} className="rf-secondary">No, I cannot</button>
                                             </div>
                                         ) : (
@@ -111,29 +97,60 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
                                             </div>
                                         )}
 
+                                        {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
                                     </section>
                                 )}
                                 {showGuidelines && (
-                                    <section className="rf-card">
-                                        <h2>Before the interview</h2>
-                                        <ul className="rf-checklist">{page.guidelines.map((g, i) => <li key={i}>{g}</li>)}</ul>
+                                    <section className="rf-card rf-invite-preparation">
+                                        <h2 className="rf-invite-heading"><span className="rf-invite-icon"><ClipboardList size={21} aria-hidden /></span>Before the interview</h2>
+                                        <ul className="rf-invite-checklist">{page.guidelines.map((g, i) => <li key={i}><Check size={15} aria-hidden />{g}</li>)}</ul>
                                     </section>
                                 )}
                             </div>}
-                            {(page.jd || page.companyProfileUrl) && (
-                                <section className="rf-card">
-                                    <h2>About the role</h2>
-                                    {page.jd && <details className="rf-disclosure">
-                                        <summary><FileText size={18} aria-hidden />Read the job description<ChevronDown size={18} aria-hidden /></summary>
-                                        <FormDocument text={page.jd} />
-                                    </details>}
-                                    {page.companyProfileUrl && <a href={page.companyProfileUrl} target="_blank" rel="noopener noreferrer" className="rf-link mt-3 inline-block text-sm">Our company profile</a>}
-                                </section>
-                            )}
+                            <InterviewRole page={page} />
                         </div>
                     </>
                 )}
             </div>
         </PublicFormPage>
     );
+}
+
+const ROLE_FACTS = [
+    ['Company', Building2], ['Website', Globe2], ['Job Title', BriefcaseBusiness], ['Location', MapPin],
+    ['Reporting To', Network], ['Employment Type', Clock3], ['Experience', Star], ['Industry', Building2], ['Compensation', Coins],
+] as const;
+
+function InterviewRole({ page }: { page: PublicInterview }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const facts = new Map<string, string>();
+    for (const line of page.jd?.split(/\r?\n/) ?? []) {
+        const match = readFormDocumentFact(line);
+        if (match && !facts.has(match[1].toLowerCase())) facts.set(match[1].toLowerCase(), match[2]);
+    }
+    const fallback: Record<string, string | null> = { Company: page.companyName, 'Job Title': page.role, Location: page.location };
+    const fullText = [page.summary, page.jd].filter(Boolean).join('\n\n');
+    return <section className="rf-card" aria-labelledby="interview-role-heading">
+        <h2 id="interview-role-heading" className="rf-invite-heading"><span className="rf-invite-icon"><FileText size={21} aria-hidden /></span>About the role</h2>
+        {(page.summary || page.jd) && <div className="rf-invite-preview">
+            <button type="button" onClick={() => dialog.current?.showModal()} className="rf-invite-jd" aria-haspopup="dialog"><BookOpen size={19} aria-hidden />Read the job description<ArrowUpRight size={17} aria-hidden /></button>
+            {page.summary && <div className="rf-invite-summary"><p>{page.summary}</p></div>}
+            <dialog ref={dialog} className="rf-invite-dialog" aria-labelledby="interview-jd-heading">
+                <header><h2 id="interview-jd-heading">Job description</h2><button type="button" className="rf-secondary" aria-label="Close job description" onClick={() => dialog.current?.close()}><X size={19} aria-hidden /></button></header>
+                <div className="rf-invite-dialog-body"><FormDocument text={fullText} /></div>
+            </dialog>
+        </div>}
+        <dl className="rf-invite-facts">
+            {ROLE_FACTS.map(([label, Icon]) => {
+                const value = facts.get(label.toLowerCase()) || fallback[label];
+                if (!value) return null;
+                return <div key={label} className={label === 'Compensation' ? 'rf-wide' : undefined}>
+                    <dt><span className="rf-invite-icon"><Icon size={18} aria-hidden /></span>{label}</dt>
+                    <dd>{label === 'Website' && /^https?:\/\/[^\s]+$/i.test(value)
+                        ? <a href={value} target="_blank" rel="noopener noreferrer" className="rf-link">{value}</a> : value}</dd>
+                </div>;
+            })}
+        </dl>
+        {page.companyProfileUrl && <a href={page.companyProfileUrl} target="_blank" rel="noopener noreferrer" className="rf-link rf-invite-company">Our company profile <ArrowUpRight size={16} aria-hidden /></a>}
+    </section>;
 }

@@ -1,13 +1,13 @@
 begin;
 
 alter table public.recruitment_applications
-  add column response_key uuid,
-  add column question_labels jsonb;
+  add column if not exists response_key uuid,
+  add column if not exists question_labels jsonb;
 
-create index recruitment_applications_response_idx
+create index if not exists recruitment_applications_response_idx
   on public.recruitment_applications (link_id, response_key, created_at desc, id desc);
 
-create function public.recruitment_save_application(
+create or replace function public.recruitment_save_application(
   p_link uuid, p_id uuid, p_previous uuid, p_response_key uuid, p_allow_edits boolean,
   p_profile jsonb, p_facts jsonb, p_submission jsonb
 ) returns jsonb
@@ -129,4 +129,5 @@ $$;
 revoke all on function public.recruitment_save_application(uuid, uuid, uuid, uuid, boolean, jsonb, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.recruitment_save_application(uuid, uuid, uuid, uuid, boolean, jsonb, jsonb, jsonb) to service_role;
 
+notify pgrst, 'reload schema';
 commit;
