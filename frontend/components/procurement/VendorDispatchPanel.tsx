@@ -379,75 +379,75 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                             const bucketRows = indexedItems.filter(({ item }: any) => bucket.match(item.category || 'HK'));
                                                             if (bucketRows.length === 0) return null;
                                                             return (
-                                                                <table key={bucket.label} className="w-full text-xs border-collapse border border-slate-300 dark:border-slate-700">
+                                                                <table key={bucket.label} className="w-full text-xs border-collapse border border-slate-700">
                                                                     <thead>
-                                                                        <tr className="bg-slate-200 dark:bg-slate-800 text-slate-900 dark:text-white font-bold">
-                                                                            <th colSpan={7} className="py-1.5 px-2.5 text-left border border-slate-300 dark:border-slate-700 text-[11px]">
+                                                                        <tr className="bg-[#DCE6F1] text-slate-950 font-bold">
+                                                                            <th colSpan={7} className="py-1.5 px-2.5 text-center border border-slate-700 text-xs">
                                                                                 {bucket.label}
                                                                             </th>
                                                                         </tr>
-                                                                        <tr className="bg-slate-100 dark:bg-slate-800/60 text-slate-800 dark:text-slate-200 font-bold text-[11px] text-left">
-                                                                            <th className="py-1.5 px-2 w-10 border border-slate-300 dark:border-slate-700 text-center">#</th>
-                                                                            <th className="py-1.5 px-2 border border-slate-300 dark:border-slate-700">Product Name/Type</th>
-                                                                            <th className="py-1.5 px-2 w-44 border border-slate-300 dark:border-slate-700">Specific Brand if any</th>
-                                                                            <th className="py-1.5 px-2 w-36 border border-slate-300 dark:border-slate-700">Color, Size</th>
-                                                                            <th className="py-1.5 px-2 w-24 border border-slate-300 dark:border-slate-700 text-right">Qty</th>
-                                                                            <th className="py-1.5 px-2 w-28 border border-slate-300 dark:border-slate-700">UOM</th>
-                                                                            <th className="py-1.5 px-1 w-9 border border-slate-300 dark:border-slate-700" aria-label="Delete row" />
+                                                                        <tr className="text-slate-950 font-bold text-[11px] text-center">
+                                                                            <th className="py-1.5 px-2 w-10 bg-white border border-slate-700">#</th>
+                                                                            <th className="py-1.5 px-2 bg-[#00B0F0] border border-slate-700">Product Name/Type</th>
+                                                                            <th className="py-1.5 px-2 w-44 bg-[#56C271] border border-slate-700">Specific Brand if any</th>
+                                                                            <th className="py-1.5 px-2 w-36 bg-white border border-slate-700">Color, Size</th>
+                                                                            <th className="py-1.5 px-2 w-24 bg-white border border-slate-700">Qty</th>
+                                                                            <th className="py-1.5 px-2 w-28 bg-[#F8CBAD] border border-slate-700">UOM</th>
+                                                                            <th className="py-1.5 px-1 w-9 bg-slate-100 border border-slate-700" aria-label="Delete row" />
                                                                         </tr>
                                                                     </thead>
                                                                     <tbody>
                                                                         {bucketRows.map(({ item, idx: iIdx }: any, rowNum: number) => (
-                                                                            <tr key={iIdx} className="hover:bg-sky-50/40 dark:hover:bg-slate-800/40">
-                                                                                <td className="py-1 px-2 border border-slate-300 dark:border-slate-700 text-center text-slate-500 tabular-nums">
+                                                                            <tr key={iIdx}>
+                                                                                <td className="py-1 px-2 bg-white border border-slate-400 text-center text-slate-900 tabular-nums font-medium">
                                                                                     {rowNum + 1}
                                                                                 </td>
-                                                                                <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700">
+                                                                                <td className="py-0.5 px-1 bg-[#00B0F0] border border-slate-400">
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.name || ''}
                                                                                         onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'name', e.target.value)}
-                                                                                        className="w-full min-w-[180px] px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs font-medium text-slate-900 dark:text-white"
+                                                                                        className="w-full min-w-[180px] px-1.5 py-1 bg-transparent focus:bg-white/90 focus:outline-none text-xs font-medium text-slate-950"
                                                                                     />
                                                                                 </td>
-                                                                                <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700">
+                                                                                <td className="py-0.5 px-1 bg-[#56C271] border border-slate-400">
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.brand || ''}
                                                                                         onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'brand', e.target.value)}
-                                                                                        className="w-full px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs"
+                                                                                        className="w-full px-1.5 py-1 bg-transparent focus:bg-white/90 focus:outline-none text-xs text-slate-950"
                                                                                     />
                                                                                 </td>
-                                                                                <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700">
+                                                                                <td className="py-0.5 px-1 bg-white border border-slate-400">
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.details || ''}
                                                                                         onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'details', e.target.value)}
-                                                                                        className="w-full px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs"
+                                                                                        className="w-full px-1.5 py-1 bg-transparent focus:bg-slate-50 focus:outline-none text-xs text-slate-900"
                                                                                     />
                                                                                 </td>
-                                                                                <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700">
+                                                                                <td className="py-0.5 px-1 bg-white border border-slate-400">
                                                                                     <input
                                                                                         type="number"
                                                                                         min="0"
                                                                                         value={item.qty}
                                                                                         onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'qty', e.target.value)}
-                                                                                        className="w-full px-1.5 py-1 text-right tabular-nums bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs font-bold"
+                                                                                        className="w-full px-1.5 py-1 text-right tabular-nums bg-transparent focus:bg-slate-50 focus:outline-none text-xs font-bold text-slate-950"
                                                                                     />
                                                                                 </td>
-                                                                                <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700">
+                                                                                <td className="py-0.5 px-1 bg-[#F8CBAD] border border-slate-400">
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.uom || ''}
                                                                                         onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'uom', e.target.value)}
-                                                                                        className="w-full px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs"
+                                                                                        className="w-full px-1.5 py-1 text-center bg-transparent focus:bg-white/90 focus:outline-none text-xs text-slate-950"
                                                                                     />
                                                                                 </td>
-                                                                                <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700 text-center">
+                                                                                <td className="py-0.5 px-1 bg-white border border-slate-400 text-center">
                                                                                     <button
                                                                                         type="button"
                                                                                         onClick={() => deleteItemRow(vIdx, activeIdx, iIdx)}
-                                                                                        className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                                                                                        className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                                                                                         title="Delete row"
                                                                                         aria-label={`Delete ${item.name || 'row'}`}
                                                                                     >
@@ -472,10 +472,10 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                                 key={tabSite.requisition_id || tabIdx}
                                                                 type="button"
                                                                 onClick={() => setActiveSiteByVendor(prev => ({ ...prev, [grp.vendor.id]: tabIdx }))}
-                                                                className={`px-3 py-1.5 text-[11px] whitespace-nowrap rounded-t-md border transition-colors cursor-pointer ${
+                                                                className={`px-3 py-1.5 text-[11px] whitespace-nowrap transition-colors cursor-pointer border-r border-slate-300 dark:border-slate-700 ${
                                                                     isActiveTab
-                                                                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 font-bold border-slate-300 dark:border-slate-600 border-b-white dark:border-b-slate-900 -mb-px'
-                                                                        : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-transparent hover:bg-slate-200 dark:hover:bg-slate-700'
+                                                                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 font-bold border-b-2 border-b-emerald-700'
+                                                                        : 'bg-transparent text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
                                                                 }`}
                                                             >
                                                                 {tabSite.site_name}
