@@ -305,6 +305,17 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                     <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
                                                         <Building2 className="w-3.5 h-3.5 text-sky-600" />
                                                         <span>{site.site_name}</span>
+                                                        {site.status && (
+                                                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                                                site.status === 'approved' || site.status === 'ordered'
+                                                                    ? 'bg-emerald-100 text-emerald-700'
+                                                                    : site.status === 'pending_approval'
+                                                                    ? 'bg-amber-100 text-amber-700'
+                                                                    : 'bg-slate-100 text-slate-600'
+                                                            }`}>
+                                                                {String(site.status).replace(/_/g, ' ')}
+                                                            </span>
+                                                        )}
                                                     </div>
                                                     <button
                                                         type="button"

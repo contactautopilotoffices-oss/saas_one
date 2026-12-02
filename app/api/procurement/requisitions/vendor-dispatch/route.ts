@@ -58,7 +58,7 @@ export async function GET(request: NextRequest) {
                 .eq('organization_id', organizationId)
                 .eq('requisition_month', month)
                 .eq('requisition_year', year)
-                .in('status', ['approved', 'ordered']),
+                .in('status', ['submitted', 'pending_approval', 'approved', 'ordered']),
             admin
                 .from('procurement_catalog')
                 .select('id, name, category, brand, color_size_details, unit, assigned_vendor_ids')
@@ -100,8 +100,8 @@ export async function GET(request: NextRequest) {
             }
         }
 
-        // Group approved requisition items by Vendor -> Site
-        const vendorBuckets = new Map<string, Map<string, { property_id: string; site_name: string; requisition_id: string; items: any[] }>>();
+        // Group requisition items by Vendor -> Site
+        const vendorBuckets = new Map<string, Map<string, { property_id: string; site_name: string; requisition_id: string; status: string; items: any[] }>>();
         const unassignedItems: any[] = [];
 
         for (const req of requisitions || []) {
@@ -145,6 +145,7 @@ export async function GET(request: NextRequest) {
                             property_id: req.property_id,
                             site_name: siteName,
                             requisition_id: req.id,
+                            status: req.status,
                             items: [],
                         });
                     }
