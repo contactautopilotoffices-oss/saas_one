@@ -11,6 +11,7 @@ import type { ApiFailure } from './api';
 import { api, NO_ACCESS_MESSAGE, qs } from './api';
 import { formatCount } from './format';
 import OfferLetterSettings from './OfferLetterSettings';
+import ApprovalFormSettings from './ApprovalFormSettings';
 import RejectionReasonsSettings from './RejectionReasonsSettings';
 import StagesSettings from './StagesSettings';
 import RecruitmentMailButton from './RecruitmentMailButton';
@@ -292,6 +293,7 @@ function RecruitmentSettings({ orgId }: { orgId: string }) {
         { id: 'stages', title: 'Hiring stages', description: 'Define the journey candidates follow and the rules for each transition.' },
         { id: 'rejections', title: 'Decision reasons', description: 'Give your team consistent reasons for candidate decisions and reporting.' },
         { id: 'letters', title: 'Offer letters', description: 'Manage the templates and salary structure used when preparing offers.' },
+        { id: 'approval', title: 'Candidate approval form', description: 'Choose the fields recruiters fill in and reviewers see on candidate approval requests.' },
     ];
     const current = sections.find(item => item.id === section)!;
     return <div className="recruitment-workbench">
@@ -303,6 +305,7 @@ function RecruitmentSettings({ orgId }: { orgId: string }) {
             <div hidden={section !== 'stages'}><StagesSettings orgId={orgId} /></div>
             <div hidden={section !== 'rejections'}><RejectionReasonsSettings orgId={orgId} /></div>
             <div hidden={section !== 'letters'}><OfferLetterSettings orgId={orgId} /></div>
+            {section === 'approval' && <ApprovalFormSettings orgId={orgId} />}
         </div>
     </div>;
 }

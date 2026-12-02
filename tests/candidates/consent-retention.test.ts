@@ -48,7 +48,9 @@ it("keeps existing and new profiles searchable without consent review and preser
     const migration = readFileSync('supabase/migrations/20261129000011_remove_candidate_consent_review.sql', 'utf8');
     await db.exec(migration);
     await db.exec(migration);
-    await db.exec(readFileSync("supabase/migrations/20261201000001_recruitment_application_responses.sql", "utf8"));
+    await db.exec("alter table recruitment_applications add column response_key uuid");
+    const applicationMigration = readFileSync("supabase/migrations/20261201000001_recruitment_application_responses.sql", "utf8");
+    await db.exec(applicationMigration);
     await db.exec(readFileSync("supabase/migrations/20261201000006_recruitment_application_resumes.sql", "utf8"));
     assert.deepEqual(await visible(), ["Legacy Profile"]);
     assert.equal((await listRecords(client, orgId, {})).total, 1);
@@ -62,10 +64,13 @@ it("keeps existing and new profiles searchable without consent review and preser
 
     const position = await createPosition(client, orgId, head, { title: "Designer" });
     const link = await openLink(client, orgId, position.id, userId);
-    await submitApplication(client, link.token, { consent: true, answers: { full_name: "Active Candidate", email: "active@example.com",
+    const submission = await submitApplication(client, link.token, { consent: true, answers: { full_name: "Active Candidate", email: "active@example.com",
       phone: "9876522222", city: "Mumbai", total_exp: "4", expected_salary: "75000", notice: "30" },
       resume: { name: "resume.pdf", type: "application/pdf", bytes: new Uint8Array([37, 80, 68, 70]) }, ip: null, userAgent: null },
       { async upload() { return { error: null }; } });
+    await db.exec(applicationMigration);
+    const saved = await db.query("select response_key, answers->>'full_name' as name from recruitment_applications where id=$1", [submission.applicationId]);
+    assert.deepEqual(saved.rows, [{ response_key: submission.responseKey, name: "Active Candidate" }]);
     const [active] = (await db.query<{ id: string }>("select id from candidates where full_name = 'Active Candidate'")).rows;
     await db.query("update candidates set consent_status = 'pending', consent_at = null, consent_basis = null where id = $1", [active.id]);
     await db.query("insert into recruitment_requisitions (organization_id, position_id, raised_by, role_title, status) values ($1, $2, $3, 'Designer', 'approved')",

@@ -1,5 +1,4 @@
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
-import { saveInterviewConsent } from './interview-consent';
 /**
  * Interviews (owner 2026-11-19; HRMS meeting: "FMS meeting integration … generate meeting links directly within the
  * platform, with interviews recorded and auto-transcribed natively", "both physical and online meeting scheduling in
@@ -49,7 +48,7 @@ export const INTERVIEWS_MIGRATION_MESSAGE = "The WhatsApp invite needs a databas
 
 export interface InterviewDeps {
   /** Makes the meeting (MeetingService.create in the HR space): the video call, or a recording that starts now. Throws a sentence the form can show. */
-  createMeeting: (userId: string, input: { title: string; attendeeIds: string[]; extraNames: string[]; kind: "online" | "room"; scheduledFor?: string }) => Promise<{ id: string; joinPath: string | null }>;
+  createMeeting: (userId: string, input: { title: string; attendeeIds: string[]; extraNames: string[]; kind: "online" | "room"; scheduledFor?: string; confidential?: boolean }) => Promise<{ id: string; joinPath: string | null }>;
   /** The Task Manager people the interviewers are picked from (the Meeting Assistant's list). */
   people: () => Promise<{ id: string; name: string; department?: string | null }[]>;
   sendWhatsApp: (o: { phone: string; campaignName: string; templateParams: string[]; userName?: string }) => Promise<{ success: boolean; error?: string; providerReference?: string }>;
@@ -496,7 +495,7 @@ export const isInterviewMode = (v: unknown): v is InterviewMode => typeof v === 
  * the interview. A recording still going is handed back instead of starting a second one.
  */
 export async function startInterviewRecording(client: SupabaseClient, orgId: string, by: Actor, body: unknown, deps: Pick<InterviewDeps, "createMeeting">): Promise<{ meetingId: string; title: string }> {
-  const parsed = z.object({ interviewId: z.string().regex(UUID), candidateId: z.string().regex(UUID), analysisConsent: z.boolean().optional() }).safeParse(body ?? {});
+  const parsed = z.object({ interviewId: z.string().regex(UUID), candidateId: z.string().regex(UUID) }).safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Pick the interview to record.");
   const interviewId = parsed.data.interviewId.toLowerCase();
   const candidateId = parsed.data.candidateId.toLowerCase();
@@ -506,11 +505,7 @@ export async function startInterviewRecording(client: SupabaseClient, orgId: str
   const interview = (await listInterviews(client, orgId, candidateId, "")).find((i) => i.id === interviewId)!;
   const name = await candidateName(client, orgId, candidateId);
   const title = `Interview: ${name} · ${interview.round ?? "Interview"}${interview.positionTitle ? ` · ${interview.positionTitle}` : ""}`.slice(0, 150);
-  const recording = async (meetingId: string) => {
-    if (parsed.data.analysisConsent) await saveInterviewConsent(client, orgId, candidateId, meetingId, by.id);
-    return { meetingId, title };
-  };
-  if (interview.meetingId && interview.meeting?.status === "recording") return recording(interview.meetingId);
+  if (interview.meetingId && interview.meeting?.status === "recording") return { meetingId: interview.meetingId, title };
   if (interview.meetingId && interview.meeting && !["failed", "deleted", "discarded"].includes(interview.meeting.status)) {
     throw new CandidateActionError(409, "This interview was already recorded. Its notes show in the Interviews tab.");
   }
@@ -520,7 +515,7 @@ export async function startInterviewRecording(client: SupabaseClient, orgId: str
     candidateId: entry.candidateId, applicationId: entry.applicationId, positionId: entry.positionId, action: "remark",
     toValue: "Interview recording started", remark: null, meta: { kind: "interview_recording", entryId: interviewId, meetingId: meeting.id },
   });
-  return recording(meeting.id);
+  return { meetingId: meeting.id, title };
 }
 
 async function candidateName(client: SupabaseClient, orgId: string, candidateId: string): Promise<string> {

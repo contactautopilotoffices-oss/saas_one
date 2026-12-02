@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
+import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
     BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
@@ -28,7 +28,7 @@ import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
 type Files = { candidateId: string; files: ResumeFile[]; error: string };
-type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'calls' | 'work';
+type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
 export type CandidateTab = Tab;
 /** The inline form open under the header, if any. */
 type Panel = null | 'status' | 'positions' | 'blacklist' | 'assessment';
@@ -303,7 +303,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             {positionPicker}
             {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
             <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
-                {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['interviews', 'Interviews', null, CalendarDays], ['calls', 'Calls', null, PhoneCall], ['work', 'Assignment & documents', null, ClipboardList]] as const).map(([id, label, n, Icon]) => (
+                {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['interviews', 'Interviews', null, CalendarDays], ['approval', 'Approval & Offer', null, Handshake], ['calls', 'Calls', null, PhoneCall], ['work', 'Assignment & documents', null, ClipboardList]] as const).map(([id, label, n, Icon]) => (
                     <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
                         className={`${TAB} ${tab === id ? TAB_ON : TAB_OFF}`}>
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -388,8 +388,6 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     <>
                         {open && <CandidateScorecards key={`scorecards:${r.candidateId}:${pipeline?.position.id ?? ''}`} orgId={orgId} candidateId={r.candidateId}
                             position={pipeline?.position} nonce={refreshNonce + historyNonce} />}
-                        {open && <CandidateApproval key={`approval:${r.candidateId}`} orgId={orgId} record={r} nonce={refreshNonce + membershipNonce}
-                            activePosition={pipeline?.position.id} activeStage={pipeline?.member.stage} onChanged={() => { pipeline?.onMoved(); setHistoryNonce(n => n + 1); }} />}
                         {pipeline && <PositionFitCard record={r} position={pipeline.position} />}
                         {(hits.length > 0 || r.resumeSnippet) && (
                             <section className={`${CARD} px-4 py-3`} aria-label="Match">
@@ -425,6 +423,8 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {tab === 'positions' && open && <MembershipsList orgId={orgId} record={r} nonce={membershipNonce} />}
                 {/* Owner 2026-11-19: the interviews scheduled, their links and, after the call, the notes */}
                 {tab === 'interviews' && open && <InterviewsList orgId={orgId} record={r} nonce={historyNonce} onRecord={saved => { replace(saved); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }} />}
+                {tab === 'approval' && open && <CandidateApproval key={r.candidateId} orgId={orgId} record={r} nonce={refreshNonce + membershipNonce}
+                    activePosition={pipeline?.position.id} activeStage={pipeline?.member.stage} onChanged={() => { pipeline?.onMoved(); setHistoryNonce(n => n + 1); }} />}
 
                 {/* Owner 2026-11-24: the assignment (with the AI score, HR only) and the documents after selection */}
                 {tab === 'work' && open && <AssignmentsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} onChanged={() => setHistoryNonce(n => n + 1)} />}

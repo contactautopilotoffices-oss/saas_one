@@ -9,7 +9,7 @@ import { PublicFormPage } from '@/frontend/components/recruitment/PublicFormPage
  * salary breakup, and Accept / Decline (a reason to decline). Listed in proxy.ts as a public route.
  */
 
-const inr = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`;
+const inr = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export default function OfferPage({ params }: { params: Promise<{ token: string }> }) {
     const { token } = use(params);
@@ -92,7 +92,7 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                                     <h2 className="text-base font-bold">Salary breakup</h2>
                                     <table aria-label="Salary breakup" className="mt-1 w-full text-sm">
                                         {group('Earnings (per month)', page.breakup.earnings, ['Gross per month', page.breakup.gross])}
-                                        {group('Deductions (per month)', page.breakup.deductions, ['Net per month (estimated)', page.breakup.net])}
+                                        {group('Deductions (per month)', page.breakup.deductions, [page.breakup.netLabel, page.breakup.net])}
                                         {group('Benefits (per year)', page.breakup.benefits)}
                                         {group('Other', page.breakup.other)}
                                     </table>

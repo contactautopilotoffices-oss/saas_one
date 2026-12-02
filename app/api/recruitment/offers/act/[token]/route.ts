@@ -17,7 +17,7 @@ import { requireAssignedReviewer } from "../../../_lib/reviewer";
 export const dynamic = "force-dynamic";
 
 const html = (body: string, status = 200) => new NextResponse(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
-const inr = (v: number) => `₹${Math.round(v).toLocaleString("en-IN")}`;
+const inr = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const used = () => html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the offer was already decided. Ask HR for the current status." }), 410);
 
 type Peek = { entityType: string; payload: Record<string, unknown> };
@@ -32,7 +32,7 @@ function decisionPage(summary: OfferLinkSummary, level: OfferLevel, error: strin
   const group = (title: string, list: [string, number][], total: [string, number] | null) => list.length
     ? `<tr><td colspan="2" class="g">${esc(title)}</td></tr>${list.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${inr(v)}</td></tr>`).join("")}${total ? `<tr><td><b>${esc(total[0])}</b></td><td class="n"><b>${inr(total[1])}</b></td></tr>` : ""}`
     : "";
-  const breakup = `${group("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${group("Deductions (per month)", g.deductions, ["Net per month", g.net])}${group("Benefits (per year)", g.benefits, null)}${group("Other", g.other, null)}`;
+  const breakup = `${group("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${group("Deductions (per month)", g.deductions, [g.netLabel, g.net])}${group("Benefits (per year)", g.benefits, null)}${group("Other", g.other, null)}`;
   const choice = (value: string, label: string, hint: string) =>
     `<label class="opt"><input type="radio" name="decision" value="${value}" ${chosen === value ? "checked" : ""} required><span><b>${label}</b><small>${hint}</small></span></label>`;
   return reviewPage("Offer approval", `<section class="rf-card rf-hero"><p class="rf-kicker">Offer approval</p>

@@ -1,4 +1,4 @@
-import { hasInterviewConsent } from './interview-consent';
+import { canUseCandidate, candidateConsent } from './candidate-consent';
 /**
  * Links completed Recruitment interviews (`meeting_notes` with `purpose = 'interview'`) into `call_analyses`
  * so every recorded video or in-person interview automatically gets Call Insights: sentiment, interest,
@@ -202,8 +202,7 @@ export async function ensureInterviewAnalysis(
   const ctx = await interviewContextForMeeting(client, meetingId, opts.orgId);
   if (!ctx) return null;
   const { action, round, at, mode } = ctx;
-  const confirmed = await hasInterviewConsent(client, action.organization_id, action.candidate_id, meetingId);
-  if (!confirmed) return null;
+  if (!canUseCandidate(await candidateConsent(client, action.organization_id, action.candidate_id))) return null;
   const { segments, text } = segmentsFromMeetingTranscript(m.transcript);
   if (!segments.length || !text) return null;
 
@@ -224,15 +223,17 @@ export async function ensureInterviewAnalysis(
     if (existing.organization_id !== action.organization_id || existing.candidate_id !== action.candidate_id) return null;
     const stale = isStale(existing.status, existing.updated_at, now());
     if (existing.status === "done") return { id: existing.id, status: "done" };
-    if (!opts.retry && !stale && ["uploaded", "transcribing", "analysing"].includes(existing.status)) {
+    if (!opts.retry && !stale && ["transcribing", "analysing"].includes(existing.status)) {
       return { id: existing.id, status: existing.status };
     }
-    if (opts.retry || stale || existing.status === "failed") {
-      await client
-        .from(CALLS_TABLE)
-        .update({ status: "uploaded", consent_confirmed: confirmed, error: null, transcript_text: text, segments, updated_at: now().toISOString() })
-        .eq("id", existing.id)
-        .eq("organization_id", existing.organization_id);
+    if (existing.status === "uploaded" || opts.retry || stale || existing.status === "failed") {
+      if (existing.status !== "uploaded") {
+        await client
+          .from(CALLS_TABLE)
+          .update({ status: "uploaded", error: null, transcript_text: text, segments, updated_at: now().toISOString() })
+          .eq("id", existing.id)
+          .eq("organization_id", existing.organization_id);
+      }
       const outcome = await runCallAnalysis(client, NO_AUDIO_STORAGE, existing.organization_id, existing.id, opts.pipeline);
       return { id: existing.id, status: outcome.status === "done" ? "done" : outcome.status === "failed" ? "failed" : existing.status };
     }
@@ -257,7 +258,6 @@ export async function ensureInterviewAnalysis(
     input_kind: "transcript",
     file_name: fileName.slice(0, 255),
     called_on: calledOn,
-    consent_confirmed: confirmed,
     status: "uploaded",
     transcript_text: text,
     segments,

@@ -181,6 +181,28 @@ test('ECHO: sign-in briefing, wake word, voice controls, manual recording and ph
   await input.press('Escape');
   await drawer.waitFor({ state: 'detached' });
   assert.ok(await strip.getByRole('button', { name: 'Ask ECHO' }).evaluate(el => el === document.activeElement));
+
+  // A fresh sign-in and unrelated preference changes preserve ECHO's sound setting.
+  const floatingMute = page.getByRole('group', { name: 'ECHO voice assistant' }).getByRole('button', { name: 'Mute ECHO' });
+  await floatingMute.click();
+  await strip.getByText('Text only', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Talk to ECHO', exact: true }).press('ArrowLeft');
+  const beforeSignIn = seen.speak;
+  await page.evaluate(() => sessionStorage.setItem('test-login', 'login-muted'));
+  await page.goto(url.replace(/\/recruitment$/, '/hr-tickets'));
+  await strip.getByText(BRIEF).waitFor();
+  assert.equal(await muteEcho.getAttribute('aria-pressed'), 'true');
+  assert.equal(seen.speak, beforeSignIn, 'the sign-in greeting remains silent');
+  await page.goto(`${url}?view=offers`);
+  await floatingMute.waitFor();
+  assert.equal(await floatingMute.getAttribute('aria-pressed'), 'true');
+  await floatingMute.click();
+  await page.locator('#recruitment-nav-home').click();
+  await strip.getByRole('button', { name: 'Play briefing' }).click();
+  await strip.getByText('Speaking').waitFor();
+  assert.equal(seen.speak, beforeSignIn + 1);
+  await floatingMute.click();
+  await strip.getByText('Text only', { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   await context.close();
 
