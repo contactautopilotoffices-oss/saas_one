@@ -69,8 +69,20 @@ export default function SiteRequisitionSheet({
     );
     const [fetchedPropertyName, setFetchedPropertyName] = useState<string>('');
     const [floorTag, setFloorTag] = useState<string>('All Floors');
-    const [requisitionMonth, setRequisitionMonth] = useState<number>(new Date().getMonth() + 1);
-    const [requisitionYear, setRequisitionYear] = useState<number>(new Date().getFullYear());
+    const [requisitionMonth, setRequisitionMonth] = useState<number>(() => {
+        const now = new Date();
+        if (now.getDate() >= 25) {
+            return now.getMonth() + 2 > 12 ? 1 : now.getMonth() + 2;
+        }
+        return now.getMonth() + 1;
+    });
+    const [requisitionYear, setRequisitionYear] = useState<number>(() => {
+        const now = new Date();
+        if (now.getDate() >= 25 && now.getMonth() === 11) {
+            return now.getFullYear() + 1;
+        }
+        return now.getFullYear();
+    });
     const [siteNotes, setSiteNotes] = useState<string>('');
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const isSubmittingRef = useRef<boolean>(false);

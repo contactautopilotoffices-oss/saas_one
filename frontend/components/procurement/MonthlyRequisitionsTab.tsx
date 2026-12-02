@@ -154,6 +154,10 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
     const [showBulkApprovalModal, setShowBulkApprovalModal] = useState<boolean>(false);
     const [showCumulativeSheet, setShowCumulativeSheet] = useState<boolean>(false);
     const [showVendorDispatch, setShowVendorDispatch] = useState<boolean>(false);
+    const [movingMonthReqId, setMovingMonthReqId] = useState<string | null>(null);
+    const [moveMonthVal, setMoveMonthVal] = useState<number>(new Date().getMonth() + 1);
+    const [moveYearVal, setMoveYearVal] = useState<number>(new Date().getFullYear());
+    const [isMovingMonth, setIsMovingMonth] = useState<boolean>(false);
     // Replace Comparison File: opened from a row (target set) or from the toolbar (picker).
     const [showReplaceModal, setShowReplaceModal] = useState<boolean>(false);
     const [replaceTarget, setReplaceTarget] = useState<ReplaceableUpload | null>(null);
@@ -978,10 +982,83 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                             </td>
 
                                             <td className="py-4 px-4 align-middle whitespace-nowrap">
-                                                <div className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
-                                                    <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
-                                                    <span>{monthName} {req.requisition_year}</span>
-                                                </div>
+                                                {movingMonthReqId === req.id ? (
+                                                    <div className="flex items-center gap-1.5">
+                                                        <select
+                                                            value={moveMonthVal}
+                                                            onChange={e => setMoveMonthVal(Number(e.target.value))}
+                                                            className="h-7 px-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold"
+                                                        >
+                                                            {MONTH_NAMES.map((mName, i) => (
+                                                                <option key={mName} value={i + 1}>{mName.slice(0, 3)}</option>
+                                                            ))}
+                                                        </select>
+                                                        <select
+                                                            value={moveYearVal}
+                                                            onChange={e => setMoveYearVal(Number(e.target.value))}
+                                                            className="h-7 px-1.5 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold"
+                                                        >
+                                                            {[2026, 2027, 2028].map(y => (
+                                                                <option key={y} value={y}>{y}</option>
+                                                            ))}
+                                                        </select>
+                                                        <button
+                                                            type="button"
+                                                            disabled={isMovingMonth}
+                                                            onClick={async () => {
+                                                                setIsMovingMonth(true);
+                                                                try {
+                                                                    const res = await fetch(`/api/procurement/requisitions/${req.id}`, {
+                                                                        method: 'PATCH',
+                                                                        headers: { 'Content-Type': 'application/json' },
+                                                                        body: JSON.stringify({
+                                                                            action: 'move_month',
+                                                                            requisition_month: moveMonthVal,
+                                                                            requisition_year: moveYearVal,
+                                                                        }),
+                                                                    });
+                                                                    const data = await res.json();
+                                                                    if (!res.ok) throw new Error(data.error || 'Failed to move month');
+                                                                    setMovingMonthReqId(null);
+                                                                    fetchRequisitions();
+                                                                } catch (err: any) {
+                                                                    alert(err.message || 'Failed to update month');
+                                                                } finally {
+                                                                    setIsMovingMonth(false);
+                                                                }
+                                                            }}
+                                                            className="h-7 px-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                                                        >
+                                                            {isMovingMonth ? '...' : 'Save'}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setMovingMonthReqId(null)}
+                                                            className="h-7 px-1.5 rounded text-slate-500 hover:text-slate-800 text-[11px] cursor-pointer"
+                                                        >
+                                                            ✕
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+                                                        <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+                                                        <span>{monthName} {req.requisition_year}</span>
+                                                        {(isProcurementRole || isSuperAdmin) && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => {
+                                                                    setMovingMonthReqId(req.id);
+                                                                    setMoveMonthVal(req.requisition_month);
+                                                                    setMoveYearVal(req.requisition_year);
+                                                                }}
+                                                                className="ml-1 px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-[10px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+                                                                title="Move requisition to another month"
+                                                            >
+                                                                Move
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </td>
 
                                             <td className="py-4 px-4 align-middle whitespace-nowrap">

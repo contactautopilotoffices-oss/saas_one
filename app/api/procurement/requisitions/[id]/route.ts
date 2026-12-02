@@ -126,6 +126,29 @@ export async function PATCH(
                 return NextResponse.json({ error: 'Procurement or administrator access is required.' }, { status: 403 });
             }
         }
+        if (contentType.includes('application/json')) {
+            const body = await request.json();
+            if (body?.action === 'move_month') {
+                const newMonth = Number(body.requisition_month);
+                const newYear = Number(body.requisition_year);
+                if (!Number.isInteger(newMonth) || newMonth < 1 || newMonth > 12 || !Number.isInteger(newYear) || newYear < 2020 || newYear > 2100) {
+                    return NextResponse.json({ error: 'Valid requisition_month (1-12) and requisition_year are required.' }, { status: 400 });
+                }
+                const { data: moved, error: moveErr } = await adminSupabase
+                    .from('property_monthly_requisitions')
+                    .update({
+                        requisition_month: newMonth,
+                        requisition_year: newYear,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', id)
+                    .select('*')
+                    .single();
+                if (moveErr) throw moveErr;
+                return NextResponse.json({ success: true, requisition: moved });
+            }
+            return NextResponse.json({ error: 'Invalid JSON action.' }, { status: 400 });
+        }
         if (!contentType.includes('multipart/form-data')) {
             return NextResponse.json({ error: 'Use the individual approval endpoint for decisions, or the quotation/PO form.' }, { status: 400 });
         }
