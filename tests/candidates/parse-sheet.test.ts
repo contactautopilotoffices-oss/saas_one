@@ -38,7 +38,7 @@ describe("fieldForHeader", () => {
   it("maps common variants", () => {
     assert.equal(fieldForHeader("Total Experience"), "totalExp");
     assert.equal(fieldForHeader("Mobile No."), "phone");
-    assert.equal(fieldForHeader("Current CTC"), "currentInhand");
+    assert.equal(fieldForHeader("Current CTC"), "currentAnnualCtc");
     assert.equal(fieldForHeader("Expected Salary"), "expectedInhand");
     assert.equal(fieldForHeader("Position"), "role");
     assert.equal(fieldForHeader("Company"), "currentOrganization");
@@ -53,7 +53,7 @@ describe("parseSheet", () => {
 
     assert.equal(amit.rowNumber, 2);
     assert.deepEqual(
-      { ...amit.clean, status: amit.clean?.status },
+      { ...Object.fromEntries(Object.entries(amit.clean!).filter(([key])=>key!=='customFields')), status: amit.clean?.status },
       {
         fullName: "Amit Babu",
         email: "er.babu.amit@gmail.com",
@@ -108,6 +108,33 @@ describe("parseSheet", () => {
     assert.equal(parsed.rows[0].clean?.phoneKey, "9599358284");
   });
 
+  it("reads a repeated header row as column names, and the rows below it with those columns (owner's tracker)", () => {
+    // The first block has no Sourcing Date; the header repeats further down with it added, which moves every column.
+    const firstHeaders = ["Candidate Name", "Phone Number", "Role", "Remark"];
+    const laterHeaders = ["Sourcing Date", "Candidate Name", "Phone Number", "Role", "Remark"];
+    const parsed = parseSheet(
+      xlsxFile([
+        firstHeaders,
+        ["Amit Babu", 7534855802, "BMS Operator", "Rejected"],
+        [],
+        laterHeaders,
+        ["30-06-2026", "Chiter Sain Singh", 9599358284, "BMS Operator", "Not responding"],
+        laterHeaders,
+        ["01-07-2026", "Vignesh Pandit Bhoir", 9604560296, "Housekeeping Supervisor", "Shortlisted"],
+      ]),
+      "Tracker.xlsx",
+    );
+    assert.deepEqual(parsed.rows.map((r) => r.clean?.fullName), ["Amit Babu", "Chiter Sain Singh", "Vignesh Pandit Bhoir"]);
+    assert.deepEqual(parsed.rows.map((r) => r.rowNumber), [2, 5, 7]);
+    const chiter = parsed.rows[1].clean;
+    assert.equal(chiter?.phoneKey, "9599358284");
+    assert.equal(chiter?.role, "BMS Operator");
+    assert.equal(chiter?.sourcingDate, "2026-06-30");
+    assert.equal(parsed.rows[1].raw["Sourcing Date"], "30-06-2026");
+    assert.ok(parsed.fields.includes("sourcingDate"), "a field found only in a later header row still counts");
+    assert.ok(parsed.warnings.some((w) => /^Rows 4, 6 repeat the column names/.test(w)));
+  });
+
   it("rejects a sheet without a recognisable header", () => {
     assert.throws(() => parseSheet(xlsxFile([["a", "b"], [1, 2]]), "x.xlsx"), SheetError);
   });
@@ -115,7 +142,7 @@ describe("parseSheet", () => {
 
 describe("cleanRow: real-sheet cases (owner 2026-11-03: too many rows were flagged)", () => {
   const row = (over: Record<string, unknown>) =>
-    cleanRow({ fullName: "A", sourcingDate: "30-06-2026", currentInhand: "30K", remark: "Not responding", ...over });
+    cleanRow({ fullName: "A", email:"a@example.test", sourcingDate: "30-06-2026", currentInhand: "30K", remark: "Not responding", ...over });
 
   it("keeps word answers in the remark, unflagged, and takes the status from the remark as written", () => {
     const r = row({ expectedInhand: "Negotiable", notice: "NP ( Negotiable )" });
@@ -156,7 +183,8 @@ describe("cleanRow: real-sheet cases (owner 2026-11-03: too many rows were flagg
 describe("de-duplication helpers", () => {
   const row = (emailKey: string | null, phoneKey: string | null) => ({ clean: { emailKey, phoneKey } as never });
   it("groups rows by email or phone", () => {
-    assert.deepEqual(groupPeople([row("a@x.com", null), row(null, "9999999999"), row("a@x.com", "9999999999"), row(null, null)]), [0, 1, 0, 2]);
+    assert.deepEqual(groupPeople([row("a@x.com", "9999999999"), row(null, "9999999999"), row("a@x.com", null), row(null, null)]), [0, 0, 0, 1]);
+    assert.throws(()=>groupPeople([row("a@x.com", null),row(null,"9999999999"),row("a@x.com","9999999999")]), /Conflicting/);
   });
   it("recordKey ignores role case and spacing at the ends", () => {
     assert.equal(recordKey("c1", " BMS Operator "), recordKey("c1", "bms operator"));

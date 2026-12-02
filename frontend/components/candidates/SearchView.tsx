@@ -1,31 +1,73 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleAlert, Download, ListFilter, Sparkles, X } from 'lucide-react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight, CircleAlert, Download, ListFilter, Send, Sparkles, UserSearch, X } from 'lucide-react';
 import {
     allKeywordTerms, blankFields, EMPTY_FILTERS, filterChips, hasActiveFilter, SORT_LABELS, SORTS,
     type ConflictChoice, type FieldAvailability, type FilterResponse, type FilterSort, type PreferredItem, type SearchFilters, type UnderstandResponse,
 } from '@/backend/lib/candidates/filters';
 import type { Preferences } from '@/backend/lib/candidates/query-spec';
-import { RECORD_STATUSES, STATUS_LABELS, type CandidateRecord, type Position, type RecordStatus, type SearchResponse, type SearchResult } from '@/backend/lib/candidates/types';
-import Skeleton from '@/frontend/components/ui/Skeleton';
+import { type CandidateRecord, type Position, type RecordStatus, type SearchResponse, type SearchResult } from '@/backend/lib/candidates/types';
+import { downloadCsv,recordsToCsv } from './export-csv';
 import { api, type ApiResult } from './api';
-import CandidateDetails from './CandidateDetails';
-import { downloadCsv, recordsToCsv } from './export-csv';
+import BulkOutreachDialog, { type OutreachSelection } from './BulkOutreachDialog';
 import type { PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
 import FilterRail, { FilterStrip } from './FilterRail';
 import { formatCount } from './format';
 import KeywordBar from './KeywordBar';
 import JdStrip from './JdStrip';
-import { AddToPositionSelect, PositionDialog } from './PipelineView';
-import { preferLabels } from './PositionsView';
 import SearchFor from './SearchFor';
 import QuickView from './QuickView';
-import { RemarkDialog, statusNeedsRemark, useStatusRemark } from './Remarks';
-import RecordForm from './RecordForm';
+import { useStatusRemark } from './Remarks';
 import ResultCard from './ResultCard';
 import UnderstoodCard from './UnderstoodCard';
-import { BTN_PRIMARY, BTN_SECONDARY, CARD, Dropdown, Spinner, useUi, WELL, type DropdownOption } from './ui';
+import { Dropdown, Spinner, useUi, type DropdownOption } from './ui';
+
+const CandidateDetails = lazy(() => import('./CandidateDetails'));
+const RecordForm = lazy(() => import('./RecordForm'));
+const PositionDialog = lazy(() => import('./PipelineView').then(m => ({ default: m.PositionDialog })));
+const SavedSearches = lazy(() => import('./PrivacyControls').then(m => ({ default: m.SavedSearches })));
+
+function preferLabels(prefer: Preferences): PreferredItem[] {
+    const out: PreferredItem[] = [];
+    if (prefer.roles?.length) out.push({ key: 'roles', label: `Role: ${prefer.roles.join(' / ')}` });
+    if (prefer.locations?.length) out.push({ key: 'locations', label: `Location: ${prefer.locations.join(' / ')}` });
+    if (prefer.min_relevant_exp_months !== undefined) out.push({ key: 'min_relevant_exp_months', label: `Relevant exp ≥ ${Math.round((prefer.min_relevant_exp_months / 12) * 10) / 10} yrs` });
+    if (prefer.max_notice_days !== undefined) out.push({ key: 'max_notice_days', label: `Notice ≤ ${prefer.max_notice_days} days` });
+    if (prefer.max_expected_inhand !== undefined) out.push({ key: 'max_expected_inhand', label: `Expected ≤ ₹${Math.round(prefer.max_expected_inhand / 1000)}K/month` });
+    return out;
+}
+
+/*
+ * Recruitment workspace skin (owner 2026-11-25): white cards with a hairline border on the light grey page, teal as
+ * the one action colour and a visible teal focus ring. Tokens only, so dark mode follows.
+ *
+ * Revamp (owner 2026-11-30, after the reference reels): one hero card holds the title, the live count and the big
+ * keyword box; the results bar carries the count, the sort and Rank with AI, with a thin running line while the list
+ * loads; the cards rise in; the empty state is a dot grid. Every filter, button and call is the same as before.
+ */
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+const PANEL = 'rounded-[18px] border border-border-subtle bg-surface shadow-[var(--w-shadow)]';
+const BTN_PRIMARY = `recruitment-primary inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-[10px] bg-primary px-3.5 text-sm font-semibold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50 ${FOCUS}`;
+const BTN_SECONDARY = `inline-flex h-9 shrink-0 items-center justify-center gap-x-2 rounded-[10px] border border-border bg-surface px-3.5 text-sm font-semibold text-text-primary transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0 ${FOCUS}`;
+/** The smaller bordered buttons of the bulk bar. */
+const BTN_BAR = `inline-flex h-8 shrink-0 items-center gap-x-1.5 rounded-[10px] border border-border bg-surface px-3 text-sm font-semibold text-text-primary transition-colors hover:bg-surface-elevated disabled:cursor-not-allowed disabled:opacity-60 ${FOCUS}`;
+const TEXT_LINK = `rounded font-semibold text-primary underline underline-offset-2 hover:text-primary-dark ${FOCUS}`;
+
+/** The empty state's dot grid (the reels' "all caught up" motif): a few dots glow in turn around the icon. */
+const LIT_DOTS = new Set([3, 8, 12, 14, 19, 22, 25, 30, 33, 37, 41]);
+function DotGrid({ icon: Icon }: { icon: React.ComponentType<{ className?: string }> }) {
+    return (
+        <div className="relative grid grid-cols-9 gap-[9px]" aria-hidden>
+            {Array.from({ length: 45 }, (_, i) => (
+                <span key={i} className={`h-[7px] w-[7px] rounded-full ${LIT_DOTS.has(i) ? 'recruitment-dot-lit bg-primary' : 'bg-border'}`} style={LIT_DOTS.has(i) ? { animationDelay: `${(i * 97) % 2400}ms` } : undefined} />
+            ))}
+            <span className="absolute left-1/2 top-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-[14px] bg-primary/10 ring-[3px] ring-surface">
+                <Icon className="h-6 w-6 text-primary-dark dark:text-primary" />
+            </span>
+        </div>
+    );
+}
 
 /**
  * The search screen (owner 2026-11-06): keywords and filters change the list at once, straight from the database. AI is
@@ -50,7 +92,6 @@ const RAIL_STORE = 'candidate-search-filters';
 const QUICK_WIDTH = 380;
 const QUICK_FROM = 1160;
 /** Status changes sent at the same time by "Set status" on the ticked candidates. */
-const BULK_PARALLEL = 4;
 
 type SortValue = FilterSort | 'match';
 
@@ -82,10 +123,12 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     loadPosition?: { position: Position; nonce: number } | null;
 }) {
     const { notify, reportError } = useUi();
+    const [exporting,setExporting]=useState(false);
     const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS);
     const [page, setPage] = useState(1);
     const [list, setList] = useState<{ key: string; total: number; blankCount: number; records: CandidateRecord[] } | null>(null);
     const [listError, setListError] = useState('');
+    const [retry, setRetry] = useState(0);
     const [loading, setLoading] = useState(true);
     const [ranked, setRanked] = useState<SearchResponse | null>(null);
     const [ranking, setRanking] = useState(false);
@@ -106,10 +149,10 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [loosen, setLoosen] = useState<{ label: string; count: number; clear: Partial<SearchFilters> } | null>(null);
     const [details, setDetails] = useState<{ record: CandidateRecord; open: boolean } | null>(null);
     const [editor, setEditor] = useState<{ record: CandidateRecord; key: number; open: boolean } | null>(null);
-    const [availability, setAvailability] = useState<FieldAvailability | null>(null);
+    const [fields, setFields] = useState<{ key: string; data: FieldAvailability } | null>(null);
+    const [startingPointsOpen, setStartingPointsOpen] = useState(false);
     // Ticked candidates belong to one set of filters; another search starts with nothing ticked.
     const [pickedState, setPickedState] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
-    const [bulkBusy, setBulkBusy] = useState(false);
     /** The candidate shown in the quick view. Owner 2026-11-11: it is closed until a card is clicked. */
     const [focusId, setFocusId] = useState<string | null>(null);
 
@@ -147,22 +190,26 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         setNotices([]);
     }, []);
 
-    // Which resume filters have data yet; the rest stay greyed out. Refreshed after an upload or an edit.
+    const filterKey = JSON.stringify([orgId, filters]);
+    const fieldKey = `${orgId}:${dataVersion}`;
+    const availability = fields?.key === fieldKey ? fields.data : null;
+    const filtersVisible = over ? overOpen : rowWidth !== null && !collapsed;
+    const resultsSettled = !!list || !!listError;
     useEffect(() => {
+        if (!filtersVisible || !resultsSettled || availability) return;
         const ctrl = new AbortController();
         void api<FieldAvailability>(`/api/candidates/filter-fields?orgId=${encodeURIComponent(orgId)}`, { signal: ctrl.signal }).then(res => {
-            if (!ctrl.signal.aborted && res.ok) setAvailability(res.data);
+            if (!ctrl.signal.aborted && res.ok) setFields({ key: fieldKey, data: res.data });
         });
         return () => ctrl.abort();
-    }, [orgId, dataVersion]);
+    }, [orgId, fieldKey, availability, filtersVisible, resultsSettled]);
 
-    // The list: a short pause after a change, and the old list stays up meanwhile, so nothing flashes.
-    const filterKey = JSON.stringify(filters);
     useEffect(() => {
         const ctrl = new AbortController();
+        setListError('');
         setLoading(true);
         const t = setTimeout(() => {
-            void api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters, page, pageSize: PAGE_SIZE }, signal: ctrl.signal }).then(res => {
+            void api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters, page, pageSize: PAGE_SIZE }, signal: ctrl.signal, timeoutMs: 20_000 }).then(res => {
                 if (ctrl.signal.aborted) return;
                 setLoading(false);
                 if (!res.ok) { setListError(res.error); if (res.noAccess) reportError(res); return; }
@@ -174,11 +221,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     records: page > 1 && prev?.key === filterKey ? [...prev.records, ...res.data.records.filter(r => !prev.records.some(x => x.id === r.id))] : res.data.records,
                 }));
             });
-        }, page > 1 ? 0 : 250);
+        }, hasActiveFilter(filters) && page === 1 ? 180 : 0);
         return () => { clearTimeout(t); ctrl.abort(); };
         // filterKey stands for filters; dataVersion refetches after an edit, an upload or a delete in another view.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [filterKey, page, orgId, dataVersion, reportError]);
+    }, [filterKey, page, orgId, dataVersion, retry, reportError]);
 
     // No results: find the one filter whose removal brings back the most candidates.
     const total = list?.key === filterKey ? list.total : null;
@@ -190,7 +237,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         if (!chips.length) return;
         const ctrl = new AbortController();
         void Promise.all(chips.map(async chip => {
-            const res = await api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters: { ...filters, ...chip.clear }, page: 1, pageSize: 1 }, signal: ctrl.signal });
+            const res = await api<{ total: number }>('/api/candidates/filter', { json: { orgId, filters: { ...filters, ...chip.clear }, countOnly: true }, signal: ctrl.signal });
             return { chip, count: res.ok ? res.data.total : 0 };
         })).then(all => {
             if (ctrl.signal.aborted) return;
@@ -281,17 +328,19 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         const ctrl = new AbortController();
         if (jobText) setWithoutCounts({ key: starredKey, counts: Object.fromEntries(starred.map(t => [t, null])) });
         setNearly({ key: starredKey, n: null });
-        void api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters: { ...filters, keywords: filters.keywords.map(k => ({ ...k, required: false })) }, page: 1, pageSize: 1 }, signal: ctrl.signal })
-            .then(res => { if (!ctrl.signal.aborted) setNearly({ key: starredKey, n: res.ok ? Math.max(0, res.data.total - total) : null }); });
-        if (jobText) {
-            void Promise.all(starred.slice(0, 6).map(async text => {
-                const res = await api<FilterResponse>('/api/candidates/filter', { json: { orgId, filters: { ...filters, keywords: filters.keywords.filter(k => k.text !== text) }, page: 1, pageSize: 1 }, signal: ctrl.signal });
-                return [text, res.ok ? Math.max(0, res.data.total - total) : null] as const;
-            })).then(pairs => {
+        const count = (keywords: SearchFilters['keywords']) => api<{ total: number }>('/api/candidates/filter',
+            { json: { orgId, filters: { ...filters, keywords }, countOnly: true }, signal: ctrl.signal });
+        void (async () => {
+            const broader = await count(filters.keywords.map(k => ({ ...k, required: false })));
+            if (ctrl.signal.aborted) return;
+            setNearly({ key: starredKey, n: broader.ok ? Math.max(0, broader.data.total - total) : null });
+            if (!jobText) return;
+            for (const text of starred.slice(0, 6)) {
+                const res = await count(filters.keywords.filter(k => k.text !== text));
                 if (ctrl.signal.aborted) return;
-                setWithoutCounts({ key: starredKey, counts: Object.fromEntries(pairs) });
-            });
-        }
+                setWithoutCounts(current => ({ key: starredKey, counts: { ...current.counts, [text]: res.ok ? Math.max(0, res.data.total - total) : null } }));
+            }
+        })();
         return () => ctrl.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [starredKey, jobText, loading]);
@@ -350,7 +399,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         changeRail({ width: Math.max(RAIL_MIN, Math.min(RAIL_MAX, rail.width + (e.key === 'ArrowRight' ? 16 : -16))) });
     };
 
-    const records = list?.records ?? [];
+    const records = list?.key === filterKey ? list.records : [];
     const results: SearchResult[] = ranked ? ranked.results : records.map(plainResult);
     const active = hasActiveFilter(filters) || preferred.length > 0;
     const activeCount = filterChips(filters).length + filters.keywords.length + filters.excludes.length;
@@ -364,38 +413,17 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     // Bulk actions on the ticked candidates (owner 2026-11-11).
     const picked = pickedState.key === filterKey ? pickedState.ids : [];
     const pickedRecords = results.map(x => x.record).filter(r => picked.includes(r.id));
+    const exportSelected=async()=>{
+        if(exporting||!pickedRecords.length)return;setExporting(true);
+        const rows=[...pickedRecords];const audited=await api('/api/candidates/audit',{json:{orgId,action:'export',count:rows.length,what:'selected search results'}});
+        setExporting(false);if(!audited.ok){notify('Export stopped: the audit record could not be saved.','error');return;}
+        downloadCsv(`candidate-search-${new Date().toISOString().slice(0,10)}.csv`,recordsToCsv(rows));
+        notify(`${rows.length} search results exported`,'success');
+    };
     const allPicked = results.length > 0 && results.every(x => picked.includes(x.record.id));
     const pick = (record: CandidateRecord, on: boolean) => setPickedState({ key: filterKey, ids: on ? [...picked.filter(id => id !== record.id), record.id] : picked.filter(id => id !== record.id) });
     const pickAll = (on: boolean) => setPickedState({ key: filterKey, ids: on ? results.map(x => x.record.id) : [] });
-    const exportPicked = () => {
-        if (!pickedRecords.length) return;
-        downloadCsv(`candidates-${new Date().toISOString().slice(0, 10)}.csv`, recordsToCsv(pickedRecords));
-        notify(`${formatCount(pickedRecords.length)} ${pickedRecords.length === 1 ? 'candidate' : 'candidates'} exported`, 'success');
-    };
-    // Owner 2026-11-15: "Others" needs a remark; one remark covers every ticked record.
-    const [bulkRemark, setBulkRemark] = useState<RecordStatus | null>(null);
-    const bulkStatus = async (status: RecordStatus, remark: string | null = null) => {
-        const targets = pickedRecords.filter(r => r.status !== status);
-        if (!targets.length || bulkBusy) return;
-        if (statusNeedsRemark(status) && !remark) { setBulkRemark(status); return; }
-        setBulkRemark(null);
-        setBulkBusy(true);
-        let done = 0;
-        let failed = 0;
-        let next = 0;
-        const lane = async () => {
-            while (next < targets.length) {
-                const record = targets[next];
-                next += 1;
-                const res = await api<{ record: CandidateRecord }>(`/api/candidates/${encodeURIComponent(record.id)}`, { method: 'PATCH', json: { orgId, status, ...(remark ? { actionRemark: remark } : {}) } });
-                if (res.ok) { replaceRecord(res.data.record); done += 1; } else { failed += 1; if (res.noAccess) reportError(res); }
-            }
-        };
-        await Promise.all(Array.from({ length: Math.min(BULK_PARALLEL, targets.length) }, lane));
-        setBulkBusy(false);
-        if (done) { notify(`${formatCount(done)} ${done === 1 ? 'candidate' : 'candidates'} set to ${STATUS_LABELS[status]}${failed ? `; ${formatCount(failed)} could not be changed` : ''}`, failed ? 'info' : 'success'); onDataChanged(); }
-        else if (failed) notify('The status could not be changed. Please try again.', 'error');
-    };
+    const [bulkSend, setBulkSend] = useState<OutreachSelection | null>(null);
 
     // Open only for a card that was clicked and is still in the list; a new search that drops it closes the view.
     const focused = canQuick && focusId ? results.find(x => x.record.id === focusId) ?? null : null;
@@ -403,21 +431,36 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     return (
         <div className="space-y-4">
             {statusRemarkDialog}
-            <RemarkDialog
-                open={bulkRemark !== null} required busy={bulkBusy}
-                title={bulkRemark ? `${formatCount(pickedRecords.length)} ${pickedRecords.length === 1 ? 'candidate' : 'candidates'}: ${STATUS_LABELS[bulkRemark]}` : ''}
-                description={bulkRemark ? `"${STATUS_LABELS[bulkRemark]}" needs a remark; this one is kept on each of them.` : undefined}
-                onClose={() => setBulkRemark(null)}
-                onSubmit={remark => { if (bulkRemark) void bulkStatus(bulkRemark, remark); }}
-            />
-            <PositionDialog
-                open={positionOpen} orgId={orgId}
+            {bulkSend && <BulkOutreachDialog orgId={orgId} {...bulkSend} open onClose={() => setBulkSend(null)} />}
+            {positionOpen && <Suspense fallback={<Spinner />}><PositionDialog
+                open orgId={orgId}
                 seed={{ title: jobFileName ? jobFileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') : '', jdText: jobText, jdFileName: jobFileName || undefined, filters, prefer }}
                 onClose={() => setPositionOpen(false)}
                 onSaved={p => { setPositionOpen(false); setPositionTitle(p.title); onDataChanged(); }}
-            />
-            <KeywordBar orgId={orgId} filters={filters} update={update} reading={reading} onReadJob={readJob} jobNote={jobNote} />
-            <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
+            /></Suspense>}
+            {/* The hero card: the screen's name with the live count, the keyword box, and the saved starting points. */}
+            <section aria-label="Search for candidates" className={`${PANEL} space-y-4 px-5 py-5`}>
+                <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                    <div className="min-w-0">
+                        <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-text-primary">Build your shortlist</h2>
+                        <p role="status" className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-text-secondary">
+                            <span className="tabular-nums">{total === null ? (listError ? 'Results unavailable' : 'Loading…') : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}</span>
+                            {total !== null && starred.length > 0 && <span>· {starred.length === 1 ? 'have the starred keyword' : 'have every starred keyword'}{nearlyN ? ` · ${formatCount(nearlyN)} more have ${starred.length === 2 ? 'one of the two' : 'some of them'}` : ''}</span>}
+                            {loading && total !== null && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
+                        </p>
+                    </div>
+                </header>
+                <KeywordBar bare orgId={orgId} filters={filters} update={update} reading={reading} onReadJob={readJob} jobNote={jobNote} />
+                <details onToggle={e => setStartingPointsOpen(e.currentTarget.open)} className="group rounded-2xl bg-surface-elevated px-4 py-3">
+                    <summary className={`flex cursor-pointer list-none items-center gap-x-2 text-sm font-semibold text-text-primary [&::-webkit-details-marker]:hidden ${FOCUS} rounded-lg`}>
+                        <ChevronRight className="h-4 w-4 text-text-tertiary transition-transform duration-200 group-open:rotate-90" aria-hidden />Start from a role or a saved search
+                    </summary>
+                    {startingPointsOpen && <div className="mt-3 space-y-3">
+                        <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
+                        <Suspense fallback={<Spinner />}><SavedSearches orgId={orgId} filters={filters} onLoad={f => { update(f); }} /></Suspense>
+                    </div>}
+                </details>
+            </section>
             {jobText && (
                 <JdStrip
                     filters={filters}
@@ -433,7 +476,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
             )}
 
             <div ref={rowRef} className="flex items-start gap-x-4 gap-y-4">
-                {over && overOpen && <button type="button" aria-label="Close filters" onClick={() => setOverOpen(false)} className="fixed inset-0 z-[79] bg-slate-900/30" />}
+                {over && overOpen && <button type="button" aria-label="Close filters" onClick={() => setOverOpen(false)} className="fixed inset-0 z-[79] bg-black/30" />}
 
                 <div
                     style={over ? undefined : { flexBasis: collapsed ? 56 : rail.width }}
@@ -441,7 +484,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                         ? `fixed inset-y-0 left-0 z-[80] w-[min(360px,100vw)] transition-[transform,visibility] duration-300 ease-[var(--w-ease-patient)] motion-reduce:transition-none ${overOpen ? 'visible translate-x-0' : 'invisible -translate-x-full'}`
                         : `sticky top-[var(--panel-sticky-top,5rem)] min-w-0 shrink-0 grow-0 ${dragging ? '' :'transition-[flex-basis] duration-300 ease-[var(--w-ease-patient)] motion-reduce:transition-none'}`}
                 >
-                    <aside aria-label="Filters" className={`${over ? 'h-full rounded-none' : 'max-h-[calc(100dvh/var(--app-zoom,1)-6rem)]'} ${CARD} overflow-y-auto overscroll-contain ${collapsed ? 'p-1.5' : 'px-4 py-4'}`}>
+                    <aside aria-label="Filters" className={`${over ? 'h-full rounded-none border-y-0 border-l-0 shadow-[var(--w-shadow-drag)]' : 'max-h-[calc(100dvh/var(--app-zoom,1)-6rem)]'} ${PANEL} overflow-y-auto overscroll-contain transition-[padding] duration-300 ${collapsed ? 'p-1.5' : 'px-4 py-4'}`}>
                         {collapsed
                             ? <FilterStrip activeCount={activeCount} onExpand={() => changeRail({ collapsed: false })} collapseStyle={collapseStyle} />
                             : (
@@ -482,22 +525,29 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 </div>
 
                 <section aria-label="Search results" className="min-w-0 flex-1 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                        <div className="flex min-w-0 items-center gap-2.5">
+                    {/* The results bar: the count, the sort, and Rank with AI (it acts on this list). A thin line runs
+                        along its top while a changed search is loading. */}
+                    <div className={`${PANEL} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 overflow-hidden px-3 py-2.5`}>
+                        {loading && list && <span className="recruitment-indeterminate" aria-hidden />}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                             {over && (
-                                <button type="button" onClick={() => setOverOpen(true)} aria-expanded={overOpen} className={`${BTN_SECONDARY} h-9 px-3`}>
-                                    <ListFilter className="h-4 w-4" aria-hidden />{activeCount ? `Filters (${activeCount})` : 'Filters'}
+                                <button type="button" onClick={() => setOverOpen(true)} aria-expanded={overOpen} aria-label={activeCount ? `Filters, ${activeCount} in use` : 'Filters'} className={BTN_SECONDARY}>
+                                    <ListFilter className="h-4 w-4" aria-hidden />Filters
+                                    {activeCount > 0 && <span aria-hidden className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-bold text-white">{activeCount}</span>}
                                 </button>
                             )}
-                            <p role="status" className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-display text-lg font-semibold text-text-primary">
-                                {total === null ? 'Loading…' : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}
-                                {total !== null && starred.length > 0 && <span className="font-body text-sm font-normal text-text-secondary">{starred.length === 1 ? 'have the starred keyword' : 'have every starred keyword'}{nearlyN ? ` · ${formatCount(nearlyN)} more have ${starred.length === 2 ? 'one of the two' : 'some of them'}` : ''}</span>}
-                                {loading && total !== null && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
+                            <p className="text-sm text-text-secondary">
+                                {total === null ? (listError ? 'Results unavailable' : 'Loading results…') : <>Showing <span className="font-semibold tabular-nums text-text-primary">{formatCount(results.length)}</span> of <span className="tabular-nums">{formatCount(ranked?.matchingCount ?? total)}</span></>}
                             </p>
+                            {ranked && (
+                                <span className="inline-flex h-7 items-center gap-x-1.5 rounded-full bg-accent-light px-2.5 text-xs font-semibold text-accent-dark dark:bg-accent/15 dark:text-accent">
+                                    <Sparkles className="h-3.5 w-3.5" aria-hidden />Ranked by AI
+                                </span>
+                            )}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-                            <span className="text-[13px] font-semibold text-text-secondary">Sort</span>
-                            <div className="w-[218px]">
+                            <span className="text-[13px] font-medium text-text-secondary">Sort by</span>
+                            <div className="w-[200px] max-w-full">
                                 <Dropdown
                                     variant="compact"
                                     label="Sort"
@@ -506,7 +556,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                     onChange={value => { if (value !== 'match') update({ sort: value }); }}
                                 />
                             </div>
-                            <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} h-9 rounded-[10px] px-3`}>
+                            {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
+                            <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
                                 {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
                             </button>
                         </div>
@@ -531,23 +582,16 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                             {filters.includeBlank
                                 ? `Showing ${formatCount(blankCount)} with blank details.`
                                 : `${formatCount(blankCount)} more ${blankCount === 1 ? 'has' : 'have'} blank details.`}
-                            <button type="button" onClick={() => update({ includeBlank: !filters.includeBlank })} className="font-bold text-primary-dark underline">
+                            <button type="button" onClick={() => update({ includeBlank: !filters.includeBlank })} className={TEXT_LINK}>
                                 {filters.includeBlank ? 'Hide them' : 'Show them'}
                             </button>
-                        </p>
-                    )}
-
-                    {ranked && (
-                        <p className="flex flex-wrap items-center gap-x-1 gap-y-1 text-[13px] text-text-secondary">
-                            Ranked by AI.
-                            <button type="button" onClick={() => setRanked(null)} className="font-bold text-primary-dark underline">Remove ranking</button>
                         </p>
                     )}
 
                     {notices.length > 0 && (
                         <ul className="space-y-2" aria-live="polite">
                             {notices.map(n => (
-                                <li key={n} className={`${WELL} flex gap-2.5 border-l-2 border-warning px-4 py-3 text-sm text-text-primary`}>
+                                <li key={n} className={`${PANEL} flex gap-2.5 bg-amber-50 px-4 py-3 text-sm text-text-primary dark:bg-amber-400/10`}>
                                     <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden />{n}
                                 </li>
                             ))}
@@ -555,51 +599,51 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     )}
 
                     {listError && (
-                        <p role="alert" className={`${CARD} flex gap-x-3 gap-y-3 border-l-2 border-error px-4 py-4 text-sm text-text-primary`}>
-                            <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-error" aria-hidden />{listError}
-                        </p>
+                        <div role="alert" className={`${PANEL} flex flex-wrap items-center gap-3 bg-red-50 px-4 py-4 text-sm text-text-primary dark:bg-red-400/10`}>
+                            <CircleAlert className="h-4 w-4 shrink-0 text-error" aria-hidden /><span>{listError}</span>
+                            <button type="button" onClick={() => setRetry(n => n + 1)} className={BTN_SECONDARY}>Retry search</button>
+                        </div>
                     )}
 
-                    {!list && !listError && [0, 1, 2].map(i => (
-                        <div key={i} className={`${CARD} space-y-3 px-4 py-4 sm:p-6`}>
-                            <div className="flex gap-x-3 gap-y-3"><Skeleton className="h-8 w-8 rounded-xl" /><div className="flex-1 space-y-2"><Skeleton className="h-4 w-1/3" /><Skeleton className="h-3 w-1/2" /></div></div>
-                            <Skeleton className="h-3 w-full" /><Skeleton className="h-3 w-4/5" />
+                    {/* While the first list loads: three shimmering placeholders the shape of a card. */}
+                    {total === null && !listError && [0, 1, 2].map(i => (
+                        <div key={i} aria-hidden className={`${PANEL} flex gap-x-4 px-5 py-5`}>
+                            <div className="recruitment-shimmer h-12 w-12 shrink-0 rounded-full" />
+                            <div className="flex-1 space-y-2.5">
+                                <div className="recruitment-shimmer h-3.5 w-1/3" />
+                                <div className="recruitment-shimmer h-3 w-1/2" />
+                                <div className="flex gap-x-1.5"><div className="recruitment-shimmer h-6 w-[72px]" /><div className="recruitment-shimmer h-6 w-[90px]" /><div className="recruitment-shimmer h-6 w-16" /></div>
+                                <div className="recruitment-shimmer h-3 w-4/5" />
+                            </div>
                         </div>
                     ))}
 
                     {total === 0 && !listError && (
-                        <div className={`${CARD} flex flex-col items-center gap-x-2 gap-y-2 px-4 py-10 text-center`}>
-                            <p className="font-display text-base font-semibold text-text-primary">{active ? 'No candidates match' : 'No candidates yet'}</p>
+                        <div className={`${PANEL} flex flex-col items-center gap-y-3 px-4 py-10 text-center`}>
+                            <DotGrid icon={UserSearch} />
+                            <p className="mt-2 font-display text-[17px] font-bold text-text-primary">{active ? 'No candidates match' : 'No candidates yet'}</p>
                             {loosen
                                 ? <button type="button" onClick={() => update(loosen.clear)} className={BTN_PRIMARY}>Remove {loosen.label} to see {formatCount(loosen.count)} {loosen.count === 1 ? 'candidate' : 'candidates'}</button>
-                                : <p className="text-sm text-text-secondary">{active ? 'Try removing a few filters or keywords.' : 'Upload a sheet from the Sheets tab to get started.'}</p>}
+                                : <p className="max-w-sm text-sm text-text-secondary">{active ? 'Try removing a few filters or keywords.' : 'Upload a sheet from the Sheets tab to get started.'}</p>}
                         </div>
                     )}
 
                     {results.length > 0 && (
-                        <div className={`flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl px-3 py-1.5 transition-colors ${pickedRecords.length ? 'bg-primary-dark text-white' : WELL}`} aria-live="polite">
-                            <label className={`inline-flex cursor-pointer items-center gap-x-2 gap-y-2 text-sm font-semibold ${pickedRecords.length ? 'text-white' : 'text-text-secondary'}`}>
-                                <input type="checkbox" checked={allPicked} onChange={e => pickAll(e.target.checked)} className="h-4 w-4 accent-[var(--primary-dark)]" />
+                        <div className={`flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1.5 rounded-2xl border px-3 py-2 transition-colors duration-200 ${pickedRecords.length ? 'border-primary/30 bg-primary/[.06]' : 'border-border-subtle bg-surface shadow-[var(--w-shadow)]'}`} aria-live="polite">
+                            <label className="mr-1 inline-flex cursor-pointer items-center gap-x-2 gap-y-2 text-sm font-semibold text-text-primary">
+                                <input type="checkbox" checked={allPicked} onChange={e => pickAll(e.target.checked)} className={`h-4 w-4 cursor-pointer rounded accent-primary ${FOCUS}`} />
                                 {pickedRecords.length ? <span><span className="tabular-nums">{formatCount(pickedRecords.length)}</span> selected</span> : 'Select all shown'}
                             </label>
-                            {/* To the mockup (owner 2026-11-15): the bar goes dark while something is ticked. */}
+                            {/* Workspace skin (owner 2026-11-25): the bar takes a light teal tint while something is ticked. */}
                             {pickedRecords.length > 0 && (
                                 <>
-                                    {bulkBusy && <Spinner className="h-3.5 w-3.5 text-white/80" />}
-                                    <AddToPositionSelect orgId={orgId} applicationIds={pickedRecords.map(r => r.id)} disabled={bulkBusy} onAdded={onDataChanged} dark />
-                                    <select
-                                        aria-label="Set the status of the selected candidates"
-                                        value=""
-                                        disabled={bulkBusy}
-                                        onChange={e => { if (e.target.value) void bulkStatus(e.target.value as RecordStatus); }}
-                                        className="h-8 cursor-pointer rounded-lg border border-white/40 bg-transparent px-2 text-sm font-semibold text-white outline-none focus:border-white disabled:opacity-60 [&>option]:text-text-primary"
-                                    >
-                                        <option value="">Change status</option>
-                                        {RECORD_STATUSES.map(st => <option key={st} value={st}>{STATUS_LABELS[st]}</option>)}
-                                    </select>
-                                    <button type="button" onClick={exportPicked} className="inline-flex h-8 items-center gap-x-1.5 rounded-lg border border-white/40 px-3 text-sm font-semibold text-white hover:bg-white/10"><Download className="h-4 w-4" />Export (logged)</button>
-                                    <button type="button" onClick={() => pickAll(false)} className="ml-auto inline-flex h-8 items-center gap-x-1 rounded-lg px-2 text-sm font-semibold text-white/80 hover:bg-white/10 hover:text-white"><X className="h-3.5 w-3.5" />Clear</button>
+                                    <button type="button" onClick={()=>void exportSelected()} disabled={exporting} className={BTN_BAR}><Download className="h-4 w-4"/>Export to Excel</button>
+                                    <button type="button" onClick={() => setBulkSend({ applicationIds: pickedRecords.map(r => r.id) })} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Send message</button>
+                                    <button type="button" onClick={() => pickAll(false)} className={`ml-auto inline-flex h-8 items-center gap-x-1 rounded-lg px-2 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-text-primary ${FOCUS}`}><X className="h-3.5 w-3.5" aria-hidden />Clear</button>
                                 </>
+                            )}
+                            {!loading && !listError && total !== null && total > PAGE_SIZE && (
+                                <button type="button" onClick={() => setBulkSend({ search: { filters, total } })} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Message all {formatCount(total)} matches</button>
                             )}
                         </div>
                     )}
@@ -644,6 +688,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 )}
             </div>
 
+            <Suspense fallback={<Spinner />}>
             {details && (
                 <CandidateDetails
                     orgId={orgId}
@@ -673,6 +718,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     }}
                 />
             )}
+            </Suspense>
         </div>
     );
 }

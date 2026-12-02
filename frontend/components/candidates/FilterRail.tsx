@@ -1,27 +1,35 @@
 'use client';
 
-import React, { useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, ChevronDown } from 'lucide-react';
 import PanelToggle, { PANEL_TOGGLE_LOOK, PanelToggleIcon, type PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
-import { STATUS_LABELS, RECORD_STATUSES, type RecordStatus } from '@/backend/lib/candidates/types';
+import { STATUS_LABELS, RECORD_STATUSES } from '@/backend/lib/candidates/types';
 import {
-    DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, NOTICE_BUCKETS, SOURCED_MONTHS,
+    DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, filterChips, NOTICE_BUCKETS, SOURCED_MONTHS,
     type EducationLevel, type EducationMode, type FieldAvailability, type NoticeBucket, type ResumeField, type SearchFilters, type SourcedMonths,
 } from '@/backend/lib/candidates/filters';
-import { STATUS_DOT } from './format';
+import { api, qs } from './api';
 import { NumberInput, OptionInput, TokenField } from './FieldPickers';
-import { BTN_GHOST, Dropdown, Reveal, type DropdownOption } from './ui';
+import { INPUT, Dropdown, Reveal, type DropdownOption } from './ui';
 
-const FIELD_LABEL = 'text-[13px] font-semibold text-text-primary';
+/*
+ * Revamp (owner 2026-11-30, after the reference reels): the same filters, in a quieter panel. Small uppercase group
+ * labels, chips that take a light teal tint and a tick when chosen (no solid fills), one hairline between groups, and
+ * the collapsible sections as rounded rows. Every control and rule is unchanged.
+ */
+const FIELD_LABEL = 'text-[11px] font-semibold uppercase tracking-[.05em] text-text-secondary';
+/** Workspace skin (owner 2026-11-25): a visible teal focus ring on every control in the panel. */
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary';
+/** A small teal text button ("Change preferred location", "+ Add PPG/Doctorate"). */
+const LINK = `rounded text-xs font-semibold text-primary hover:underline ${FOCUS}`;
+/** A checkbox row: the box and its sentence on one line, the same everywhere in the panel. */
+const CHECK_ROW = 'flex cursor-pointer items-start gap-x-2.5 text-[13px] leading-snug text-text-secondary';
+const CHECK_BOX = `mt-px h-4 w-4 shrink-0 cursor-pointer rounded accent-primary ${FOCUS}`;
 /** Owner 2026-11-07: shown greyed out until records hold this data (migration 20261107000001, then resumes). */
 const RESUME_NOTE = 'Available once resumes are added';
 /** Owner 2026-11-07: gender, age and disability stay greyed out, with no data stored, until HR and legal sign off. */
 const APPROVAL_NOTE = 'Needs HR and legal approval';
 
-const STATUS_FILTER_OPTIONS: DropdownOption<RecordStatus | ''>[] = [
-    { value: '', label: 'Any status' },
-    ...RECORD_STATUSES.map(s => ({ value: s, label: STATUS_LABELS[s], dot: STATUS_DOT[s] })),
-];
 const UNIT_OPTIONS: DropdownOption<SearchFilters['salaryUnit']>[] = [{ value: 'year', label: 'Lacs/yr' }, { value: 'month', label: '₹K/mo' }];
 const DEFENCE_FILTER_OPTIONS: DropdownOption<SearchFilters['defence']>[] = [
     { value: '', label: 'All candidates' },
@@ -30,10 +38,12 @@ const DEFENCE_FILTER_OPTIONS: DropdownOption<SearchFilters['defence']>[] = [
 ];
 const DISABILITY_OPTIONS: DropdownOption<''>[] = [{ value: '', label: 'All candidates' }];
 
+/** A choice chip: light teal with a tick when on. */
 function Pill({ on, onClick, children, disabled }: { on: boolean; onClick: () => void; children: React.ReactNode; disabled?: boolean }) {
     return (
         <button type="button" aria-pressed={on} onClick={onClick} disabled={disabled}
-            className={`h-8 rounded-full border px-3 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed ${on ? 'border-primary-dark bg-primary-dark text-white' : 'border-border bg-surface text-text-secondary enabled:hover:border-primary'}`}>
+            className={`inline-flex h-8 items-center gap-x-1.5 rounded-full border px-3 text-[13px] font-medium transition-colors duration-200 disabled:cursor-not-allowed ${FOCUS} ${on ? 'border-primary/40 bg-primary/10 text-primary-dark dark:text-primary' : 'border-border bg-surface text-text-secondary enabled:hover:border-text-tertiary enabled:hover:text-text-primary'}`}>
+            {on && <Check className="recruitment-pop h-3 w-3 shrink-0" strokeWidth={3} aria-hidden />}
             {children}
         </button>
     );
@@ -44,7 +54,7 @@ function Segment<T extends string>({ label, value, options, onChange }: { label:
         <div role="group" aria-label={label} className="inline-flex gap-0.5 rounded-lg bg-muted p-0.5">
             {options.map(([id, text]) => (
                 <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
-                    className={`h-6 rounded-md px-2 text-xs font-semibold transition-colors ${value === id ? 'bg-surface text-text-primary shadow-[var(--w-shadow)]' : 'text-text-secondary'}`}>
+                    className={`h-6 rounded-md px-2 text-xs font-semibold transition-colors ${FOCUS} ${value === id ? 'bg-surface text-text-primary shadow-[0_1px_3px_rgba(16,24,40,.1)]' : 'text-text-secondary hover:text-text-primary'}`}>
                     {text}
                 </button>
             ))}
@@ -75,12 +85,15 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; 
 function Section({ title, count, open, onToggle, children }: { title: string; count: number; open: boolean; onToggle: () => void; children: React.ReactNode }) {
     return (
         <div>
-            <button type="button" onClick={onToggle} aria-expanded={open} className="flex h-9 w-full items-center justify-between rounded-lg px-2 text-sm font-semibold text-text-primary hover:bg-muted">
-                {count ? `${title} (${count})` : title}
-                <ChevronDown className={`h-4 w-4 transition-transform duration-300 ${open ? 'rotate-180' : ''}`} aria-hidden />
+            <button type="button" onClick={onToggle} aria-expanded={open} className={`-mx-2 flex h-10 w-[calc(100%+1rem)] items-center justify-between rounded-xl px-2 text-[13px] font-semibold text-text-primary transition-colors hover:bg-muted ${FOCUS}`}>
+                <span className="flex items-center gap-2">
+                    {title}
+                    {count > 0 && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 text-[11px] font-bold text-primary-dark dark:text-primary">{count}</span>}
+                </span>
+                <ChevronDown className={`h-4 w-4 text-text-tertiary transition-transform duration-300 ${open ? 'rotate-180' : ''}`} aria-hidden />
             </button>
             <Reveal open={open}>
-                <div className="space-y-3.5 px-0.5 pb-2.5 pt-2.5">{children}</div>
+                <div className="space-y-4 px-0.5 pb-3 pt-2">{children}</div>
             </Reveal>
         </div>
     );
@@ -108,6 +121,15 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
     collapseLabel: string;
 }) {
     const [section, setSection] = useState<SectionId | null>(null);
+    const [pastRoles,setPastRoles] = useState<{id:string;title:string}[]>([]);
+    useEffect(() => {
+        if (section !== 'employment') return;
+        const ctrl = new AbortController();
+        void api<{ positions: { id: string; title: string }[] }>(`/api/candidates/positions${qs({ orgId, status: 'all', view: 'picker' })}`, { signal: ctrl.signal })
+            .then(res => { if (!ctrl.signal.aborted && res.ok) setPastRoles(res.data.positions); });
+        return () => ctrl.abort();
+    }, [orgId, section]);
+
     const [preferredOpen, setPreferredOpen] = useState(false);
     const [showPpg, setShowPpg] = useState(false);
     const f = filters;
@@ -117,25 +139,31 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
     const setEducation = (level: EducationLevel, patch: Partial<{ mode: EducationMode; picks: string[] }>) =>
         update({ education: { ...f.education, [level]: { ...f.education[level], ...patch } } });
 
-    const employmentCount = [f.role.trim(), f.company.trim(), f.designation.trim(), f.industry.trim(), f.status, f.sourcedMonths].filter(Boolean).length;
+    const employmentCount = [f.role.trim(), f.company.trim(), f.designation.trim(), f.industry.trim(), f.status, f.sourcedMonths].filter(Boolean).length + (f.roles?.length ?? 0) + (f.designations?.length ?? 0) + (f.sources?.length ?? 0) + (f.statuses?.length ?? 0);
     const educationCount = EDUCATION_LEVELS.filter(l => f.education[l.id].mode === 'none' || (f.education[l.id].mode === 'specific' && f.education[l.id].picks.length > 0)).length
         + [f.institute.trim(), f.educationTypes.length, f.degreeYearFrom !== null || f.degreeYearTo !== null].filter(Boolean).length;
     const diversityCount = [f.careerBreak, f.defence].filter(Boolean).length;
     const levels = EDUCATION_LEVELS.filter(l => l.id !== 'ppg' || showPpg || f.education.ppg.mode !== 'any');
 
+    /** The filters in force, as the search's own chip list counts them (the keyword bar's chips are not the panel's). */
+    const activeCount = filterChips(f).length;
+
     return (
         <div>
-            <div className="flex items-center justify-between gap-x-2 gap-y-2">
-                <h2 className="font-display text-[15px] font-semibold text-text-primary">Filters</h2>
+            <div className="-mx-4 -mt-4 flex items-center justify-between gap-x-2 gap-y-2 border-b border-border-subtle px-4 py-3">
+                <h2 className="flex items-center gap-x-2 text-[15px] font-bold text-text-primary">
+                    Filters
+                    {activeCount > 0 && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 text-[11px] font-bold text-primary-dark dark:text-primary" aria-label={`${activeCount} in use`}>{activeCount}</span>}
+                </h2>
                 <div className="flex items-center gap-x-1 gap-y-1">
-                    <button type="button" onClick={onClear} disabled={!canClear} className={`${BTN_GHOST} h-8 px-2 text-[13px]`}>Clear all</button>
+                    <button type="button" onClick={onClear} disabled={!canClear} className={`h-8 rounded-lg px-2 text-[13px] font-semibold text-primary transition-colors hover:bg-primary/[.08] disabled:cursor-not-allowed disabled:text-text-tertiary disabled:hover:bg-transparent ${FOCUS}`}>Clear all</button>
                     {/* The same collapse button as the sidebar of the console this is shown in (owner 2026-11-09) */}
                     <PanelToggle variant={collapseStyle} collapsed={false} onToggle={onCollapse} label={collapseLabel} />
                 </div>
             </div>
 
-            <div className="mt-3.5 space-y-[18px]">
-                <div className="space-y-1.5">
+            <div className="divide-y divide-border-subtle [&>*]:py-4 [&>*:last-child]:pb-0">
+                <div className="space-y-2">
                     <label htmlFor="cand-location" className={FIELD_LABEL}>Location</label>
                     <TokenField
                         id="cand-location"
@@ -148,11 +176,11 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                         placeholder="Add a city or area"
                     />
                     <Gate open={has('preferredLocations')} note={RESUME_NOTE}>
-                        <label className="flex cursor-pointer items-start gap-x-2 gap-y-2 text-xs font-medium leading-snug text-text-secondary">
-                            <input type="checkbox" checked={f.relocate} onChange={e => update({ relocate: e.target.checked })} className="mt-px h-4 w-4 shrink-0 accent-[var(--primary-dark)]" />
+                        <label className={CHECK_ROW}>
+                            <input type="checkbox" checked={f.relocate} onChange={e => update({ relocate: e.target.checked })} className={CHECK_BOX} />
                             Include candidates who prefer to relocate to above locations
                         </label>
-                        <button type="button" onClick={() => setPreferredOpen(o => !o)} aria-expanded={preferredOpen} className="ml-6 text-xs font-semibold text-primary-dark hover:underline">
+                        <button type="button" onClick={() => setPreferredOpen(o => !o)} aria-expanded={preferredOpen} className={`ml-6 ${LINK}`}>
                             {preferredOpen ? 'Close preferred location' : f.preferredLocations.length ? `Change preferred location (${f.preferredLocations.length})` : 'Change preferred location'}
                         </button>
                         <Reveal open={preferredOpen}>
@@ -173,7 +201,7 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                     </Gate>
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                     <div className="flex items-center justify-between gap-x-2 gap-y-2">
                         <span className={FIELD_LABEL}>Experience</span>
                         <Segment label="Which experience" value={f.expBasis} options={[['total', 'Total'], ['relevant', 'Relevant']]} onChange={expBasis => update({ expBasis })} />
@@ -187,23 +215,25 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                     {inverted(f.expMin, f.expMax) && <BadRange />}
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                     <span className={FIELD_LABEL}>Notice period</span>
                     <div role="group" aria-label="Notice period. Choose one or more." className="flex flex-wrap gap-1.5">
                         <Pill on={f.notice.length === 0 && !f.servingNotice} onClick={() => update({ notice: [], servingNotice: false })}>Any</Pill>
-                        {NOTICE_BUCKETS.map(b => <Pill key={b.id} on={f.notice.includes(b.id)} onClick={() => toggleNotice(b.id)}>{b.label} {f.notice.includes(b.id) ? '✓' : '+'}</Pill>)}
+                        {NOTICE_BUCKETS.map(b => <Pill key={b.id} on={f.notice.includes(b.id)} onClick={() => toggleNotice(b.id)}>{b.label}</Pill>)}
                         <span className={has('servingNotice') ? '' : 'opacity-55'} title={has('servingNotice') ? undefined : RESUME_NOTE}>
-                            <Pill on={f.servingNotice} disabled={!has('servingNotice')} onClick={() => update({ servingNotice: !f.servingNotice })}>Currently serving notice {f.servingNotice ? '✓' : '+'}</Pill>
+                            <Pill on={f.servingNotice} disabled={!has('servingNotice')} onClick={() => update({ servingNotice: !f.servingNotice })}>Currently serving notice</Pill>
                         </span>
                     </div>
                     {!has('servingNotice') && <p className="text-xs text-text-tertiary">Currently serving notice: {RESUME_NOTE.toLowerCase()}</p>}
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                     <div className="flex items-center justify-between gap-x-2 gap-y-2">
                         <span className={FIELD_LABEL}>Salary</span>
                         <Segment label="Which salary" value={f.salaryBasis} options={[['current', 'Current'], ['expected', 'Expected']]} onChange={salaryBasis => update({ salaryBasis })} />
                     </div>
+                    {/* Revamp fix: the salary type was squeezed between the label and the segment; it has its own row now. */}
+                    <select className={INPUT} aria-label="Salary type" value={f.salaryType ?? 'inhand'} onChange={e=>update({salaryType:e.target.value as 'ctc'|'inhand',salaryMin:null,salaryMax:null})}><option value="inhand">In-hand pay</option><option value="ctc">CTC (total package)</option></select>
                     <div className="flex items-center gap-1.5">
                         <NumberInput label="Minimum salary" placeholder="Min" value={f.salaryMin} onChange={salaryMin => update({ salaryMin })} />
                         <span className="text-sm text-text-secondary">to</span>
@@ -211,15 +241,16 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                         <Dropdown variant="tight" align="right" label="Salary unit" value={f.salaryUnit} options={UNIT_OPTIONS} onChange={salaryUnit => update({ salaryUnit, salaryMin: null, salaryMax: null })} />
                     </div>
                     {inverted(f.salaryMin, f.salaryMax) && <BadRange />}
-                    <label className="flex cursor-pointer items-start gap-x-2 gap-y-2 text-xs font-medium leading-snug text-text-secondary">
-                        <input type="checkbox" checked={f.includeNoSalary} onChange={e => update({ includeNoSalary: e.target.checked })} className="mt-px h-4 w-4 shrink-0 accent-[var(--primary-dark)]" />
+                    <label className={CHECK_ROW}>
+                        <input type="checkbox" checked={f.includeNoSalary} onChange={e => update({ includeNoSalary: e.target.checked })} className={CHECK_BOX} />
                         Include candidates who did not mention their salary
                     </label>
                 </div>
 
                 {/* Phase 2 (owner 2026-11-10): a stored resume linked to the candidate. Greyed out until the resume update is applied. */}
+                <div className="space-y-4">
                 <Gate open={!!availability?.applied} note="Available once the resume update is applied">
-                    <div className="space-y-1.5">
+                    <div className="space-y-2">
                         <span className={FIELD_LABEL}>Resume on file</span>
                         <div role="group" aria-label="Resume on file" className="flex flex-wrap gap-1.5">
                             <Pill on={f.hasResume === ''} onClick={() => update({ hasResume: '' })}>Any</Pill>
@@ -227,32 +258,47 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                             <Pill on={f.hasResume === 'no'} onClick={() => update({ hasResume: 'no' })}>No resume</Pill>
                         </div>
                     </div>
+                    {/* Owner 2026-11-24: leave out people messaged recently, so nobody is contacted twice in a short time. */}
+                    <div className="space-y-2">
+                        <span className={FIELD_LABEL}>Last contacted</span>
+                        <div role="group" aria-label="Last contacted" className="flex flex-wrap gap-1.5">
+                            <Pill on={!f.notContactedDays} onClick={() => update({ notContactedDays: null })}>Any</Pill>
+                            {([7, 30, 90, 180] as const).map(d => <Pill key={d} on={f.notContactedDays === d} onClick={() => update({ notContactedDays: d })}>{d===180?'Not in 6 months':`Not in ${d} days`}</Pill>)}
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                            <label className="space-y-1.5"><span className="block text-xs font-medium text-text-secondary">Contacted from</span><input className={INPUT} aria-label="Contacted from" type="date" value={f.contactedAfter ?? ''} onChange={e=>update({contactedAfter:e.target.value||null})}/></label>
+                            <label className="space-y-1.5"><span className="block text-xs font-medium text-text-secondary">Contacted to</span><input className={INPUT} aria-label="Contacted to" type="date" value={f.contactedBefore ?? ''} onChange={e=>update({contactedBefore:e.target.value||null})}/></label>
+                        </div>
+                    </div>
+                    <label className="block space-y-2"><span className={FIELD_LABEL}>Applied for role</span><select className={INPUT} aria-label="Applied for role" value={f.appliedPositionId ?? ''} onChange={e=>update({appliedPositionId:e.target.value||null})}><option value="">Any past hiring request</option>{pastRoles.map(role=><option key={role.id} value={role.id}>{role.title}</option>)}</select></label>
+                    <label className={CHECK_ROW}><input type="checkbox" checked={!!f.includeIncomplete} onChange={e=>update({includeIncomplete:e.target.checked})} className={CHECK_BOX} />Include incomplete profiles (no phone or email)</label>
                     {/* Owner 2026-11-15: blacklisted people are left out of every search unless asked for. */}
-                    <label className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
-                        <input type="checkbox" checked={f.showBlacklisted} onChange={e => update({ showBlacklisted: e.target.checked })} className="h-4 w-4 accent-primary" />
+                    <label className={CHECK_ROW}>
+                        <input type="checkbox" checked={f.showBlacklisted} onChange={e => update({ showBlacklisted: e.target.checked })} className={CHECK_BOX} />
                         Show blacklisted
                     </label>
                 </Gate>
+                </div>
 
-                <div className="space-y-1 border-t border-border-subtle pt-2.5">
+                <div className="divide-y divide-border-subtle">
                     <Section title="Employment details" count={employmentCount} open={section === 'employment'} onToggle={() => toggle('employment')}>
                         <Field label="Role sourced for" htmlFor="cand-role">
-                            <OptionInput id="cand-role" orgId={orgId} field="role" value={f.role} onChange={role => update({ role })} placeholder="e.g. Leasing Manager" />
+                            <TokenField id="cand-role" orgId={orgId} field="role" tokens={(f.roles ?? (f.role?[f.role]:[])).map(text=>({text}))} onAdd={values=>update({role:'',roles:[...(f.roles ?? (f.role?[f.role]:[])),...values]})} onRemove={text=>update({role:'',roles:(f.roles ?? (f.role?[f.role]:[])).filter(x=>x!==text)})} placeholder="Add roles"/>
                         </Field>
                         <Field label="Current company" htmlFor="cand-company">
                             <OptionInput id="cand-company" orgId={orgId} field="company" value={f.company} onChange={company => update({ company })} placeholder="Company name" />
                         </Field>
                         <Field label="Current designation" htmlFor="cand-designation">
-                            <OptionInput id="cand-designation" orgId={orgId} field="designation" value={f.designation} onChange={designation => update({ designation })} placeholder="e.g. Senior Manager" />
+                            <TokenField id="cand-designation" orgId={orgId} field="designation" tokens={(f.designations ?? (f.designation?[f.designation]:[])).map(text=>({text}))} onAdd={values=>update({designation:'',designations:[...(f.designations ?? (f.designation?[f.designation]:[])),...values]})} onRemove={text=>update({designation:'',designations:(f.designations ?? (f.designation?[f.designation]:[])).filter(x=>x!==text)})} placeholder="Add designations"/>
                         </Field>
                         <Gate open={has('industry')} note={RESUME_NOTE}>
                             <Field label="Industry" htmlFor="cand-industry">
                                 <OptionInput id="cand-industry" orgId={orgId} field="industry" value={f.industry} onChange={industry => update({ industry })} placeholder="e.g. Real estate" />
                             </Field>
                         </Gate>
-                        <Field label="Status">
-                            <div><Dropdown label="Status" value={f.status} options={STATUS_FILTER_OPTIONS} onChange={status => update({ status })} /></div>
-                        </Field>
+                        <Field label="Sources" htmlFor="cand-sources"><TokenField id="cand-sources" orgId={orgId} field="source" tokens={(f.sources??[]).map(text=>({text}))} onAdd={values=>update({sources:[...(f.sources??[]),...values]})} onRemove={text=>update({sources:(f.sources??[]).filter(x=>x!==text)})} placeholder="Add sources"/></Field>
+                        {/* Revamp: the status boxes as chips, like every other many-of choice in the panel (the same checked set). */}
+                        <Field label="Statuses"><div role="group" aria-label="Statuses. Choose one or more." className="flex flex-wrap gap-1.5">{RECORD_STATUSES.map(status=>{const selected=f.statuses ?? (f.status?[f.status]:[]);const on=selected.includes(status);return <Pill key={status} on={on} onClick={()=>update({status:'',statuses:on?selected.filter(s=>s!==status):[...selected,status]})}>{STATUS_LABELS[status]}</Pill>;})}</div></Field>
                         <Field label="Sourced in">
                             <div role="group" aria-label="Sourced in" className="flex flex-wrap gap-1.5">
                                 <Pill on={f.sourcedMonths === null} onClick={() => update({ sourcedMonths: null })}>Any time</Pill>
@@ -284,7 +330,7 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                             );
                         })}
                         {!showPpg && f.education.ppg.mode === 'any' && (
-                            <button type="button" onClick={() => setShowPpg(true)} className="text-xs font-semibold text-primary-dark hover:underline">+ Add PPG/Doctorate</button>
+                            <button type="button" onClick={() => setShowPpg(true)} className={LINK}>+ Add PPG/Doctorate</button>
                         )}
                         <Gate open={has('institute')} note={RESUME_NOTE}>
                             <Field label="Institute" htmlFor="cand-institute">
@@ -296,7 +342,7 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                                 <div role="group" aria-label="Education type. Choose one or more." className="flex flex-wrap gap-1.5">
                                     {EDUCATION_TYPES.map(t => (
                                         <Pill key={t.id} on={f.educationTypes.includes(t.id)} onClick={() => update({ educationTypes: toggleIn(f.educationTypes, t.id) })}>
-                                            {t.label} {f.educationTypes.includes(t.id) ? '✓' : '+'}
+                                            {t.label}
                                         </Pill>
                                     ))}
                                 </div>
@@ -360,11 +406,11 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
 export function FilterStrip({ activeCount, onExpand, collapseStyle = 'panel' }: { activeCount: number; onExpand: () => void; collapseStyle?: PanelToggleVariant }) {
     return (
         <button type="button" onClick={onExpand} aria-label={activeCount ? `Show filters. ${activeCount} in use.` : 'Show filters'} title="Show filters"
-            className="flex w-full flex-col items-center gap-2.5 rounded-xl py-2 text-[13px] font-semibold text-text-secondary transition-colors hover:bg-muted hover:text-text-primary">
+            className={`flex w-full flex-col items-center gap-3 rounded-xl py-2.5 text-[13px] font-semibold text-text-secondary transition-colors hover:bg-muted hover:text-text-primary ${FOCUS}`}>
             {/* Looks like PanelToggle (the strip itself is the button, so it cannot hold another one) */}
             <span className={`flex ${PANEL_TOGGLE_LOOK[collapseStyle]}`}><PanelToggleIcon variant={collapseStyle} collapsed /></span>
-            {activeCount > 0 && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary-dark px-1.5 text-xs font-bold text-white">{activeCount}</span>}
-            <span className="rotate-180 [writing-mode:vertical-rl]">Filters</span>
+            {activeCount > 0 && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 text-xs font-bold text-primary-dark dark:text-primary">{activeCount}</span>}
+            <span className="rotate-180 tracking-[.02em] [writing-mode:vertical-rl]">{activeCount > 0 ? 'Filters on' : 'Filters'}</span>
         </button>
     );
 }

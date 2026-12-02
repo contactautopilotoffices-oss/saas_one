@@ -1,10 +1,11 @@
+import { candidateIdentityIds } from "./identity";
 /**
  * A candidate's history and blacklist (owner 2026-11-15, migration 20261115000002).
  *
  *   candidate_actions   : insert-only. Every status change, stage move, remark, blacklist, resume attach is one row
  *                         with who and when; the timeline on the candidate's panel reads it newest first. Writing it
- *                         never fails the action it records: before the migration the table is missing, and the
- *                         status change (say) still goes through, with a warning in the log.
+ *                         reports write failures. Database change auditing (20261129000001) also retains mutations
+ *                         atomically, even if this richer timeline entry cannot be written.
  *   candidates.blacklist*: a blacklisted PERSON is hidden from every search path (filter-search.ts, the SQL function)
  *                         unless HR ticks "Show blacklisted". Any HR user may blacklist or undo it; both are history.
  *
@@ -13,6 +14,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import type { RemarkBullet } from "./remark-format";
 import { CandidateActionError, getRecord, updateRecord } from "./records";
 import { BLACKLIST_REASONS, REMARK_REQUIRED_STATUSES, STATUS_LABELS, type Blacklist, type BlacklistReason, type CandidateRecord, type RecordStatus } from "./types";
 
@@ -42,6 +44,7 @@ export interface CandidateAction {
 
 /** Who did it, as the history shows it. */
 export interface Actor {
+  ip?: string | null;
   id: string;
   name: string | null;
 }
@@ -88,8 +91,7 @@ export function cleanRemark(value: unknown): string | null {
 }
 
 /**
- * One history row. Never throws for a missing table (the migration not applied): the action it records has already
- * happened, and a warning is logged instead.
+ * One history row. Never report a remark or timeline entry as saved when its write failed.
  */
 export async function recordAction(
   client: SupabaseClient,
@@ -106,7 +108,7 @@ export async function recordAction(
     meta?: Record<string, unknown>;
   },
 ): Promise<void> {
-  if (historyKnownMissing()) return;
+  if (historyKnownMissing()) throw new CandidateActionError(503, "Recruitment history needs migration 20261115000002 before saving changes.");
   const { error } = await client.from("candidate_actions").insert({
     organization_id: orgId,
     candidate_id: entry.candidateId,
@@ -123,10 +125,10 @@ export async function recordAction(
   if (!error) return;
   if (missingRelation(error)) {
     historyMissingAt = Date.now();
-    console.warn("[candidates] history not recorded: migration 20261115000002 not applied");
-    return;
+    throw new CandidateActionError(503, "Recruitment history needs migration 20261115000002 before saving changes.");
   }
   console.error("[candidates] history not recorded", error);
+  throw new CandidateActionError(500, "Couldn't save the recruitment history. Refresh to check the current record before retrying.");
 }
 
 /**
@@ -156,8 +158,8 @@ export async function changeRecordWithHistory(client: SupabaseClient, orgId: str
   }
   if (nextStatus) {
     await recordAction(client, orgId, by, { ...common, action: "status_change", fromValue: before.status, toValue: nextStatus, remark: reason });
-  } else if (given) {
-    await recordAction(client, orgId, by, { ...common, action: "remark", remark: given });
+  } else if (reason) {
+    await recordAction(client, orgId, by, { ...common, action: "remark", remark: reason });
   }
   return saved;
 }
@@ -166,7 +168,7 @@ export async function changeRecordWithHistory(client: SupabaseClient, orgId: str
  * The person is in this position now (a live row in the pipeline). A note filed under a position must belong to it.
  * Throws a 400 for a malformed id and a 404 when they are not (or no longer) in it.
  */
-async function assertInPosition(client: SupabaseClient, orgId: string, candidateId: string, positionId: unknown): Promise<string> {
+export async function assertInPosition(client: SupabaseClient, orgId: string, candidateId: string, positionId: unknown): Promise<string> {
   if (typeof positionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(positionId)) {
     throw new CandidateActionError(400, "positionId must be a uuid.");
   }
@@ -190,13 +192,14 @@ async function assertInPosition(client: SupabaseClient, orgId: string, candidate
  * A remark on its own, from the panel's "Add remark". From the pipeline (owner 2026-11-17) it may be filed under the
  * position the panel was opened from (`positionId`), so it shows in that position's history.
  */
-export async function addRemark(client: SupabaseClient, orgId: string, by: Actor, id: string, remarkInput: unknown, positionIdInput?: unknown): Promise<void> {
+export async function addRemark(client: SupabaseClient, orgId: string, by: Actor, id: string, remarkInput: unknown, positionIdInput?: unknown, format?: (remark: string) => Promise<RemarkBullet[]>): Promise<void> {
   const remark = cleanRemark(remarkInput);
   if (!remark) throw new CandidateActionError(400, "Type the remark first.");
   const record = await getRecord(client, orgId, id);
   const positionId = positionIdInput === undefined || positionIdInput === null ? null : await assertInPosition(client, orgId, record.candidateId, positionIdInput);
   if (historyKnownMissing()) throw new CandidateActionError(409, "Remarks need a database update first (migration 20261115000002).");
-  await recordAction(client, orgId, by, { candidateId: record.candidateId, applicationId: record.id, positionId, action: "remark", remark });
+  const bullets = format ? await format(remark) : [];
+  await recordAction(client, orgId, by, { candidateId: record.candidateId, applicationId: record.id, positionId, action: "remark", remark, meta: bullets.length ? { bullets } : {} });
   if (historyKnownMissing()) throw new CandidateActionError(409, "Remarks need a database update first (migration 20261115000002).");
 }
 
@@ -255,7 +258,7 @@ export async function listActions(client: SupabaseClient, orgId: string, candida
     .from("candidate_actions")
     .select("id, candidate_id, application_id, position_id, action, from_value, to_value, remark, meta, created_by_name, created_at")
     .eq("organization_id", orgId)
-    .eq("candidate_id", candidateId)
+    .in("candidate_id", await candidateIdentityIds(client,orgId,candidateId))
     .order("created_at", { ascending: false })
     .order("id")
     .limit(Math.min(500, Math.max(1, limit)));
@@ -348,7 +351,7 @@ export async function setBlacklist(client: SupabaseClient, orgId: string, by: Ac
   const now = new Date().toISOString();
   const { data, error } = await client
     .from("candidates")
-    .update({ blacklisted_at: now, blacklisted_by: by.id, blacklist_reason: parsed.data.reason, blacklist_remark: remark, updated_at: now })
+    .update({ updated_by: by.id, blacklisted_at: now, blacklisted_by: by.id, blacklist_reason: parsed.data.reason, blacklist_remark: remark, updated_at: now })
     .eq("organization_id", orgId)
     .eq("id", candidateId)
     .select(BLACKLIST_COLUMNS)
@@ -369,10 +372,11 @@ export async function clearBlacklist(client: SupabaseClient, orgId: string, by: 
   const before = await loadBlacklist(client, orgId, candidateId);
   if (before === undefined) throw new CandidateActionError(409, "This needs a database update first (migration 20261115000002).");
   if (before === null) return;
+  if (before.reason === "asked_not_to_contact") throw new CandidateActionError(409, "The candidate’s do-not-contact instruction is permanent.");
   const now = new Date().toISOString();
   const { error } = await client
     .from("candidates")
-    .update({ blacklisted_at: null, blacklisted_by: null, blacklist_reason: null, blacklist_remark: null, updated_at: now })
+    .update({ updated_by: by.id, blacklisted_at: null, blacklisted_by: null, blacklist_reason: null, blacklist_remark: null, updated_at: now })
     .eq("organization_id", orgId)
     .eq("id", candidateId);
   if (error) {

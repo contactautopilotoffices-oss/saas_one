@@ -19,13 +19,13 @@ export default function SearchFor({ orgId, dataVersion = 0, onPosition }: {
     onPosition: (position: Position) => void;
 }) {
     const { notify, reportError } = useUi();
-    const [positions, setPositions] = useState<Position[] | null>(null);
+    const [positions, setPositions] = useState<Pick<Position, 'id' | 'title' | 'location' | 'openings'>[] | null>(null);
     const [value, setValue] = useState('');
     const [busy, setBusy] = useState(false);
 
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted) setPositions(res.ok ? res.data.positions : []); });
+        void api<{ positions: NonNullable<typeof positions> }>(`/api/candidates/positions${qs({ orgId, view: 'picker' })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted) setPositions(res.ok ? res.data.positions : []); });
         return () => ctrl.abort();
     }, [orgId, dataVersion]);
 

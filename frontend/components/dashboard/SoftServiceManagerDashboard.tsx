@@ -2,12 +2,13 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import HRTicketsContent from '@/frontend/components/hr/HRTicketsContent';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import {
-    Sparkles, Package, ClipboardCheck, LogOut, Menu, X, LayoutDashboard, Settings, UserCircle, Bell, ScanLine, Smartphone,
-  MessageSquarePlus, ShieldCheck, Plus, Ticket
+    Package, ClipboardCheck, Settings, UserCircle, ScanLine, Smartphone,
+    MessageSquarePlus, ShieldCheck, Plus, Ticket, Wallet, Briefcase
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import dynamic from 'next/dynamic';
@@ -15,8 +16,9 @@ import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
-import NotificationBell from './NotificationBell';
-import PendingActionsBell from './PendingActionsBell';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 
 const StockDashboard = dynamic(
     () => import('@/frontend/components/stock/StockDashboard'),
@@ -78,6 +80,8 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
     const activeTab = dashboardContent !== undefined ? 'petty-cash' as Tab : dashboardTab;
     const [property, setProperty] = useState<any>(null);
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('soft-service-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
     const [showSignOutModal, setShowSignOutModal] = useState(false);
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const [showScannerModal, setShowScannerModal] = useState(false);
@@ -125,178 +129,49 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
         window.history.pushState({}, '', url.toString());
     };
 
+    const TAB_LABELS: Partial<Record<Tab, string>> = {
+        stock: 'Stock Management', scanner: 'Scanner', requests: 'Requests', checklist: 'Checklists',
+        guest_experience: 'Client Support', grievance: 'My Grievances', settings: 'Settings', profile: 'Profile',
+    };
+    const userName = user?.user_metadata?.full_name || user?.email || 'User';
+
     return (
         <div className="min-h-screen w-screen max-w-full overflow-x-hidden bg-white flex font-inter text-text-primary">
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
-
-            {/* Sidebar */}
-            <aside className={`
-                w-64 bg-white border-r border-slate-300 flex flex-col inset-y-0 z-50 transition-all duration-300
-                fixed left-0
-                ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}
-                overflow-hidden
-            `}>
-                {/* Mobile Close Button */}
-                
-                            <button
-                                onClick={() => setShowFeedbackModal(true)}
-                                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'stock' ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary' } group"
-                            >
-                                <MessageSquarePlus className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                                Feedback / Bug
-                            </button>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption={isManager ? 'Soft Service Supervisor' : 'Staff Soft Service'}
+                ariaLabel="Soft service console"
+                quickActions={isManager ? [
+                    { id: 'new-request', label: 'New Request', icon: Plus, onSelect: () => { handleTabChange('requests'); setShowTicketCreateModal(true); } },
+                    { id: 'scanner', label: 'Scanner', icon: ScanLine, onSelect: () => setShowUniversalScanner(true) },
+                ] : []}
+                items={[
+                    // Owner 2026-11-16: Requests — the property's support tickets, and the button that raises one
+                    // (quick action above). Supervisors and managers only, like Stock and Scanner.
+                    ...(isManager ? [
+                        { id: 'stock', label: 'Stock Management', group: 'ops' as const, icon: Package, active: activeTab === 'stock', onSelect: () => handleTabChange('stock') },
+                        { id: 'requests', label: 'Requests', group: 'work' as const, icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                    ] : []),
+                    { id: 'checklist', label: 'Checklists', group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
+                    { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'grievance', label: 'My Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: userName, detail: property?.name }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-
-<button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-slate-50 transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-                <div className="p-4 lg:p-5 pb-2 flex-shrink-0">
-                    <div className="flex flex-col items-center gap-1 mb-3">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[10px] text-text-tertiary font-black uppercase tracking-[0.2em]">{isManager ? 'Soft Service Manager' : 'Staff Soft Service'}</p>
-                    </div>
-                </div>
-
-                <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                    {/* Operations */}
-                    <div className="mb-6">
-                        <p className="px-4 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                            <span className="w-1 h-3 bg-primary rounded-full"></span>
-                            Operations
-                        </p>
-                        <div className="space-y-1">
-                            {isManager && (
-                                <>
-                                    <button
-                                        onClick={() => handleTabChange('stock')}
-                                        className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'stock'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Package className="w-4 h-4" />
-                                        Stock Management
-                                    </button>
-                                    <button
-                                        onClick={() => { setSidebarOpen(false); setShowUniversalScanner(true); }}
-                                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary"
-                                    >
-                                        <ScanLine className="w-4 h-4" />
-                                        Scanner
-                                    </button>
-                                    {/* Owner 2026-11-16: Requests — the property's support tickets, and the button that
-                                        raises one. Supervisors and managers only, like Stock and Scanner above. */}
-                                    <button
-                                        onClick={() => handleTabChange('requests')}
-                                        className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'requests'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Ticket className="w-4 h-4" />
-                                        Requests
-                                    </button>
-                                    <button
-                                        onClick={() => { handleTabChange('requests'); setShowTicketCreateModal(true); }}
-                                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary"
-                                    >
-                                        <Plus className="w-4 h-4" />
-                                        New Request
-                                    </button>
-                                </>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardCheck className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Smartphone className="w-4 h-4" />
-                                Client Support
-                            </button>
-                            <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                        </div>
-                    </div>
-
-
-
-{/* System & Personal */}
-                    <div className="mb-6">
-                        <p className="px-4 text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] mb-3 flex items-center gap-2">
-                            <span className="w-1 h-3 bg-primary rounded-full"></span>
-                            System & Personal
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('grievance')}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'grievance'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ShieldCheck className="w-4 h-4" />
-                                <span className="flex-1 text-left">My Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                <div className="px-4 pt-3 pb-12 border-t border-border mt-auto flex-shrink-0 bg-white">
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-text-secondary hover:bg-red-50 hover:text-red-600 transition-all font-bold text-xs"
-                    >
-                        <LogOut className="w-4 h-4" />
-                        <span>Sign Out</span>
-                    </button>
-                </div>
-            </aside>
 
             <SignOutModal
                 isOpen={showSignOutModal}
@@ -341,33 +216,20 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
             )}
 
             {/* Main Content */}
-            <main className="flex-1 min-w-0 lg:ml-64 flex flex-col bg-background border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10 min-h-screen overflow-x-hidden">
+            <main className={`flex-1 min-w-0 flex flex-col bg-background relative min-h-screen overflow-x-hidden transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
-                <header className="h-14 bg-white sticky top-0 z-30 flex justify-between items-center px-3 sm:px-5 md:px-8 border-b border-border shadow-sm">
-                    <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                        {/* Mobile Menu Toggle */}
-                        <button
-                            onClick={() => setSidebarOpen(true)}
-                            className="p-1.5 -ml-1 lg:hidden text-text-tertiary hover:text-text-primary transition-colors shrink-0"
-                        >
-                            <Menu className="w-7 h-7" />
-                        </button>
-                        <div className="min-w-0">
-                            <h1 className="text-[clamp(0.8rem,3.5vw,1.05rem)] font-black text-text-primary tracking-tight leading-tight truncate">Service Hub</h1>
-                            <p className="text-primary text-[clamp(0.5rem,2vw,0.6rem)] font-bold uppercase tracking-widest leading-tight truncate">{property?.name || 'Property Dashboard'}</p>
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-3 sm:gap-4 shrink-0">
-                        <PendingActionsBell />
-                        <NotificationBell />
-                        <button
-                            onClick={() => handleTabChange('profile')}
-                            className="w-9 h-9 bg-primary rounded-2xl flex items-center justify-center text-text-inverse font-bold text-sm hover:scale-105 transition-transform shadow-sm shadow-primary/20 shrink-0"
-                        >
-                            {user?.email?.[0].toUpperCase() || 'M'}
-                        </button>
-                    </div>
-                </header>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={TAB_LABELS[activeTab] ?? 'Service Hub'}
+                    subtitle={property?.name || 'Property Dashboard'}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    showPendingBell
+                    user={{ name: userName }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
                 {dashboardContent ?? (<>
 
 

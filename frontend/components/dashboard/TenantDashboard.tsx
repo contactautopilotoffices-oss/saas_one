@@ -2,10 +2,11 @@
 
 import React, { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
 import {
-    LayoutDashboard, Ticket as TicketIcon, Settings, LogOut, Plus,
+    LayoutDashboard, Ticket as TicketIcon, Settings, Plus,
     CheckCircle2, Clock, MessageSquare, UsersRound, Coffee, UserCircle,
-    Calendar, Building2, Shield, ChevronRight, Sun, Moon, Menu, X, Camera, Pencil, Loader2, Filter, ArrowLeft,
-  MessageSquarePlus
+    Calendar, Building2, Shield, ChevronRight, Sun, Moon, X, Camera, Pencil, Loader2, Filter, ArrowLeft
+    ,
+    MessageSquarePlus
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -16,11 +17,14 @@ import NextImage from 'next/image';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
-import NotificationBell from './NotificationBell';
-import PendingActionsBell from './PendingActionsBell';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import DieselStaffDashboard from '@/frontend/components/diesel/DieselStaffDashboard';
 import VMSAdminDashboard from '@/frontend/components/vms/VMSAdminDashboard';
 import TenantTicketingDashboard from '@/frontend/components/tickets/TenantTicketingDashboard';
+import dynamic from 'next/dynamic';
+const TicketCreateModal = dynamic(() => import('@/frontend/components/tickets/TicketCreateModal'), { loading: () => null });
 import SettingsView from './SettingsView';
 import Loader from '@/frontend/components/ui/Loader';
 import TicketCard, { TICKET_GRID_CLASS } from '@/frontend/components/shared/TicketCard';
@@ -32,6 +36,11 @@ import { CalendarDays, ChevronDown } from 'lucide-react';
 
 // Types
 type Tab = 'overview' | 'requests' | 'create_request' | 'visitors' | 'room_booking' | 'ppm' | 'settings' | 'profile';
+
+const VALID_TENANT_TABS: readonly Tab[] = [
+    'overview', 'requests', 'create_request', 'visitors',
+    'room_booking', 'ppm', 'settings', 'profile'
+] as const;
 
 interface Property {
     id: string;
@@ -86,15 +95,27 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
 
     const propertyId = selectedPropertyId || paramPropId || initialPropertyId || '';
 
+    const searchParams = useSearchParams();
+    const tabFromUrl = searchParams?.get('tab') as Tab;
+
     // State
-    const [activeTab, setActiveTab] = useState<Tab>('overview');
+    const [activeTab, setActiveTab] = useState<Tab>(() => {
+        if (tabFromUrl && VALID_TENANT_TABS.includes(tabFromUrl)) return tabFromUrl;
+        return 'overview';
+    });
     const [property, setProperty] = useState<Property | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
+    const [showCreateTicketModal, setShowCreateTicketModal] = useState(false);
     const [showSignOutModal, setShowSignOutModal] = useState(false);
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const [sidebarOpen, setSidebarOpen] = useState(false);
-    const { getCachedData, setCachedData } = useDataCache();
+    // Unified app shell (owner 2026-11-30): on desktop the sidebar is always shown and can shrink to an icon rail (remembered per browser).
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('tenant-portal-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
+    const shellUserName = (user?.user_metadata?.full_name as string | undefined) || 'Client';
+    const shellUserPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
+    const { getCachedData, setCachedData, invalidateCache } = useDataCache();
     const cacheKeyPrefix = `tenant-${propertyId}`;
     const [activeTickets, setActiveTickets] = useState<Ticket[]>([]);
     const [completedTickets, setCompletedTickets] = useState<Ticket[]>([]);
@@ -118,22 +139,31 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
         profile: { title: 'Profile', subtitle: 'Your account' },
     };
 
-    const searchParams = useSearchParams();
-
     // Restore tab from URL and handle back navigation
     useEffect(() => {
         const tab = searchParams.get('tab');
-        if (tab && ['overview', 'requests', 'create_request', 'visitors', 'room_booking', 'ppm', 'settings', 'profile'].includes(tab)) {
+        if (tab && VALID_TENANT_TABS.includes(tab as Tab)) {
             setActiveTab(tab as Tab);
         }
     }, [searchParams]);
 
     const handleTabChange = (tab: Tab) => {
+        if (tab === 'create_request') {
+            setShowCreateTicketModal(true);
+            return;
+        }
         setActiveTab(tab);
         const params = new URLSearchParams(searchParams.toString());
         params.set('tab', tab);
         router.replace(`?${params.toString()}`, { scroll: false });
     };
+
+    useEffect(() => {
+        if (activeTab === 'create_request') {
+            setShowCreateTicketModal(true);
+            setActiveTab('requests');
+        }
+    }, [activeTab]);
 
     // Robust Scroll Restoration (User Implementation)
     useEffect(() => {
@@ -149,7 +179,7 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
 
                 const attemptRestoration = () => {
                     const container = scrollContainer || window;
-                    
+
                     if (container instanceof HTMLElement) {
                         container.style.setProperty('scroll-behavior', 'auto', 'important');
                     }
@@ -162,11 +192,11 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
                                 behavior: "auto",
                                 block: "center"
                             });
-                            
+
                             // Successful restoration
                             sessionStorage.removeItem("lastTicketId");
                             sessionStorage.removeItem("scrollY");
-                            
+
                             if (container instanceof HTMLElement) {
                                 setTimeout(() => { container.style.scrollBehavior = ''; }, 100);
                             }
@@ -178,14 +208,14 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
                     if (savedScrollY) {
                         const targetY = parseInt(savedScrollY, 10);
                         const currentHeight = container instanceof HTMLElement ? container.scrollHeight : document.body.scrollHeight;
-                        
+
                         if (currentHeight < targetY && retryCount < maxRetries) {
                             // Still growing...
                         } else {
                             container.scrollTo({ top: targetY, behavior: 'auto' });
                             sessionStorage.removeItem("scrollY");
                             sessionStorage.removeItem("lastTicketId");
-                            
+
                             if (container instanceof HTMLElement) {
                                 setTimeout(() => { container.style.scrollBehavior = ''; }, 100);
                             }
@@ -461,267 +491,90 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
         <div className="min-h-screen w-full bg-background text-foreground flex overflow-x-hidden">
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
 
-
-            {/* Overlay when sidebar is open */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/20 z-[60]"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
-
-            {/* Sidebar - Slides in from left */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.aside
-                        initial={{ y: '-100%', opacity: 0 }}
-                        animate={{ y: 0, opacity: 1 }}
-                        exit={{ y: '-100%', opacity: 0 }}
-                        transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                        className="fixed left-0 inset-y-0 w-72 bg-white border-r border-border flex flex-col z-[70] shadow-2xl overflow-hidden"
-                    >
-                        {/* Close Button */}
-                        <button
-                            onClick={() => setSidebarOpen(false)}
-                            className="absolute top-4 right-4 p-2 text-text-tertiary hover:text-text-primary hover:bg-muted rounded-lg transition-colors"
-                        >
-                            <X className="w-5 h-5" />
-                        </button>
-
-                        <div className="p-5 lg:p-6 pb-2 flex-shrink-0">
-                            <div className="flex items-center gap-3 mb-4">
-                                <div className="w-10 h-10 bg-primary rounded-[var(--radius-md)] flex items-center justify-center text-text-inverse font-display font-semibold text-lg shadow-sm">
-                                    {property?.name?.substring(0, 1) || 'T'}
-                                </div>
-                                <div>
-                                    <h2 className="font-display font-semibold text-sm leading-tight text-text-primary truncate max-w-[140px]">{property?.name}</h2>
-                                    <p className="text-[10px] text-text-tertiary font-body font-medium mt-0.5">Client Portal</p>
-                                </div>
-                            </div>
-
-                            {/* Quick Action: New Request - Compact */}
-                            <div className="mb-4">
-                                <button
-                                    onClick={() => { handleTabChange('create_request'); setSidebarOpen(false); }}
-                                    className="w-full flex items-center gap-2.5 px-3 py-2.5 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border border-primary/20 group shadow-sm"
-                                >
-                                    <div className="w-7 h-7 bg-primary/20 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                        <Plus className="w-4 h-4 font-black" />
-                                    </div>
-                                    <span className="text-[10px] font-black uppercase tracking-widest">New Request</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                            {/* Core Operations */}
-                            <div className="mb-6">
-                                <p className="text-[10px] font-medium text-text-tertiary tracking-widest px-4 mb-3 flex items-center gap-2 font-body">
-                                    <span className="w-0.5 h-3 bg-secondary rounded-full"></span>
-                                    Core Operations
-                                </p>
-                                <div className="space-y-1">
-                                    <button
-                                        onClick={() => { handleTabChange('overview'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'overview'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <LayoutDashboard className="w-4 h-4" />
-                                        Dashboard
-                                    </button>
-                                    <button
-                                        onClick={() => { handleTabChange('requests'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'requests'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <TicketIcon className="w-4 h-4" />
-                                        My Requests
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* Management Hub */}
-                            <div className="mb-6">
-                                <p className="text-[10px] font-medium text-text-tertiary tracking-widest px-4 mb-3 flex items-center gap-2 font-body">
-                                    <span className="w-0.5 h-3 bg-secondary rounded-full"></span>
-                                    Management Hub
-                                </p>
-                                <div className="space-y-1">
-                                    <button
-                                        onClick={() => { handleTabChange('visitors'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'visitors'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <UsersRound className="w-4 h-4" />
-                                        Visitor Management
-                                    </button>
-                                    <button
-                                        onClick={() => { handleTabChange('room_booking'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'room_booking'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Calendar className="w-4 h-4" />
-                                        Meeting Rooms
-                                    </button>
-                                    <button
-                                        onClick={() => { handleTabChange('ppm'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'ppm'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <CalendarDays className="w-4 h-4" />
-                                        PPM Calendar
-                                    </button>
-                                </div>
-                            </div>
-
-                            {/* System & Personal */}
-                            <div className="mb-6">
-                                <p className="text-[10px] font-medium text-text-tertiary tracking-widest px-4 mb-3 flex items-center gap-2 font-body">
-                                    <span className="w-0.5 h-3 bg-secondary rounded-full"></span>
-                                    System & Personal
-                                </p>
-                                <div className="space-y-1">
-                                    <button
-                                        onClick={() => { setShowFeedbackModal(true); setSidebarOpen(false); }}
-                                        className="w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary"
-                                    >
-                                        <MessageSquarePlus className="w-4 h-4 text-primary" />
-                                        Feedback / Bug
-                                    </button>
-                                    <button
-                                        onClick={() => { handleTabChange('settings'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'settings'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Settings className="w-4 h-4" />
-                                        Settings
-                                    </button>
-                                    <button
-                                        onClick={() => { handleTabChange('profile'); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-[var(--radius-md)] transition-smooth font-bold text-sm ${activeTab === 'profile'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <UserCircle className="w-4 h-4" />
-                                        Profile
-                                    </button>
-                                </div>
-                            </div>
-                        </nav>
-
-                        <div className="pt-3 border-t border-border px-4 pb-12 flex-shrink-0 bg-white">
-                            {/* User Profile Section */}
-                            <div className="flex items-center gap-2 px-1 mb-3">
-                                <div className="w-8 h-8 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-xs">
-                                    {user?.email?.[0].toUpperCase() || 'T'}
-                                </div>
-                                <div className="flex flex-col overflow-hidden">
-                                    <span className="font-bold text-xs text-foreground truncate">
-                                        {user?.user_metadata?.full_name || 'Client'}
-                                    </span>
-                                    <span className="text-[9px] text-muted-foreground truncate font-medium">
-                                        {user?.email}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <button
-                                onClick={() => setShowSignOutModal(true)}
-                                className="flex items-center gap-2 px-3 py-2 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10 rounded-lg w-full transition-all duration-200 text-xs font-bold group"
-                            >
-                                <LogOut className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
-                                Sign Out
-                            </button>
-                        </div>
-                    </motion.aside>
-                )}
-            </AnimatePresence>
+            {/* Sidebar: the unified app shell (owner 2026-11-30). Always shown on desktop (collapsible to a rail), a drawer on phones. */}
+            <AppSidebar
+                caption="Client Portal"
+                ariaLabel="Client portal"
+                zClass="z-[60]"
+                quickActions={[{ id: 'new-request', label: 'New Request', icon: Plus, onSelect: () => setShowCreateTicketModal(true) }]}
+                items={[
+                    { id: 'overview', label: 'Dashboard', group: 'home', icon: LayoutDashboard, active: activeTab === 'overview', onSelect: () => handleTabChange('overview') },
+                    { id: 'requests', label: 'My Requests', group: 'work', icon: TicketIcon, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                    { id: 'visitors', label: 'Visitor Management', group: 'ops', icon: UsersRound, active: activeTab === 'visitors', onSelect: () => handleTabChange('visitors') },
+                    { id: 'room_booking', label: 'Meeting Rooms', group: 'ops', icon: Calendar, active: activeTab === 'room_booking', onSelect: () => handleTabChange('room_booking') },
+                    { id: 'ppm', label: 'PPM Calendar', group: 'ops', icon: CalendarDays, active: activeTab === 'ppm', onSelect: () => handleTabChange('ppm') },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: shellUserName, detail: user?.email || undefined, photoUrl: shellUserPhoto }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             {/* Main Content */}
-            <motion.main
+            <main
                 id="main-scroll-container"
-                animate={{ marginLeft: sidebarOpen ? (typeof window !== 'undefined' && window.innerWidth >= 1024 ? 288 : 0) : 0 }}
-                transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-                className="flex-1 flex flex-col bg-background relative min-w-0 overflow-x-hidden overflow-y-auto h-screen"
+                className={`flex-1 flex flex-col bg-background relative min-w-0 overflow-x-hidden overflow-y-auto h-screen transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}
             >
-                {/* Static Header Section */}
-                <header className="h-16 bg-background/80 border-b border-border flex items-center justify-between px-4 md:px-12 lg:px-20 sticky top-0 z-50 backdrop-blur-md">
-                    <div className="flex items-center gap-3">
-                        {!sidebarOpen && (
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={tabInfo[activeTab].title}
+                    subtitle={property?.name}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    property={assignedProperties.length > 0 ? (
+                        /* Property Selector Dropdown */
+                        <div className="relative">
                             <button
-                                onClick={() => setSidebarOpen(true)}
-                                className="p-2 hover:bg-slate-50 text-slate-600 rounded-xl transition-all group"
+                                onClick={() => setShowPropDropdown(v => !v)}
+                                className="flex items-center gap-2 px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-800 hover:bg-slate-50 transition-all shadow-xs"
                             >
-                                <Menu className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                            </button>
-                        )}
-
-                        {/* Property Selector Dropdown */}
-                        {assignedProperties.length > 0 && (
-                            <div className="relative">
-                                <button
-                                    onClick={() => setShowPropDropdown(v => !v)}
-                                    className="flex items-center gap-2 px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-800 hover:bg-slate-50 transition-all shadow-xs"
-                                >
-                                    <Building2 className="w-4 h-4 text-primary" />
-                                    <span className="max-w-[160px] truncate">
-                                        {assignedProperties.find(p => p.id === propertyId)?.name || property?.name || 'Select Property'}
-                                    </span>
-                                    {assignedProperties.length > 1 && (
-                                        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${showPropDropdown ? 'rotate-180' : ''}`} />
-                                    )}
-                                </button>
-
-                                {showPropDropdown && assignedProperties.length > 1 && (
-                                    <>
-                                        <div className="fixed inset-0 z-10" onClick={() => setShowPropDropdown(false)} />
-                                        <div className="absolute left-0 top-full mt-1.5 z-20 bg-white border border-slate-200 rounded-2xl shadow-xl py-1.5 min-w-[220px] max-h-64 overflow-y-auto">
-                                            <div className="px-3.5 py-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                                Assigned Properties ({assignedProperties.length})
-                                            </div>
-                                            {assignedProperties.map(p => (
-                                                <button
-                                                    key={p.id}
-                                                    onClick={() => {
-                                                        setSelectedPropertyId(p.id);
-                                                        setShowPropDropdown(false);
-                                                    }}
-                                                    className={`w-full text-left px-3.5 py-2.5 text-xs transition-colors flex items-center justify-between ${propertyId === p.id ? 'bg-primary/10 text-primary font-bold' : 'text-slate-700 hover:bg-slate-50 font-medium'}`}
-                                                >
-                                                    <span className="truncate">{p.name}</span>
-                                                    {p.code && <span className="text-[10px] text-slate-400 font-normal ml-2">{p.code}</span>}
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </>
+                                <Building2 className="w-4 h-4 text-primary" />
+                                <span className="max-w-[160px] truncate">
+                                    {assignedProperties.find(p => p.id === propertyId)?.name || property?.name || 'Select Property'}
+                                </span>
+                                {assignedProperties.length > 1 && (
+                                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${showPropDropdown ? 'rotate-180' : ''}`} />
                                 )}
-                            </div>
-                        )}
-                    </div>
+                            </button>
 
-                    <div className="flex items-center gap-2 pr-2 flex-shrink-0">
-                        <PendingActionsBell />
-                        <NotificationBell />
-                    </div>
-                </header>
+                            {showPropDropdown && assignedProperties.length > 1 && (
+                                <>
+                                    <div className="fixed inset-0 z-10" onClick={() => setShowPropDropdown(false)} />
+                                    <div className="absolute right-0 top-full mt-1.5 z-20 bg-white border border-slate-200 rounded-2xl shadow-xl py-1.5 min-w-[220px] max-h-64 overflow-y-auto">
+                                        <div className="px-3.5 py-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                                            Assigned Properties ({assignedProperties.length})
+                                        </div>
+                                        {assignedProperties.map(p => (
+                                            <button
+                                                key={p.id}
+                                                onClick={() => {
+                                                    setSelectedPropertyId(p.id);
+                                                    setShowPropDropdown(false);
+                                                }}
+                                                className={`w-full text-left px-3.5 py-2.5 text-xs transition-colors flex items-center justify-between ${propertyId === p.id ? 'bg-primary/10 text-primary font-bold' : 'text-slate-700 hover:bg-slate-50 font-medium'}`}
+                                            >
+                                                <span className="truncate">{p.name}</span>
+                                                {p.code && <span className="text-[10px] text-slate-400 font-normal ml-2">{p.code}</span>}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    ) : undefined}
+                    showPendingBell
+                    user={{ name: shellUserName, photoUrl: shellUserPhoto }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
 
                 <div className="max-w-7xl mx-auto w-full min-w-0 px-4 md:px-12 lg:px-20 pt-8 pb-28 md:pb-12">
                     <AnimatePresence mode="wait">
@@ -742,14 +595,20 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
                                     onValidateClick={handleValidate}
                                 />
                             )}
-                            {activeTab === 'create_request' && property && user && (
-                                <TenantTicketingDashboard
-                                    propertyId={property.id}
-                                    organizationId={property.organization_id}
-                                    user={{ id: user.id, full_name: user.user_metadata?.full_name || 'Client' }}
-                                    propertyName={property.name}
-                                    onSuccess={fetchTickets}
-                                />
+                            {activeTab === 'create_request' && (
+                                <div className="flex flex-col items-center justify-center p-8 sm:p-12 text-center bg-card border border-border rounded-2xl max-w-lg mx-auto my-8 space-y-4 shadow-sm">
+                                    <div className="w-14 h-14 bg-primary/10 text-primary rounded-2xl flex items-center justify-center mx-auto">
+                                        <Plus className="w-7 h-7" />
+                                    </div>
+                                    <h3 className="text-lg font-bold text-text-primary">Create New Request</h3>
+                                    <p className="text-xs text-text-secondary">Open the ticket creation popup to quickly raise requests with instant photo and video uploads.</p>
+                                    <button
+                                        onClick={() => setShowCreateTicketModal(true)}
+                                        className="px-6 py-3 bg-primary text-white font-bold text-xs uppercase tracking-wider rounded-xl shadow-md hover:opacity-95 transition-all flex items-center gap-2"
+                                    >
+                                        <Plus className="w-4 h-4" /> Open Request Form
+                                    </button>
+                                </div>
                             )}
                             {activeTab === 'visitors' && property && user && (
                                 <TenantVisitorManagement
@@ -902,7 +761,7 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
                         })}
                     </div>
                 </nav>
-            </motion.main>
+            </main>
 
             <SignOutModal
                 isOpen={showSignOutModal}
@@ -911,6 +770,26 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
             />
 
             {/* Edit Request Modal */}
+            {property && (
+                <TicketCreateModal
+                    isOpen={showCreateTicketModal}
+                    onClose={() => setShowCreateTicketModal(false)}
+                    propertyId={property.id}
+                    organizationId={property.organization_id}
+                    showInternalToggle={false}
+                    showCriticalToggle={true}
+                    userRole="Tenant"
+                    onSuccess={(ticket) => {
+                        fetchTickets();
+                        invalidateCache('tickets-');
+                        if (typeof window !== 'undefined') {
+                            window.dispatchEvent(new CustomEvent('ticket-created', { detail: { ticket } }));
+                            window.dispatchEvent(new CustomEvent('request-created', { detail: { ticket } }));
+                        }
+                    }}
+                />
+            )}
+
             <AnimatePresence>
                 {editingTicket && (
                     <motion.div

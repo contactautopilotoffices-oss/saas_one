@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Meeting overlays can open inside Recruitment without changing the URL. */
+body:has([data-meeting-surface]) [data-hr-policy-bot] { display: none; }
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================
@@ -1431,6 +1434,24 @@
 
 .custom-loader-spin {
   animation: custom-loader-rotate 1.5s linear infinite;
+}
+
+/* "Tap to reload" link on the root Loading screen. Pure CSS so it appears even when the
+   page's JavaScript never ran (the stuck home-screen app case). Hidden for the first 10 s. */
+@keyframes loader-reload-reveal {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  to {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+.loader-reload-hint {
+  animation: loader-reload-reveal 0.4s ease-out 10s both;
 }
 
 /* Custom Scrollbar Utility */
@@ -3912,3 +3933,293 @@ html[data-app-zoom] .h-screen { height: calc(100vh / var(--app-zoom)); }
 html[data-app-zoom] .min-h-screen { min-height: calc(100vh / var(--app-zoom)); }
 html[data-app-zoom] .h-dvh { height: calc(100dvh / var(--app-zoom)); }
 html[data-app-zoom] .w-screen { width: calc(100vw / var(--app-zoom)); }
+
+/* Recruitment tokens also reach portalled candidate drawers and dialogs. */
+@font-face {
+  font-family: 'Manrope';
+  src: url('/fonts/manrope/Manrope-Variable.ttf') format('truetype');
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+}
+body:has([data-recruitment-workspace]) {
+  --font-body: 'Manrope', sans-serif;
+  --font-display: 'Manrope', sans-serif;
+  font-family: 'Manrope', sans-serif;
+  --success: #15803d;
+  --color-success: var(--success);
+  --info: #3a80f6;
+  --color-info: var(--info);
+  --warning: #f5b81e;
+  --error: #b91c1c;
+  --danger: var(--error);
+  --color-warning: var(--warning);
+  --color-error: var(--error);
+  --color-danger: var(--danger);
+  --primary: #087f9c;
+  --primary-light: #20b7d6;
+  --primary-dark: #0e6278;
+  --primary-rgb: 8, 127, 156;
+  --secondary: #f87214;
+  --secondary-light: #fff2e8;
+  --secondary-dark: #9a3412;
+  --color-secondary: var(--secondary);
+  --color-secondary-light: var(--secondary-light);
+  --color-secondary-dark: var(--secondary-dark);
+  --accent: #8055e8;
+  --accent-light: #f0eaff;
+  --accent-dark: #5b21b6;
+  /* Revamp (owner 2026-11-30, from the reference reels): a cool grey ground, white cards with a hairline and a very
+     soft shadow, teal as the one action colour. */
+  --background: #f1f4f8;
+  --canvas-bg: var(--background);
+  --surface: #ffffff;
+  --surface-elevated: #f5f7fa;
+  --card: #ffffff;
+  --border: #e3e7ec;
+  --border-subtle: #edf0f4;
+  --muted: #f1f4f8;
+  --text-primary: #171b22;
+  --text-secondary: #4a5361;
+  --text-tertiary: #6b7482;
+  --text-muted: #6b7482;
+  --w-shadow: 0 0 0 1px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04);
+  --w-shadow-hover: 0 0 0 1px rgba(16, 24, 40, .08), 0 10px 28px -8px rgba(16, 24, 40, .12);
+  --w-shadow-drag: 0 0 0 1px rgba(16, 24, 40, .06), 0 24px 60px -16px rgba(16, 24, 40, .22);
+  --color-primary: var(--primary);
+  --color-primary-light: var(--primary-light);
+  --color-primary-dark: var(--primary-dark);
+  --color-accent: var(--accent);
+  --color-accent-light: var(--accent-light);
+  --color-accent-dark: var(--accent-dark);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-border-subtle: var(--border-subtle);
+  --color-muted: var(--muted);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-tertiary: var(--text-tertiary);
+}
+.dark body:has([data-recruitment-workspace]) {
+  --primary: #67d8ed;
+  --primary-light: #67d8ed;
+  --primary-dark: #b9eefa;
+  --primary-rgb: 103, 216, 237;
+  --accent: #c4b5fd;
+  --accent-light: #ddd6fe;
+  --accent-dark: #c4b5fd;
+  --success: #86efac;
+  --info: #93c5fd;
+  --error: #fca5a5;
+  --background: #171717;
+  --surface: #222222;
+  --surface-elevated: #2b2b2a;
+  --card: #222222;
+  --border: #40403e;
+  --border-subtle: #353533;
+  --muted: #30302e;
+  --text-primary: #fafaf9;
+  --text-secondary: #d6d3d1;
+  --text-tertiary: #a8a29e;
+  --text-muted: #a8a29e;
+  --w-shadow: 0 0 0 1px #353533, 0 8px 28px -10px rgba(0,0,0,.25);
+  --w-shadow-hover: 0 0 0 1px #78716c, 0 12px 30px -10px rgba(0,0,0,.4);
+  --w-shadow-drag: 0 24px 60px -16px rgba(0,0,0,.6);
+}
+
+[data-recruitment-workspace] {
+  background-image: none;
+}
+[data-recruitment-workspace] .recruitment-header { padding: 0; }
+/* Match the reference despite the app's important heading weights in the base layer. */
+@layer base {
+  [data-recruitment-workspace] :is(h1, h2, h3),
+  body:has([data-recruitment-workspace]) [role="dialog"] :is(h1, h2, h3) { font-weight: 700 !important; }
+  [data-recruitment-workspace] .recruitment-header h1 { font-weight: 800 !important; }
+}
+[data-recruitment-workspace] > main { gap: 16px; }
+[data-recruitment-workspace] > main > div, [data-recruitment-workspace] [role="tabpanel"] { gap: 16px; }
+[data-recruitment-workspace] .recruitment-header h1 { font-size: clamp(1.6rem, 1.875vw, 2rem); }
+[data-recruitment-workspace] [data-recruitment-screen] { min-width: 0; }
+[data-recruitment-workspace] [data-recruitment-screen] > div > header {
+  padding: 20px 22px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: var(--w-shadow);
+}
+[data-recruitment-workspace] [data-recruitment-screen] h2 { letter-spacing: -.025em; }
+[data-recruitment-workspace] .recruitment-card { border-radius: 20px; }
+[data-recruitment-workspace] .recruitment-primary {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(16,24,40,.1);
+  transition: background-color .2s, box-shadow .2s, transform .2s;
+}
+[data-recruitment-workspace] .recruitment-primary:not(:disabled):hover { box-shadow: 0 8px 18px -6px rgba(8,127,156,.45); transform: translateY(-1px); }
+[data-recruitment-workspace] .recruitment-secondary { border-radius: 12px; transition: background-color .2s, box-shadow .2s, transform .2s; }
+[data-recruitment-workspace] .recruitment-secondary:not(:disabled):hover { transform: translateY(-1px); }
+[data-recruitment-workspace] .recruitment-field { background: var(--surface); border-radius: 12px; }
+
+/* The search screen's pieces (owner 2026-11-30 revamp). */
+[data-recruitment-workspace] .recruitment-shimmer {
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--surface-elevated) 0%, var(--surface) 40%, var(--surface-elevated) 80%);
+  background-size: 900px 100%;
+  animation: recruitment-shimmer 1.4s linear infinite;
+}
+@keyframes recruitment-shimmer { from { background-position: -450px 0; } to { background-position: 450px 0; } }
+[data-recruitment-workspace] .recruitment-indeterminate {
+  position: absolute; top: 0; left: 0; height: 3px; width: 30%; border-radius: 3px; background: var(--primary);
+  animation: recruitment-indeterminate 1.15s ease-in-out infinite;
+}
+@keyframes recruitment-indeterminate { 0% { left: -30%; } 70%, 100% { left: 100%; } }
+[data-recruitment-workspace] .recruitment-rise,
+body:has([data-recruitment-workspace]) [role="dialog"] .recruitment-rise { animation: recruitment-rise .5s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes recruitment-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.recruitment-ring { animation: recruitment-ring 1s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes recruitment-ring { from { stroke-dashoffset: var(--ring-length); } }
+.recruitment-pop { animation: recruitment-pop .35s cubic-bezier(.3,1.6,.5,1); }
+@keyframes recruitment-pop { 0% { transform: scale(.5); } 60% { transform: scale(1.2); } 100% { transform: scale(1); } }
+.recruitment-dot-lit { animation: recruitment-blink 2.4s ease-in-out infinite; }
+@keyframes recruitment-blink { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+/* The profile drawer: rounded on the left, the page behind it blurred. */
+body:has([data-recruitment-workspace]) div:has(> aside[role="dialog"]) { backdrop-filter: blur(3px); }
+@media (min-width: 640px) { body:has([data-recruitment-workspace]) aside[role="dialog"] { border-radius: 24px 0 0 24px; } }
+[data-recruitment-workspace] [role="search"] {
+  padding: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+}
+[data-recruitment-workspace] table { border-collapse: separate; border-spacing: 0; }
+[data-recruitment-workspace] thead { background: var(--surface-elevated); }
+[data-recruitment-workspace] th { color: var(--text-secondary); font-weight: 600; padding-top: 14px; padding-bottom: 14px; }
+[data-recruitment-workspace] tbody tr { transition: background-color .15s; }
+[data-recruitment-workspace] tbody tr:hover { background: var(--surface-elevated); }
+[data-recruitment-workspace] td { padding-top: 14px; padding-bottom: 14px; }
+body:has([data-recruitment-workspace]) :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+body:has([data-recruitment-workspace]) [role="dialog"] {
+  border: 1px solid var(--border);
+  box-shadow: var(--w-shadow-drag);
+}
+body:has([data-recruitment-workspace]) [role="dialog"] > div:first-of-type {
+  background: var(--surface-elevated);
+}
+[data-recruitment-workspace] .recruitment-empty > span {
+  background: var(--surface-elevated);
+  color: var(--primary);
+  border-radius: 20px;
+  width: 64px;
+  height: 64px;
+}
+[data-recruitment-workspace] .recruitment-empty svg { color: var(--primary); }
+@media (max-width: 639px) {
+  [data-recruitment-workspace] .recruitment-header { padding: 8px 4px; }
+  [data-recruitment-workspace] [data-recruitment-screen] > div > header { padding: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  body:has([data-recruitment-workspace]) *, body:has([data-recruitment-workspace]) *::before,
+  body:has([data-recruitment-workspace]) *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Keep the same job controls and data in both layouts. */
+@media (min-width: 1024px) {
+  [data-recruitment-workspace] .recruitment-job-list > li > div:first-child {
+    display: grid;
+    grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 1fr) minmax(200px, 1fr);
+    column-gap: 24px;
+    align-items: center;
+  }
+  [data-recruitment-workspace] .recruitment-job-list > li > div:first-child > div:first-child { grid-column: 1 / -1; }
+}
+[data-recruitment-screen="settings"] > div > div > section,
+[data-recruitment-screen="sheets"] section,
+[data-recruitment-screen="outreach"] section { scroll-margin-top: 24px; }
+[data-recruitment-screen="pipeline"] section[aria-label] { border-radius: 18px; }
+[data-recruitment-screen="pipeline"] section[aria-label] > header { padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+[data-recruitment-screen="email"] .recruitment-inbox { border-radius: 20px; }
+[data-recruitment-screen="email"] .recruitment-inbox > div > div:first-child { background: var(--surface-elevated); }
+
+/* Reel palette: teal actions, purple AI, blue/cyan charts and semantic green/amber/orange/red. */
+body:has([data-recruitment-workspace]) { --recruitment-gradient: #087f9c; }
+[data-recruitment-workspace] :is(.recruitment-primary, button.bg-primary),
+body:has([data-recruitment-workspace]) [role="dialog"] .recruitment-primary { background: var(--recruitment-gradient); color: white; }
+body:has([data-recruitment-workspace]) button.recruitment-ai,
+body:has([data-recruitment-workspace]) .recruitment-primary.recruitment-ai {
+  background: linear-gradient(110deg, #2563eb, #9333ea 65%, #c026d3);
+  border-color: #9333ea;
+  color: white;
+}
+[data-recruitment-workspace] .recruitment-hero {
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 20px;
+  padding: 20px 22px;
+  box-shadow: var(--w-shadow);
+}
+[data-recruitment-workspace] .recruitment-workbench { display: grid; gap: 20px; align-items: start; }
+@media(min-width:1024px) { [data-recruitment-workspace] .recruitment-workbench { grid-template-columns: 260px minmax(0,1fr); } }
+[data-recruitment-workspace] .recruitment-section-nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border-subtle); box-shadow: var(--w-shadow); }
+@media(min-width:1024px) { [data-recruitment-workspace] .recruitment-section-nav { flex-direction: column; position: sticky; top: 20px; } }
+[data-recruitment-workspace] .recruitment-section-nav button { text-align: left; padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 500; color: var(--text-secondary); transition: background-color .2s, color .2s; }
+[data-recruitment-workspace] .recruitment-section-nav button:hover { background: var(--surface-elevated); color: var(--text-primary); }
+[data-recruitment-workspace] .recruitment-section-nav button[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary-dark); font-weight: 600; }
+.dark [data-recruitment-workspace] .recruitment-section-nav button[aria-pressed="true"] { color: var(--primary); }
+[data-recruitment-workspace] .recruitment-queue { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
+[data-recruitment-workspace] .recruitment-queue > button { padding: 18px 20px; text-align: left; border: 1px solid var(--border-subtle); border-radius: 18px; background: var(--surface); box-shadow: var(--w-shadow); transition: transform .2s, box-shadow .2s; }
+[data-recruitment-workspace] .recruitment-queue > button:hover { transform: translateY(-2px); box-shadow: var(--w-shadow-hover); }
+[data-recruitment-workspace] .recruitment-queue > button[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--primary), var(--w-shadow); }
+[data-recruitment-workspace] .recruitment-queue strong { display: block; font-family: var(--font-display); font-size: 28px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+[data-recruitment-workspace] .recruitment-queue span { display: block; color: var(--text-secondary); font-size: 14px; }
+
+[data-recruitment-workspace] [hidden], [data-recruitment-screen] [hidden] { display: none !important; }
+
+@media(max-width:639px) {
+  [data-recruitment-workspace] .recruitment-queue { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+  [data-recruitment-workspace] .recruitment-queue > button { padding: 14px 10px; border-radius: 16px; }
+  [data-recruitment-workspace] .recruitment-queue strong { font-size: 24px; }
+  [data-recruitment-workspace] .recruitment-queue span { font-size: 12px; }
+  [data-recruitment-workspace] nav[aria-label="Offer list"] { max-height: 240px; }
+}
+
+/* Cards on the hub and the settings screens: white, a hairline, a soft shadow (revamp: no blur). */
+[data-recruitment-workspace] .recruitment-card,
+[data-recruitment-workspace] .recruitment-queue > button,
+[data-recruitment-workspace] .recruitment-section-nav {
+  background: var(--surface);
+  border-color: var(--border-subtle);
+  box-shadow: var(--w-shadow);
+}
+[data-recruitment-workspace] .halo-top { display: grid; gap: 12px; }
+@media(min-width:900px) { [data-recruitment-workspace] .halo-top { grid-template-columns: minmax(0,1.3fr) minmax(0,1fr); } }
+[data-recruitment-workspace] .halo-person { border-radius: 20px; }
+
+
+[data-recruitment-workspace] .hub-split { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 900px) {
+  [data-recruitment-workspace] .hub-split { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+}
+[data-recruitment-workspace] .hub-bubble { box-shadow: 0 6px 17px rgba(16,24,40,.14); transition: transform 180ms ease, box-shadow 180ms ease; }
+[data-recruitment-workspace] .hub-bubble[aria-pressed="true"] { outline: 2px solid var(--primary); outline-offset: 3px; }
+[data-recruitment-workspace] .hub-interview-hero {
+  background: linear-gradient(135deg, #0e6278, #087f9c 60%, #1497b8);
+  box-shadow: 0 12px 28px rgba(8,127,156,.28);
+}
+[data-recruitment-workspace] .hub-tile { transition: transform 200ms ease, box-shadow 200ms ease; }
+[data-recruitment-workspace] .hub-tile:hover { box-shadow: var(--w-shadow-hover); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-recruitment-workspace] [id^="hub-panel-"] { animation: recruitment-enter 220ms ease-out; }
+  [data-recruitment-workspace] :is(.hub-bubble, .hub-tile):hover { transform: translateY(-3px); }
+  @keyframes recruitment-enter { from { opacity: .55; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+}

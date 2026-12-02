@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useParams } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import { Toast } from '@/frontend/components/ui/Toast';
@@ -15,17 +16,23 @@ import { SOPChecklistSettingsSection } from './SOPChecklistSettingsSection';
 import { SOPVisionTestingModal } from './SOPVisionTestingModal';
 import SOPAiLearningLoop from './SOPAiLearningLoop';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
+import { normalizeSopRole, resolveSopUserRole, type SopMembershipLike } from './resolveSopRole';
+
+export { resolveSopUserRole, type SopMembershipLike };
 
 interface SOPDashboardProps {
     propertyId?: string;
     propertyIds?: string[];
+    organizationId?: string;
     propertySelector?: React.ReactNode;
     headerRight?: React.ReactNode;
 }
 
-const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, propertySelector, headerRight }) => {
+const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, organizationId, propertySelector, headerRight }) => {
     const isMultiProperty = !!propertyIds && propertyIds.length > 0;
-    const { membership } = useAuth();
+    const { user, membership, isLoading: authLoading, isMembershipLoading } = useAuth();
+    const routeParams = useParams() as Record<string, string | string[] | undefined> | null;
+    const routeOrgId = typeof routeParams?.orgId === 'string' ? routeParams.orgId : undefined;
 
     // Parse initial view and parameters from URL or sessionStorage
     const initialParams = (() => {
@@ -77,9 +84,15 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
     const [viewingPropertyId, setViewingPropertyId] = useState<string | null>(initialParams.propId);
     const [showVisionLab, setShowVisionLab] = useState(false);
 
-    // Sync active view and parameters to sessionStorage & URL so refreshing stays on the exact current view
+    const [isLoading, setIsLoading] = useState(true);
+    const [userRole, setUserRole] = useState<string>('');
+    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+    const [historyFilter, setHistoryFilter] = useState<'all' | 'due' | 'missed' | 'completed'>('all');
+    const { invalidateCache } = useDataCache();
+
+    // Sync active view and parameters to sessionStorage & URL once auth/role state settles
     useEffect(() => {
-        if (typeof window === 'undefined') return;
+        if (typeof window === 'undefined' || isLoading) return;
         try {
             sessionStorage.setItem(`sop_active_view_${propertyId || 'global'}`, activeView);
 
@@ -102,63 +115,50 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                     url.searchParams.delete('completionId');
                     url.searchParams.delete('completionDate');
                 }
-                window.history.replaceState(window.history.state, '', url.toString());
+                const nextUrl = url.toString();
+                if (nextUrl !== window.location.href) {
+                    window.history.replaceState(window.history.state, '', nextUrl);
+                }
             }
         } catch {}
-    }, [activeView, propertyId, selectedTemplateId, selectedCompletionId, selectedCompletionDate, viewingCompletionId, viewingCompletionTemplateId]);
-
-    const [isLoading, setIsLoading] = useState(true);
-    const [userRole, setUserRole] = useState<string>('');
-    const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
-    const [historyFilter, setHistoryFilter] = useState<'all' | 'due' | 'missed' | 'completed'>('all');
-    const { invalidateCache } = useDataCache();
+    }, [activeView, isLoading, propertyId, selectedTemplateId, selectedCompletionId, selectedCompletionDate, viewingCompletionId, viewingCompletionTemplateId]);
 
     useEffect(() => {
-        // Determine user role for this property
-        const fetchUserRole = async () => {
-            try {
-                if (propertyId) {
-                    const property = membership?.properties?.find(p => p.id === propertyId);
-                    if (property?.role) {
-                        setUserRole(property.role);
-                    } else if (membership?.org_role) {
-                        setUserRole(membership.org_role);
-                    } else {
-                        setUserRole('staff');
-                    }
-                } else if (isMultiProperty && propertyIds) {
-                    // Check if they are an admin on ANY of the properties being viewed
-                    const hasAdminRole = membership?.properties?.some(p => 
-                        propertyIds.includes(p.id) && 
-                        ['property_admin', 'org_admin', 'org_super_admin', 'master_admin', 'ops_super_admin'].includes(p.role?.toLowerCase() || '')
-                    );
-                    
-                    if (hasAdminRole) {
-                        setUserRole('property_admin');
-                    } else if (membership?.org_role) {
-                        setUserRole(membership.org_role);
-                    } else {
-                        setUserRole('staff');
-                    }
-                } else {
-                    setUserRole(membership?.org_role || 'staff');
-                }
-            } catch (err) {
-                console.error('Error fetching user role:', err);
-            } finally {
-                setIsLoading(false);
-            }
+        // Wait for auth & membership before falling back to 'staff' so admins aren't bounced to 'history'
+        if (authLoading || isMembershipLoading || (Boolean(user) && !membership)) {
+            setIsLoading(true);
+            return;
+        }
+        try {
+            const resolved = resolveSopUserRole({
+                membership,
+                propertyId,
+                propertyIds,
+                organizationId,
+                routeOrgId,
+            });
+            setUserRole(resolved.userRole);
+        } catch (err) {
+            console.error('Error fetching user role:', err);
+        } finally {
+            setIsLoading(false);
+        }
+    }, [propertyId, propertyIds, organizationId, routeOrgId, membership, authLoading, isMembershipLoading, user]);
+
+    const { normalizedUserRole, isAdmin, isOrgSuperAdmin } = (() => {
+        const resolved = resolveSopUserRole({
+            membership,
+            propertyId,
+            propertyIds,
+            organizationId,
+            routeOrgId,
+        });
+        return {
+            normalizedUserRole: userRole ? normalizeSopRole(userRole) : resolved.userRole,
+            isAdmin: resolved.isAdmin,
+            isOrgSuperAdmin: resolved.isOrgSuperAdmin,
         };
-
-        fetchUserRole();
-    }, [propertyId, propertyIds, membership, isMultiProperty]);
-
-    const isAdmin = ['property_admin', 'org_admin', 'org_super_admin', 'master_admin', 'ops_super_admin'].includes(userRole.toLowerCase());
-    const isOrgSuperAdmin = Boolean(
-        membership?.is_master_admin ||
-        (membership?.org_role && ['org_super_admin', 'master_admin', 'ops_super_admin'].includes(membership.org_role.toLowerCase())) ||
-        ['org_super_admin', 'master_admin', 'ops_super_admin'].includes((userRole || '').toLowerCase())
-    );
+    })();
 
     // Non-admin users should only be defaulted to history if currently on admin-only 'list' view
     useEffect(() => {
@@ -437,9 +437,17 @@ const SOPDashboard: React.FC<SOPDashboardProps> = ({ propertyId, propertyIds, pr
                                     />
                                 )}
 
+                                {activeView === 'settings' && isAdmin && !propertyId && (
+                                    <div className="p-8 text-center text-slate-500">
+                                        <p className="text-sm font-semibold text-slate-700">Select a specific property</p>
+                                        <p className="text-xs text-slate-400 mt-1">Checklist settings are configured per property. Choose a property from the selector above.</p>
+                                    </div>
+                                )}
+
                                 {activeView === 'learning' && (
                                     <SOPAiLearningLoop
                                         propertyId={propertyId}
+                                        organizationId={organizationId}
                                         isOrgSuperAdmin={isOrgSuperAdmin}
                                     />
                                 )}

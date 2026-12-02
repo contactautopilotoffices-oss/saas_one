@@ -53,6 +53,7 @@ class Query implements PromiseLike<Result> {
   private head = false;
   private rows: Row[] = [];
   private values: Row = {};
+  private conflictColumns=["id"];
   private where: string[] = [];
   private params: unknown[] = [];
   private orderBy: string[] = [];
@@ -84,7 +85,8 @@ class Query implements PromiseLike<Result> {
     this.rows = Array.isArray(rows) ? rows : [rows];
     return this;
   }
-  upsert(rows: Row | Row[]) {
+  upsert(rows: Row | Row[],options?:{onConflict?:string}) {
+    this.conflictColumns=(options?.onConflict??"id").split(",");
     this.op = "upsert";
     this.rows = Array.isArray(rows) ? rows : [rows];
     return this;
@@ -162,7 +164,7 @@ class Query implements PromiseLike<Result> {
     const value = raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(["\\])/g, "$1") : raw;
     if (op === "plfts") return `${column} @@ plainto_tsquery('english', ${this.p(value)})`;
     if (op === "phfts") return `${column} @@ phraseto_tsquery('english', ${this.p(value)})`;
-    const sql = { ilike: "ilike", gte: ">=", lte: "<=", neq: "<>", eq: "=" }[op];
+    const sql = { ilike: "ilike", gte: ">=", lte: "<=", gt: ">", lt: "<", neq: "<>", eq: "=" }[op];
     if (!sql) throw new Error(`or(): unsupported operator ${op}`);
     if (op === "ilike") return `${column} ilike ${this.p(value)}`;
     return `${column} ${sql} ${this.p(/^\d+$/.test(value) ? Number(value) : value)}`;
@@ -171,8 +173,16 @@ class Query implements PromiseLike<Result> {
     this.where.push(`${column} ilike ${this.p(pattern)}`);
     return this;
   }
+  contains(column: string, value: unknown) {
+    if (Array.isArray(value) && column === "applied_position_ids") {
+      this.where.push(`${column} @> ${this.p(`{${value.join(",")}}`)}::uuid[]`);
+      return this;
+    }
+    this.where.push(`${column} @> ${this.p(value)}::jsonb`);
+    return this;
+  }
   order(column: string, options?: { ascending?: boolean; nullsFirst?: boolean }) {
-    const nulls = options?.nullsFirst === false ? " nulls last" : "";
+    const nulls = options?.nullsFirst === false ? " nulls last" : options?.nullsFirst === true ? " nulls first" : "";
     this.orderBy.push(`${column} ${options?.ascending === false ? "desc" : "asc"}${nulls}`);
     return this;
   }
@@ -224,7 +234,7 @@ class Query implements PromiseLike<Result> {
       sql = `insert into ${table} (${cols.join(", ")}) values ${tuples.join(", ")}`;
       if (this.op === "upsert") {
         const updates = cols.filter((c) => c !== "id").map((c) => `${c} = excluded.${c}`);
-        sql += ` on conflict (id) do update set ${updates.join(", ")}`;
+        sql += ` on conflict (${this.conflictColumns.join(",")}) do update set ${updates.join(", ")}`;
       }
       sql += ` returning ${this.returning ?? "*"}`;
     }
@@ -251,6 +261,7 @@ export function pgliteSupabase(db: PGlite): SupabaseClient {
         const keys = Object.keys(args);
         const params = keys.map((k) => bind(args[k]));
         const rows = (await db.query<Row>(`select * from public.${name}(${keys.map((k, i) => `${k} => $${i + 1}`).join(", ")})`, params)).rows;
+        if (name === 'candidate_identity_matches') return { data: rows.map(row => row[name]), error: null };
         if (rows.length === 1 && Object.keys(rows[0]).length === 1 && name in rows[0]) return { data: rows[0][name], error: null };
         return { data: rows, error: null };
       } catch (error) {

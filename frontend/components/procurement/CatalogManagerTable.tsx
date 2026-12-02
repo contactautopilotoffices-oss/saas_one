@@ -1242,13 +1242,13 @@ export default function CatalogManagerTable({
 
             {/* ── Table ────────────────────────────────────────────────────── */}
             <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-xs">
-                <div className="overflow-x-auto max-h-[62vh]">
+                <div className="overflow-x-auto max-h-[72vh]">
                     <table className="w-full text-xs border-collapse">
                         <thead className="sticky top-0 z-10 shadow-xs">
                             {/* Column Header Titles */}
                             <tr className="bg-slate-100 text-slate-500 text-[10px] font-black uppercase tracking-widest text-left">
                                 {canManage && (
-                                    <th className="py-2.5 px-3 w-10 border-b border-slate-200 text-center">
+                                    <th className="py-2.5 px-3 min-w-[44px] w-11 border-b border-slate-200 text-center">
                                         <button
                                             type="button"
                                             onClick={toggleSelectAll}
@@ -1259,16 +1259,16 @@ export default function CatalogManagerTable({
                                         </button>
                                     </th>
                                 )}
-                                <th className="py-2.5 px-2 w-20 border-b border-slate-200">Sr. No.</th>
-                                <th className="py-2.5 px-2 w-20 border-b border-slate-200">Image</th>
-                                <th className="py-2.5 px-2 min-w-[200px] border-b border-slate-200">Item Description</th>
-                                <th className="py-2.5 px-2 w-36 border-b border-slate-200">Category</th>
-                                <th className="py-2.5 px-2 w-28 border-b border-slate-200">Unit</th>
-                                <th className="py-2.5 px-2 w-36 border-b border-slate-200">Brands</th>
-                                <th className="py-2.5 px-2 w-32 border-b border-slate-200">Final Rate</th>
+                                <th className="py-2.5 px-2 min-w-[70px] border-b border-slate-200">Sr. No.</th>
+                                <th className="py-2.5 px-2 min-w-[76px] border-b border-slate-200">Image</th>
+                                <th className="py-2.5 px-2 min-w-[230px] border-b border-slate-200">Item Description</th>
+                                <th className="py-2.5 px-2 min-w-[125px] border-b border-slate-200">Category</th>
+                                <th className="py-2.5 px-2 min-w-[96px] border-b border-slate-200">Unit</th>
+                                <th className="py-2.5 px-2 min-w-[130px] border-b border-slate-200">Brands</th>
+                                <th className="py-2.5 px-2 min-w-[115px] border-b border-slate-200">Final Rate</th>
                                 <th className="py-2.5 px-3 min-w-[220px] border-b border-slate-200">Assigned Properties</th>
                                 <th className="py-2.5 px-3 min-w-[180px] border-b border-slate-200">Assigned Vendors</th>
-                                {canManage && <th className="py-2.5 px-2 w-24 border-b border-slate-200 text-right">Actions</th>}
+                                {canManage && <th className="py-2.5 px-2 min-w-[88px] border-b border-slate-200 text-right">Actions</th>}
                             </tr>
 
                             {/* ── Column Filters Row ────────────────────────────── */}

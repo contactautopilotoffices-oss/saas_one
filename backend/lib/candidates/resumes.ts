@@ -21,9 +21,11 @@ import {
   MAX_RESUME_BYTES, RESUME_BATCH, RESUME_BUCKET, RESUME_DELETE_BATCH, RESUME_EXPORT_MAX, RESUME_LINK_BATCH, RESUME_LINK_SECONDS,
   RESUME_LIST_PAGE_SIZE, RESUME_TYPES,
 } from "./config";
-import { firstSourcing, flagKnownPeople, sourceColumns, sourceColumnsMissing } from "./known";
+import { firstSourcing, flagKnownPeople, sourceColumnsMissing } from "./known";
 import { CandidateActionError } from "./records";
+import { loadRecruitmentConfig } from "./requisitions";
 import { fileExtension } from "./resume-pick";
+import { resumeSourceLabel, sourceFromResumeName } from "./resume-source";
 import {
   MATCH_REASON_LABELS, SOURCE_KINDS, TEXT_STATUS_LABELS,
   type PreparedUpload, type ResumeConfirmResponse, type ResumeFile, type ResumeFilesResponse, type ResumeLinksResponse,
@@ -39,6 +41,7 @@ type StorageResult<T> = Promise<{ data: T | null; error: { message: string } | n
 
 /** The slice of storage.from(RESUME_BUCKET) this module uses; the tests pass a fake. */
 export interface ResumeStorage {
+  upload?(path: string, bytes: Uint8Array, options: { contentType: string; upsert: boolean }): StorageResult<unknown>;
   createSignedUploadUrl(path: string, options?: { upsert: boolean }): StorageResult<{ signedUrl: string; token: string; path: string }>;
   createSignedUrl(path: string, expiresIn: number, options?: { download?: string | boolean }): StorageResult<{ signedUrl: string }>;
   createSignedUrls(paths: string[], expiresIn: number): StorageResult<{ path: string | null; signedUrl: string | null; error: string | null }[]>;
@@ -78,6 +81,7 @@ interface ResumeRow {
   // Migration 20261116000004 (owner 2026-11-16): where the upload came from, and a second CV of the same person.
   source_kind?: SourceKind | null;
   source_name?: string | null;
+  sourced_role?: string | null;
   duplicate_state?: "pending" | "updated" | null;
 }
 
@@ -115,6 +119,7 @@ function toFile(row: ResumeRow, names: Map<string, string> = new Map()): ResumeF
     matchReason: row.match_reason ?? null,
     sourceKind: row.source_kind ?? null,
     sourceName: row.source_name ?? null,
+    sourcedRole: row.sourced_role ?? null,
     duplicateState: row.duplicate_state ?? null,
     alreadyKnown: null,
   };
@@ -159,13 +164,13 @@ async function attachAlreadyKnown(client: SupabaseClient, orgId: string, files: 
 export async function resolveDuplicate(client: SupabaseClient, storage: ResumeStorage, orgId: string, by: { id: string; name: string | null }, id: unknown, action: unknown): Promise<void> {
   if (action !== "update" && action !== "delete") throw new CandidateActionError(400, 'Say what to do: "update" or "delete".');
   const row = await getRow(client, orgId, id, false);
-  const { data, error } = await client.from(TABLE).select("id, candidate_id, file_name, duplicate_state").eq("organization_id", orgId).eq("id", row.id).maybeSingle();
+  const { data, error } = await client.from(TABLE).select("id, candidate_id, file_name, duplicate_state, duplicate_resolved_at").eq("organization_id", orgId).eq("id", row.id).maybeSingle();
   if (error) {
     if (sourceColumnsMissing(error)) throw new CandidateActionError(503, "This needs a database update first: run 20261116000004_sourcing_duplicates.sql in Supabase.");
     fail("load the file", error);
   }
-  const file = data as { id: string; candidate_id: string | null; file_name: string; duplicate_state: string | null } | null;
-  if (!file || file.duplicate_state !== "pending") throw new CandidateActionError(409, "This file is no longer waiting for a decision.");
+  const file = data as { id: string; candidate_id: string | null; file_name: string; duplicate_state: string | null; duplicate_resolved_at: string | null } | null;
+  if (!file || file.duplicate_state !== "pending" || file.duplicate_resolved_at) throw new CandidateActionError(409, "This file is no longer waiting for a decision.");
   const { recordAction } = await import("./actions");
   if (action === "update") {
     const now = new Date().toISOString();
@@ -196,6 +201,9 @@ function migrationMissing(error: { code?: string; message?: string } | null | un
 }
 
 function fail(context: string, error: unknown): never {
+  if (/sourced_role/.test((error as { message?: string } | null)?.message ?? "")) {
+    throw new CandidateActionError(503, "Resume designations need a database update first: run 20261122000001_resume_sourcing.sql in Supabase.");
+  }
   if (migrationMissing(error as { code?: string } | null)) {
     console.error(`[candidates] ${context}: migration 20261107000002 not applied`, error);
     throw new CandidateActionError(503, RESUME_MIGRATION_MESSAGE);
@@ -265,10 +273,14 @@ function parseIds(value: unknown, max: number): string[] {
 
 // Upload ---------------------------------------------------------------------------------------------------------------
 
+const ResumeSourceInput = z.object({ kind: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).nullable(), name: z.string().trim().max(120).nullable() });
+const SourcedRoleInput = z.string().trim().max(200).nullable();
+
 const PrepareInput = z.object({
   device: z.string().max(200).nullish(),
   /** Owner 2026-11-16: where these resumes came from (optional). */
-  source: z.object({ kind: z.enum(SOURCE_KINDS).nullable(), name: z.string().max(200).nullable() }).nullish(),
+  source: ResumeSourceInput.nullish(),
+  sourcedRole: SourcedRoleInput.optional(),
   files: z
     .array(
       z.object({
@@ -278,6 +290,8 @@ const PrepareInput = z.object({
         sha256: z.string().regex(/^[0-9a-f]{64}$/),
         modifiedAt: z.string().max(40).nullish(),
         folder: z.string().max(1000).nullish(),
+        source: ResumeSourceInput.optional(),
+        sourcedRole: SourcedRoleInput.optional(),
       }),
     )
     .min(1)
@@ -304,6 +318,14 @@ export async function prepareResumeUploads(
   const parsed = PrepareInput.safeParse(input);
   if (!parsed.success) {
     throw new CandidateActionError(400, `Send files (1 to ${RESUME_BATCH}: index, name, size, sha256, modifiedAt, folder) and the device.`);
+  }
+  const custom = [parsed.data.source, ...parsed.data.files.map(f => f.source)].filter(source => source?.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind));
+  if (custom.length) {
+    const { sources } = (await loadRecruitmentConfig(client, orgId)).outreach;
+    for (const source of custom) {
+      if (!Object.hasOwn(sources, source!.kind!)) throw new CandidateActionError(400, "Choose a configured source category.");
+      source!.name ||= sources[source!.kind!];
+    }
   }
   const device = cleanDevice(parsed.data.device);
   // Owner 2026-11-11: an upload is always filed under a person ("since your last upload" goes by it). The route takes
@@ -332,8 +354,6 @@ export async function prepareResumeUploads(
   // which used to fail that person's batch of up to 50 files. The one refused now reads the rows again, finds the
   // other person's row and goes round once more, so nothing of its batch is lost and the file is stored once.
   const now = new Date().toISOString();
-  // Owner 2026-11-16: where the upload came from, on every row of it (nothing when the upload did not say).
-  const source = sourceColumns(parsed.data.source ? { kind: parsed.data.source.kind, name: parsed.data.source.name } : null);
   let slots: { index: number; id: string; path: string; contentType: string }[] = [];
   let repeats: Repeat[] = [];
   for (let round = 1; ; round += 1) {
@@ -375,6 +395,7 @@ export async function prepareResumeUploads(
       }
       const id = row?.id ?? randomUUID();
       const path = `${orgId}/${id}${ext}`;
+      const source = f.source ?? parsed.data.source ?? sourceFromResumeName(f.name);
       const values = {
         file_name: f.name.trim(),
         file_type: contentType,
@@ -387,13 +408,17 @@ export async function prepareResumeUploads(
         uploaded_by: user.id,
         uploaded_by_email: user.email,
         updated_at: now,
-        ...source,
+        // An older caller retrying an unfinished upload must not erase an already chosen source.
+        ...(!row || f.source !== undefined || parsed.data.source
+          ? { source_kind: source.kind, source_name: source.kind ? source.name || null : null } : {}),
+        ...(f.sourcedRole !== undefined || parsed.data.sourcedRole !== undefined
+          ? { sourced_role: (f.sourcedRole !== undefined ? f.sourcedRole : parsed.data.sourcedRole) || null } : {}),
       };
       if (row) {
         // A removed file coming back is read again from the start (its old verdict and text are gone).
         const reset = comingBack ? { text_status: "pending", text_error: null, text_attempts: 0, resume_text: null, extract_status: "pending", extract_error: null, candidate_id: null, match_reason: null, matched_at: null } : {};
         let { error: upErr } = await client.from(TABLE).update({ ...values, ...reset }).eq("id", id).eq("organization_id", orgId);
-        if (upErr && sourceColumnsMissing(upErr)) ({ error: upErr } = await client.from(TABLE).update({ ...withoutSource(values), ...reset }).eq("id", id).eq("organization_id", orgId));
+        if (upErr && !/sourced_role/.test(upErr.message ?? "") && sourceColumnsMissing(upErr)) ({ error: upErr } = await client.from(TABLE).update({ ...withoutSource(values), ...reset }).eq("id", id).eq("organization_id", orgId));
         if (upErr) fail("prepare the upload", upErr);
       } else {
         inserts.push({ id, organization_id: orgId, sha256: f.sha256, created_at: now, ...values });
@@ -404,7 +429,7 @@ export async function prepareResumeUploads(
       // One statement: either every row is in, or none is, so going round again starts clean.
       let { error: insErr } = await client.from(TABLE).insert(inserts);
       // Before migration 20261116000004 the source columns do not exist: the rows go in without them.
-      if (insErr && sourceColumnsMissing(insErr)) ({ error: insErr } = await client.from(TABLE).insert(inserts.map(withoutSource)));
+      if (insErr && !/sourced_role/.test(insErr.message ?? "") && sourceColumnsMissing(insErr)) ({ error: insErr } = await client.from(TABLE).insert(inserts.map(withoutSource)));
       if (insErr && (insErr as { code?: string }).code === UNIQUE_VIOLATION && round < PREPARE_ROUNDS) continue;
       if (insErr) fail("prepare the upload", insErr);
     }
@@ -466,14 +491,15 @@ async function recordRepeats(client: SupabaseClient, orgId: string, by: { id: st
 }
 
 /** The repeats still open, newest first, for the "Already in the database" section. */
-export async function listRepeats(client: SupabaseClient, orgId: string, limit = 20): Promise<{ repeats: ResumeRepeat[]; total: number }> {
+export async function listRepeats(client: SupabaseClient, orgId: string, limit = 20, page = 1): Promise<{ repeats: ResumeRepeat[]; total: number }> {
   const { data, error, count } = await client
     .from(REPEATS)
     .select("id, file_id, candidate_id, uploaded_by_name, created_at", { count: "exact" })
     .eq("organization_id", orgId)
     .is("dismissed_at", null)
     .order("created_at", { ascending: false })
-    .limit(limit);
+    .order("id")
+    .range((page - 1) * limit, page * limit - 1);
   if (error) {
     if (repeatsMissing(error)) return { repeats: [], total: 0 };
     fail("load the repeated uploads", error);
@@ -496,6 +522,19 @@ export async function listRepeats(client: SupabaseClient, orgId: string, limit =
     }),
     total: count ?? rows.length,
   };
+}
+
+/** Clear both review queues while retaining every file and its history. */
+export async function clearDuplicateReview(client: SupabaseClient, orgId: string, userId: string): Promise<void> {
+  const now = new Date().toISOString();
+  const [duplicates, repeats] = await Promise.all([
+    client.from(TABLE).update({ duplicate_resolved_at: now, duplicate_resolved_by: userId })
+      .eq("organization_id", orgId).eq("duplicate_state", "pending").is("duplicate_resolved_at", null),
+    client.from(REPEATS).update({ dismissed_at: now, dismissed_by: userId })
+      .eq("organization_id", orgId).is("dismissed_at", null),
+  ]);
+  const error = duplicates.error ?? repeats.error;
+  if (error) fail("clear the review lists", error);
 }
 
 /** HR has seen the repeat: it leaves the section (the history entry stays). */
@@ -566,6 +605,8 @@ export async function confirmResumeUploads(
 // Listing --------------------------------------------------------------------------------------------------------------
 
 export interface ResumeListQuery {
+  source?: string;
+  sourcedRole?: string;
   /** ISO date-times; a file with no download date is left out when either is set. */
   from: string | null;
   to: string | null;
@@ -579,7 +620,7 @@ export interface ResumeListQuery {
    * Linked to a candidate or not (phase 2); "rejected" lists the files removed as not resumes, "other" the kept
    * documents; "duplicate" (owner 2026-11-16) the files that matched a person already in the database.
    */
-  link: "" | "linked" | "unlinked" | "rejected" | "other" | "attention" | "duplicate";
+  link: "" | "linked" | "unlinked" | "rejected" | "other" | "attention" | "duplicate" | "reading";
   page: number;
   pageSize: number;
 }
@@ -596,8 +637,10 @@ export function parseResumeQuery(params: URLSearchParams): ResumeListQuery {
     to: parseIso(params.get("to")),
     q: (params.get("q") ?? "").trim().slice(0, 120),
     device: cleanDevice(params.get("device")),
+    source: /^[a-z][a-z0-9_]{0,39}$/.test(params.get("source") ?? "") ? params.get("source")! : "",
+    sourcedRole: (params.get("sourcedRole") ?? "").trim().slice(0, 200),
     candidateId: candidateId && UUID.test(candidateId) ? candidateId.toLowerCase() : null,
-    link: link === "linked" || link === "unlinked" || link === "rejected" || link === "other" || link === "attention" || link === "duplicate" ? link : "",
+    link: link === "linked" || link === "unlinked" || link === "rejected" || link === "other" || link === "attention" || link === "duplicate" || link === "reading" ? link : "",
     page,
     pageSize,
   };
@@ -621,6 +664,11 @@ function applyQuery<Q extends Filterable<Q>>(query: Q, q: ResumeListQuery): Q {
   if (q.from) query = query.gte("downloaded_at", q.from);
   if (q.to) query = query.lte("downloaded_at", q.to);
   if (q.q) query = query.ilike("file_name", `%${escapeLike(q.q)}%`);
+  if (q.sourcedRole) query = query.ilike("sourced_role", `%${escapeLike(q.sourcedRole)}%`);
+  if (q.source === "linkedin") query = query.eq("source_kind", "portal").ilike("source_name", "LinkedIn");
+  else if (q.source === "unknown") query = query.is("source_kind", null);
+  else if (q.source === "portal") query = query.eq("source_kind", "portal").or("source_name.is.null,source_name.not.ilike.LinkedIn");
+  else if (q.source) query = query.eq("source_kind", q.source);
   if (q.device === NO_DEVICE) query = query.is("device_label", null);
   else if (q.device) query = query.eq("device_label", q.device);
   if (q.candidateId) query = query.eq("candidate_id", q.candidateId);
@@ -629,7 +677,8 @@ function applyQuery<Q extends Filterable<Q>>(query: Q, q: ResumeListQuery): Q {
   // Owner 2026-11-11: the files HR has to look at: text that could not be read, or details that could not.
   else if (q.link === "attention") query = query.or("text_status.eq.unreadable,text_status.eq.failed,extract_status.eq.failed");
   // Owner 2026-11-16: a second CV for a person who already had one, waiting for HR (Update the CV or delete it).
-  else if (q.link === "duplicate") query = query.eq("duplicate_state", "pending");
+  else if (q.link === "duplicate") query = query.eq("duplicate_state", "pending").is("duplicate_resolved_at", null);
+  else if (q.link === "reading") query = query.or("text_status.in.(pending,working,scan,scanning),and(text_status.eq.ready,extract_status.in.(pending,working))");
   return query;
 }
 
@@ -647,14 +696,38 @@ export async function listResumeFiles(client: SupabaseClient, orgId: string, q: 
       : base.order("downloaded_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
     return ordered.range(from, from + q.pageSize - 1);
   };
-  let { data, error, count } = await run(COLUMNS + SOURCE_COLUMNS);
-  if (error && sourceColumnsMissing(error)) ({ data, error, count } = await run(COLUMNS));
+  let { data, error, count } = await run(COLUMNS + SOURCE_COLUMNS + ", sourced_role");
+  if (error && /sourced_role/.test(error.message ?? "") && !q.sourcedRole) ({ data, error, count } = await run(COLUMNS + SOURCE_COLUMNS));
+  if (error && sourceColumnsMissing(error) && !q.source && !q.sourcedRole) ({ data, error, count } = await run(COLUMNS));
   if (error) fail("load the resumes", error);
   const rows = (data ?? []) as unknown as ResumeRow[];
   const names = await candidateNames(client, orgId, rows.map((r) => r.candidate_id));
   const files = rows.map((row) => toFile(row, names));
   await attachAlreadyKnown(client, orgId, files);
   return { files, total: count ?? 0, page: q.page, pageSize: q.pageSize };
+}
+
+/** Changes the resume's labels without overwriting the candidate's current job title or original source. */
+export async function updateResumeMetadata(client: SupabaseClient, orgId: string, id: string, input: unknown): Promise<void> {
+  if (!UUID.test(id)) throw new CandidateActionError(400, "id must be a uuid.");
+  const parsed = z.object({ source: ResumeSourceInput, sourcedRole: SourcedRoleInput }).safeParse(input);
+  if (!parsed.success) throw new CandidateActionError(400, "Check the source and designation (up to 200 characters).");
+  const { source, sourcedRole } = parsed.data;
+  if (source.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind)) {
+    const { sources } = (await loadRecruitmentConfig(client, orgId)).outreach;
+    if (!Object.hasOwn(sources, source.kind)) {
+      const previous = await client.from(TABLE).select("source_kind, source_name").eq("organization_id", orgId).eq("id", id).maybeSingle();
+      if (previous.error) fail("check the original resume source", previous.error);
+      if (previous.data?.source_kind !== source.kind) throw new CandidateActionError(400, "Choose a configured source category.");
+      source.name ||= previous.data.source_name;
+    } else source.name ||= sources[source.kind];
+  }
+  const { data, error } = await client.from(TABLE).update({
+    source_kind: source.kind, source_name: source.kind ? source.name || null : null,
+    sourced_role: sourcedRole || null, updated_at: new Date().toISOString(),
+  }).eq("organization_id", orgId).eq("id", id).eq("status", "ready").select("id").maybeSingle();
+  if (error) fail("save the resume details", error);
+  if (!data) throw new CandidateActionError(404, "That resume is no longer here.");
 }
 
 /** Files, bytes and dates per laptop, in all, and how many are linked, unlinked, still being read or unreadable. */
@@ -735,11 +808,13 @@ async function pageAll(client: SupabaseClient, orgId: string, q: ResumeListQuery
   const rows: ResumeRow[] = [];
   let truncated = false;
   for (let from = 0; ; from += PAGE) {
-    const base = client.from(TABLE).select(columns).eq("organization_id", orgId).eq("status", statusFor(q));
-    const { data, error } = await applyQuery(base, q)
+    const run = (select: string) => applyQuery(client.from(TABLE).select(select).eq("organization_id", orgId).eq("status", statusFor(q)), q)
       .order("downloaded_at", { ascending: false, nullsFirst: false })
       .order("created_at", { ascending: false })
       .range(from, from + PAGE - 1);
+    let { data, error } = await run(columns);
+    if (error && /sourced_role/.test(error.message ?? "") && !q.sourcedRole) ({ data, error } = await run(columns.replace(", sourced_role", "")));
+    if (error && sourceColumnsMissing(error) && !q.source && !q.sourcedRole) ({ data, error } = await run(columns.replace(", sourced_role", "").replace(SOURCE_COLUMNS, "")));
     if (error) fail("list the resumes", error);
     const page = (data ?? []) as unknown as ResumeRow[];
     rows.push(...page);
@@ -779,8 +854,9 @@ export async function resumeFileText(client: SupabaseClient, orgId: string, id: 
 }
 
 /** A download link for one file, valid for RESUME_LINK_SECONDS; the browser saves it under its original name. */
-export async function resumeLink(client: SupabaseClient, storage: ResumeStorage, orgId: string, id: unknown): Promise<{ url: string; fileName: string }> {
+export async function resumeLink(client: SupabaseClient, storage: ResumeStorage, orgId: string, id: unknown, candidateId?: string): Promise<{ url: string; fileName: string }> {
   const row = await getRow(client, orgId, id);
+  if (candidateId && (row.candidate_id !== candidateId || row.status !== "ready")) throw new CandidateActionError(404, "That resume is no longer here.");
   const { data, error } = await storage.createSignedUrl(row.storage_path, RESUME_LINK_SECONDS, { download: downloadName(row.file_name, row.file_type) });
   if (error || !data) fail("make the download link", error);
   return { url: data.signedUrl, fileName: row.file_name };
@@ -850,11 +926,33 @@ export async function resumeLinks(client: SupabaseClient, storage: ResumeStorage
   };
 }
 
+export const READING_CANCELLED = "Reading cancelled by recruiter";
+
+/** Stop queued work without deleting the original file or changing the candidate. */
+export async function cancelResumeReading(client: SupabaseClient, orgId: string, id: unknown): Promise<void> {
+  const row = await getRow(client, orgId, id);
+  const text = await client.from(TABLE).update({ text_status: "failed", text_error: READING_CANCELLED, extract_status: "skipped", extract_error: READING_CANCELLED })
+    .eq("organization_id", orgId).eq("id", row.id).eq("status", "ready").in("text_status", ["pending", "working", "scan", "scanning"]);
+  if (text.error) fail("cancel reading", text.error);
+  const details = await client.from(TABLE).update({ extract_status: "skipped", extract_error: READING_CANCELLED })
+    .eq("organization_id", orgId).eq("id", row.id).eq("status", "ready").eq("text_status", "ready").in("extract_status", ["pending", "working"]);
+  if (details.error) fail("cancel reading", details.error);
+}
+
+/** Readers must discard results when HR cancelled or deleted a file during the external read. */
+export async function resumeReadingStopped(client: SupabaseClient, orgId: string, id: string): Promise<boolean> {
+  const { data, error } = await client.from(TABLE).select("status, extract_error").eq("organization_id", orgId).eq("id", id).maybeSingle();
+  if (error) fail("check resume reading", error);
+  return !data || data.status !== "ready" || data.extract_error === READING_CANCELLED;
+}
+
 /** Removes the stored file and its row (a file uploaded by mistake). Not undoable; the file can be uploaded again. */
 export async function deleteResumeFile(client: SupabaseClient, storage: ResumeStorage, orgId: string, id: unknown): Promise<void> {
   const row = await getRow(client, orgId, id, false);
-  const { error: rmErr } = await storage.remove([row.storage_path]);
-  if (rmErr && !/not found/i.test(rmErr.message)) fail("delete the resume", rmErr);
+  if (!row.storage_path.startsWith(`applications/${orgId}/`)) {
+    const { error: rmErr } = await storage.remove([row.storage_path]);
+    if (rmErr && !/not found/i.test(rmErr.message)) fail("delete the resume", rmErr);
+  }
   const { error } = await client.from(TABLE).delete().eq("id", row.id).eq("organization_id", orgId);
   if (error) fail("delete the resume", error);
 }
@@ -869,7 +967,7 @@ export async function deleteResumeFiles(client: SupabaseClient, storage: ResumeS
   if (error) fail("delete the resumes", error);
   const rows = (data ?? []) as unknown as Pick<ResumeRow, "id" | "storage_path" | "status">[];
   if (!rows.length) return { deleted: 0 };
-  const paths = rows.filter((r) => r.status !== "rejected").map((r) => r.storage_path); // 'other' files still have bytes
+  const paths = rows.filter(r => r.status !== 'rejected' && !r.storage_path.startsWith(`applications/${orgId}/`)).map(r => r.storage_path);
   if (paths.length) {
     const { error: rmErr } = await storage.remove(paths);
     if (rmErr && !/not found/i.test(rmErr.message)) fail("delete the resumes", rmErr);
@@ -891,7 +989,7 @@ export async function resumeWorkbook(
   q: ResumeListQuery,
   linkBase: string,
 ): Promise<{ workbook: ExcelJS.Workbook; count: number; truncated: boolean }> {
-  const [{ rows, truncated }, summary] = await Promise.all([pageAll(client, orgId, q, COLUMNS), resumeSummary(client, orgId)]);
+  const [{ rows, truncated }, summary] = await Promise.all([pageAll(client, orgId, q, COLUMNS + SOURCE_COLUMNS + ", sourced_role"), resumeSummary(client, orgId)]);
   const names = await candidateNames(client, orgId, rows.map((r) => r.candidate_id));
 
   const workbook = new ExcelJS.Workbook();
@@ -903,7 +1001,7 @@ export async function resumeWorkbook(
     { header: "Type", key: "type", width: 8 },
     { header: "Size (KB)", key: "kb", width: 10 },
     { header: "Downloaded on", key: "downloaded", width: 16, style: { numFmt: "dd-mmm-yyyy" } },
-    { header: "Laptop", key: "device", width: 20 },
+    { header: "User", key: "device", width: 20 },
     { header: "Folder", key: "folder", width: 32 },
     { header: "Uploaded by", key: "by", width: 28 },
     { header: "Uploaded on", key: "uploaded", width: 16, style: { numFmt: "dd-mmm-yyyy" } },
@@ -911,6 +1009,8 @@ export async function resumeWorkbook(
     { header: "Matched by", key: "match", width: 14 },
     { header: "Text", key: "text", width: 16 },
     { header: "Open", key: "link", width: 16 },
+    { header: "Source", key: "source", width: 24 },
+    { header: "Designation / role sourced for", key: "role", width: 30 },
   ];
   sheet.getRow(1).font = { bold: true };
   rows.forEach((r, i) => {
@@ -918,6 +1018,8 @@ export async function resumeWorkbook(
     const uploaded = iso(r.created_at);
     sheet.addRow({
       n: i + 1,
+      source: resumeSourceLabel({ kind: r.source_kind ?? null, name: r.source_name ?? null }),
+      role: r.sourced_role ?? "",
       name: r.file_name,
       type: fileExtension(r.file_name).slice(1).toUpperCase(),
       kb: Math.round((Number(r.file_size) || 0) / 1024),
@@ -932,11 +1034,11 @@ export async function resumeWorkbook(
       link: { text: "Open resume", hyperlink: `${linkBase}/${r.id}?orgId=${encodeURIComponent(orgId)}` },
     });
   });
-  if (rows.length) sheet.autoFilter = { from: "A1", to: `M${rows.length + 1}` };
+  if (rows.length) sheet.autoFilter = { from: "A1", to: `O${rows.length + 1}` };
 
   const totals = workbook.addWorksheet("Summary");
   totals.columns = [
-    { header: "Laptop", key: "device", width: 24 },
+    { header: "User", key: "device", width: 24 },
     { header: "Files", key: "count", width: 10 },
     { header: "Size (MB)", key: "mb", width: 12 },
     { header: "Oldest download", key: "oldest", width: 18, style: { numFmt: "dd-mmm-yyyy" } },
@@ -952,7 +1054,7 @@ export async function resumeWorkbook(
       newest: d.newest ? new Date(d.newest) : "",
     });
   }
-  const all = totals.addRow({ device: "All laptops", count: summary.total, mb: Math.round((summary.totalBytes / 1024 / 1024) * 10) / 10, oldest: summary.oldest ? new Date(summary.oldest) : "", newest: summary.newest ? new Date(summary.newest) : "" });
+  const all = totals.addRow({ device: "All users", count: summary.total, mb: Math.round((summary.totalBytes / 1024 / 1024) * 10) / 10, oldest: summary.oldest ? new Date(summary.oldest) : "", newest: summary.newest ? new Date(summary.newest) : "" });
   all.font = { bold: true };
 
   return { workbook, count: rows.length, truncated };

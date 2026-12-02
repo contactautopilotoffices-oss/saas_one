@@ -1,3 +1,6 @@
+import {evidenceProfileFields} from './ingestion-fields';
+import { CandidateIdentityReview, saveCandidateIdentity } from "./identity";
+import { resumeReadingStopped } from "./resumes";
 /**
  * Reading details from resumes (owner 2026-11-11, phase 4). Spec block: docs/features/candidate_search.md.
  *
@@ -23,7 +26,7 @@ import {
 } from "./config";
 import { inferFromEmployers, type InferableField } from "./infer";
 import { jobCaller, type JsonCaller } from "./models";
-import { createRecord, markInferred, refreshSearchText } from "./records";
+import { CandidateActionError, createRecord, markInferred, refreshSearchText } from "./records";
 import { RESUME_SOURCE, type PastCompany } from "./types";
 
 const TABLE = "candidate_resume_files";
@@ -36,6 +39,7 @@ const SAFETY_MS = 3_000;
 const Str = z.string().nullable().transform((v) => (v ?? "").trim().slice(0, 200) || null);
 const Words = (max: number, each: number) => z.array(z.string()).transform((list) => list.map((s) => s.trim().slice(0, each)).filter(Boolean).slice(0, max));
 const Reply = z.object({
+  additionalFields:z.array(z.object({field:z.string().max(200),value:z.string().max(1000),evidence:z.string().max(1500)})).max(30).optional(),
   fullName: Str,
   currentCompany: Str,
   currentDesignation: Str,
@@ -104,10 +108,11 @@ export const EXTRACT_JSON_SCHEMA: Record<string, unknown> = {
     preferredLocations: { type: "array", items: { type: "string" } },
     careerBreak: nullable("boolean"),
     defenceBackground: nullableEnum(["army", "navy", "air_force", "paramilitary"]),
+    additionalFields:{type:"array",items:{type:"object",properties:{field:str,value:str,evidence:str},required:["field","value","evidence"],additionalProperties:false}},
     summary: str,
   },
   required: [
-    "fullName", "currentCompany", "currentDesignation", "location", "totalExperienceMonths", "industry", "skills", "education",
+    "additionalFields", "fullName", "currentCompany", "currentDesignation", "location", "totalExperienceMonths", "industry", "skills", "education",
     "pastCompanies", "preferredLocations", "careerBreak", "defenceBackground", "summary",
   ],
   additionalProperties: false,
@@ -127,7 +132,8 @@ Follow these steps in order. Do not skip any step.
 9. Career break: true only when the resume says so (a gap explained as a break). Defence background only when the resume says the person served (army, navy, air_force, paramilitary). Otherwise null.
 10. Summary: two sentences a recruiter would read first: what the person does, for how many years, where, and the standout strength. No name, no contact details.
 11. Never invent. Anything the resume does not say is an empty string "" for text, null for numbers and yes/no fields, or an empty list. Do not guess a company from an email domain or a file name.
-12. Reply with the JSON object only.
+12. additionalFields: preserve any other explicitly stated candidate information (salary with its original basis, notice, work preferences, certifications, links, reasons for leaving and notes). Each entry has field, value copied from the text, and evidence copied exactly from one original line. Do not infer take-home salary from CTC or annual salary.
+13. Reply with the JSON object only.
 
 Example resume (shortened): "ROHAN MEHTA · Mumbai · <email> · <phone> · Facility Executive, Northgate Workspaces (Jan 2022 - present) · Technician, Sigma Services (2019 - 2021) · B.E. Mechanical, Mumbai University, 2019 · Skills: BMS, HVAC, Fire systems, MS Excel · Open to relocating to Pune"
 Example reply: {"fullName":"Rohan Mehta","currentCompany":"Northgate Workspaces","currentDesignation":"Facility Executive","location":"Mumbai","totalExperienceMonths":82,"industry":"Coworking","skills":["BMS","HVAC","Fire systems","MS Excel"],"education":{"ug":"B.E. Mechanical","pg":"","ppg":"","institute":"Mumbai University","educationType":null,"degreeYear":2019},"pastCompanies":[{"company":"Northgate Workspaces","designation":"Facility Executive","from":"2022-01","to":""},{"company":"Sigma Services","designation":"Technician","from":"2019","to":"2021"}],"preferredLocations":["Pune"],"careerBreak":null,"defenceBackground":null,"summary":"Facility executive with about seven years across coworking and building services, based in Mumbai. Strong on BMS, HVAC and fire systems."}`;
@@ -199,10 +205,13 @@ interface FileRow {
   phones: string[] | null;
   uploaded_by: string | null;
   extract_attempts: number | string;
+  duplicate_state?: string | null;
+  mail_review_required?: boolean;
+  source_candidate_id?:string|null;
 }
 
 const CANDIDATE_COLUMNS =
-  "id, current_organization, current_designation, location, total_exp_months, industry, ug_qualification, pg_qualification, " +
+  "id, identity_locked_fields, current_organization, current_designation, location, total_exp_months, industry, ug_qualification, pg_qualification, " +
   "ppg_qualification, institute, education_type, degree_year, preferred_locations, career_break, defence_background, skills, past_companies";
 
 const unique = (values: string[]) => [...new Map(values.map((v) => [v.toLowerCase(), v])).values()];
@@ -235,7 +244,7 @@ export async function applyExtraction(
       totalExpMonths: data.totalExperienceMonths,
       candidateSource: RESUME_SOURCE,
       sourcingDate: isoDay(file.downloaded_at),
-    });
+    }, {kind:'resume',reference:file.id,contacts:{emails:file.emails??[],phones:file.phones??[]}});
     candidateId = record.candidateId;
     created = true;
     const at = new Date().toISOString();
@@ -243,7 +252,9 @@ export async function applyExtraction(
     if (error) throw error;
   }
 
-  const { data: row, error } = await client.from("candidates").select(CANDIDATE_COLUMNS).eq("organization_id", orgId).eq("id", candidateId).maybeSingle();
+  await saveCandidateIdentity(client,orgId,{...(data.fullName?{full_name:data.fullName}:{}),_emails:file.emails??[],_phones:file.phones??[],_fileId:file.id},
+    {actor:file.uploaded_by,source:'resume',reference:file.id,candidateId});
+  const { data: row, error } = await client.from("candidates").select(CANDIDATE_COLUMNS).eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).maybeSingle();
   if (error) throw error;
   if (!row) throw new Error("the candidate no longer exists");
   const current = row as unknown as Record<string, unknown>;
@@ -252,7 +263,7 @@ export async function applyExtraction(
   const fill = (column: string, value: unknown) => {
     const existing = current[column];
     const empty = existing === null || existing === undefined || existing === "" || (Array.isArray(existing) && existing.length === 0);
-    if (!empty || value === null || value === undefined || (Array.isArray(value) && value.length === 0)) return;
+    if ((current.identity_locked_fields as string[]|undefined)?.includes(column) || !empty || value === null || value === undefined || (Array.isArray(value) && value.length === 0)) return;
     patch[column] = value;
     filled.push(column);
   };
@@ -272,7 +283,7 @@ export async function applyExtraction(
   fill("defence_background", data.defenceBackground);
   fill("past_companies", data.pastCompanies as PastCompany[]);
   const skills = unique([...((current.skills as string[] | null) ?? []), ...data.skills]).slice(0, 40);
-  if (skills.length !== ((current.skills as string[] | null) ?? []).length) {
+  if (!(current.identity_locked_fields as string[]|undefined)?.includes("skills") && skills.length !== ((current.skills as string[] | null) ?? []).length) {
     patch.skills = skills;
     filled.push("skills");
   }
@@ -283,10 +294,15 @@ export async function applyExtraction(
   Object.assign(patch, worked.patch);
   filled.push(...Object.keys(worked.patch));
   if (Object.keys(patch).length) {
-    const { error: upErr } = await client.from("candidates").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", candidateId).eq("organization_id", orgId);
+    const { error: upErr } = await client.from("candidates").update({ ...patch, updated_by:file.uploaded_by, updated_at: new Date().toISOString() }).eq("id", candidateId).eq("organization_id", orgId);
     if (upErr) throw upErr;
   }
   if (worked.fields.length) await markInferred(client, orgId, candidateId, worked.fields);
+  const extra=evidenceProfileFields(data.additionalFields??[],maskContacts(file.resume_text??''));
+  const profileData=Object.fromEntries(Object.entries(extra.customFields).map(([key,value])=>[`Resume: ${key}`,value]));
+  const extraValues={...(extra.currentInhand===undefined?{}:{current_inhand:extra.currentInhand}),...(extra.expectedInhand===undefined?{}:{expected_inhand:extra.expectedInhand}),...(extra.noticePeriodDays===undefined?{}:{notice_period_days:extra.noticePeriodDays})};
+  const enrich=await client.rpc('candidate_enrich',{p_org:orgId,p_candidate:candidateId,p_values:{current_organization:data.currentCompany,current_designation:data.currentDesignation,location:data.location,total_exp_months:data.totalExperienceMonths,skills:data.skills,preferred_locations:data.preferredLocations,industry:data.industry,profile_data:profileData,...extraValues},p_source:'resume',p_ref:file.id,p_actor:file.uploaded_by,p_edit:false});
+  if(enrich.error&&enrich.error.code!=='42883'&&enrich.error.code!=='PGRST202')throw enrich.error;
   await refreshSearchText(client, orgId, [candidateId]);
   return { candidateId, created, filled };
 }
@@ -428,7 +444,7 @@ export async function processResumeExtraction(client: SupabaseClient, orgId: str
       .eq("organization_id", orgId)
       .eq("extract_status", "pending")
       .in("id", ids)
-      .select("id, file_name, candidate_id, downloaded_at, resume_text, emails, phones, uploaded_by, extract_attempts");
+      .select("id, file_name, candidate_id, downloaded_at, resume_text, emails, phones, uploaded_by, extract_attempts, duplicate_state, mail_review_required, source_candidate_id");
     if (claimed.error) {
       console.error("[candidates] resume details: claim failed", message(claimed.error));
       break;
@@ -465,7 +481,7 @@ export async function processResumeExtraction(client: SupabaseClient, orgId: str
 
 async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, caller: JsonCaller, now: () => number, result: ResumeExtractResult): Promise<void> {
   const at = () => new Date(now()).toISOString();
-  const update = (values: Record<string, unknown>) => client.from(TABLE).update({ ...values, updated_at: at() }).eq("id", row.id).eq("organization_id", orgId);
+  const update = (values: Record<string, unknown>) => client.from(TABLE).update({ ...values, updated_at: at() }).eq("id", row.id).eq("organization_id", orgId).eq("extract_status", "working");
   if (!row.resume_text) {
     await update({ extract_status: "skipped", extract_error: "No text" });
     return;
@@ -489,15 +505,33 @@ async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, c
     return;
   }
   try {
-    const applied = await applyExtraction(client, orgId, row, reply.data);
-    await update({
+    if (await resumeReadingStopped(client, orgId, row.id)) return;
+    if(row.source_candidate_id){
+      const identity=await saveCandidateIdentity(client,orgId,{...(reply.data.fullName?{full_name:reply.data.fullName}:{}),_emails:row.emails??[],_phones:row.phones??[],_fileId:row.id},
+        {actor:row.uploaded_by,source:'resume',reference:row.id,candidateId:row.source_candidate_id});
+      const linked=await client.from(TABLE).update({candidate_id:identity.candidateId,source_candidate_id:null,match_reason:'manual',matched_at:at()}).eq('organization_id',orgId).eq('id',row.id);if(linked.error)throw linked.error;
+      row.candidate_id=identity.candidateId;
+    }
+    const applied = (row.duplicate_state === "pending" || row.mail_review_required) ? { created: false, filled: [] } : await applyExtraction(client, orgId, row, reply.data);
+    const saved = await update({
       extract_status: "done", extract_error: null, extracted: reply.data, extract_model: reply.model, extracted_at: at(),
+      extraction_confirmed_at: (row.duplicate_state === "pending" || row.mail_review_required) ? null : at(),
       tokens_in: reply.usage?.input ?? null, tokens_out: reply.usage?.output ?? null,
     });
+    if (saved.error) throw saved.error;
+    if(row.mail_review_required) {
+      const {saveResumeProfileDraft}=await import('./email-work');
+      await saveResumeProfileDraft(client,orgId,row.id,reply.data,reply.model);
+    }
     result.done += 1;
     if (applied.created) result.created += 1;
     console.info(`[candidates] resume details: ${row.file_name} -> ${applied.created ? "new candidate" : "filled"} ${applied.filled.join(", ") || "nothing new"} (${reply.model}, ${reply.usage?.input ?? "?"} in / ${reply.usage?.output ?? "?"} out)`);
   } catch (error) {
+    if(error instanceof CandidateIdentityReview) {
+      await update({candidate_id:null,extract_status:'done',extracted:reply.data,extract_error:error.message,extracted_at:at()});
+      result.done+=1;
+      return;
+    }
     const attempts = (Number(row.extract_attempts) || 0) + 1;
     const givenUp = attempts >= RESUME_EXTRACT_MAX_ATTEMPTS;
     console.error(`[candidates] resume details: saving ${row.file_name} failed`, message(error));
@@ -510,7 +544,7 @@ async function extractOne(client: SupabaseClient, orgId: string, row: FileRow, c
 export async function processResumeExtractionAll(client: SupabaseClient, options: ResumeExtractOptions = {}): Promise<{ organisations: number; done: number; created: number }> {
   const now = options.now ?? Date.now;
   const deadline = now() + (options.budgetMs ?? RESUME_EXTRACT_BUDGET_MS.cron);
-  const { data, error } = await client.from(TABLE).select("organization_id").eq("status", "ready").eq("text_status", "ready").eq("extract_status", "pending").limit(500);
+  const { data, error } = await client.from(TABLE).select("organization_id").eq("status", "ready").eq("text_status", "ready").in("extract_status", ["pending", "working"]).limit(500);
   if (error) {
     if (extractMigrationMissing(error)) warnMissing(error);
     else console.error("[candidates] resume details: listing organisations failed", message(error));
@@ -530,4 +564,19 @@ export async function processResumeExtractionAll(client: SupabaseClient, options
     if (result.paused) break;
   }
   return { organisations, done, created };
+}
+
+/** Apply only the stored parsed result after an authenticated HR confirmation. */
+export async function confirmExtraction(client:SupabaseClient,orgId:string,id:string,userId:string){
+  const {data,error}=await client.from(TABLE).select('*').eq('organization_id',orgId).eq('id',id).eq('extract_status','done').maybeSingle();
+  if(error || !data?.extracted) throw new Error('Parsed resume details are not available yet.');
+  if(data.extraction_confirmed_at) return;
+  if(data.mail_review_required)throw new CandidateActionError(409,'Review this email profile in Recruitment → Email before adding it to Candidates.');
+  if(data.duplicate_state==='pending') throw new CandidateActionError(409,'Resolve the duplicate review before confirming these details.');
+  const parsed=Reply.safeParse(data.extracted);if(!parsed.success)throw new CandidateActionError(400,'Stored parsed details are invalid. Read the resume again.');
+  const at=new Date().toISOString();
+  const claim=await client.from(TABLE).update({extraction_confirmed_at:at}).eq('organization_id',orgId).eq('id',id).is('extraction_confirmed_at',null).select('id').maybeSingle();
+  if(claim.error)throw claim.error;if(!claim.data)throw new CandidateActionError(409,'These details are already being confirmed.');
+  try{await applyExtraction(client,orgId,{...data,uploaded_by:userId} as FileRow,parsed.data);}
+  catch(error){await client.from(TABLE).update({extraction_confirmed_at:null}).eq('organization_id',orgId).eq('id',id).eq('extraction_confirmed_at',at);throw error;}
 }

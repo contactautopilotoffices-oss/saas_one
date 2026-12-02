@@ -3,8 +3,7 @@
 import React, { useState } from 'react';
 import { Archive, Trash2 } from 'lucide-react';
 import type { CandidateSheet } from '@/backend/lib/candidates/types';
-import { formatCount } from './format';
-import { BTN_SECONDARY, CARD, CARD_HOVER, Dialog, INPUT, Spinner } from './ui';
+import { BTN_SECONDARY, Dialog, INPUT, Spinner } from './ui';
 
 /** Typed to confirm a permanent delete of one sheet or of selected records. */
 export const PERMANENT_PHRASE = 'DELETE';
@@ -28,88 +27,25 @@ function PhraseInput({ phrase, value, onChange, id, disabled }: { phrase: string
     );
 }
 
-/**
- * Deleting a sheet (owner 2026-11-03): "Move to deleted" (restorable, as before) or "Delete permanently" (the sheet, its
- * records, and people left with no record), which needs the typed confirmation. A sheet already in Deleted only offers
- * the permanent delete.
- */
-export function DeleteSheetDialog({
-    sheet, open, alreadyDeleted, busy, onClose, onMoveToDeleted, onDeletePermanently,
-}: {
-    /** Kept after close so the text stays put during the exit animation. */
+/** Archiving a sheet keeps its records and history restorable. */
+export function DeleteSheetDialog({ sheet, open, busy, onClose, onMoveToDeleted }: {
     sheet: CandidateSheet | null;
     open: boolean;
-    alreadyDeleted: boolean;
     busy: 'soft' | 'permanent' | null;
     onClose: () => void;
     onMoveToDeleted: () => void;
-    onDeletePermanently: () => void;
 }) {
-    const [choice, setChoice] = useState<'soft' | 'permanent'>(alreadyDeleted ? 'permanent' : 'soft');
-    const [typed, setTyped] = useState('');
-    const permanent = alreadyDeleted || choice === 'permanent';
-    const ready = !permanent || typed.trim() === PERMANENT_PHRASE;
-    const records = sheet?.liveRecordCount ?? 0;
-
-    const option = (value: 'soft' | 'permanent', Icon: React.ComponentType<{ className?: string }>, title: string, body: string) => (
-        <label className={`${CARD} ${CARD_HOVER} flex cursor-pointer items-start gap-x-3 gap-y-3 px-4 py-4 ${choice === value ? 'ring-2 ring-primary/40' : ''}`}>
-            <input type="radio" name="delete-sheet-mode" value={value} checked={choice === value} onChange={() => setChoice(value)} disabled={!!busy} className="mt-1 h-4 w-4 accent-primary" />
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-elevated text-text-secondary">
-                <Icon className="h-4 w-4" />
-            </span>
-            <span className="min-w-0">
-                <span className="block font-display text-sm font-semibold text-text-primary">{title}</span>
-                <span className="mt-1 block text-sm leading-relaxed text-text-secondary">{body}</span>
-            </span>
-        </label>
-    );
-
-    return (
-        <Dialog
-            open={open && !!sheet}
-            onClose={() => { if (!busy) onClose(); }}
-            labelId="delete-sheet-title"
-            size="md"
-            title={alreadyDeleted ? 'Delete this sheet permanently?' : 'Delete this sheet?'}
-            description={sheet && (
-                <>
-                    <span className="break-words font-semibold text-text-primary">{sheet.name}</span> has{' '}
-                    <span className="tabular-nums">{formatCount(records)}</span> {records === 1 ? 'record' : 'records'}.
-                </>
-            )}
-            footer={
-                <>
-                    <button type="button" onClick={onClose} disabled={!!busy} className={BTN_SECONDARY}>Cancel</button>
-                    {permanent ? (
-                        <button type="button" onClick={onDeletePermanently} disabled={!ready || !!busy} className={BTN_DANGER}>
-                            {busy === 'permanent' ? <Spinner /> : <Trash2 className="h-4 w-4" />}Delete permanently
-                        </button>
-                    ) : (
-                        <button type="button" onClick={onMoveToDeleted} disabled={!!busy} className={BTN_SECONDARY}>
-                            {busy === 'soft' ? <Spinner /> : <Archive className="h-4 w-4" />}Move to deleted
-                        </button>
-                    )}
-                </>
-            }
-        >
-            <div className="space-y-3">
-                {!alreadyDeleted && (
-                    <>
-                        {option('soft', Archive, 'Move to deleted',
-                            'Its records are hidden from search and the table. You can restore the sheet from Show deleted.')}
-                        {option('permanent', Trash2, 'Delete permanently',
-                            'The sheet and all its records are erased. Candidates who appear only in this sheet are erased too. This cannot be undone.')}
-                    </>
-                )}
-                {alreadyDeleted && (
-                    <p className="text-sm leading-relaxed text-text-secondary">
-                        The sheet and all its records are erased. Candidates who appear only in this sheet are erased too. This cannot be undone.
-                    </p>
-                )}
-                {permanent && <PhraseInput id="delete-sheet-phrase" phrase={PERMANENT_PHRASE} value={typed} onChange={setTyped} disabled={!!busy} />}
-            </div>
-        </Dialog>
-    );
+    return <Dialog open={open && !!sheet} onClose={() => { if (!busy) onClose(); }}
+        labelId="delete-sheet-title" size="md" title="Archive this sheet?"
+        description={sheet?.name}
+        footer={<>
+            <button type="button" onClick={onClose} disabled={!!busy} className={BTN_SECONDARY}>Cancel</button>
+            <button type="button" onClick={onMoveToDeleted} disabled={!!busy} className={BTN_SECONDARY}>
+                {busy ? <Spinner /> : <Archive className="h-4 w-4" />}Move to deleted
+            </button>
+        </>}>
+        <p className="text-sm text-text-secondary">Its records are hidden from search. You can restore the sheet from Show deleted. Recruitment history is retained.</p>
+    </Dialog>;
 }
 
 /** A permanent action confirmed by typing `phrase`: "Clear all candidate data", deleting selected records for good. */

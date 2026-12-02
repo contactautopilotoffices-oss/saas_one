@@ -1,5 +1,6 @@
 'use client';
 
+import type { RemarkBullet } from '@/backend/lib/candidates/remark-format';
 import React, { useEffect, useRef, useState } from 'react';
 import { Ban, MessageSquareText, ShieldOff } from 'lucide-react';
 import type { CandidateAction } from '@/backend/lib/candidates/actions';
@@ -7,8 +8,10 @@ import {
     BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, CALL_FACT_LABELS, REMARK_REQUIRED_STATUSES, STATUS_LABELS,
     type Blacklist, type BlacklistReason, type CallFactKey, type CandidateRecord, type RecordStatus,
 } from '@/backend/lib/candidates/types';
+import { withReason } from '@/backend/lib/candidates/stage-list';
 import { api, qs } from './api';
-import { formatDate, formatInr } from './format';
+import { formatDate, formatDateTime, formatInr } from './format';
+import { Timeline, TimelineItem, type TimelineTone } from './drawer-kit';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
 
 /*
@@ -27,15 +30,19 @@ export const BTN_DANGER_FILLED =
 export const statusNeedsRemark = (status: RecordStatus) => REMARK_REQUIRED_STATUSES.includes(status);
 
 /** One remark box. `required` disables Save until something is typed. */
-export function RemarkDialog({ open, title, description, placeholder, required, busy, confirmLabel = 'Save', onClose, onSubmit }: {
+export function RemarkDialog({ open, title, description, placeholder, required, busy, confirmLabel = 'Save', reasons, onClose, onSubmit }: {
     open: boolean; title: React.ReactNode; description?: React.ReactNode; placeholder?: string; required: boolean; busy: boolean;
-    confirmLabel?: string; onClose: () => void; onSubmit: (remark: string) => void;
+    confirmLabel?: string;
+    /** Owner 2026-11-21: a rejection: the reason is picked from HR's list (required) and the remark becomes optional. */
+    reasons?: string[];
+    onClose: () => void; onSubmit: (remark: string) => void;
 }) {
     const [text, setText] = useState('');
+    const [reason, setReason] = useState('');
     // A fresh box each time it opens (the render-time reset the other inputs in this folder use).
     const [seenOpen, setSeenOpen] = useState(open);
-    if (open !== seenOpen) { setSeenOpen(open); if (open) setText(''); }
-    const value = text.trim();
+    if (open !== seenOpen) { setSeenOpen(open); if (open) { setText(''); setReason(''); } }
+    const value = reasons ? (reason ? withReason(reason, text) : '') : text.trim();
     return (
         <Dialog
             open={open}
@@ -50,7 +57,16 @@ export function RemarkDialog({ open, title, description, placeholder, required, 
                 </>
             }
         >
-            <label htmlFor="cand-remark" className="block text-sm font-semibold text-text-primary">Remark{required ? '' : ' (optional)'}</label>
+            {reasons && (
+                <>
+                    <label htmlFor="cand-reason" className="block text-sm font-semibold text-text-primary">Reason <span className="text-error">*</span></label>
+                    <select id="cand-reason" value={reason} onChange={e => setReason(e.target.value)} className={`${INPUT} mb-3 mt-1.5`}>
+                        <option value="">Pick a reason…</option>
+                        {reasons.map(r => <option key={r} value={r}>{r}</option>)}
+                    </select>
+                </>
+            )}
+            <label htmlFor="cand-remark" className="block text-sm font-semibold text-text-primary">{reasons ? 'Note (optional)' : `Remark${required ? '' : ' (optional)'}`}</label>
             <textarea
                 id="cand-remark" rows={3} maxLength={REMARK_MAX} value={text} onChange={e => setText(e.target.value)} autoFocus
                 placeholder={placeholder} className={`${INPUT} mt-1.5 h-auto min-h-[84px] resize-y py-2.5 leading-relaxed`}
@@ -145,6 +161,11 @@ const ACTION_LABEL: Record<CandidateAction['action'], string> = {
     removed_from_position: 'Removed from position', call_logged: 'Call', field_edit: 'Details edited', outreach_sent: 'WhatsApp sent',
     duplicate_flagged: 'Already in the database',
 };
+/** The dot colour of each entry on the timeline (Phase 4, owner 2026-11-30). */
+const ACTION_TONE: Partial<Record<CandidateAction['action'], TimelineTone>> = {
+    status_change: 'primary', stage_change: 'primary', blacklist: 'danger', unblacklist: 'success', resume_attached: 'violet', resume_marked: 'violet',
+    added_to_position: 'success', removed_from_position: 'amber', call_logged: 'primary', outreach_sent: 'violet', duplicate_flagged: 'amber',
+};
 
 const statusLabel = (value: string | null) => (value && value in STATUS_LABELS ? STATUS_LABELS[value as RecordStatus] : value ?? '');
 
@@ -193,7 +214,9 @@ function describe(a: CandidateAction): React.ReactNode {
         case 'outreach_sent': {
             const position = typeof a.meta.position === 'string' ? a.meta.position : null;
             const phone = typeof a.meta.phone === 'string' ? a.meta.phone : null;
-            return <>{a.toValue ?? ''}{position ? ` · ${position}` : ''}{phone ? <span className="text-text-secondary"> · to {phone}</span> : null}</>;
+            // Owner 2026-11-19: a stage update keeps the text HR sent.
+            const message = typeof a.meta.message === 'string' ? a.meta.message : null;
+            return <>{a.toValue ?? ''}{position ? ` · ${position}` : ''}{phone ? <span className="text-text-secondary"> · to {phone}</span> : null}{message ? <span className="block italic text-text-secondary">“{message}”</span> : null}</>;
         }
         case 'call_logged': {
             const position = typeof a.meta.position === 'string' ? a.meta.position : null;
@@ -207,7 +230,7 @@ function describe(a: CandidateAction): React.ReactNode {
             const m = a.meta as { kind?: string; at?: string; mode?: string | null; interviewer?: string | null; round?: string; rating?: number; recommendation?: string };
             if (m.kind === 'interview') {
                 const when = m.at ? new Date(m.at).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
-                return <>{when}{m.mode ? ` · ${MODE_LABEL[m.mode] ?? m.mode}` : ''}{m.interviewer ? ` · with ${m.interviewer}` : ''}</>;
+                return <>{when}{m.mode && MODE_LABEL[m.mode] ? ` · ${MODE_LABEL[m.mode]}` : ''}{m.interviewer ? ` · with ${m.interviewer}` : ''}</>;
             }
             if (m.kind === 'feedback') {
                 const stars = typeof m.rating === 'number' ? `${'★'.repeat(m.rating)}${'☆'.repeat(5 - m.rating)}` : '';
@@ -226,18 +249,87 @@ function factValue(field: string, value: unknown): string {
     return String(value);
 }
 
-const MODE_LABEL: Record<string, string> ={ in_person: 'In person', video: 'Video call', phone: 'Phone' };
+const MODE_LABEL: Record<string, string> ={ in_person: 'In person', video: 'Video call', phone: 'Phone', online: 'Video call' };
 const RECOMMENDATION_LABEL: Record<string, string> = { move_ahead: 'Move ahead', hold: 'Hold', reject: 'Reject' };
-const NOTE_LABEL: Record<string, string> = { interview: 'Interview scheduled', feedback: 'Interview feedback' };
+const NOTE_LABEL: Record<string, string> = { interview: 'Interview scheduled', feedback: 'Interview feedback', application_form: 'Job application submitted', application_form_resubmitted: 'Job application resubmitted' };
 /** The entry's heading: an interview or feedback note reads as such, not as "Remark". */
 const labelOf = (a: CandidateAction) => (a.action === 'remark' && typeof a.meta.kind === 'string' && a.meta.kind in NOTE_LABEL ? NOTE_LABEL[a.meta.kind] : ACTION_LABEL[a.action] ?? a.action);
+
+export function CandidateRemarks({ orgId, record, nonce, onAdd }: { orgId: string; record: CandidateRecord; nonce: number; onAdd: () => void }) {
+    const [state, setState] = useState<{ id: string; remarks: CandidateAction[] } | null>(null);
+    const [formatted, setFormatted] = useState<Record<string, RemarkBullet[]>>({});
+    /** The remarks the automatic formatting has finished with, well or not; the rest still show "Formatting…". */
+    const [settled, setSettled] = useState<Record<string, true>>({});
+    const path = `/api/candidates/${encodeURIComponent(record.id)}/actions`;
+    useEffect(() => {
+        const ctrl = new AbortController();
+        void api<{ actions: CandidateAction[] }>(`${path}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+            if (!ctrl.signal.aborted && res.ok) setState({ id: path, remarks: res.data.actions.filter(a =>
+                !a.meta.source && (a.action === 'status_change' && a.byName && a.remark ||
+                    a.action === 'remark' && ((!a.toValue && !a.meta.kind && a.remark) || a.meta.kind === 'feedback' || a.meta.kind === 'scorecard')),
+            ) });
+        });
+        return () => ctrl.abort();
+    }, [orgId, path, nonce]);
+
+    // Owner 2026-11-30: every plain remark shown here is formatted by itself, with no "Format with AI" button to press.
+    // The original text stays on screen while the AI works and stays for good if the formatting is unavailable.
+    useEffect(()=>{
+      if(state?.id!==path)return;
+      const ctrl=new AbortController();
+      const notes=state.remarks.slice(0,4).filter(n=>n.action==='remark'&&n.remark&&!n.toValue&&!n.meta.kind&&!(Array.isArray(n.meta.bullets)&&n.meta.bullets.length));
+      void Promise.allSettled(notes.map(async note=>{
+        const r=await api<{bullets:RemarkBullet[]}>(path,{json:{orgId,formatRemarkId:note.id},signal:ctrl.signal});
+        if(ctrl.signal.aborted)return;
+        if(r.ok&&r.data.bullets.length)setFormatted(all=>({...all,[note.id]:r.data.bullets}));
+        setSettled(all=>({...all,[note.id]:true}));
+      }));
+      return()=>ctrl.abort();
+    },[state,path,orgId]);
+
+    const remarks = state?.id === path ? state.remarks : [];
+    return (
+        <section aria-label="Candidate remarks" className="py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-text-primary">Remarks</h3>
+                <button type="button" onClick={onAdd} className="text-xs font-semibold text-primary underline-offset-2 hover:underline">Add remark</button>
+            </div>
+            {remarks.length === 0 && state && <p className="mt-2 text-xs text-text-tertiary">No remarks yet.</p>}
+            {remarks.length > 0 && (
+                <div className="mt-2 space-y-2">
+                    {remarks.slice(0, 4).map(note => {
+                        const stored = Array.isArray(note.meta.bullets) ? note.meta.bullets as RemarkBullet[] : [];
+                        const bullets = formatted[note.id] ?? stored;
+                        const feedback = note.meta.kind === 'feedback' || note.meta.kind === 'scorecard';
+                        const round = typeof note.meta.round === 'string' ? note.meta.round : null;
+                        const rating = typeof note.meta.rating === 'number' ? `${note.meta.rating}/5` : null;
+                        const recommendation = typeof note.meta.recommendation === 'string' ? note.meta.recommendation.replace(/_/g, ' ') : null;
+                        return <div key={note.id} className="rounded-lg bg-surface-elevated px-3 py-2">
+                            <p className="mb-1 text-xs text-text-secondary">{[note.byName, formatDate(note.at)].filter(Boolean).join(' · ')}</p>
+                            {feedback && <p className="mb-1 break-words text-xs font-semibold text-text-primary">
+                                {round ? [note.meta.kind === 'scorecard' ? 'Scorecard' : 'Feedback', round, rating, recommendation].filter(Boolean).join(' · ') : note.toValue || 'Interview feedback'}
+                            </p>}
+                            {bullets.length ? <ul className="list-disc space-y-1 pl-4 text-[13px] text-text-primary">
+                                {bullets.map((bullet, i) => <li key={i} className="break-words"><strong>{bullet.label}:</strong> {bullet.value}</li>)}
+                            </ul> : <>
+                                <p className="whitespace-pre-wrap break-words text-[13px] text-text-primary">{note.remark}</p>
+                                {note.action === 'remark' && !feedback && !settled[note.id] && <p className="mt-1 text-xs font-semibold text-accent" aria-live="polite">Formatting…</p>}
+                            </>}
+                        </div>;
+                    })}
+                </div>
+            )}
+            {remarks.length > 4 && <p className="mt-2 text-xs text-text-tertiary">See earlier remarks in Activity.</p>}
+        </section>
+    );
+}
 
 /**
  * The candidate's history with an "Add remark" box (owner 2026-11-15). Reads /api/candidates/[id]/actions; shows a
  * short note when the database update is not applied yet (the list comes back empty then).
  */
-export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, position = null }: {
-    orgId: string; record: CandidateRecord; nonce?: number; focusNonce?: number;
+export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, position = null, onAdded }: {
+    orgId: string; record: CandidateRecord; nonce?: number; focusNonce?: number; onAdded?: () => void;
     /** Opened from the pipeline (owner 2026-11-17): this position's entries first, "Everything" shows the rest. */
     position?: { id: string; title: string } | null;
 }) {
@@ -274,6 +366,7 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         setText('');
         setState({ id: record.id, actions: res.data.actions });
+        onAdded?.();
     };
 
     return (
@@ -304,18 +397,13 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
             ) : actions.length === 0 ? (
                 <p className="mt-3 text-sm text-text-tertiary">{position && onlyPosition ? `Nothing filed under ${position.title} yet. Stage moves, interviews, feedback and remarks typed here show here; Everything shows the rest.` : 'No history yet. Status changes, remarks and blacklisting appear here from now on.'}</p>
             ) : (
-                <ol className="mt-3 space-y-3 border-l-2 border-border-subtle pl-3.5">
+                <Timeline className="mt-3">
                     {actions.map(a => (
-                        <li key={a.id} className="text-sm">
-                            <p className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="font-semibold text-text-primary">{labelOf(a)}</span>
-                                <span className="text-xs text-text-tertiary">{formatDate(a.at)}{a.byName ? ` · ${a.byName}` : ''}</span>
-                            </p>
-                            <p className="text-text-primary">{describe(a)}</p>
-                            {a.remark && <p className="mt-0.5 whitespace-pre-wrap break-words text-text-secondary">“{a.remark}”</p>}
-                        </li>
+                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={labelOf(a)} when={`${formatDateTime(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
+                            {describe(a) !== labelOf(a) && <p className="text-text-primary">{describe(a)}</p>}
+                        </TimelineItem>
                     ))}
-                </ol>
+                </Timeline>
             )}
         </section>
     );

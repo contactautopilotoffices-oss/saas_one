@@ -1,9 +1,10 @@
+import { requireAudit } from "@/backend/lib/candidates/audit";
 import { NextResponse } from "next/server";
 
 import { RESUME_EXPORT_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { parseResumeQuery, resumeWorkbook } from "@/backend/lib/candidates/resumes";
 
-import { errorResponse, rateLimited, requireCandidateAccess } from "../../_lib/auth";
+import { actorFor, errorResponse, rateLimited, requireCandidateAccess } from "../../_lib/auth";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -20,6 +21,7 @@ export async function GET(request: Request) {
     // "Open" links in the sheet point back into the portal; a signed-in HR login follows them to the file.
     const origin = (process.env.NEXT_PUBLIC_APP_URL || url.origin).replace(/\/$/, "");
     const { workbook, count, truncated } = await resumeWorkbook(auth.admin, auth.orgId, parseResumeQuery(params), `${origin}/api/candidates/resumes`);
+    await requireAudit(auth.admin,auth.orgId,await actorFor(auth.admin,auth.user),{action:"export",entityType:"resume_excel",after:{count}});
     const buffer = await workbook.xlsx.writeBuffer();
     const day = new Date().toISOString().slice(0, 10);
     return new NextResponse(buffer, {

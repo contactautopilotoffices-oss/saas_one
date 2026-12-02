@@ -1,3 +1,4 @@
+import { canUseCandidate, candidateConsent } from '@/backend/lib/candidates/candidate-consent';
 /**
  * Call Insights, the pipeline (owner 2026-11-16, plan P3 + P7): one uploaded call from 'uploaded' to 'done'.
  *
@@ -86,6 +87,10 @@ export async function runCallAnalysis(client: SupabaseClient, storage: CallAudio
   if (row.status === "done" || row.status === "uploading") return { status: "skipped", why: `the call is ${row.status}` };
   if ((row.status === "transcribing" || row.status === "analysing") && !isStale(row.status, row.updated_at, now())) {
     return { status: "skipped", why: "another run is working on it" };
+  }
+
+  if (row.candidate_id && !canUseCandidate(await candidateConsent(client, orgId, row.candidate_id))) {
+    return { status: "skipped", why: "Candidate record is unavailable" };
   }
 
   // Claim it: only the run whose conditional update lands owns the row from here.
