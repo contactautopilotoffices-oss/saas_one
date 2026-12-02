@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { notificationPropertyId } from './abmNotifyShared';
 
 /**
  * Tell the right BD person that a call is owed.
@@ -155,11 +156,21 @@ export async function notifyAbmCallsDue(calls: CallForNotify[]): Promise<{
         };
         const owner = ownerFor(owners, c.campaign);
         if (owner) {
-            rows.push({ ...base, user_id: owner.user_id, organization_id: owner.organization_id });
+            rows.push({
+                ...base,
+                user_id: owner.user_id,
+                organization_id: owner.organization_id,
+                property_id: await notificationPropertyId(owner.organization_id),
+            });
             out.to_owner++;
         } else {
             for (const a of await loadAdmins()) {
-                rows.push({ ...base, user_id: a.user_id, organization_id: a.organization_id });
+                rows.push({
+                    ...base,
+                    user_id: a.user_id,
+                    organization_id: a.organization_id,
+                    property_id: await notificationPropertyId(a.organization_id),
+                });
             }
             out.to_admins++;
         }

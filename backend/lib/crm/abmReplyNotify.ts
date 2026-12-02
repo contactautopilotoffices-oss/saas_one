@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { notificationPropertyId } from './abmNotifyShared';
 
 /**
  * Turn ABM replies into CRM notifications, shared by the webhook (the moment
@@ -87,6 +88,7 @@ export async function notifyAbmReplies(replies: ReplyForNotify[]): Promise<{
             rows.push({
                 user_id: m.user_id,
                 organization_id: m.organization_id,
+                property_id: await notificationPropertyId(m.organization_id),
                 notification_type: ABM_REPLY_NOTIFICATION_TYPE,
                 title: replyHeadline(r),
                 message: replyBody(r),
