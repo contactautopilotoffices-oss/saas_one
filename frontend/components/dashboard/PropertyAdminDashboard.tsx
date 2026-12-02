@@ -340,17 +340,24 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const urlPropertyId = params?.propertyId as string;
     const searchParams = useSearchParams();
 
-    // Resolved active property id: prop -> url param -> searchParam
+    const explicitPropId = propPropertyId || urlPropertyId || searchParams.get('propertyId') || dashboardPropertyId;
+    const userOrgRole = (membership?.org_role || (user?.user_metadata?.role as string) || '').toLowerCase();
+    const isOpsSuperAdmin = userOrgRole === 'ops_super_admin';
+    const isElevatedRole = Boolean(membership?.is_master_admin) || ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin'].includes(userOrgRole);
+
+    // Resolved active property id: explicit prop/url -> 'all' for elevated org/ops admins -> dashboardPropertyId
     const [activePropId, setActivePropId] = useState<string | undefined>(
-        propPropertyId || urlPropertyId || searchParams.get('propertyId') || dashboardPropertyId
+        explicitPropId || (isElevatedRole ? 'all' : undefined)
     );
 
     useEffect(() => {
         const nextId = propPropertyId || urlPropertyId || searchParams.get('propertyId');
         if (nextId && nextId !== activePropId) {
             setActivePropId(nextId);
+        } else if (!nextId && isElevatedRole && !activePropId) {
+            setActivePropId('all');
         }
-    }, [propPropertyId, urlPropertyId, searchParams]);
+    }, [propPropertyId, urlPropertyId, searchParams, isElevatedRole, activePropId]);
 
     const propertyId = activePropId || (params?.propertyId as string) || '';
 
@@ -380,9 +387,6 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const [preSelectedStockItemId, setPreSelectedStockItemId] = useState<string | undefined>();
     const [pendingStatusFilter, setPendingStatusFilter] = useState('all');
 
-    const userOrgRole = (membership?.org_role || '').toLowerCase();
-    const isOpsSuperAdmin = userOrgRole === 'ops_super_admin';
-    const isElevatedRole = ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin'].includes(userOrgRole);
     // Owner 2026-11-04: the Meeting Assistant stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (openTab === 'meeting_assistant' && isOpsSuperAdmin && !assistantOpened) setAssistantOpened(true);
@@ -394,16 +398,29 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         const fetchOrgProperties = async () => {
             const orgId = property?.organization_id || membership?.org_id;
             if (!orgId) return;
-            const { data } = await supabase
-                .from('properties')
-                .select('id, name, code, image_url, organization_id')
-                .eq('organization_id', orgId)
-                .is('deleted_at', null)
-                .order('name');
-            if (data && data.length > 0) {
-                setOrgProperties(data);
+            let list: any[] = [];
+            try {
+                const res = await fetch(`/api/properties?organization_id=${orgId}`);
+                if (res.ok) {
+                    const apiData = await res.json();
+                    if (Array.isArray(apiData)) list = apiData;
+                }
+            } catch {
+                // fallback to supabase client query
+            }
+            if (list.length === 0) {
+                const { data } = await supabase
+                    .from('properties')
+                    .select('id, name, code, image_url, organization_id')
+                    .eq('organization_id', orgId)
+                    .is('deleted_at', null)
+                    .order('name');
+                if (data) list = data;
+            }
+            if (list.length > 0) {
+                setOrgProperties(list);
                 if (!activePropId) {
-                    setActivePropId(isElevatedRole ? 'all' : data[0].id);
+                    setActivePropId(isElevatedRole ? 'all' : list[0].id);
                 }
             }
         };

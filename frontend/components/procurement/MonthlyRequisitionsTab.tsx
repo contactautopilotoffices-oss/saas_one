@@ -886,8 +886,32 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                         </select>
                     )}
 
+                    {/* Month Dropdown */}
+                    <select
+                        value={selectedMonthFilter}
+                        onChange={e => setSelectedMonthFilter(e.target.value)}
+                        className="py-2 px-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-primary/20 font-medium cursor-pointer"
+                    >
+                        <option value="all">All Months</option>
+                        {MONTH_NAMES.map((month, idx) => (
+                            <option key={idx + 1} value={String(idx + 1)}>{month}</option>
+                        ))}
+                    </select>
+
+                    {/* Year Dropdown */}
+                    <select
+                        value={selectedYearFilter}
+                        onChange={e => setSelectedYearFilter(e.target.value)}
+                        className="py-2 px-3 bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-800 dark:text-slate-200 focus:outline-hidden focus:ring-2 focus:ring-primary/20 font-medium cursor-pointer"
+                    >
+                        <option value="all">All Years</option>
+                        <option value="2025">2025</option>
+                        <option value="2026">2026</option>
+                        <option value="2027">2027</option>
+                    </select>
+
                     {/* Active Filter Clear Tag */}
-                    {(searchQuery || selectedPropertyFilter !== 'all' || selectedStatusFilter !== 'all') && (
+                    {(searchQuery || selectedPropertyFilter !== 'all' || selectedMonthFilter !== 'all' || selectedYearFilter !== 'all' || selectedStatusFilter !== 'all') && (
                         <button
                             type="button"
                             onClick={() => {
