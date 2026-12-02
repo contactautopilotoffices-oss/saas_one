@@ -43,6 +43,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
     const [unassigned, setUnassigned] = useState<any[]>([]);
     const [approvedCount, setApprovedCount] = useState<number>(0);
     const [selectedVendorId, setSelectedVendorId] = useState<string>('all');
+    const [activeSiteByVendor, setActiveSiteByVendor] = useState<Record<string, number>>({});
     const [busyVendorId, setBusyVendorId] = useState<string | null>(null);
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
@@ -339,11 +340,14 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                         </div>
                                     </div>
 
-                                    <div className="divide-y divide-slate-200 dark:divide-slate-800">
-                                        {grp.sites.map((site: any, sIdx: number) => {
-                                            const indexedItems = site.items.map((item: any, idx: number) => ({ item, idx }));
-                                            return (
-                                                <div key={site.requisition_id || sIdx} className="p-3 space-y-2.5">
+                                    {(() => {
+                                        const activeIdx = Math.min(activeSiteByVendor[grp.vendor.id] ?? 0, Math.max(0, grp.sites.length - 1));
+                                        const site = grp.sites[activeIdx];
+                                        if (!site) return null;
+                                        const indexedItems = site.items.map((item: any, idx: number) => ({ item, idx }));
+                                        return (
+                                            <div>
+                                                <div className="p-3 space-y-2.5">
                                                     <div className="flex items-center justify-between gap-2 bg-slate-100/80 dark:bg-slate-800/70 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
                                                         <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
                                                             <Building2 className="w-3.5 h-3.5 text-sky-600" />
@@ -362,7 +366,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                         </div>
                                                         <button
                                                             type="button"
-                                                            onClick={() => addItemRow(vIdx, sIdx)}
+                                                            onClick={() => addItemRow(vIdx, activeIdx)}
                                                             className="h-7 px-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] font-bold inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 cursor-pointer"
                                                         >
                                                             <Plus className="w-3 h-3" />
@@ -402,7 +406,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.name || ''}
-                                                                                        onChange={e => updateItemField(vIdx, sIdx, iIdx, 'name', e.target.value)}
+                                                                                        onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'name', e.target.value)}
                                                                                         className="w-full min-w-[180px] px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs font-medium text-slate-900 dark:text-white"
                                                                                     />
                                                                                 </td>
@@ -410,7 +414,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.brand || ''}
-                                                                                        onChange={e => updateItemField(vIdx, sIdx, iIdx, 'brand', e.target.value)}
+                                                                                        onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'brand', e.target.value)}
                                                                                         className="w-full px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs"
                                                                                     />
                                                                                 </td>
@@ -418,7 +422,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.details || ''}
-                                                                                        onChange={e => updateItemField(vIdx, sIdx, iIdx, 'details', e.target.value)}
+                                                                                        onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'details', e.target.value)}
                                                                                         className="w-full px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs"
                                                                                     />
                                                                                 </td>
@@ -427,7 +431,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                                                         type="number"
                                                                                         min="0"
                                                                                         value={item.qty}
-                                                                                        onChange={e => updateItemField(vIdx, sIdx, iIdx, 'qty', e.target.value)}
+                                                                                        onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'qty', e.target.value)}
                                                                                         className="w-full px-1.5 py-1 text-right tabular-nums bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs font-bold"
                                                                                     />
                                                                                 </td>
@@ -435,14 +439,14 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                                                     <input
                                                                                         type="text"
                                                                                         value={item.uom || ''}
-                                                                                        onChange={e => updateItemField(vIdx, sIdx, iIdx, 'uom', e.target.value)}
+                                                                                        onChange={e => updateItemField(vIdx, activeIdx, iIdx, 'uom', e.target.value)}
                                                                                         className="w-full px-1.5 py-1 bg-transparent focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-1 focus:ring-sky-400 rounded-xs text-xs"
                                                                                     />
                                                                                 </td>
                                                                                 <td className="py-0.5 px-1 border border-slate-300 dark:border-slate-700 text-center">
                                                                                     <button
                                                                                         type="button"
-                                                                                        onClick={() => deleteItemRow(vIdx, sIdx, iIdx)}
+                                                                                        onClick={() => deleteItemRow(vIdx, activeIdx, iIdx)}
                                                                                         className="inline-flex items-center justify-center w-6 h-6 rounded text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
                                                                                         title="Delete row"
                                                                                         aria-label={`Delete ${item.name || 'row'}`}
@@ -458,9 +462,30 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                                         })}
                                                     </div>
                                                 </div>
-                                            );
-                                        })}
-                                    </div>
+
+                                                {/* Excel-style bottom worksheet tabs (one tab per property/site) */}
+                                                <div className="border-t border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800/80 px-2 pt-1.5 flex items-center gap-1 overflow-x-auto">
+                                                    {grp.sites.map((tabSite: any, tabIdx: number) => {
+                                                        const isActiveTab = tabIdx === activeIdx;
+                                                        return (
+                                                            <button
+                                                                key={tabSite.requisition_id || tabIdx}
+                                                                type="button"
+                                                                onClick={() => setActiveSiteByVendor(prev => ({ ...prev, [grp.vendor.id]: tabIdx }))}
+                                                                className={`px-3 py-1.5 text-[11px] whitespace-nowrap rounded-t-md border transition-colors cursor-pointer ${
+                                                                    isActiveTab
+                                                                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 font-bold border-slate-300 dark:border-slate-600 border-b-white dark:border-b-slate-900 -mb-px'
+                                                                        : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-transparent hover:bg-slate-200 dark:hover:bg-slate-700'
+                                                                }`}
+                                                            >
+                                                                {tabSite.site_name}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        );
+                                    })()}
                                 </div>
                             );
                         })
