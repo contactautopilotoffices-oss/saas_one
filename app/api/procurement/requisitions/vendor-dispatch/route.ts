@@ -256,16 +256,59 @@ export async function POST(request: NextRequest) {
                 emailStatus = 'skipped_no_email';
             } else {
                 try {
-                    const siteListHtml = sites
-                        .map(s => `<li><b>${s.site_name}</b> (${s.items.length} items)</li>`)
+                    const totalItemsCount = sites.reduce((sum, s) => sum + (s.items?.length || 0), 0);
+                    const siteRowsHtml = sites
+                        .map(
+                            (s, idx) => `
+                            <tr>
+                                <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-size: 13px;">${idx + 1}</td>
+                                <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600; font-size: 13px;">${s.site_name}</td>
+                                <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #334155; text-align: right; font-size: 13px;">${s.items?.length || 0} item(s)</td>
+                            </tr>`
+                        )
                         .join('');
+
+                    const html = `
+                        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 620px; margin: 0 auto; color: #1e293b; background-color: #ffffff; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+                            <div style="border-bottom: 2px solid #0284c7; padding-bottom: 14px; margin-bottom: 20px;">
+                                <h2 style="color: #0f172a; margin: 0; font-size: 20px;">Monthly Material Requisition — ${monthName} ${year}</h2>
+                                <p style="color: #64748b; font-size: 13px; margin: 4px 0 0 0;">Autopilot Offices · Procurement Dispatch</p>
+                            </div>
+
+                            <p style="font-size: 14px; line-height: 1.6; margin: 0 0 14px 0;">
+                                Dear <strong>${vendor.contact_name || vendor.vendor_name}</strong>,
+                            </p>
+                            <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px 0;">
+                                Please find attached the approved monthly material requisition workbook (<code>${filename}</code>) for <strong>${monthName} ${year}</strong> covering <strong>${sites.length}</strong> site(s) and <strong>${totalItemsCount}</strong> line item(s). Each site is organized into its own worksheet tab inside the attached Excel file.
+                            </p>
+
+                            <table style="width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 20px;">
+                                <thead>
+                                    <tr style="background-color: #f1f5f9;">
+                                        <th style="padding: 8px 12px; text-align: left; font-size: 12px; color: #475569; border-bottom: 1px solid #e2e8f0; width: 40px;">#</th>
+                                        <th style="padding: 8px 12px; text-align: left; font-size: 12px; color: #475569; border-bottom: 1px solid #e2e8f0;">Site / Property</th>
+                                        <th style="padding: 8px 12px; text-align: right; font-size: 12px; color: #475569; border-bottom: 1px solid #e2e8f0;">Items</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${siteRowsHtml}</tbody>
+                            </table>
+
+                            <div style="text-align: center; margin: 22px 0;">
+                                <a href="${excelUrl}" style="display: inline-block; background-color: #0284c7; color: #ffffff; text-decoration: none; font-weight: 700; padding: 11px 24px; border-radius: 8px; font-size: 13px;">
+                                    Download Requisition Excel (.xlsx)
+                                </a>
+                            </div>
+
+                            <p style="font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 14px; margin: 0;">
+                                Please reply to this email with your dispatch schedule and confirmation.
+                            </p>
+                        </div>
+                    `;
+
                     const ok = await EmailService.sendEmail({
                         to: vendor.contact_email,
-                        subject: `Monthly Material Requisition — ${monthName} ${year} (${vendor.vendor_name})`,
-                        html: `<p>Dear ${vendor.contact_name || vendor.vendor_name},</p>
-                               <p>Please find attached the approved monthly material requisition for <b>${monthName} ${year}</b> covering:</p>
-                               <ul>${siteListHtml}</ul>
-                               <p>You can also download the sheet directly here: <a href="${excelUrl}">${filename}</a></p>`,
+                        subject: `Approved Monthly Material Requisition — ${monthName} ${year} (${vendor.vendor_name})`,
+                        html,
                         attachments: [
                             {
                                 filename,
