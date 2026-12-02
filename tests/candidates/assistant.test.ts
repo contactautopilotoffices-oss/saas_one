@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { it } from 'node:test';
 
 import { echoTurn, parseTurn, ROUTE_SYSTEM, type EchoCtx, type EchoDeps } from '../../backend/lib/candidates/assistant';
@@ -211,7 +211,14 @@ it('registers both model jobs, describes every tool to the model, and keeps sett
   for (const tool of ECHO_TOOLS) assert.ok(ROUTE_SYSTEM.includes(`- ${tool}:`), `${tool} is described to the model`);
   const db = await freshDb();
   try {
-    const sql = readFileSync('supabase/migrations/20261130000001_ai_models_echo_assistant.sql', 'utf8');
+    // The newest ai_models migration restates the whole job list, so each new
+    // job lands in a file of its own (docs/AI_MODELS.md). Naming one here meant
+    // this test broke the next time a job was added anywhere in the app, so it
+    // now reads whichever is newest, which is the one that has to allow them all.
+    const dir = 'supabase/migrations';
+    const newest = readdirSync(dir).filter((f) => /_ai_models_.*\.sql$/.test(f)).sort().pop();
+    assert.ok(newest, 'an ai_models job-list migration exists');
+    const sql = readFileSync(`${dir}/${newest}`, 'utf8');
     await db.exec(sql);
     await db.query("insert into task_manager_ai_models(job,models) values('candidate_assistant_route',array['configured-model'])");
     await db.exec(sql);

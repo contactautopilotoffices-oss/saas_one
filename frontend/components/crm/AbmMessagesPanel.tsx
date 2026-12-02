@@ -3,7 +3,7 @@
 import React from 'react';
 import {
     MessagesSquare, Linkedin, MessageCircle, Lock, Sparkles, Loader2, RotateCcw, Check, CircleAlert,
-    ChevronDown, CheckCheck, UserRound, Pencil,
+    ChevronDown, CheckCheck, UserRound, Pencil, ExternalLink,
 } from 'lucide-react';
 import {
     DEFAULT_LINKEDIN, WHATSAPP_TEMPLATES, MESSAGE_VARIABLES, ICEBREAKER_PRESETS, DEFAULT_ICEBREAKER, ICEBREAKER_MAX,
@@ -373,97 +373,104 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
                         </p>
                     )}
 
-                    {/* ---- Icebreaker ---- */}
-                    <div className="p-5 border-b border-border">
-                        <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
-                            <div className="min-w-0 flex-1 basis-80">
-                                <h3 className="text-[11px] font-black uppercase tracking-widest text-text-secondary">Icebreaker</h3>
-                                <p className="text-sm text-text-primary mt-1.5 leading-relaxed">
-                                    The one line that makes the message feel written for them. It finishes the sentence
-                                    <span className="font-bold"> &ldquo;{'{company}'} is &hellip;&rdquo;</span> in the LinkedIn
-                                    invite and the WhatsApp introduction.
-                                </p>
-                                <p className="mt-3 rounded-xl border border-violet-300 dark:border-violet-700 bg-violet-50 dark:bg-violet-950/30 px-3.5 py-2.5 text-sm text-text-primary">
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-violet-700 dark:text-violet-300 block mb-0.5">In use now</span>
-                                    {values.company} is <span className="font-black bg-yellow-200/70 dark:bg-yellow-500/30 rounded-sm px-0.5">{activeIce}</span>.
-                                </p>
-                                <p className="text-xs text-text-secondary mt-2">
-                                    Sent to everyone in a campaign, so pick one that is safe to say about any company on the list. A lead
-                                    with its own <span className="font-mono">why_now</span> in the CSV keeps that instead.
-                                </p>
-                            </div>
+                    {/* ---- Icebreaker ----
+                        The sentence it produces leads, at full width: it is the
+                        thing being decided, so it is the thing to look at. The
+                        tools sit under it, and the choices fill the width
+                        rather than being caged in a scrolling column. */}
+                    <div className="p-5 sm:p-6 border-b border-border">
+                        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                            <h3 className="text-[11px] font-black uppercase tracking-widest text-text-secondary">Icebreaker</h3>
+                            <p className="text-sm text-text-primary">
+                                The one line that makes it feel written for them. It finishes
+                                <span className="font-bold"> &ldquo;{'{company}'} is &hellip;&rdquo;</span> in the LinkedIn invite and the WhatsApp introduction.
+                            </p>
+                        </div>
 
-                            <div className="min-w-0 flex-1 basis-96">
-                                <div className="flex flex-wrap items-center gap-2">
+                        <div className="mt-3 rounded-2xl border border-violet-300 dark:border-violet-700 bg-gradient-to-br from-violet-50 to-fuchsia-50 dark:from-violet-950/40 dark:to-fuchsia-950/20 px-4 sm:px-5 py-4">
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-violet-700 dark:text-violet-300 shrink-0">
+                                    <Check className="w-3.5 h-3.5" /> In use now
+                                </span>
+                                <p className="text-base sm:text-lg font-bold text-text-primary leading-snug min-w-0">
+                                    {values.company} is{' '}
+                                    <span className="rounded bg-yellow-200/80 dark:bg-yellow-500/30 px-1">{activeIce}</span>.
+                                </p>
+                                <span className="ml-auto text-xs text-text-primary shrink-0 hidden md:inline">
+                                    Goes into both channels
+                                </span>
+                            </div>
+                            <p className="text-xs text-text-primary mt-2">
+                                Sent to everyone in the campaign, so pick one that is safe to say about any company on the list. A lead with
+                                its own <span className="font-mono">why_now</span> in the CSV keeps that instead.
+                            </p>
+                        </div>
+
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={suggest}
+                                disabled={suggesting || !canEdit}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-br from-fuchsia-500 to-violet-600 text-white text-xs font-black shadow-md shadow-fuchsia-500/25 hover:brightness-110 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2"
+                            >
+                                {suggesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                                {suggestions.length ? 'Suggest more' : 'Suggest with AI'}
+                            </button>
+                            {canEdit && (
+                                <div className="flex gap-2 min-w-0 flex-1 basis-full sm:basis-72">
+                                    <input
+                                        type="text"
+                                        value={customIce}
+                                        maxLength={ICEBREAKER_MAX + 20}
+                                        onChange={(e) => { setCustomIce(e.target.value); setIceProblem(null); }}
+                                        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyCustom(); } }}
+                                        placeholder="Or write your own: opening a second office this year"
+                                        aria-label="Write your own icebreaker"
+                                        className="min-w-0 flex-1 px-3.5 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-violet-500/40"
+                                    />
                                     <button
                                         type="button"
-                                        onClick={suggest}
-                                        disabled={suggesting || !canEdit}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-br from-fuchsia-500 to-violet-600 text-white text-xs font-black shadow-md shadow-fuchsia-500/25 hover:brightness-110 disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2"
+                                        onClick={applyCustom}
+                                        disabled={!customIce.trim()}
+                                        className="px-3.5 py-2 rounded-xl border border-border bg-surface text-xs font-bold text-text-primary hover:bg-surface-elevated disabled:opacity-50 shrink-0"
                                     >
-                                        {suggesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                                        {suggestions.length ? 'Suggest more' : 'Suggest with AI'}
+                                        Use this
                                     </button>
-                                    <span className="text-xs text-text-secondary">or pick one below</span>
                                 </div>
-                                {suggestError && <p className="text-xs font-bold text-rose-600 dark:text-rose-400 mt-2">{suggestError}</p>}
+                            )}
+                        </div>
+                        {(suggestError || iceProblem) && (
+                            <p className="text-xs font-bold text-rose-600 dark:text-rose-400 mt-2">{suggestError || iceProblem}</p>
+                        )}
 
-                                <div className="mt-3 space-y-3 max-h-64 overflow-y-auto pr-1">
-                                    {[...(suggestions.length ? [{ group: 'Suggested by AI', lines: suggestions }] : []), ...ICEBREAKER_PRESETS].map((g) => (
-                                        <div key={g.group}>
-                                            <p className="text-[10px] font-black uppercase tracking-widest text-text-secondary">{g.group}</p>
-                                            <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                                {g.lines.map((line) => {
-                                                    const on = line === activeIce;
-                                                    return (
-                                                        <button
-                                                            key={line}
-                                                            type="button"
-                                                            disabled={!canEdit}
-                                                            onClick={() => pickIcebreaker(line)}
-                                                            aria-pressed={on}
-                                                            className={`text-left text-xs px-2.5 py-1.5 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
-                                                                on
-                                                                    ? 'bg-violet-600 border-violet-600 text-white font-bold'
-                                                                    : 'bg-surface border-border text-text-primary hover:border-violet-400'
-                                                            }`}
-                                                        >
-                                                            {on && <Check className="inline w-3 h-3 mr-1 -mt-0.5" />}
-                                                            {line}
-                                                        </button>
-                                                    );
-                                                })}
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-
-                                {canEdit && (
-                                    <div className="mt-3">
-                                        <div className="flex gap-2">
-                                            <input
-                                                type="text"
-                                                value={customIce}
-                                                maxLength={ICEBREAKER_MAX + 20}
-                                                onChange={(e) => { setCustomIce(e.target.value); setIceProblem(null); }}
-                                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); applyCustom(); } }}
-                                                placeholder="Or write your own: opening a second office this year"
-                                                aria-label="Write your own icebreaker"
-                                                className="min-w-0 flex-1 px-3 py-1.5 text-xs rounded-lg bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-violet-500/40"
-                                            />
-                                            <button
-                                                type="button"
-                                                onClick={applyCustom}
-                                                disabled={!customIce.trim()}
-                                                className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-bold text-text-primary hover:bg-surface-elevated disabled:opacity-50"
-                                            >
-                                                Use this
-                                            </button>
-                                        </div>
-                                        {iceProblem && <p className="text-xs font-bold text-rose-600 dark:text-rose-400 mt-1.5">{iceProblem}</p>}
+                        <div className="mt-4 grid sm:grid-cols-2 xl:grid-cols-3 gap-x-6 gap-y-4">
+                            {[...(suggestions.length ? [{ group: 'Suggested by AI', lines: suggestions }] : []), ...ICEBREAKER_PRESETS].map((g) => (
+                                <div key={g.group} className="min-w-0">
+                                    <p className="text-[10px] font-black uppercase tracking-widest text-text-secondary">{g.group}</p>
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                        {g.lines.map((line) => {
+                                            const on = line === activeIce;
+                                            return (
+                                                <button
+                                                    key={line}
+                                                    type="button"
+                                                    disabled={!canEdit}
+                                                    onClick={() => pickIcebreaker(line)}
+                                                    aria-pressed={on}
+                                                    className={`text-left text-xs px-2.5 py-1.5 rounded-lg border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
+                                                        on
+                                                            ? 'bg-violet-600 border-violet-600 text-white font-bold shadow-sm shadow-violet-500/30'
+                                                            : 'bg-surface border-border text-text-primary hover:border-violet-400 hover:bg-surface-elevated'
+                                                    }`}
+                                                >
+                                                    {on && <Check className="inline w-3 h-3 mr-1 -mt-0.5" />}
+                                                    {line}
+                                                </button>
+                                            );
+                                        })}
                                     </div>
-                                )}
-                            </div>
+                                </div>
+                            ))}
                         </div>
                     </div>
 
@@ -506,7 +513,7 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
 
                     {/* ---- LinkedIn ---- */}
                     {channel === 'linkedin' && (
-                        <div className="p-5 grid lg:grid-cols-2 gap-5">
+                        <div className="p-5 sm:p-6 grid gap-6 xl:gap-10 xl:grid-cols-[minmax(0,760px)_minmax(0,560px)] xl:justify-center">
                             <div className="min-w-0">
                                 <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="LinkedIn message">
                                     {DEFAULT_LINKEDIN.map((t) => {
@@ -540,16 +547,16 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
                                     value={currentBody}
                                     readOnly={!canEdit}
                                     onChange={(e) => { setDrafts((d) => ({ ...d, [liKey]: e.target.value })); setSaveNote(null); }}
-                                    rows={liKey === 'li_connect' ? 5 : 9}
+                                    rows={liKey === 'li_connect' ? 6 : 11}
                                     spellCheck
                                     aria-label={`${current.label} wording`}
                                     aria-invalid={Boolean(currentProblem)}
-                                    className={`mt-2 w-full rounded-xl border bg-surface-elevated px-3.5 py-3 text-sm leading-relaxed text-text-primary font-mono focus:outline-none focus:ring-2 ${
+                                    className={`mt-2 w-full max-w-3xl rounded-xl border bg-surface-elevated px-3.5 py-3 text-sm leading-relaxed text-text-primary font-mono focus:outline-none focus:ring-2 ${
                                         currentProblem ? 'border-rose-400 focus:ring-rose-400/40' : 'border-border focus:ring-sky-500/40'
                                     }`}
                                 />
 
-                                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                                <div className="mt-2 max-w-3xl flex flex-wrap items-center gap-1.5">
                                     <span className="text-[10px] font-black uppercase tracking-widest text-text-secondary mr-1">Insert</span>
                                     {MESSAGE_VARIABLES.map((v) => (
                                         <button
@@ -605,7 +612,7 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
 
                     {/* ---- WhatsApp ---- */}
                     {channel === 'whatsapp' && (
-                        <div className="p-5 grid lg:grid-cols-2 gap-5">
+                        <div className="p-5 sm:p-6 grid gap-6 xl:gap-10 xl:grid-cols-[minmax(0,760px)_minmax(0,560px)] xl:justify-center">
                             <div className="min-w-0">
                                 <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="WhatsApp message">
                                     {WHATSAPP_TEMPLATES.map((t) => (
@@ -627,7 +634,7 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
                                     ))}
                                 </div>
 
-                                <div className="mt-3 rounded-xl border border-border bg-surface-elevated px-3.5 py-3">
+                                <div className="mt-3 max-w-3xl rounded-xl border border-border bg-surface-elevated px-3.5 py-3">
                                     <p className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-text-secondary">
                                         <Lock className="w-3 h-3" /> Template <span className="font-mono normal-case tracking-normal">{wa.template}</span>
                                     </p>
@@ -640,7 +647,7 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
                                     </p>
                                 </div>
 
-                                <table className="mt-3 w-full text-xs">
+                                <table className="mt-3 w-full max-w-3xl text-xs">
                                     <thead>
                                         <tr className="text-[10px] uppercase tracking-widest text-text-secondary">
                                             <th className="text-left font-black py-1.5 pr-3">Variable</th>
@@ -659,15 +666,40 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
                                     </tbody>
                                 </table>
 
-                                <p className="mt-3 flex gap-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-text-primary leading-relaxed">
-                                    <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                                    <span>
-                                        <span className="font-black">This wording cannot be edited here.</span> WhatsApp only delivers
-                                        wording Meta has approved, and this is the approved text held in AiSensy. Changing it means
-                                        submitting a new template for approval. What you do control is the variables
-                                        {wa.variables.some((v) => v.token === '{icebreaker}') ? ', including the icebreaker above.' : '.'}
-                                    </span>
-                                </p>
+                                <div className="mt-3 max-w-3xl rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3.5 py-3">
+                                    <p className="flex gap-2 text-xs text-text-primary leading-relaxed">
+                                        <Lock className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                        <span>
+                                            <span className="font-black">This wording cannot be edited here.</span> WhatsApp only delivers
+                                            wording Meta has approved, and this is the approved text held in AiSensy. What you do control is
+                                            the variables{wa.variables.some((v) => v.token === '{icebreaker}') ? ', including the icebreaker above.' : '.'}
+                                        </span>
+                                    </p>
+                                    <p className="mt-2.5 pl-[22px] text-xs text-text-primary leading-relaxed">
+                                        To change the wording itself: open AiSensy, duplicate{' '}
+                                        <span className="font-mono">{wa.template}</span> in Template Manager, edit the copy, submit it for
+                                        Meta approval, then point the API campaign of the same name at the approved version. Until that is
+                                        approved and live, the cadence keeps sending the text above.
+                                    </p>
+                                    <div className="mt-2.5 pl-[22px] flex flex-wrap gap-2">
+                                        <a
+                                            href="https://app.aisensy.com/project/template-manager"
+                                            target="_blank"
+                                            rel="noreferrer noopener"
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-black hover:bg-amber-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2"
+                                        >
+                                            Edit in AiSensy <ExternalLink className="w-3 h-3" />
+                                        </a>
+                                        <a
+                                            href="https://app.aisensy.com/project/api-campaigns"
+                                            target="_blank"
+                                            rel="noreferrer noopener"
+                                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-surface text-xs font-bold text-text-primary hover:bg-surface-elevated focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                                        >
+                                            API campaigns <ExternalLink className="w-3 h-3" />
+                                        </a>
+                                    </div>
+                                </div>
                             </div>
 
                             <div className="min-w-0">

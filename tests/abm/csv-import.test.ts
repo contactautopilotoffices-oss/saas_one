@@ -405,3 +405,34 @@ test('saved edits replace the default and reach the Oppora sequence', () => {
     assert.equal(nodes[0].content, 'Hello {first_name}, noticed {company} is hiring fast. Open to connecting?');
     assert.ok(nodes[1].content.includes('in Marol'), 'unedited messages keep the default wording');
 });
+
+/**
+ * ABM alerts are written straight into the notifications table rather than
+ * through NotificationService, so nothing stops the two drifting apart. The
+ * table is not created by any migration in this repo, which makes
+ * NotificationService.send() the only authority on what a row must carry, and
+ * it resolves a property_id for every row it writes. An ABM reply alert that
+ * fails to insert is an alert nobody receives, found on the first real reply.
+ */
+import { readFileSync } from 'node:fs';
+
+const src = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+
+test('ABM alerts write the same notification columns NotificationService does', () => {
+    const service = src('backend/services/NotificationService.ts');
+    const rowBlock = service.slice(service.indexOf('const rows = unique.map(userId => ({')).slice(0, 700);
+    const required = ['user_id', 'organization_id', 'notification_type', 'title', 'message', 'deep_link', 'is_read', 'property_id']
+        .filter((c) => rowBlock.includes(`${c}:`));
+    assert.ok(required.includes('property_id'), 'the service still sets property_id');
+
+    for (const file of ['backend/lib/crm/abmReplyNotify.ts', 'backend/lib/crm/abmCallNotify.ts']) {
+        const text = src(file);
+        for (const column of required) {
+            assert.ok(text.includes(`${column}:`), `${file} must set ${column}`);
+        }
+        assert.ok(
+            /notificationPropertyId\(/.test(text),
+            `${file} must resolve a property the way NotificationService does`
+        );
+    }
+});
