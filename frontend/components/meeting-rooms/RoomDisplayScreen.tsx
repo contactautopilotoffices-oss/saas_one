@@ -50,6 +50,15 @@ const C = {
     sand: '#AA895F',
 };
 
+/** "18:00" -> "6:00 PM". A door panel is signage, and signage here reads 12-hour. */
+function to12h(hhmm: string): string {
+    const [h, m] = hhmm.split(':').map(Number);
+    if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+    const period = h >= 12 ? 'PM' : 'AM';
+    const hour = h % 12 === 0 ? 12 : h % 12;
+    return `${hour}:${String(m).padStart(2, '0')} ${period}`;
+}
+
 const MAX_ROWS = 8;
 
 /**
@@ -80,7 +89,7 @@ const RoomDisplayScreen: React.FC<Props> = ({ initialState, onReassign }) => {
                     timeZone: 'Asia/Kolkata',
                     hour: '2-digit',
                     minute: '2-digit',
-                    hour12: false,
+                    hour12: true,
                 }).format(new Date())
             );
         tick();
@@ -159,7 +168,9 @@ const RoomDisplayScreen: React.FC<Props> = ({ initialState, onReassign }) => {
                 <div className="flex items-center gap-3 min-w-0">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src="/autopilot-logo-white.svg" alt="Autopilot" style={{ height: 26 }} />
-                    <span className="text-[17px] font-bold tracking-[0.2em]">AUTOPILOT</span>
+                    {/* The mark IS the "A" of AUTOPILOT, so the lettering beside it is "UTOPILOT".
+                        Writing the full word next to the mark renders a doubled A. */}
+                    <span className="text-[17px] font-bold tracking-[0.2em]">UTOPILOT</span>
                     {room.property_name && (
                         <>
                             <span style={{ color: C.faint }}>|</span>
@@ -354,7 +365,7 @@ const RoomDisplayScreen: React.FC<Props> = ({ initialState, onReassign }) => {
                             )}
 
                             <p className="mt-3 text-[14px]" style={{ color: C.dim }}>
-                                {current.start} to {current.end}
+                                {to12h(current.start)} to {to12h(current.end)}
                             </p>
 
                             {/* Progress through the meeting */}
@@ -371,8 +382,8 @@ const RoomDisplayScreen: React.FC<Props> = ({ initialState, onReassign }) => {
                                 className="mt-1.5 flex justify-between text-[11px]"
                                 style={{ color: C.faint }}
                             >
-                                <span>{current.start}</span>
-                                <span>{current.end}</span>
+                                <span>{to12h(current.start)}</span>
+                                <span>{to12h(current.end)}</span>
                             </div>
                         </div>
                     ) : (
@@ -384,7 +395,7 @@ const RoomDisplayScreen: React.FC<Props> = ({ initialState, onReassign }) => {
                                 Free until
                             </p>
                             <p className="mt-1.5 text-[26px] font-bold leading-tight">
-                                {state.next ? state.next.start : 'End of day'}
+                                {state.next ? to12h(state.next.start) : 'End of day'}
                             </p>
                             {state.next && (
                                 <>
@@ -457,10 +468,10 @@ const AgendaLine: React.FC<{ row: AgendaRow }> = ({ row }) => {
             {/* Time, stacked like the mock-up so long room names get the width */}
             <div
                 className="shrink-0 text-[13px] font-semibold leading-tight tabular-nums"
-                style={{ width: 62, color: isNow ? C.busy : isFree ? C.free : C.dim }}
+                style={{ width: 84, color: isNow ? C.busy : isFree ? C.free : C.dim }}
             >
-                <div>{row.start} to</div>
-                <div>{row.end}</div>
+                <div>{to12h(row.start)} to</div>
+                <div>{to12h(row.end)}</div>
             </div>
 
             <div className="min-w-0 flex-1">

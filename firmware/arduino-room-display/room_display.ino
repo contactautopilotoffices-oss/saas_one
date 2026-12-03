@@ -28,39 +28,62 @@
 #include <ArduinoJson.h>
 #include <Wire.h>
 #include <Preferences.h>
+#include "panel_types.h"
+#include "autopilot_logo.h"
 #include "lgfx_waveshare_7b.h"
+
+/*
+ * THE CRASH FIX.
+ *
+ * setup() and loop() run on the Arduino "loopTask", whose stack is 8KB by default. The TLS
+ * handshake in httpGetJson() needs several KB of that on its own -- mbedTLS is stack hungry.
+ *
+ * fetchState() sits directly above it in the call chain and reserves its whole frame up front,
+ * including a 24-element Row array (~2.6KB) and a RoomState (~1.4KB). Together with the URL
+ * buffer that is roughly 4.2KB gone before mbedTLS has asked for anything, which overflowed
+ * the 8KB stack and panicked the chip the instant the handshake started.
+ *
+ * The symptom was a reset loop that always died on the same line -- "fetch: starting HTTPS
+ * GET" -- and esp_reset_reason() reporting PANIC rather than BROWNOUT.
+ *
+ * Two independent guards, because a stack overflow is silent until it is fatal:
+ *   1. this macro, which doubles the ceiling, and
+ *   2. moving those two big locals to static storage (see fetchState), which is what actually
+ *      removed the regression -- the 24-row array arrived with the row-windowing change and
+ *      was never run on hardware before now.
+ */
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 /* ========================= CONFIGURE THESE ========================= */
 
-static const char *WIFI_SSID = "Your_Office_WiFi";   /* 2.4GHz only */
-static const char *WIFI_PASS = "Your_WiFi_Password";
+static const char *WIFI_SSID = "Worksquare";   /* 2.4GHz only */
+static const char *WIFI_PASS = "Worksquare@123";
 
 /* Your app's origin. No trailing slash. */
-static const char *SERVER_BASE = "https://app.autopilotoffices.com";
+static const char *SERVER_BASE = "https://fms-dev-saas-one.vercel.app";
 
 /*
- * properties.id for THE BUILDING this panel is in — not a room.
+ * meeting_rooms.id for the room this panel hangs outside. One value per panel.
  *
- * Every panel in a property takes this same value, so one firmware image serves the whole site.
- * The first time a panel boots it lists the property's rooms and asks which door it is on; the
- * answer is kept in NVS and it goes straight to that room from then on. Hold ROOMS in the header
- * for three seconds to pick again, e.g. when a panel is moved.
+ * The panel boots straight to this room's schedule. There is no on-screen picker, because the
+ * boards in use have no touch controller — an I2C scan found nothing at either GT911 address
+ * while the IO expander answered fine. Get the id from Meeting Rooms -> the room ->
+ * Door Panel Setup, or from meeting_rooms.id directly.
  */
-static const char *PROPERTY_ID = "00000000-0000-0000-0000-000000000000";
+static const char *ROOM_ID = "cec91edb-5804-49ee-90e0-951ca8e0e2e4";
 
 /* =================================================================== */
 
 static const uint32_t POLL_MS = 30000;
-static const uint8_t MAX_ROWS = 8;
 
 /* ---- geometry: keep in step with RoomDisplayScreen.tsx ---- */
 static const int SCREEN_W = 1024;
 static const int SCREEN_H = 600;
 static const int TOPBAR_H = 62;
 static const int LEFT_W = 320;
-static const int ROW_PITCH = 52;
-static const int ROW_H = 46;
-static const int ROWS_TOP = 145;
+static const int ROW_PITCH = 56;
+static const int ROW_H = 50;
+static const int ROWS_TOP = 148;
 
 LGFX_Waveshare7B lcd;
 
@@ -70,75 +93,36 @@ static uint16_t C_BUSY, C_BUSY_SOFT, C_FREE, C_FREE_SOFT, C_NEXT, C_INK, C_HAIR,
 
 static void initPalette()
 {
-    C_BG_RIGHT  = lcd.color565(0x0B, 0x0F, 0x12);
-    C_BG_LEFT   = lcd.color565(0x14, 0x1A, 0x20);
-    C_TOPBAR    = lcd.color565(0x0E, 0x13, 0x18);
+    /*
+     * Tuned for this panel rather than for a monitor.
+     *
+     * The web design's near-black (#0B0F12) reads as mid-blue on a 7" TN panel with a lit
+     * backlight: its black level is poor, so anything close to black floats. Using true black
+     * for the backdrop gives the panel its full contrast range, and the accents are pushed to
+     * fully saturated values so they read as "lit" from across a corridor rather than pastel.
+     */
+    C_BG_RIGHT  = lcd.color565(0x00, 0x00, 0x00); /* true black: best contrast this panel has */
+    C_BG_LEFT   = lcd.color565(0x0C, 0x10, 0x14);
+    C_TOPBAR    = lcd.color565(0x00, 0x00, 0x00);
     C_TEXT      = lcd.color565(0xFF, 0xFF, 0xFF);
-    C_DIM       = lcd.color565(0x8A, 0x94, 0x9C);
-    C_FAINT     = lcd.color565(0x5A, 0x64, 0x6C);
-    C_BUSY      = lcd.color565(0xF7, 0x86, 0x1D);
-    C_BUSY_SOFT = lcd.color565(0x2E, 0x1F, 0x0B); /* orange at 13% over the dark bg */
-    C_FREE      = lcd.color565(0x3D, 0xD6, 0x8C);
-    C_FREE_SOFT = lcd.color565(0x11, 0x2A, 0x1F);
-    C_NEXT      = lcd.color565(0x3B, 0x82, 0xF6);
-    C_INK       = lcd.color565(0x1A, 0x12, 0x06); /* text on orange */
-    C_HAIR      = lcd.color565(0x1D, 0x24, 0x2A);
-    C_ROWBG     = lcd.color565(0x12, 0x17, 0x1B);
+    C_DIM       = lcd.color565(0xA8, 0xB2, 0xBA); /* was 0x8A949C — too grey to read at distance */
+    C_FAINT     = lcd.color565(0x76, 0x82, 0x8A);
+    C_BUSY      = lcd.color565(0xFF, 0x7A, 0x00); /* fully saturated orange, no white in it */
+    C_BUSY_SOFT = lcd.color565(0x3A, 0x1E, 0x00);
+    C_FREE      = lcd.color565(0x00, 0xE5, 0x7A); /* vivid green */
+    C_FREE_SOFT = lcd.color565(0x00, 0x2E, 0x18);
+    C_NEXT      = lcd.color565(0x2E, 0x8B, 0xFF); /* vivid blue for UP NEXT */
+    C_INK       = lcd.color565(0x1A, 0x0C, 0x00); /* text on orange */
+    C_HAIR      = lcd.color565(0x26, 0x2E, 0x34);
+    C_ROWBG     = lcd.color565(0x11, 0x16, 0x1A);
 }
 
 /* ========================= model ========================= */
-
-struct Row {
-    char start[6];
-    char end[6];
-    char text[48];    /* booked_by, or the "Free, 30 min" label */
-    char sub[48];     /* company and/or the booker's note; empty when neither */
-    bool isFree;
-    uint8_t state; /* 0 done, 1 now, 2 next, 3 upcoming */
-};
-
-struct RoomState {
-    char roomName[48];
-    char metaLine[64];
-    char propertyName[48];
-
-    bool busy;
-    bool hasCurrent;
-    char curBookedBy[48];
-    char curCompany[48];  /* empty when the booking has no company */
-    char curComment[64];  /* empty when the booker left no note */
-    char curStart[6];
-    char curEnd[6];
-    int curEndsInMin;
-    int curPct;
-
-    bool hasNext;
-    char nextBookedBy[48];
-    char nextCompany[48];
-    char nextStart[6];
-
-    int freeForMin; /* -1 when busy / day over */
-
-    char dateLabel[40];
-    int nowMin;
-
-    Row rows[MAX_ROWS];
-    uint8_t rowCount;
-};
 
 static RoomState g_state;
 static bool g_haveData = false;
 static uint8_t g_failures = 0;
 static int g_lastDrawnMin = -1;
-
-/* ---- the property's rooms, for the picker ---- */
-#define MAX_PICKER_ROOMS 12
-
-struct PickerRoom {
-    char id[40];
-    char name[48];
-    char meta[64];
-};
 
 static PickerRoom g_rooms[MAX_PICKER_ROOMS];
 static uint8_t g_roomCount = 0;
@@ -148,8 +132,6 @@ static char g_propertyName[48] = "";
 static char g_homeRoomId[40] = "";
 static char g_viewRoomId[40] = "";
 
-/* Screen the panel is on. */
-enum Screen { SCREEN_PICKER, SCREEN_SCHEDULE };
 static Screen g_screen = SCREEN_PICKER;
 
 /* Overlay room list on top of the schedule. */
@@ -197,23 +179,72 @@ static int localNowMin()
     return (g_serverNowMin + (int)elapsed) % 1440;
 }
 
-/* ========================= CH422G backlight ========================= */
-/*
- * The backlight, the LCD reset and the touch reset all hang off a CH422G I/O expander on I2C,
- * not off GPIOs. The chip cannot be read back, so the output byte is shadowed here -- writing a
- * bare value would drop the reset lines along with the backlight.
+/**
+ * "Wednesday 25 November" -> "Wed 25 Nov".
  *
- * Register addresses are the 7-bit forms of Waveshare's published ones:
- *   WR_SET 0x48 -> 0x24   (mode: enable IO outputs)
- *   WR_IO  0x70 -> 0x38   (the output byte)
+ * The server sends the full form, which is right for a browser but runs past the right-hand
+ * column on the panel and clips mid-word. Abbreviating here keeps the API unchanged.
  */
-static const uint8_t CH422G_MODE_ADDR = 0x24;
-static const uint8_t CH422G_IO_ADDR = 0x38;
-static uint8_t g_exioShadow = 0x00;
-
-static void ch422gWrite(uint8_t addr, uint8_t value)
+static void shortDate(const char *full, char *out, size_t outSz)
 {
-    Wire.beginTransmission(addr);
+    char day[16] = "", month[16] = "";
+    int date = 0;
+    if (!full || sscanf(full, "%15s %d %15s", day, &date, month) != 3) {
+        strlcpy(out, full ? full : "", outSz);
+        return;
+    }
+    day[3] = 0; /* truncate to a 3-letter abbreviation */
+    month[3] = 0; /* truncate to a 3-letter abbreviation */
+    snprintf(out, outSz, "%s %d %s", day, date, month);
+}
+
+/**
+ * "18:00" -> "6:00 PM". Indian offices read 12-hour on signage, and a door panel is signage.
+ * `out` needs 10 bytes.
+ */
+static void to12h(const char *hhmm, char *out, size_t outSz)
+{
+    int h = 0, m = 0;
+    if (!hhmm || sscanf(hhmm, "%d:%d", &h, &m) != 2) {
+        strlcpy(out, hhmm ? hhmm : "", outSz);
+        return;
+    }
+    const char *period = (h >= 12) ? "PM" : "AM";
+    int h12 = h % 12;
+    if (h12 == 0) h12 = 12;
+    snprintf(out, outSz, "%d:%02d %s", h12, m, period);
+}
+
+/* ========================= IO expander / backlight ========================= */
+/*
+ * The backlight, the LCD reset and the touch reset all hang off an I/O expander on I2C, not off
+ * GPIOs. Waveshare call it IO_EXTENSION in their driver; the part is a CH422G.
+ *
+ * Every write is TWO bytes to address 0x24: {register, value}.
+ *   register 0x02 = pin mode   (0xFF = all EXIO pins are outputs)
+ *   register 0x03 = output byte
+ * EXIO1 touch reset, EXIO2 backlight, EXIO3 LCD reset, EXIO4 SD CS, EXIO5 USB/CAN select.
+ *
+ * An earlier version of this file wrote a single bare byte to 0x24 and then to 0x38 — an address
+ * their driver never touches. The backlight never came on and the panel looked dead. Values here
+ * now match waveshareteam/ESP32-S3-Touch-LCD-7B examples/Arduino io_extension.cpp.
+ *
+ * The chip cannot be read back, so the output byte is shadowed: writing a bare value would drop
+ * the reset lines along with the backlight.
+ */
+static const uint8_t IOEXT_ADDR = 0x24;
+static const uint8_t IOEXT_REG_MODE = 0x02;
+static const uint8_t IOEXT_REG_OUTPUT = 0x03;
+static const uint8_t EXIO_BACKLIGHT = 2;
+static const uint8_t EXIO_TOUCH_RESET = 1;
+/* The GT911's interrupt line. Only driven during reset, to pick the I2C address. */
+static const int PIN_TOUCH_INT = 4;
+static uint8_t g_exioShadow = 0xFF;
+
+static void ioextWrite(uint8_t reg, uint8_t value)
+{
+    Wire.beginTransmission(IOEXT_ADDR);
+    Wire.write(reg);
     Wire.write(value);
     Wire.endTransmission();
 }
@@ -221,20 +252,44 @@ static void ch422gWrite(uint8_t addr, uint8_t value)
 static void ch422gBegin()
 {
     Wire.begin(8, 9, 400000); /* SDA 8, SCL 9 — NOT 19/20, those are native USB */
+    delay(50);
+    ioextWrite(IOEXT_REG_MODE, 0xFF); /* all EXIO pins to output */
     delay(20);
-    ch422gWrite(CH422G_MODE_ADDR, 0x01); /* IO pins as outputs */
-    delay(10);
     /* All high: backlight on, LCD and touch resets released. */
-    g_exioShadow = 0x3F;
-    ch422gWrite(CH422G_IO_ADDR, g_exioShadow);
+    g_exioShadow = 0xFF;
+    ioextWrite(IOEXT_REG_OUTPUT, g_exioShadow);
+    delay(100);
+}
+
+/*
+ * Reset the GT911 into a known I2C address.
+ *
+ * The chip samples its INT pin as reset is released: INT low selects address 0x5D, INT high
+ * selects 0x14. Its reset line is on the expander (EXIO1), so this has to be done by hand before
+ * LovyanGFX tries to talk to it — without it the touch controller never answers and taps do
+ * nothing, while the display works perfectly.
+ */
+static void gt911Reset()
+{
+    pinMode(PIN_TOUCH_INT, OUTPUT);
+    digitalWrite(PIN_TOUCH_INT, LOW); /* -> address 0x5D, which matches the panel config */
+
+    g_exioShadow &= (uint8_t)~(1u << EXIO_TOUCH_RESET);
+    ioextWrite(IOEXT_REG_OUTPUT, g_exioShadow);
     delay(20);
+
+    g_exioShadow |= (uint8_t)(1u << EXIO_TOUCH_RESET);
+    ioextWrite(IOEXT_REG_OUTPUT, g_exioShadow);
+    delay(120); /* the GT911 needs ~50ms after reset before it will answer */
+
+    pinMode(PIN_TOUCH_INT, INPUT);
 }
 
 static void backlight(bool on)
 {
-    if (on) g_exioShadow |= (1 << 2);   /* EXIO2 */
-    else    g_exioShadow &= ~(1 << 2);
-    ch422gWrite(CH422G_IO_ADDR, g_exioShadow);
+    if (on) g_exioShadow |= (uint8_t)(1u << EXIO_BACKLIGHT);
+    else    g_exioShadow &= (uint8_t)~(1u << EXIO_BACKLIGHT);
+    ioextWrite(IOEXT_REG_OUTPUT, g_exioShadow);
 }
 
 /* ========================= drawing helpers ========================= */
@@ -315,12 +370,25 @@ static void drawTopBar()
     lcd.fillRect(0, 0, SCREEN_W, TOPBAR_H, C_TOPBAR);
     lcd.drawFastHLine(0, TOPBAR_H - 1, SCREEN_W, C_HAIR);
 
-    drawLogo(28, 18, 26);
-    textAt(60, 22, "AUTOPILOT", C_TEXT, &fonts::FreeSansBold12pt7b);
+    /*
+     * The real brand lockup, drawn from an embedded PNG rather than primitives + text.
+     * The mark IS the "A", and the wordmark uses a typeface the built-in fonts cannot match,
+     * so a drawn approximation looked wrong and doubled the letter A.
+     */
+    const int logoX = 28;
+    const int logoY = (TOPBAR_H - AUTOPILOT_LOGO_H) / 2;
+    lcd.drawPng(AUTOPILOT_LOGO_PNG, sizeof(AUTOPILOT_LOGO_PNG), logoX, logoY);
+
+    int x = logoX + AUTOPILOT_LOGO_W + 18;
 
     if (g_state.propertyName[0]) {
-        textAt(188, 24, "|", C_FAINT, &fonts::FreeSans9pt7b);
-        textClipped(204, 24, g_state.propertyName, 360, C_DIM, &fonts::FreeSans12pt7b);
+        lcd.drawFastVLine(x, 20, 22, C_HAIR);
+        x += 16;
+        /* Leave room for the ROOMS chip and the Live indicator on the right. */
+        int avail = (SCREEN_W - 250) - x;
+        if (avail > 60) {
+            textClipped(x, 22, g_state.propertyName, avail, C_DIM, &fonts::FreeSans12pt7b);
+        }
     }
 
     /* ROOMS tap target — keep in step with headerRoomsHit(). */
@@ -334,33 +402,35 @@ static void drawTopBar()
     textAt(SCREEN_W - 92, 24, live ? "Live" : "Offline", C_FAINT, &fonts::FreeSans9pt7b);
 }
 
-static void drawLeftPanel()
+/* Status pill geometry — shared by the full redraw and the pulse in loop(). */
+static const int PILL_X = 24;
+static const int PILL_Y = 176;
+static const int PILL_W = LEFT_W - 48;
+static const int PILL_H = 52;
+
+/**
+ * The IN USE / AVAILABLE pill.
+ *
+ * `k` scales the fill brightness from 0 to 1 so loop() can breathe it slowly. A pulsing block
+ * of colour is read as "occupied" from down a corridor well before anyone parses the words.
+ * AVAILABLE does not pulse: a free room should be calm, and movement would pull the eye to a
+ * panel that has nothing to say.
+ */
+static void drawStatusPill(float k)
 {
-    lcd.fillRect(0, TOPBAR_H, LEFT_W, SCREEN_H - TOPBAR_H, C_BG_LEFT);
-    lcd.drawFastVLine(LEFT_W - 1, TOPBAR_H, SCREEN_H - TOPBAR_H, C_HAIR);
+    if (k < 0.0f) k = 0.0f;
+    if (k > 1.0f) k = 1.0f;
 
-    const int x = 24;
-    const int w = LEFT_W - 48;
-
-    /* Says plainly that this is not the room the panel is mounted outside. */
-    int nameY = 86;
-    if (g_awaySince) {
-        lcd.fillRoundRect(x, 74, w, 26, 6, C_ROWBG);
-        textAt(x + 10, 79, "VIEWING ANOTHER ROOM", C_NEXT, &fonts::FreeSansBold9pt7b);
-        nameY = 110;
+    uint16_t fill;
+    if (g_state.busy) {
+        fill = lcd.color565((uint8_t)(0xFF * k), (uint8_t)(0x7A * k), 0x00);
+    } else {
+        fill = C_FREE_SOFT;
     }
 
-    textClipped(x, nameY, g_state.roomName, w, C_TEXT, &fonts::FreeSansBold24pt7b);
-    if (g_state.metaLine[0]) {
-        textClipped(x, nameY + 42, g_state.metaLine, w, C_FAINT, &fonts::FreeSans9pt7b);
-    }
-
-    /* Status pill */
-    const int pillY = 162;
-    const int pillH = 48;
-    lcd.fillRoundRect(x, pillY, w, pillH, 12, g_state.busy ? C_BUSY : C_FREE_SOFT);
-    lcd.fillCircle(x + 20, pillY + pillH / 2, 5, g_state.busy ? C_INK : C_FREE);
-    textAt(x + 34, pillY + 14, g_state.busy ? "IN USE" : "AVAILABLE",
+    lcd.fillRoundRect(PILL_X, PILL_Y, PILL_W, PILL_H, 12, fill);
+    lcd.fillCircle(PILL_X + 22, PILL_Y + PILL_H / 2, 5, g_state.busy ? C_INK : C_FREE);
+    textAt(PILL_X + 40, PILL_Y + 15, g_state.busy ? "IN USE" : "AVAILABLE",
            g_state.busy ? C_INK : C_FREE, &fonts::FreeSansBold12pt7b);
 
     char rightLabel[24] = "";
@@ -371,47 +441,82 @@ static void drawLeftPanel()
     } else {
         strlcpy(rightLabel, "rest of day", sizeof(rightLabel));
     }
-    textRight(x + w - 14, pillY + 17, rightLabel, g_state.busy ? C_INK : C_FREE,
-              &fonts::FreeSans9pt7b);
+    textRight(PILL_X + PILL_W - 16, PILL_Y + 19, rightLabel, g_state.busy ? C_INK : C_FREE,
+              &fonts::FreeSansBold9pt7b);
+}
+
+static void drawLeftPanel()
+{
+    lcd.fillRect(0, TOPBAR_H, LEFT_W, SCREEN_H - TOPBAR_H, C_BG_LEFT);
+    lcd.drawFastVLine(LEFT_W - 1, TOPBAR_H, SCREEN_H - TOPBAR_H, C_HAIR);
+
+    const int x = 24;
+    const int w = LEFT_W - 48;
+
+    /* Says plainly that this is not the room the panel is mounted outside. */
+    /*
+     * Vertical rhythm. The 24pt room name is ~33px tall and the 18pt name ~25px, so each block
+     * needs clear air after it; the previous values left 9px under the room name and then
+     * ~160px of dead space at the bottom of the column.
+     */
+    int nameY = 90;
+    if (g_awaySince) {
+        lcd.fillRoundRect(x, 74, w, 26, 6, C_ROWBG);
+        textAt(x + 10, 79, "VIEWING ANOTHER ROOM", C_NEXT, &fonts::FreeSansBold9pt7b);
+        nameY = 112;
+    }
+
+    textClipped(x, nameY, g_state.roomName, w, C_TEXT, &fonts::FreeSansBold24pt7b);
+    if (g_state.metaLine[0]) {
+        textClipped(x, nameY + 46, g_state.metaLine, w, C_FAINT, &fonts::FreeSans9pt7b);
+    }
+
+    drawStatusPill(1.0f);
 
     /* Who has it, or what is next */
     if (g_state.busy && g_state.hasCurrent) {
-        textAt(x, 230, "BOOKED BY", C_FAINT, &fonts::FreeSans9pt7b);
-        textClipped(x, 252, g_state.curBookedBy, w, C_TEXT, &fonts::FreeSansBold18pt7b);
+        textAt(x, 256, "BOOKED BY", C_FAINT, &fonts::FreeSans9pt7b);
+        textClipped(x, 280, g_state.curBookedBy, w, C_TEXT, &fonts::FreeSansBold18pt7b);
 
         /* Company and note each only take a line when the booking actually carries one. */
-        int y = 288;
+        int y = 320;
         if (g_state.curCompany[0]) {
             textClipped(x, y, g_state.curCompany, w, C_DIM, &fonts::FreeSans12pt7b);
-            y += 26;
+            y += 30;
         }
         if (g_state.curComment[0]) {
-            textClipped(x, y, g_state.curComment, w, C_DIM, &fonts::FreeSans9pt7b);
-            y += 22;
+            textClipped(x, y, g_state.curComment, w, C_DIM, &fonts::FreeSans12pt7b);
+            y += 28;
         }
+        y += 8; /* air before the time range */
 
         char range[20];
-        snprintf(range, sizeof(range), "%s to %s", g_state.curStart, g_state.curEnd);
-        textAt(x, y, range, C_DIM, &fonts::FreeSans12pt7b);
+        char cs[10], ce[10];
+        to12h(g_state.curStart, cs, sizeof(cs));
+        to12h(g_state.curEnd, ce, sizeof(ce));
+        snprintf(range, sizeof(range), "%s to %s", cs, ce);
+        textAt(x, y, range, C_TEXT, &fonts::FreeSansBold12pt7b);
 
         /* Progress through the meeting */
-        const int barY = y + 32;
+        const int barY = y + 38;
         lcd.fillRoundRect(x, barY, w, 7, 3, C_HAIR);
         int filled = (w * g_state.curPct) / 100;
         if (filled > 0) lcd.fillRoundRect(x, barY, filled, 7, 3, C_BUSY);
 
-        textAt(x, barY + 14, g_state.curStart, C_FAINT, &fonts::FreeSans9pt7b);
-        textRight(x + w, barY + 14, g_state.curEnd, C_FAINT, &fonts::FreeSans9pt7b);
+        textAt(x, barY + 18, cs, C_FAINT, &fonts::FreeSans9pt7b);
+        textRight(x + w, barY + 18, ce, C_FAINT, &fonts::FreeSans9pt7b);
     } else {
-        textAt(x, 236, "FREE UNTIL", C_FAINT, &fonts::FreeSans9pt7b);
-        textAt(x, 258, g_state.hasNext ? g_state.nextStart : "End of day", C_TEXT,
+        textAt(x, 256, "FREE UNTIL", C_FAINT, &fonts::FreeSans9pt7b);
+        char ns[10];
+        to12h(g_state.nextStart, ns, sizeof(ns));
+        textAt(x, 280, g_state.hasNext ? ns : "End of day", C_TEXT,
                &fonts::FreeSansBold18pt7b);
         if (g_state.hasNext) {
             char then[64];
             snprintf(then, sizeof(then), "Then %s", g_state.nextBookedBy);
-            textClipped(x, 300, then, w, C_DIM, &fonts::FreeSans12pt7b);
+            textClipped(x, 324, then, w, C_DIM, &fonts::FreeSans12pt7b);
             if (g_state.nextCompany[0]) {
-                textClipped(x, 324, g_state.nextCompany, w, C_FAINT, &fonts::FreeSans9pt7b);
+                textClipped(x, 354, g_state.nextCompany, w, C_FAINT, &fonts::FreeSans9pt7b);
             }
         }
     }
@@ -421,12 +526,14 @@ static void drawLeftPanel()
 
 static void drawClock()
 {
-    char buf[8];
+    char buf[12]; /* "12:30 PM" needs 9; keep headroom */
     int m = localNowMin();
-    snprintf(buf, sizeof(buf), "%02d:%02d", m / 60, m % 60);
+    char hhmm[8];
+    snprintf(hhmm, sizeof(hhmm), "%02d:%02d", m / 60, m % 60);
+    to12h(hhmm, buf, sizeof(buf));
 
     /* Repaint only the clock's own box so the minute tick costs nothing. */
-    lcd.fillRect(SCREEN_W - 190, 74, 162, 48, C_BG_RIGHT);
+    lcd.fillRect(SCREEN_W - 300, 74, 272, 52, C_BG_RIGHT);
     textRight(SCREEN_W - 28, 74, buf, C_TEXT, &fonts::FreeSansBold24pt7b, 1.3f);
     g_lastDrawnMin = m;
 }
@@ -446,29 +553,37 @@ static void drawRow(const Row &row, int y)
     uint16_t titleCol = row.isFree ? C_FREE : (isDone ? C_FAINT : C_TEXT);
 
     /* Time, stacked on two lines so long tenant names get the width. */
-    char line1[10];
-    snprintf(line1, sizeof(line1), "%s to", row.start);
-    textAt(x + 14, y + 6, line1, timeCol, &fonts::FreeSansBold9pt7b);
-    textAt(x + 14, y + 24, row.end, timeCol, &fonts::FreeSansBold9pt7b);
+    char line1[16];
+    char rs[10], re[10];
+    to12h(row.start, rs, sizeof(rs));
+    to12h(row.end, re, sizeof(re));
+    snprintf(line1, sizeof(line1), "%s to", rs);
+    textAt(x + 16, y + 8, line1, timeCol, &fonts::FreeSansBold9pt7b);
+    textAt(x + 16, y + 28, re, timeCol, &fonts::FreeSansBold9pt7b);
 
-    int titleX = x + 88;
-    int titleMax = w - 88 - 110;
+    /*
+     * "12:30 PM to" runs to roughly 95px at this size, starting 16px in. The column was 112,
+     * which left about 3px before the name — the two read as one block. 132 gives a real gap.
+     */
+    const int timeColW = 132;
+    int titleX = x + timeColW;
+    int titleMax = w - timeColW - 112;
 
     /* With a company or a note, the name moves up to make room for a second line. */
     if (row.sub[0]) {
-        textClipped(titleX, y + 5, row.text, titleMax, titleCol, &fonts::FreeSansBold12pt7b);
-        textClipped(titleX, y + 27, row.sub, titleMax, isDone ? C_FAINT : C_DIM,
+        textClipped(titleX, y + 7, row.text, titleMax, titleCol, &fonts::FreeSansBold12pt7b);
+        textClipped(titleX, y + 29, row.sub, titleMax, isDone ? C_FAINT : C_DIM,
                     &fonts::FreeSans9pt7b);
     } else {
-        textClipped(titleX, y + 13, row.text, titleMax, titleCol, &fonts::FreeSansBold12pt7b);
+        textClipped(titleX, y + 16, row.text, titleMax, titleCol, &fonts::FreeSansBold12pt7b);
     }
 
     if (isNow) {
-        drawBadge(x + w - 14, y + 11, "NOW", C_BUSY, C_INK);
+        drawBadge(x + w - 16, y + 13, "NOW", C_BUSY, C_INK);
     } else if (!row.isFree && row.state == 2) {
-        drawBadge(x + w - 14, y + 11, "UP NEXT", C_NEXT, C_TEXT);
+        drawBadge(x + w - 16, y + 13, "UP NEXT", C_NEXT, C_TEXT);
     } else if (isDone) {
-        textRight(x + w - 14, y + 15, "Done", C_FAINT, &fonts::FreeSans9pt7b);
+        textRight(x + w - 16, y + 18, "Done", C_FAINT, &fonts::FreeSans9pt7b);
     }
 }
 
@@ -476,8 +591,10 @@ static void drawRightPanel()
 {
     lcd.fillRect(LEFT_W, TOPBAR_H, SCREEN_W - LEFT_W, SCREEN_H - TOPBAR_H, C_BG_RIGHT);
 
-    textAt(348, 80, "TODAY", C_FAINT, &fonts::FreeSans9pt7b);
-    textAt(348, 100, g_state.dateLabel, C_TEXT, &fonts::FreeSansBold18pt7b);
+    textAt(348, 78, "TODAY", C_FAINT, &fonts::FreeSans9pt7b);
+    char shortDay[24];
+    shortDate(g_state.dateLabel, shortDay, sizeof(shortDay));
+    textAt(348, 102, shortDay, C_TEXT, &fonts::FreeSansBold18pt7b);
     drawClock();
 
     if (g_state.rowCount == 0) {
@@ -488,6 +605,14 @@ static void drawRightPanel()
 
     for (uint8_t i = 0; i < g_state.rowCount; i++) {
         drawRow(g_state.rows[i], ROWS_TOP + i * ROW_PITCH);
+    }
+
+    /* Say plainly that the day continues past the bottom of the screen. */
+    if (g_state.moreAfter > 0) {
+        char more[48];
+        snprintf(more, sizeof(more), "+%d more later today", (int)g_state.moreAfter);
+        textAt(348, ROWS_TOP + g_state.rowCount * ROW_PITCH + 6, more, C_FAINT,
+               &fonts::FreeSans9pt7b);
     }
 }
 
@@ -525,6 +650,12 @@ static void connectWifi()
     }
 }
 
+/* Last failure reason, shown on screen. Positive = HTTP status, negative = client error. */
+static int g_lastHttpCode = 0;
+/* Why the JSON failed to parse, when the HTTP call itself was fine. */
+static const char *g_lastJsonErr = "";
+static int g_lastBodyLen = 0;
+
 /** One GET, parsed into `doc`. Shared by the schedule feed and the room list. */
 static bool httpGetJson(const char *url, JsonDocument &doc)
 {
@@ -541,45 +672,49 @@ static bool httpGetJson(const char *url, JsonDocument &doc)
      *     client.setCACert(YOUR_ROOT_CA_PEM);
      */
     client.setInsecure();
-    client.setTimeout(10);
+    /*
+     * Generous timeouts. A TLS handshake to a CDN from this chip can take several seconds, and
+     * 10s end-to-end was marginal — it produced intermittent HTTPC_ERROR_READ_TIMEOUT (-11)
+     * with an empty body after a connection that had otherwise succeeded.
+     */
+    client.setTimeout(20000);
+    client.setHandshakeTimeout(20);
 
     HTTPClient http;
-    if (!http.begin(client, url)) return false;
-    http.setTimeout(10000);
+    if (!http.begin(client, url)) {
+        g_lastHttpCode = -99; /* could not even construct the request */
+        return false;
+    }
+    http.setTimeout(20000);
+    /* Vercel answers some paths with a 308 to the canonical host; follow it. */
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    /*
+     * Ask for an uncompressed body. Vercel gzips by default, and HTTPClient does not inflate —
+     * ArduinoJson would be handed gzip bytes and fail with HTTP 200 already recorded, which is
+     * a genuinely confusing combination to debug.
+     */
+    http.addHeader("Accept-Encoding", "identity");
 
     int code = http.GET();
+    g_lastHttpCode = code;
     if (code != 200) {
         http.end();
         return false;
     }
 
-    DeserializationError err = deserializeJson(doc, http.getStream());
+    /*
+     * Read the body into a String first rather than parsing the stream. Chunked transfer
+     * encoding and stream timeouts both make stream parsing fail in ways that look like
+     * malformed JSON.
+     */
+    String body = http.getString();
     http.end();
+
+    g_lastBodyLen = body.length();
+
+    DeserializationError err = deserializeJson(doc, body);
+    g_lastJsonErr = err ? err.c_str() : "";
     return !err;
-}
-
-/** Loads the property's rooms for the picker. Called once at boot. */
-static bool fetchRooms()
-{
-    char url[192];
-    snprintf(url, sizeof(url), "%s/api/public/property-display/%s", SERVER_BASE, PROPERTY_ID);
-
-    JsonDocument doc;
-    if (!httpGetJson(url, doc)) return false;
-
-    strlcpy(g_propertyName, doc["property"]["name"] | "", sizeof(g_propertyName));
-
-    g_roomCount = 0;
-    for (JsonObject r : doc["rooms"].as<JsonArray>()) {
-        if (g_roomCount >= MAX_PICKER_ROOMS) break;
-        PickerRoom &pr = g_rooms[g_roomCount];
-        strlcpy(pr.id, r["id"] | "", sizeof(pr.id));
-        strlcpy(pr.name, r["name"] | "", sizeof(pr.name));
-        strlcpy(pr.meta, r["meta_line"] | "", sizeof(pr.meta));
-        if (pr.id[0]) g_roomCount++;
-    }
-
-    return g_roomCount > 0;
 }
 
 static bool fetchState(const char *roomId)
@@ -591,7 +726,10 @@ static bool fetchState(const char *roomId)
     if (!httpGetJson(url, doc)) return false;
 
     /* Build into a local copy so a half-parsed payload never reaches the screen. */
-    RoomState s = {};
+    /* static for the same reason (~1.4KB). It must be cleared explicitly: a static is zeroed
+       once at startup, not on every call, so "= {}" here would leave last poll's values. */
+    static RoomState s;
+    memset(&s, 0, sizeof(s));
     s.freeForMin = -1;
 
     JsonObject room = doc["room"];
@@ -629,10 +767,22 @@ static bool fetchState(const char *roomId)
 
     if (!doc["free_for_min"].isNull()) s.freeForMin = doc["free_for_min"];
 
+    /*
+     * Parse the whole day, then choose which slice to show.
+     *
+     * Taking the first MAX_ROWS is wrong on a busy day: the morning's finished meetings fill
+     * the screen and the ones people actually need are cut off. Instead keep the window that
+     * starts at what is happening now, and say how many are left over.
+     */
+    /* static: ~2.6KB that must NOT sit on the loop task stack while mbedTLS is running.
+       Safe because fetchState() is called from one place and is never reentrant. */
+    static Row parsed[MAX_PARSED_ROWS];
+    uint8_t nParsed = 0;
+
     JsonArray agenda = doc["agenda"];
     for (JsonObject r : agenda) {
-        if (s.rowCount >= MAX_ROWS) break;
-        Row &row = s.rows[s.rowCount];
+        if (nParsed >= MAX_PARSED_ROWS) break;
+        Row &row = parsed[nParsed];
         bool isFree = strcmp(r["kind"] | "booking", "free") == 0;
         row.isFree = isFree;
         strlcpy(row.start, r["start"] | "", sizeof(row.start));
@@ -641,7 +791,7 @@ static bool fetchState(const char *roomId)
                 sizeof(row.text));
 
         /* Second line: company, the booker's note, or both. Empty when neither is set. */
-        row.sub[0] = '\0';
+        row.sub[0] = 0;
         if (!isFree) {
             const char *company = r["company"] | "";
             const char *note = r["comment"] | "";
@@ -661,8 +811,39 @@ static bool fetchState(const char *roomId)
         else if (!strcmp(st, "next")) row.state = 2;
         else row.state = 3;
 
-        s.rowCount++;
+        nParsed++;
     }
+
+    /*
+     * Which rows matter when the day does not fit.
+     *
+     * Priority is simply "what has not happened yet": the meeting running now, then everything
+     * still to come. Finished meetings are the first thing to drop — nobody standing at the
+     * door needs to know the room was busy at 9am.
+     *
+     * The one exception is late in the day, when there is little left to show. Rather than
+     * leave two thirds of the screen empty, backfill upwards with earlier rows so the panel
+     * still reads as a full day.
+     */
+    uint8_t start = 0;
+    if (nParsed > MAX_ROWS) {
+        uint8_t firstLive = 0;
+        while (firstLive < nParsed && !parsed[firstLive].isFree && parsed[firstLive].state == 0) {
+            firstLive++;
+        }
+
+        uint8_t liveCount = (uint8_t)(nParsed - firstLive);
+        if (liveCount >= MAX_ROWS) {
+            start = firstLive; /* plenty still to come: show only that */
+        } else {
+            start = (uint8_t)(nParsed - MAX_ROWS); /* late in the day: backfill with earlier rows */
+        }
+    }
+
+    for (uint8_t i = 0; i < MAX_ROWS && start + i < nParsed; i++) {
+        s.rows[s.rowCount++] = parsed[start + i];
+    }
+    s.moreAfter = (uint8_t)(nParsed - (start + s.rowCount));
 
     g_state = s;
     g_serverNowMin = s.nowMin;
@@ -697,7 +878,7 @@ static void drawPicker()
 
     if (g_roomCount == 0) {
         textAt(40, 220, "No rooms found for this property", C_FAINT, &fonts::FreeSansBold12pt7b);
-        textAt(40, 250, "Check PROPERTY_ID in the sketch", C_FAINT, &fonts::FreeSans9pt7b);
+        textAt(40, 250, "Check ROOM_ID in the sketch", C_FAINT, &fonts::FreeSans9pt7b);
         return;
     }
 
@@ -789,47 +970,54 @@ static void showRoom(const char *roomId)
 void setup()
 {
     Serial.begin(115200);
+    delay(2000); /* USB CDC needs a moment before the first prints are visible */
+    Serial.println();
+    Serial.println("=== Autopilot door panel: boot ===");
 
     ch422gBegin();
+    Serial.println("[1] CH422G init done");
+
+    gt911Reset();
+    Serial.println("[1b] GT911 reset into address 0x5D");
 
     initPalette();
 
     lcd.init();
+    Serial.printf("[2] lcd.init done, panel %dx%d\n", lcd.width(), lcd.height());
+
     lcd.setRotation(0);
     lcd.fillScreen(C_BG_RIGHT);
+    Serial.println("[3] screen filled");
 
     /* Backlight comes up only once there is a frame to look at. */
     backlight(true);
+    Serial.println("[4] backlight on");
+
+    /* A visible test pattern: if the panel works at all, this proves it before any network. */
+    lcd.fillRect(0, 0, 200, 200, C_BUSY);
+    lcd.fillRect(200, 0, 200, 200, C_FREE);
+    lcd.fillRect(400, 0, 200, 200, C_TEXT);
+    Serial.println("[5] test blocks drawn (orange / green / white, top-left)");
+    delay(2000);
 
     loadAssignedRoom();
 
     drawMessage("Connecting", WIFI_SSID);
     connectWifi();
+    Serial.printf("[6] wifi status=%d ip=%s\n", (int)WiFi.status(), WiFi.localIP().toString().c_str());
 
     if (WiFi.status() != WL_CONNECTED) {
+        Serial.println("[!] wifi FAILED");
         drawMessage("No Wi-Fi", "Check the SSID and password in the sketch");
         return;
     }
 
-    drawMessage("Loading rooms", SERVER_BASE);
-    if (!fetchRooms()) {
-        drawMessage("Cannot reach server", "Check SERVER_BASE and PROPERTY_ID");
-        return;
-    }
+    drawMessage("Loading schedule", SERVER_BASE);
 
-    /* A room assigned on a previous boot may since have been removed from the property. */
-    bool homeStillExists = false;
-    for (uint8_t i = 0; i < g_roomCount; i++) {
-        if (strcmp(g_rooms[i].id, g_homeRoomId) == 0) homeStillExists = true;
-    }
-
-    if (g_homeRoomId[0] && homeStillExists) {
-        showRoom(g_homeRoomId);
-    } else {
-        if (g_homeRoomId[0]) clearAssignedRoom();
-        g_screen = SCREEN_PICKER;
-        drawPicker();
-    }
+    /* One room, fixed at flash time. Straight to its schedule. */
+    strlcpy(g_homeRoomId, ROOM_ID, sizeof(g_homeRoomId));
+    g_screen = SCREEN_SCHEDULE;
+    showRoom(ROOM_ID);
 }
 
 /**
@@ -904,6 +1092,22 @@ void loop()
     if (g_screen != SCREEN_SCHEDULE) {
         delay(50);
         return;
+    }
+
+    /*
+     * Pulse the IN USE pill. A slow breath is read as "occupied" from down a corridor long
+     * before anyone reads the word, and it costs one small rounded rect per step.
+     */
+    if (g_screen == SCREEN_SCHEDULE && g_haveData && g_state.busy && !g_menuOpen) {
+        static uint32_t lastPulse = 0;
+        static uint8_t phase = 0;
+        if (millis() - lastPulse >= 90) {
+            lastPulse = millis();
+            phase = (uint8_t)((phase + 1) % 40); /* 40 steps x 90ms = a ~3.6s cycle */
+            /* Triangle wave, so it eases in and out rather than snapping. */
+            uint8_t tri = phase < 20 ? phase : (uint8_t)(40 - phase);
+            drawStatusPill(0.55f + 0.45f * (tri / 20.0f));
+        }
     }
 
     /* Cheap minute tick: repaint just the clock between polls. */

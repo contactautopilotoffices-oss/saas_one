@@ -35,10 +35,20 @@ export async function GET(request: NextRequest) {
         if (propertyId) query = query.eq('property_id', propertyId);
         if (location && location !== 'all') query = query.eq('location', location);
 
-        const { data: tasks, error } = await query;
-        if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+        const CHUNK = 1000;
+        const allTasks: any[] = [];
+        let fromIdx = 0;
+        const MAX_PPM = 10000;
+        while (fromIdx < MAX_PPM) {
+            const toIdx = fromIdx + CHUNK - 1;
+            const { data, error } = await query.range(fromIdx, toIdx);
+            if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+            if (!data || data.length === 0) break;
+            allTasks.push(...data);
+            if (data.length < CHUNK) break;
+            fromIdx += CHUNK;
+        }
 
-        const allTasks = tasks || [];
         const total = allTasks.length;
         const done = allTasks.filter(t => t.status === 'done').length;
         const pending = allTasks.filter(t => t.status === 'pending').length;

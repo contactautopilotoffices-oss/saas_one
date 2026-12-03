@@ -1,0 +1,673 @@
+[
+  {
+    "title": "Reception",
+    "id": "ba51fc95-d53b-4a84-a53c-a1d8ec212c2c",
+    "score": 88,
+    "reason": "Reception desk, logo, chairs, plants and flooring clean; lights out of frame accepted per prior correction.",
+    "photoCount": 2,
+    "benchmarkCount": 2,
+    "matches": [
+      {
+        "label": "reception",
+        "status": "matched",
+        "score": 90
+      },
+      {
+        "label": "angle2",
+        "status": "matched",
+        "score": 88
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Table",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Company Logo",
+        "status": "pass",
+        "score": 95
+      },
+      {
+        "name": "Flooring",
+        "status": "pass",
+        "score": 92
+      },
+      {
+        "name": "Lights",
+        "status": "pass",
+        "score": 80
+      },
+      {
+        "name": "Plants",
+        "status": "pass",
+        "score": 88
+      }
+    ]
+  },
+  {
+    "title": "Ladies Washroom",
+    "id": "bc7f93bf-9e2b-4163-a63e-e45730494b0b",
+    "score": 60,
+    "reason": "Same basin counter, dispensers and floor drain viewpoint as reference (Missing required photos: WhatsApp Image 2026 10 22 at 6.47.33 PM). Could not see: WC, Mirror, Door, Basin, Handwash, Hand Dryer, Tissue dispenser. Needs checker review.",
+    "photoCount": 2,
+    "benchmarkCount": 2,
+    "matches": [
+      {
+        "label": "WhatsApp Image 2026 10 22 at 6.47.33 PM (1)",
+        "status": "matched",
+        "score": 82
+      },
+      {
+        "label": "WhatsApp Image 2026 10 22 at 6.47.33 PM",
+        "status": "missing",
+        "score": 0
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "WC",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Mirror",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Door",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Basin",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Handwash",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Hand Dryer",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Tissue dispenser",
+        "status": "not_visible",
+        "score": null
+      }
+    ]
+  },
+  {
+    "title": "Royal Sundaram",
+    "id": "7c101268-d1ec-45c2-83c1-e3cb6fefe792",
+    "score": 90,
+    "reason": "Both angles matched; table, chairs, cupboard and carpet all clean. Remove draped cloth from chair for tidy presentation.",
+    "photoCount": 2,
+    "benchmarkCount": 2,
+    "matches": [
+      {
+        "label": "WhatsApp Image 2026 10 22 at 6.47.32 PM",
+        "status": "matched",
+        "score": 90
+      },
+      {
+        "label": "WhatsApp Image 2026 10 22 at 6.47.31 PM",
+        "status": "matched",
+        "score": 90
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Table",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 88
+      },
+      {
+        "name": "Cupboard",
+        "status": "pass",
+        "score": 92
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 90
+      }
+    ]
+  },
+  {
+    "title": "Jupiter LLP",
+    "id": "27906662-33d3-4c77-9948-60938ccbbcfe",
+    "score": 90,
+    "reason": "Meeting room table, chairs and carpet clean; cupboard out of frame but area consistent with reference.",
+    "photoCount": 1,
+    "benchmarkCount": 1,
+    "matches": [
+      {
+        "label": "angle 1",
+        "status": "matched",
+        "score": 90
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Table",
+        "status": "pass",
+        "score": 92
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Cupboard",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 90
+      }
+    ]
+  },
+  {
+    "title": "Gents Washroom",
+    "id": "98613b55-dd84-4725-8635-ac300dbfaaee",
+    "score": 86,
+    "reason": "All three areas match references; WC, basins, urinals, mirror and fixtures found clean. Good housekeeping maintained.",
+    "photoCount": 3,
+    "benchmarkCount": 3,
+    "matches": [
+      {
+        "label": "angle 1",
+        "status": "matched",
+        "score": 90
+      },
+      {
+        "label": "Washbasin",
+        "status": "matched",
+        "score": 86
+      },
+      {
+        "label": "angle 3",
+        "status": "matched",
+        "score": 84
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Urinal pot",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "WC",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Mirror",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Door",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Basin",
+        "status": "pass",
+        "score": 88
+      },
+      {
+        "name": "Handwash",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Hand Dryer",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Tissue dispenser",
+        "status": "pass",
+        "score": 88
+      }
+    ]
+  },
+  {
+    "title": "Bliss Red",
+    "id": "61bcd16c-55aa-4ab4-b851-6a5b072839a0",
+    "score": 20,
+    "reason": "Outdated watermark (10/22/2026, 09:23) · Scheduled: 17/11/2026, 18/11/2026",
+    "photoCount": 1,
+    "benchmarkCount": 1,
+    "matches": [
+      {
+        "label": "blissred",
+        "status": "matched",
+        "score": 88
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "fail",
+        "score": 0
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Lights",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Workstations",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 90
+      }
+    ]
+  },
+  {
+    "title": "Passage Area",
+    "id": "8936b616-695f-4b10-8dda-789a860b6f6e",
+    "score": 90,
+    "reason": "Both corridor angles matched; carpet, glass, sofas and cupboard panels clean with no visible stains or debris.",
+    "photoCount": 2,
+    "benchmarkCount": 2,
+    "matches": [
+      {
+        "label": "passage",
+        "status": "matched",
+        "score": 90
+      },
+      {
+        "label": "angle 2",
+        "status": "matched",
+        "score": 90
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Cupboard",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Sofa",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Glass",
+        "status": "pass",
+        "score": 92
+      }
+    ]
+  },
+  {
+    "title": "Onads",
+    "id": "7121bf59-af85-4466-822a-1a65dde91fbd",
+    "score": 20,
+    "reason": "Outdated watermark (10/22/2026, 08:38) · Scheduled: 17/11/2026, 18/11/2026",
+    "photoCount": 1,
+    "benchmarkCount": 1,
+    "matches": [
+      {
+        "label": "on ads",
+        "status": "matched",
+        "score": 88
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "fail",
+        "score": 0
+      },
+      {
+        "name": "Table",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Cupboard",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 88
+      }
+    ]
+  },
+  {
+    "title": "Safe Gold",
+    "id": "afa9f3e1-3991-45bf-b4cd-f0043be89ebc",
+    "score": 20,
+    "reason": "Outdated watermark (10/22/2026 08:40) · Scheduled: 17/11/2026, 18/11/2026",
+    "photoCount": 2,
+    "benchmarkCount": 2,
+    "matches": [
+      {
+        "label": "angle 1",
+        "status": "matched",
+        "score": 90
+      },
+      {
+        "label": "angle 2",
+        "status": "matched",
+        "score": 85
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "fail",
+        "score": 0
+      },
+      {
+        "name": "Table",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 92
+      },
+      {
+        "name": "Cupboard",
+        "status": "pass",
+        "score": 85
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 92
+      }
+    ]
+  },
+  {
+    "title": "ETC Cabin",
+    "id": "04fda8b0-a6f1-4578-982b-528cf098f2f8",
+    "score": 79,
+    "reason": "Cabin largely clean, but cloths draped on monitors and messy cables; ceiling lights unverifiable. Could not see: Light. Needs checker review.",
+    "photoCount": 1,
+    "benchmarkCount": 1,
+    "matches": [
+      {
+        "label": "ETC Cabin",
+        "status": "matched",
+        "score": 72
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 88
+      },
+      {
+        "name": "Light",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 88
+      },
+      {
+        "name": "Table",
+        "status": "needs_attention",
+        "score": 60
+      }
+    ]
+  },
+  {
+    "title": "Pantry",
+    "id": "8229de53-787f-4062-9fa1-66655a3ac7cb",
+    "score": 60,
+    "reason": "Same pantry counter, sink, coffee machine and bins visible (Missing required photos: angle2, angle 3). Could not see: Café Platform, Chairs, Table, Tissue Box, Fridge, Microwave, Flooring. Needs checker review.",
+    "photoCount": 3,
+    "benchmarkCount": 3,
+    "matches": [
+      {
+        "label": "angle1",
+        "status": "matched",
+        "score": 85
+      },
+      {
+        "label": "angle2",
+        "status": "missing",
+        "score": 0
+      },
+      {
+        "label": "angle 3",
+        "status": "missing",
+        "score": 0
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Café Platform",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Chairs",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Table",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Tissue Box",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Fridge",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Microwave",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Flooring",
+        "status": "not_visible",
+        "score": null
+      }
+    ]
+  },
+  {
+    "title": "Board Room",
+    "id": "7f491dc6-45d9-44dc-a9ba-5d082671c3dd",
+    "score": 60,
+    "reason": "Same table, chairs, window blinds and wall art viewpoint. (Missing required photos: angle 2). Could not see: Table, Chairs, Glass, Bottles, Stationery, Wi-Fi QR Code, Carpet. Needs checker review.",
+    "photoCount": 2,
+    "benchmarkCount": 2,
+    "matches": [
+      {
+        "label": "angle1",
+        "status": "matched",
+        "score": 88
+      },
+      {
+        "label": "angle 2",
+        "status": "missing",
+        "score": 0
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Table",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Chairs",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Glass",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Bottles",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Stationery",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Wi-Fi QR Code",
+        "status": "not_visible",
+        "score": null
+      },
+      {
+        "name": "Carpet",
+        "status": "not_visible",
+        "score": null
+      }
+    ]
+  },
+  {
+    "title": "Yangpoo",
+    "id": "e9bf3c3b-92b3-4f73-a162-9c513292c87c",
+    "score": 84,
+    "reason": "Workstations mostly tidy; papers left on one desk need clearing.",
+    "photoCount": 1,
+    "benchmarkCount": 1,
+    "matches": [
+      {
+        "label": "Yagpoo",
+        "status": "matched",
+        "score": 84
+      }
+    ],
+    "params": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "status": "pass",
+        "score": 100
+      },
+      {
+        "name": "Table",
+        "status": "needs_attention",
+        "score": 65
+      },
+      {
+        "name": "Chairs",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Cupboard",
+        "status": "pass",
+        "score": 90
+      },
+      {
+        "name": "Carpet",
+        "status": "pass",
+        "score": 90
+      }
+    ]
+  }
+]

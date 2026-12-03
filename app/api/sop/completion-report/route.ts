@@ -233,19 +233,28 @@ export async function GET(request: NextRequest) {
             .gte('completion_date', from)
             .lte('completion_date', to)
             .order('completion_date', { ascending: false })
-            .order('slot_time', { ascending: true })
-            .limit(MAX_ROWS);
+            .order('slot_time', { ascending: true });
 
         if (templateId) {
             query = query.eq('template_id', templateId);
         }
 
-        const { data: completions, error } = await query;
-        if (error) {
-            return NextResponse.json({ error: error.message }, { status: 500 });
+        const CHUNK = 1000;
+        const allRuns: any[] = [];
+        let fromIdx = 0;
+        while (fromIdx < MAX_ROWS) {
+            const toIdx = Math.min(fromIdx + CHUNK - 1, MAX_ROWS - 1);
+            const { data, error } = await query.range(fromIdx, toIdx);
+            if (error) {
+                return NextResponse.json({ error: error.message }, { status: 500 });
+            }
+            if (!data || data.length === 0) break;
+            allRuns.push(...data);
+            if (data.length < CHUNK) break;
+            fromIdx += CHUNK;
         }
 
-        const runs = (completions || []) as unknown as CompletionRun[];
+        const runs = allRuns as unknown as CompletionRun[];
 
         // Aggregate
         const overall = emptyBucket();

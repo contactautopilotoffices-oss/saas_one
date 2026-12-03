@@ -85,7 +85,7 @@ export interface RoomDisplayState {
         capacity: number | null;
         amenities: string[];
         property_name: string | null;
-        /** "Floor 3 · Seats 12 · Display + VC", already joined for the panel. */
+        /** "Seats 12 · Display + VC", already joined for the panel. */
         meta_line: string;
     };
     /**
@@ -182,13 +182,8 @@ function istNow(): { date: string; nowMin: number; dateLabel: string } {
 }
 
 /** "Floor 3 · Seats 12 · Display + VC" from whatever the room actually has. */
-export function buildMetaLine(
-    location: string | null,
-    capacity: number | null,
-    amenities: string[]
-): string {
+export function buildMetaLine(capacity: number | null, amenities: string[]): string {
     const bits: string[] = [];
-    if (location) bits.push(location);
     if (capacity != null) bits.push(`Seats ${capacity}`);
     // Two amenities is all that fits on one line at panel type size.
     if (amenities.length > 0) bits.push(amenities.slice(0, 2).join(' + '));
@@ -396,7 +391,7 @@ export async function getRoomDisplayState(roomId: string): Promise<RoomDisplaySt
             capacity: room.capacity ?? null,
             amenities,
             property_name: propertyRow?.name ?? null,
-            meta_line: buildMetaLine(room.location ?? null, room.capacity ?? null, amenities),
+            meta_line: buildMetaLine(room.capacity ?? null, amenities),
         },
         property_rooms: propertyRooms,
         day: { start_hour: DISPLAY_DAY_START_HOUR, end_hour: DISPLAY_DAY_END_HOUR },

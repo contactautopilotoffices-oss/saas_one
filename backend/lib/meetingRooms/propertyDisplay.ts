@@ -21,7 +21,7 @@ export interface PropertyDisplayRoom {
     name: string;
     location: string | null;
     capacity: number | null;
-    /** "Floor 3 · Seats 12 · Display + VC", pre-joined so the panel does no string work. */
+    /** "Seats 12 · Display + VC", pre-joined so the panel does no string work. */
     meta_line: string;
 }
 
@@ -74,7 +74,7 @@ export async function getPropertyDisplayState(
             name: r.name,
             location: r.location ?? null,
             capacity: r.capacity ?? null,
-            meta_line: buildMetaLine(r.location ?? null, r.capacity ?? null, amenities),
+            meta_line: buildMetaLine(r.capacity ?? null, amenities),
         };
     });
 

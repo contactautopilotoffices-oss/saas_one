@@ -52,42 +52,52 @@ export async function GET(request: NextRequest) {
             monthLabel = month!;
         }
 
-        // Fetch all tickets for this property in this month (no import_batch_id filter)
-        const { data: tickets, error: ticketsError } = await supabase
-            .from('tickets')
-            .select(`
-                id,
-                title,
-                description,
-                category,
-                category_id,
-                skill_group_code,
-                status,
-                priority,
-                floor_number,
-                location,
-                created_at,
-                updated_at,
-                resolved_at,
-                raised_by,
-                assigned_to,
-                photo_before_url,
-                photo_after_url,
-                ticket_number,
-                internal,
-                issue_category:category_id(id, name, code),
-                raiser:raised_by(id, full_name, email),
-                assignee:assigned_to(id, full_name, email)
-            `)
-            .eq('property_id', propertyId)
-            .gte('created_at', startDate)
-            .lt('created_at', endDate)
-            .order('floor_number', { ascending: true })
-            .order('created_at', { ascending: false });
+        // Fetch all tickets for this property in this month with chunked pagination
+        const CHUNK = 1000;
+        let tickets: any[] = [];
+        let fromIdx = 0;
+        while (fromIdx < 10000) {
+            const { data, error: ticketsError } = await supabase
+                .from('tickets')
+                .select(`
+                    id,
+                    title,
+                    description,
+                    category,
+                    category_id,
+                    skill_group_code,
+                    status,
+                    priority,
+                    floor_number,
+                    location,
+                    created_at,
+                    updated_at,
+                    resolved_at,
+                    raised_by,
+                    assigned_to,
+                    photo_before_url,
+                    photo_after_url,
+                    ticket_number,
+                    internal,
+                    issue_category:category_id(id, name, code),
+                    raiser:raised_by(id, full_name, email),
+                    assignee:assigned_to(id, full_name, email)
+                `)
+                .eq('property_id', propertyId)
+                .gte('created_at', startDate)
+                .lt('created_at', endDate)
+                .order('floor_number', { ascending: true })
+                .order('created_at', { ascending: false })
+                .range(fromIdx, fromIdx + CHUNK - 1);
 
-        if (ticketsError) {
-            console.error('Error fetching tickets:', ticketsError);
-            return NextResponse.json({ error: 'Failed to fetch tickets' }, { status: 500 });
+            if (ticketsError) {
+                console.error('Error fetching tickets:', ticketsError);
+                return NextResponse.json({ error: 'Failed to fetch tickets' }, { status: 500 });
+            }
+            if (!data || data.length === 0) break;
+            tickets.push(...data);
+            if (data.length < CHUNK) break;
+            fromIdx += CHUNK;
         }
 
         const allTickets = tickets || [];

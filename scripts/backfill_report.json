@@ -1,0 +1,18 @@
+{
+  "totalCompletions": 58,
+  "processedCompletions": 58,
+  "totalItemsScored": 244,
+  "totalItemsFailed": 165,
+  "totalItemsSkipped": 0,
+  "estimatedInputTokens": 634400,
+  "estimatedOutputTokens": 158600,
+  "totalCostUSD": 0.15701399999999993,
+  "totalCostINR": 13.34618999999994,
+  "itemsByProperty": {
+    "ETPL Digitide": 73,
+    "D Mafatlal Chambers ,": 171
+  },
+  "startedAt": "2026-11-16T07:41:51.783Z",
+  "completedAt": "2026-11-16T09:17:49.231Z",
+  "durationSeconds": "5763.0"
+}

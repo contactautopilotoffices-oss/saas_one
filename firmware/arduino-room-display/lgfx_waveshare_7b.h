@@ -21,8 +21,26 @@
  * lines. Any guide that puts touch I2C on 19/20 breaks the USB port.
  */
 
+/*
+ * Touch is OFF because an I2C scan of this board found no GT911 at either 0x5D or 0x14, with
+ * the reset performed both ways, while the IO expander at 0x24 answered every time. The touch
+ * controller is not on the bus — almost certainly the non-touch variant of this board.
+ * Set to 1 only on a unit whose scan actually finds the controller.
+ */
+#ifndef PANEL_ENABLE_TOUCH
+#define PANEL_ENABLE_TOUCH 0
+#endif
+
 #define LGFX_USE_V1
 #include <LovyanGFX.hpp>
+
+/*
+ * LovyanGFX.hpp alone does NOT bring in the RGB panel classes — without these two, Bus_RGB and
+ * Panel_RGB are not types and the whole file fails to compile. The library's own board configs
+ * under src/lgfx_user/ include them exactly like this.
+ */
+#include <lgfx/v1/platforms/esp32s3/Panel_RGB.hpp>
+#include <lgfx/v1/platforms/esp32s3/Bus_RGB.hpp>
 
 class LGFX_Waveshare7B : public lgfx::LGFX_Device {
     lgfx::Bus_RGB _bus;
@@ -79,17 +97,43 @@ public:
             cfg.pin_vsync = 3;
             cfg.pin_hsync = 46;
             cfg.pin_pclk = 7;
+            /*
+             * Waveshare's own 7B demo (examples/Arduino rgb_lcd_port.cpp): 30MHz pixel clock,
+             * hsync 162/152/48, vsync 45/13/3. The values here previously came from the 800x480
+             * non-B board and were wrong for this panel.
+             */
+            /* 24MHz rather than 30: Waveshare document it as the fallback when the picture
+               tears, and LovyanGFX drives the framebuffer straight from PSRAM with no bounce
+               buffer, so it has less bandwidth headroom than their ESP-IDF demo. */
+            /*
+             * 20MHz with trimmed blanking (below) gives ~25Hz refresh.
+             *
+             * The earlier 30MHz ghosted: LovyanGFX scans the framebuffer straight out of PSRAM
+             * with no bounce buffer, unlike Waveshare's ESP-IDF demo, so it starves at high
+             * pixel clocks. But simply lowering the clock made it flicker instead, because
+             * Waveshare's very large blanking (362 h, 61 v) dropped refresh to ~17Hz.
+             *
+             * Trimming the blanking raises refresh AND lowers bandwidth at once.
+             */
             cfg.freq_write = 16000000;
 
+            /*
+             * CAREFUL: LovyanGFX stores every porch as int8_t, so anything over 127 silently
+             * wraps negative. Waveshare's own 162/152 become -94/-104, which destroys the
+             * horizontal timing while lcd.init() still returns true — the panel lights up and
+             * shows a washed-out frame with dark edges, which is maddening to diagnose.
+             *
+             * Same total horizontal blanking as Waveshare (362), split so every value fits.
+             */
             cfg.hsync_polarity = 0;
-            cfg.hsync_front_porch = 160;
-            cfg.hsync_pulse_width = 10;
-            cfg.hsync_back_porch = 160;
+            cfg.hsync_pulse_width = 120;
+            cfg.hsync_back_porch = 122;
+            cfg.hsync_front_porch = 120;
 
             cfg.vsync_polarity = 0;
-            cfg.vsync_front_porch = 12;
-            cfg.vsync_pulse_width = 10;
-            cfg.vsync_back_porch = 23;
+            cfg.vsync_pulse_width = 45;
+            cfg.vsync_back_porch = 13;
+            cfg.vsync_front_porch = 3;
 
             cfg.pclk_active_neg = 1;
             cfg.de_idle_high = 0;
@@ -119,16 +163,18 @@ public:
             cfg.y_max = 599;
             cfg.pin_int = -1; /* polled; INT runs through the expander on this board */
             cfg.pin_rst = -1;
-            cfg.bus_shared = false;
+            cfg.bus_shared = true;
             cfg.offset_rotation = 0;
-            cfg.i2c_port = 1;
+            cfg.i2c_port = 0;
             cfg.pin_sda = 8;
             cfg.pin_scl = 9;
             cfg.freq = 400000;
             /* GT911 answers on 0x5D or 0x14 depending on how it was strapped at reset. */
             cfg.i2c_addr = 0x5D;
             _touch.config(cfg);
+#if PANEL_ENABLE_TOUCH
             _panel.setTouch(&_touch);
+#endif
         }
 
         setPanel(&_panel);

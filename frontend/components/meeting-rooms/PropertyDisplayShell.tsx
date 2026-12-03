@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Users, MapPin, Loader2 } from 'lucide-react';
+import { Users, Loader2 } from 'lucide-react';
 import RoomDisplayScreen from '@/frontend/components/meeting-rooms/RoomDisplayScreen';
 import type { PropertyDisplayState } from '@/backend/lib/meetingRooms/propertyDisplay';
 import type { RoomDisplayState } from '@/backend/lib/meetingRooms/roomDisplay';
@@ -131,7 +131,9 @@ const PropertyDisplayShell: React.FC<Props> = ({ property }) => {
             >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/autopilot-logo-white.svg" alt="Autopilot" style={{ height: 26 }} />
-                <span className="text-[17px] font-bold tracking-[0.2em]">AUTOPILOT</span>
+                {/* The mark IS the "A" of AUTOPILOT, so the lettering beside it is "UTOPILOT".
+                        Writing the full word next to the mark renders a doubled A. */}
+                    <span className="text-[17px] font-bold tracking-[0.2em]">UTOPILOT</span>
                 <span style={{ color: C.faint }}>|</span>
                 <span className="truncate text-[15px]" style={{ color: C.dim }}>
                     {property.property.name}
@@ -170,24 +172,19 @@ const PropertyDisplayShell: React.FC<Props> = ({ property }) => {
                                     onMouseEnter={e => (e.currentTarget.style.background = C.cardHover)}
                                     onMouseLeave={e => (e.currentTarget.style.background = C.card)}
                                 >
+                                    {/* The name is what you pick by. Location is deliberately
+                                        absent: the panel is already inside the building, and
+                                        rooms in one property usually share an address. */}
                                     <p className="truncate text-[21px] font-bold">{r.name}</p>
-                                    <div
-                                        className="mt-1.5 flex items-center gap-3 text-[14px]"
-                                        style={{ color: C.faint }}
-                                    >
-                                        {r.location && (
-                                            <span className="flex items-center gap-1 truncate">
-                                                <MapPin size={14} />
-                                                {r.location}
-                                            </span>
-                                        )}
-                                        {r.capacity != null && (
-                                            <span className="flex items-center gap-1">
-                                                <Users size={14} />
-                                                {r.capacity}
-                                            </span>
-                                        )}
-                                    </div>
+                                    {r.capacity != null && (
+                                        <span
+                                            className="mt-1.5 flex items-center gap-1.5 text-[14px]"
+                                            style={{ color: C.faint }}
+                                        >
+                                            <Users size={14} />
+                                            {r.capacity} seats
+                                        </span>
+                                    )}
                                 </button>
                             ))}
                         </div>

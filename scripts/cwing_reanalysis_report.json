@@ -1,0 +1,756 @@
+[
+  {
+    "step_title": "Reception",
+    "item_id": "ba51fc95-d53b-4a84-a53c-a1d8ec212c2c",
+    "previous_score": 90,
+    "new_score": 88,
+    "reason": "Reception desk, logo, chairs, plants and flooring clean; lights out of frame accepted per prior correction.",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650093840",
+        "benchmark_label": "reception",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/15ca5121-59d1-4a78-bc3b-a69ac5217f5b-1792650093840.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887720638-1000037327.webp",
+        "status": "matched",
+        "cleanliness_score": 90,
+        "reason": "Same reception desk and logo wall viewpoint"
+      },
+      {
+        "benchmark_id": "ref_1792650892484",
+        "benchmark_label": "angle2",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/15ca5121-59d1-4a78-bc3b-a69ac5217f5b-1792650892484.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887701768-1000037325.webp",
+        "status": "matched",
+        "cleanliness_score": 88,
+        "reason": "Entrance view showing sofa, plant and desk side"
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 100,
+        "status": "pass",
+        "reason": "Verified live capture with watermark timestamp (17/11/2026, 09:25:00 AM (Verified Capture)).",
+        "system": true
+      },
+      {
+        "name": "Table",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "reception",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887720638-1000037327.webp",
+        "flagged": false,
+        "reason": "Reception counter and wooden desk clean, no stains or clutter"
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "reception",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887720638-1000037327.webp",
+        "flagged": false,
+        "reason": "Black chair behind desk visible, clean and positioned correctly"
+      },
+      {
+        "name": "Company Logo",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 95,
+        "expected_angle": "reception",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887720638-1000037327.webp",
+        "flagged": false,
+        "reason": "AUTOPILOT OFFICES logo clean, intact, properly mounted on wall"
+      },
+      {
+        "name": "Flooring",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 92,
+        "expected_angle": "angle2",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887701768-1000037325.webp",
+        "flagged": false,
+        "reason": "Marble floor clean and shiny, no debris or stains"
+      },
+      {
+        "name": "Lights",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 80,
+        "expected_angle": "reception",
+        "found_in_photo_url": null,
+        "flagged": false,
+        "reason": "Ceiling lights out of frame; accepted as pass per checker correction"
+      },
+      {
+        "name": "Plants",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 88,
+        "expected_angle": "angle2",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/ba51fc95-d53b-4a84-a53c-a1d8ec212c2c-1794887701768-1000037325.webp",
+        "flagged": false,
+        "reason": "Potted plant near sofa healthy, leaves clean, pot tidy"
+      }
+    ]
+  },
+  {
+    "step_title": "Ladies Washroom",
+    "item_id": "bc7f93bf-9e2b-4163-a63e-e45730494b0b",
+    "previous_score": 60,
+    "matches": [],
+    "parameters": []
+  },
+  {
+    "step_title": "Royal Sundaram",
+    "item_id": "7c101268-d1ec-45c2-83c1-e3cb6fefe792",
+    "previous_score": 60,
+    "matches": [],
+    "parameters": []
+  },
+  {
+    "step_title": "Jupiter LLP",
+    "item_id": "27906662-33d3-4c77-9948-60938ccbbcfe",
+    "previous_score": 80,
+    "new_score": 90,
+    "reason": "Meeting room table, chairs and carpet clean; cupboard out of frame but area consistent with reference.",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650736108",
+        "benchmark_label": "angle 1",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/44abea87-3857-4313-a966-2e164c6cb2f8-1792650736108.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/27906662-33d3-4c77-9948-60938ccbbcfe-1794888012615-1000037332.webp",
+        "status": "matched",
+        "cleanliness_score": 90,
+        "reason": "Same meeting room, whiteboard, table, chairs and bin visible"
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 100,
+        "status": "pass",
+        "reason": "Verified live capture with watermark timestamp (17/11/2026, 09:30:11 AM (Verified Capture)).",
+        "system": true
+      },
+      {
+        "name": "Table",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 92,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/27906662-33d3-4c77-9948-60938ccbbcfe-1794888012615-1000037332.webp",
+        "flagged": false,
+        "reason": "White table visible, clear surface, no stains or clutter"
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/27906662-33d3-4c77-9948-60938ccbbcfe-1794888012615-1000037332.webp",
+        "flagged": false,
+        "reason": "Black mesh chairs visible, clean upholstery and frames"
+      },
+      {
+        "name": "Cupboard",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": null,
+        "flagged": false,
+        "reason": "Cupboard cropped out of frame; room matches reference, no issues seen"
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/27906662-33d3-4c77-9948-60938ccbbcfe-1794888012615-1000037332.webp",
+        "flagged": false,
+        "reason": "Grey carpet tiles visible, no stains, debris or damage"
+      }
+    ]
+  },
+  {
+    "step_title": "Gents Washroom",
+    "item_id": "98613b55-dd84-4725-8635-ac300dbfaaee",
+    "previous_score": 60,
+    "new_score": 86,
+    "reason": "All three areas match references; WC, basins, urinals, mirror and fixtures found clean. Good housekeeping maintained.",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650441768",
+        "benchmark_label": "angle 1",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/48414061-dafa-4a84-8f45-44a3cbc14962-1792650441768.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887874495-1000037352.webp",
+        "status": "matched",
+        "cleanliness_score": 90,
+        "reason": "Same WC corner with flush button, tissue holder and dustbin."
+      },
+      {
+        "benchmark_id": "ref_1792650442587",
+        "benchmark_label": "Washbasin",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/48414061-dafa-4a84-8f45-44a3cbc14962-1792650442587.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887885429-1000037356.webp",
+        "status": "matched",
+        "cleanliness_score": 86,
+        "reason": "Same basin counter with mirror, dispensers and hand dryer."
+      },
+      {
+        "benchmark_id": "ref_1792650607923",
+        "benchmark_label": "angle 3",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/48414061-dafa-4a84-8f45-44a3cbc14962-1792650607923.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887893261-1000037354.webp",
+        "status": "matched",
+        "cleanliness_score": 84,
+        "reason": "Same urinal corridor with cubicle doors and frosted dividers."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 100,
+        "status": "pass",
+        "reason": "Verified live capture with watermark timestamp (17/11/2026, 09:27:53 AM (Verified Capture)).",
+        "system": true
+      },
+      {
+        "name": "Urinal pot",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "angle 3",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887893261-1000037354.webp",
+        "flagged": false,
+        "reason": "Urinals along right wall appear white, clean and flushed."
+      },
+      {
+        "name": "WC",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887874495-1000037352.webp",
+        "flagged": false,
+        "reason": "WC seat and bowl clean, no stains or soiling visible."
+      },
+      {
+        "name": "Mirror",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "Washbasin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887885429-1000037356.webp",
+        "flagged": false,
+        "reason": "Mirror above basins clear, no visible smudges or streaks."
+      },
+      {
+        "name": "Door",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "angle 3",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887893261-1000037354.webp",
+        "flagged": false,
+        "reason": "Cubicle doors and handles clean, no marks or damage."
+      },
+      {
+        "name": "Basin",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 88,
+        "expected_angle": "Washbasin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887885429-1000037356.webp",
+        "flagged": false,
+        "reason": "Three basins clean and dry, no debris or stains."
+      },
+      {
+        "name": "Handwash",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "Washbasin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887885429-1000037356.webp",
+        "flagged": false,
+        "reason": "Soap dispensers present on counter, appear filled and clean."
+      },
+      {
+        "name": "Hand Dryer",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "Washbasin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887885429-1000037356.webp",
+        "flagged": false,
+        "reason": "White hand dryer mounted on wall, clean and intact."
+      },
+      {
+        "name": "Tissue dispenser",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 88,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/98613b55-dd84-4725-8635-ac300dbfaaee-1794887874495-1000037352.webp",
+        "flagged": false,
+        "reason": "Tissue roll present on holder with paper available."
+      }
+    ]
+  },
+  {
+    "step_title": "Bliss Red",
+    "item_id": "61bcd16c-55aa-4ab4-b851-6a5b072839a0",
+    "previous_score": 88,
+    "new_score": 20,
+    "reason": "Outdated watermark (10/22/2026, 09:23) · Scheduled: 17/11/2026, 18/11/2026",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650201197",
+        "benchmark_label": "blissred",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/4e1eaad4-e7ba-4ec3-9347-7326112e87f7-1792650201197.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/61bcd16c-55aa-4ab4-b851-6a5b072839a0-1794888331192-1000037333.webp",
+        "status": "matched",
+        "cleanliness_score": 88,
+        "reason": "Same office aisle viewpoint showing workstations, chairs, carpet and ceiling"
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 0,
+        "status": "fail",
+        "reason": "Outdated watermark (10/22/2026, 09:23) · Scheduled: 17/11/2026, 18/11/2026",
+        "system": true
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "blissred",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/61bcd16c-55aa-4ab4-b851-6a5b072839a0-1794888331192-1000037333.webp",
+        "flagged": false,
+        "reason": "Grey patterned carpet clean, no stains or debris along aisle"
+      },
+      {
+        "name": "Lights",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "blissred",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/61bcd16c-55aa-4ab4-b851-6a5b072839a0-1794888331192-1000037333.webp",
+        "flagged": false,
+        "reason": "Ceiling panel lights clearly visible, intact and dust-free"
+      },
+      {
+        "name": "Workstations",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "blissred",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/61bcd16c-55aa-4ab4-b851-6a5b072839a0-1794888331192-1000037333.webp",
+        "flagged": false,
+        "reason": "Desk surfaces tidy, only minor user items, no dust or stains"
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "blissred",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/61bcd16c-55aa-4ab4-b851-6a5b072839a0-1794888331192-1000037333.webp",
+        "flagged": false,
+        "reason": "Black mesh chairs clean and properly positioned at workstations"
+      }
+    ]
+  },
+  {
+    "step_title": "Passage Area",
+    "item_id": "8936b616-695f-4b10-8dda-789a860b6f6e",
+    "previous_score": 60,
+    "new_score": 90,
+    "reason": "Both corridor angles matched; carpet, glass, sofas and cupboard panels clean with no visible stains or debris.",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650634336",
+        "benchmark_label": "passage",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/631ef290-47fa-4781-8410-6dc03fdfd077-1792650634336.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/8936b616-695f-4b10-8dda-789a860b6f6e-1794887739834-1000037337.webp",
+        "status": "matched",
+        "cleanliness_score": 90,
+        "reason": "Same glass-walled corridor with grey carpet and red edge strip."
+      },
+      {
+        "benchmark_id": "ref_1792650866975",
+        "benchmark_label": "angle 2",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/631ef290-47fa-4781-8410-6dc03fdfd077-1792650866975.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/8936b616-695f-4b10-8dda-789a860b6f6e-1794887751815-1000037324.webp",
+        "status": "matched",
+        "cleanliness_score": 90,
+        "reason": "Same lounge corridor with beige sofas, wooden doors, red carpet."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 100,
+        "status": "pass",
+        "reason": "Verified live capture with watermark timestamp (17/11/2026, 09:25:38 AM (Verified Capture)).",
+        "system": true
+      },
+      {
+        "name": "Cupboard",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "angle 2",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/8936b616-695f-4b10-8dda-789a860b6f6e-1794887751815-1000037324.webp",
+        "flagged": false,
+        "reason": "Wooden cupboard doors and panels clean, no dust or damage."
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "passage",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/8936b616-695f-4b10-8dda-789a860b6f6e-1794887739834-1000037337.webp",
+        "flagged": false,
+        "reason": "Grey and red carpets clean, no stains or debris visible."
+      },
+      {
+        "name": "Sofa",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "angle 2",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/8936b616-695f-4b10-8dda-789a860b6f6e-1794887751815-1000037324.webp",
+        "flagged": false,
+        "reason": "Beige lounge sofas clean, no stains or clutter on seats."
+      },
+      {
+        "name": "Glass",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 92,
+        "expected_angle": "passage",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/8936b616-695f-4b10-8dda-789a860b6f6e-1794887739834-1000037337.webp",
+        "flagged": false,
+        "reason": "Glass partitions and windows clean, no smudges or marks."
+      }
+    ]
+  },
+  {
+    "step_title": "Onads",
+    "item_id": "7121bf59-af85-4466-822a-1a65dde91fbd",
+    "previous_score": 20,
+    "new_score": 20,
+    "reason": "Outdated watermark (10/22/2026, 08:38) · Scheduled: 17/11/2026, 18/11/2026",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650291245",
+        "benchmark_label": "on ads",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/70e1ef88-3977-400b-9f07-79954fb16aa3-1792650291245.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/7121bf59-af85-4466-822a-1a65dde91fbd-1794888249590-1000037339.webp",
+        "status": "matched",
+        "cleanliness_score": 88,
+        "reason": "Same office aisle viewpoint showing desks, chairs, carpet and far wall"
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 0,
+        "status": "fail",
+        "reason": "Outdated watermark (10/22/2026, 08:38) · Scheduled: 17/11/2026, 18/11/2026",
+        "system": true
+      },
+      {
+        "name": "Table",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "on ads",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/7121bf59-af85-4466-822a-1a65dde91fbd-1794888249590-1000037339.webp",
+        "flagged": false,
+        "reason": "White workstations both sides clean, no clutter, stains or dust visible"
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "on ads",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/7121bf59-af85-4466-822a-1a65dde91fbd-1794888249590-1000037339.webp",
+        "flagged": false,
+        "reason": "Black office chairs at desks clean, intact, no stains or damage"
+      },
+      {
+        "name": "Cupboard",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "on ads",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/7121bf59-af85-4466-822a-1a65dde91fbd-1794888249590-1000037339.webp",
+        "flagged": false,
+        "reason": "Small wooden cabinet near far wall present, surface appears clean"
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 88,
+        "expected_angle": "on ads",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/7121bf59-af85-4466-822a-1a65dde91fbd-1794888249590-1000037339.webp",
+        "flagged": false,
+        "reason": "Grey patterned carpet vacuumed, no stains, litter or debris seen"
+      }
+    ]
+  },
+  {
+    "step_title": "Safe Gold",
+    "item_id": "afa9f3e1-3991-45bf-b4cd-f0043be89ebc",
+    "previous_score": 60,
+    "new_score": 20,
+    "reason": "Outdated watermark (10/22/2026 08:40) · Scheduled: 17/11/2026, 18/11/2026",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650238094",
+        "benchmark_label": "angle 1",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/7219598a-ebfe-4931-a1ff-c43df90f6031-1792650238094.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/afa9f3e1-3991-45bf-b4cd-f0043be89ebc-1794887983339-1000037342.webp",
+        "status": "matched",
+        "cleanliness_score": 90,
+        "reason": "Same meeting room table, chairs, glass partition and carpet visible"
+      },
+      {
+        "benchmark_id": "ref_1792650238948",
+        "benchmark_label": "angle 2",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/7219598a-ebfe-4931-a1ff-c43df90f6031-1792650238948.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/afa9f3e1-3991-45bf-b4cd-f0043be89ebc-1794887969649-1000037343.webp",
+        "status": "matched",
+        "cleanliness_score": 85,
+        "reason": "Same open office desks, monitors, chairs and carpet visible"
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 0,
+        "status": "fail",
+        "reason": "Outdated watermark (10/22/2026 08:40) · Scheduled: 17/11/2026, 18/11/2026",
+        "system": true
+      },
+      {
+        "name": "Table",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/afa9f3e1-3991-45bf-b4cd-f0043be89ebc-1794887983339-1000037342.webp",
+        "flagged": false,
+        "reason": "Meeting table clean, keyboard and items neatly placed, no stains"
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 92,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/afa9f3e1-3991-45bf-b4cd-f0043be89ebc-1794887983339-1000037342.webp",
+        "flagged": false,
+        "reason": "Chairs clean, mesh intact, neatly aligned around table"
+      },
+      {
+        "name": "Cupboard",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 85,
+        "expected_angle": "angle 2",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/afa9f3e1-3991-45bf-b4cd-f0043be89ebc-1794887969649-1000037343.webp",
+        "flagged": false,
+        "reason": "Under-desk cupboard partly hidden by chair; visible area clean"
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 92,
+        "expected_angle": "angle 1",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/afa9f3e1-3991-45bf-b4cd-f0043be89ebc-1794887983339-1000037342.webp",
+        "flagged": false,
+        "reason": "Carpet tiles clean, no stains, litter or wear visible"
+      }
+    ]
+  },
+  {
+    "step_title": "ETC Cabin",
+    "item_id": "04fda8b0-a6f1-4578-982b-528cf098f2f8",
+    "previous_score": 78,
+    "new_score": 79,
+    "reason": "Cabin largely clean, but cloths draped on monitors and messy cables; ceiling lights unverifiable. Could not see: Light. Needs checker review.",
+    "needs_review": true,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650802360",
+        "benchmark_label": "ETC Cabin",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/8b59dfb7-4a56-40be-9514-723b39e95219-1792650802360.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/04fda8b0-a6f1-4578-982b-528cf098f2f8-1794888365567-1000037331.webp",
+        "status": "matched",
+        "cleanliness_score": 72,
+        "reason": "Same cabin viewpoint showing desks, chairs, whiteboard and carpet."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 100,
+        "status": "pass",
+        "reason": "Verified live capture with watermark timestamp (17/11/2026, 09:36:04 AM (Verified Capture)).",
+        "system": true
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 88,
+        "expected_angle": "ETC Cabin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/04fda8b0-a6f1-4578-982b-528cf098f2f8-1794888365567-1000037331.webp",
+        "flagged": false,
+        "reason": "Grey patterned carpet visible, no stains or debris seen."
+      },
+      {
+        "name": "Light",
+        "is_assessable": false,
+        "status": "not_visible",
+        "score": null,
+        "expected_angle": "ETC Cabin",
+        "found_in_photo_url": null,
+        "flagged": true,
+        "reason": "Ceiling and lights cropped out of field photo, cannot verify."
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 88,
+        "expected_angle": "ETC Cabin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/04fda8b0-a6f1-4578-982b-528cf098f2f8-1794888365567-1000037331.webp",
+        "flagged": false,
+        "reason": "Black mesh chairs present, appear clean and properly placed."
+      },
+      {
+        "name": "Table",
+        "is_assessable": true,
+        "status": "needs_attention",
+        "score": 60,
+        "expected_angle": "ETC Cabin",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/04fda8b0-a6f1-4578-982b-528cf098f2f8-1794888365567-1000037331.webp",
+        "flagged": false,
+        "reason": "Cloths draped over monitors and loose cables hanging under desk."
+      }
+    ]
+  },
+  {
+    "step_title": "Pantry",
+    "item_id": "8229de53-787f-4062-9fa1-66655a3ac7cb",
+    "previous_score": 20,
+    "matches": [],
+    "parameters": []
+  },
+  {
+    "step_title": "Board Room",
+    "item_id": "7f491dc6-45d9-44dc-a9ba-5d082671c3dd",
+    "previous_score": 20,
+    "matches": [],
+    "parameters": []
+  },
+  {
+    "step_title": "Yangpoo",
+    "item_id": "e9bf3c3b-92b3-4f73-a162-9c513292c87c",
+    "previous_score": 84,
+    "new_score": 84,
+    "reason": "Workstations mostly tidy; papers left on one desk need clearing.",
+    "needs_review": false,
+    "matches": [
+      {
+        "benchmark_id": "ref_1792650264987",
+        "benchmark_label": "Yagpoo",
+        "benchmark_url": "https://xvucakstcmtfoanmgcql.supabase.co/storage/v1/object/public/sop-reference-photos/sop-reference-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/e743d8c8-72a0-428f-a8b1-bff947616829-1792650264987.webp",
+        "matched_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/e9bf3c3b-92b3-4f73-a162-9c513292c87c-1794888270084-1000037338.webp",
+        "status": "matched",
+        "cleanliness_score": 84,
+        "reason": "Same workstation area with desks, chairs, pedestals, carpet visible."
+      }
+    ],
+    "parameters": [
+      {
+        "name": "Timestamp & Anti-Spoofing",
+        "is_assessable": true,
+        "score": 100,
+        "status": "pass",
+        "reason": "Verified live capture with watermark timestamp (17/11/2026, 09:34:29 AM (Verified Capture)).",
+        "system": true
+      },
+      {
+        "name": "Table",
+        "is_assessable": true,
+        "status": "needs_attention",
+        "score": 65,
+        "expected_angle": "Yagpoo",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/e9bf3c3b-92b3-4f73-a162-9c513292c87c-1794888270084-1000037338.webp",
+        "flagged": false,
+        "reason": "Papers and documents scattered on centre desk surface."
+      },
+      {
+        "name": "Chairs",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "Yagpoo",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/e9bf3c3b-92b3-4f73-a162-9c513292c87c-1794888270084-1000037338.webp",
+        "flagged": false,
+        "reason": "Black mesh chairs present at desks, clean and undamaged."
+      },
+      {
+        "name": "Cupboard",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "Yagpoo",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/e9bf3c3b-92b3-4f73-a162-9c513292c87c-1794888270084-1000037338.webp",
+        "flagged": false,
+        "reason": "White drawer pedestals closed, clean, no visible damage."
+      },
+      {
+        "name": "Carpet",
+        "is_assessable": true,
+        "status": "pass",
+        "score": 90,
+        "expected_angle": "Yagpoo",
+        "found_in_photo_url": "/api/storage/sop-photos/sop-photos/4f0f44eb-5169-4c67-9d09-325016125a8d/20b3cff4-b7a7-4ba2-ad8c-d8b1d2d8a344/e9bf3c3b-92b3-4f73-a162-9c513292c87c-1794888270084-1000037338.webp",
+        "flagged": false,
+        "reason": "Grey carpet clean, no stains or debris visible."
+      }
+    ]
+  }
+]

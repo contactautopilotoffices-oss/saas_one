@@ -158,11 +158,35 @@ async function section<T>(name: string, run: () => Promise<T>): Promise<Section<
     }
 }
 
-/** Throws on a query error so `section` can classify it. */
-async function rows(q: PromiseLike<{ data: unknown[] | null; error: DbError }>): Promise<Row[]> {
-    const { data, error } = await q;
-    if (error) throw error;
-    return (data || []) as Row[];
+/**
+ * Fetches rows for a query, automatically paginating in 1,000-row chunks
+ * to safely bypass Supabase / PostgREST's default 1,000-row hard limit.
+ */
+async function rows(q: any, cap: number = ROW_CAP_ORG): Promise<Row[]> {
+    if (!q || typeof q.range !== 'function') {
+        const { data, error } = await q;
+        if (error) throw error;
+        return (data || []) as Row[];
+    }
+    const CHUNK = 1000;
+    const firstRes = await q.range(0, Math.min(CHUNK - 1, cap - 1));
+    if (firstRes.error) throw firstRes.error;
+    const initial = (firstRes.data || []) as Row[];
+    if (initial.length < CHUNK || initial.length >= cap) {
+        return initial;
+    }
+    const all: Row[] = [...initial];
+    let from = CHUNK;
+    while (from < cap) {
+        const to = Math.min(from + CHUNK - 1, cap - 1);
+        const { data, error } = await q.range(from, to);
+        if (error) throw error;
+        if (!data || data.length === 0) break;
+        all.push(...(data as Row[]));
+        if (data.length < CHUNK) break;
+        from += CHUNK;
+    }
+    return all;
 }
 
 async function count(q: PromiseLike<{ count: number | null; error: DbError }>): Promise<number> {
