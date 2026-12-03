@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Check, XCircle, FileQuestion, Paperclip, Upload, CheckCheck, IndianRupee, ArrowLeft } from 'lucide-react';
+import { Check, XCircle, FileQuestion, Paperclip, Upload, CheckCheck, IndianRupee, ArrowLeft, MessageSquare } from 'lucide-react';
 import {
     ReimbClaim,
     ReimbItem,
@@ -40,7 +40,7 @@ export default function ClaimReviewTable({
     const isAccounts = canPay || isAdmin;
 
     const [busyId, setBusyId] = useState<string | null>(null);
-    const [noteDraft, setNoteDraft] = useState<{ itemId: string; action: 'bill_requested' | 'rejected' } | null>(null);
+    const [noteDraft, setNoteDraft] = useState<{ itemId: string; action: 'approved' | 'bill_requested' | 'rejected' } | null>(null);
     const [noteText, setNoteText] = useState('');
     const [utr, setUtr] = useState(claim.utr_number || '');
     const [payDate, setPayDate] = useState(claim.payment_date || new Date().toISOString().slice(0, 10));
@@ -193,8 +193,8 @@ export default function ClaimReviewTable({
                 </div>
             )}
 
-            {/* Tabular Excel-like Review Grid */}
-            <div className="overflow-x-auto border border-border rounded-xl">
+            {/* Desktop Tabular Excel-like Review Grid */}
+            <div className="hidden md:block overflow-x-auto border border-border rounded-xl">
                 <table className="w-full text-xs border-collapse">
                     <thead>
                         <tr className="bg-surface-elevated border-b border-border text-left text-[11px] font-bold uppercase tracking-wider text-text-secondary">
@@ -228,7 +228,7 @@ export default function ClaimReviewTable({
                                     {activeSystemCols.map((col) => {
                                         if (col.key === 'expense_date') return <td key={col.key} className="px-3 py-2 border-r border-border whitespace-nowrap font-mono">{it.expense_date}</td>;
                                         if (col.key === 'category') return <td key={col.key} className="px-3 py-2 border-r border-border whitespace-nowrap">{it.category}</td>;
-                                        if (col.key === 'description') return <td key={col.key} className="px-3 py-2 border-r border-border min-w-[200px]">{it.description}</td>;
+                                        if (col.key === 'description') return <td key={col.key} className="px-3 py-2 border-r border-border min-w-[220px] max-w-[320px] whitespace-pre-wrap break-words">{it.description}</td>;
                                         if (col.key === 'property_name') return <td key={col.key} className="px-3 py-2 border-r border-border whitespace-nowrap">{it.property_name || '—'}</td>;
                                         if (col.key === 'payment_mode') return <td key={col.key} className="px-3 py-2 border-r border-border whitespace-nowrap">{it.payment_mode}</td>;
                                         if (col.key === 'amount') return <td key={col.key} className="px-3 py-2 border-r border-border whitespace-nowrap text-right font-mono font-bold">{inr(it.amount)}</td>;
@@ -330,6 +330,19 @@ export default function ClaimReviewTable({
                                                     type="button"
                                                     disabled={isBusy}
                                                     onClick={() => {
+                                                        setNoteDraft({ itemId: it.id!, action: 'approved' });
+                                                        setNoteText(it.manager_note || '');
+                                                    }}
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 font-bold"
+                                                    title="Approve with remark"
+                                                >
+                                                    <MessageSquare className="w-3 h-3" />
+                                                    Remark
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={isBusy}
+                                                    onClick={() => {
                                                         setNoteDraft({ itemId: it.id!, action: 'bill_requested' });
                                                         setNoteText(it.manager_note || '');
                                                     }}
@@ -378,6 +391,62 @@ export default function ClaimReviewTable({
                         })}
                     </tbody>
                 </table>
+            </div>
+
+            {/* Mobile Review Cards */}
+            <div className="md:hidden space-y-3">
+                {items.map((it, idx) => {
+                    const st = ITEM_STATUS_META[it.status || 'pending'] || ITEM_STATUS_META.pending;
+                    const isBusy = busyId === it.id;
+                    return (
+                        <div key={it.id || idx} className="border border-border rounded-xl p-3 space-y-2 bg-background text-xs">
+                            <div className="flex items-start justify-between gap-2">
+                                <div>
+                                    <span className="font-mono text-text-tertiary mr-1.5">#{idx + 1}</span>
+                                    <span className="font-mono font-semibold">{it.expense_date}</span>
+                                    <span className="mx-1.5 text-text-tertiary">·</span>
+                                    <span className="font-semibold">{it.category}</span>
+                                </div>
+                                <span className="font-mono font-bold text-sm text-primary">{inr(it.amount)}</span>
+                            </div>
+                            <p className="text-text-primary whitespace-pre-wrap break-words">{it.description}</p>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-text-secondary">
+                                <span>{it.payment_mode}</span>
+                                {it.property_name && <span>· {it.property_name}</span>}
+                                {it.cost_center && <span>· CC: {it.cost_center}</span>}
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${st.cls}`}>{st.label}</span>
+                                {it.signed_url && (
+                                    <a href={it.signed_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary font-semibold">
+                                        <Paperclip className="w-3 h-3" />
+                                        {it.bill_name || 'View Bill'}
+                                    </a>
+                                )}
+                            </div>
+                            {it.manager_note && (
+                                <div className="text-[11px] text-text-secondary bg-surface-elevated px-2.5 py-1.5 rounded-lg">
+                                    Remark: {it.manager_note}
+                                </div>
+                            )}
+                            {isManager && it.status !== 'paid' && claim.status !== 'paid' && it.id && (
+                                <div className="flex flex-wrap gap-1.5 pt-1">
+                                    <button type="button" disabled={isBusy} onClick={() => handleManagerAction(it.id!, 'approved')} className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold">Approve</button>
+                                    <button type="button" disabled={isBusy} onClick={() => { setNoteDraft({ itemId: it.id!, action: 'approved' }); setNoteText(it.manager_note || ''); }} className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">Remark</button>
+                                    <button type="button" disabled={isBusy} onClick={() => { setNoteDraft({ itemId: it.id!, action: 'bill_requested' }); setNoteText(it.manager_note || ''); }} className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 font-bold">Ask Bill</button>
+                                    <button type="button" disabled={isBusy} onClick={() => { setNoteDraft({ itemId: it.id!, action: 'rejected' }); setNoteText(it.manager_note || ''); }} className="px-2.5 py-1 rounded-lg bg-red-50 text-red-700 font-bold">Reject</button>
+                                </div>
+                            )}
+                            {isEmployee && it.status === 'bill_requested' && it.id && (
+                                <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white font-bold cursor-pointer">
+                                    <Upload className="w-3 h-3" />
+                                    {isBusy ? 'Uploading...' : 'Upload Bill & Resubmit'}
+                                    <input type="file" accept="image/*,.pdf" className="hidden" disabled={isBusy} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleEmployeeResubmitBill(it, f); e.target.value = ''; }} />
+                                </label>
+                            )}
+                        </div>
+                    );
+                })}
             </div>
 
             {/* Accounts Payout Box */}
@@ -436,16 +505,22 @@ export default function ClaimReviewTable({
                 <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
                     <div className="bg-surface border border-border rounded-2xl p-5 w-full max-w-md space-y-3 shadow-xl">
                         <h3 className="text-sm font-bold">
-                            {noteDraft.action === 'bill_requested' ? 'Ask Employee for Bill' : 'Reject Expense Row'}
+                            {noteDraft.action === 'approved'
+                                ? 'Approve with Remark'
+                                : noteDraft.action === 'bill_requested'
+                                    ? 'Ask Employee for Bill'
+                                    : 'Reject Expense Row'}
                         </h3>
                         <textarea
                             rows={3}
                             value={noteText}
                             onChange={(e) => setNoteText(e.target.value)}
                             placeholder={
-                                noteDraft.action === 'bill_requested'
-                                    ? 'e.g. Please upload the GST invoice / hotel bill for this amount'
-                                    : 'Reason for rejecting this expense'
+                                noteDraft.action === 'approved'
+                                    ? 'Optional remark for the employee (e.g. Approved as exception)'
+                                    : noteDraft.action === 'bill_requested'
+                                        ? 'e.g. Please upload the GST invoice / hotel bill for this amount'
+                                        : 'Reason for rejecting this expense'
                             }
                             className="w-full p-3 text-xs bg-background border border-border rounded-xl"
                         />
@@ -461,7 +536,11 @@ export default function ClaimReviewTable({
                                 type="button"
                                 onClick={() => handleManagerAction(noteDraft.itemId, noteDraft.action, noteText)}
                                 className={`px-3 py-1.5 text-xs font-bold text-white rounded-xl ${
-                                    noteDraft.action === 'bill_requested' ? 'bg-amber-600' : 'bg-red-600'
+                                    noteDraft.action === 'approved'
+                                        ? 'bg-emerald-600'
+                                        : noteDraft.action === 'bill_requested'
+                                            ? 'bg-amber-600'
+                                            : 'bg-red-600'
                                 }`}
                             >
                                 Confirm

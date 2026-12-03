@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTabularExpenseText, guessCategory, resolveCostMapping } from '../../frontend/components/reimbursements/types';
+import { parseTabularExpenseText, guessCategory, resolveCostMapping, applyExcelGridPaste } from '../../frontend/components/reimbursements/types';
 
 describe('reimbursements CSV/Excel parser', () => {
     const categories = ['Travel', 'Food', 'Stay', 'Laundry', 'Site Purchase', 'Misc'];
@@ -41,5 +41,38 @@ describe('reimbursements CSV/Excel parser', () => {
         assert.deepEqual(resolveCostMapping('Travel', 'Skymark', rules), { cost_center: 'CC-SKY', gl_code: '5101' });
         assert.deepEqual(resolveCostMapping('Travel', 'Other Site', rules), { cost_center: 'CC-CORP', gl_code: '5100' });
         assert.deepEqual(resolveCostMapping('Food', 'Skymark', rules), { cost_center: null, gl_code: null });
+    });
+
+    it('pastes column-wise and row-wise Excel data smoothly and auto-adds rows', () => {
+        const blank = () => ({
+            expense_date: '2026-12-03',
+            category: 'Travel',
+            description: '',
+            property_name: '',
+            payment_mode: 'UPI',
+            amount: '',
+            custom_fields: {},
+        });
+        const colKeys = ['expense_date', 'category', 'description', 'property_name', 'payment_mode', 'amount'];
+
+        // Column-wise paste into description (3 lines)
+        const afterCol = applyExcelGridPaste([blank()], 0, colKeys, 2, 'Cab to airport\nLunch\nHotel', blank);
+        assert.equal(afterCol.length, 3);
+        assert.equal(afterCol[0].description, 'Cab to airport');
+        assert.equal(afterCol[1].description, 'Lunch');
+        assert.equal(afterCol[2].description, 'Hotel');
+
+        // Row-wise + multi-column paste starting at date
+        const afterGrid = applyExcelGridPaste(
+            [blank()],
+            0,
+            colKeys,
+            0,
+            '24-08-2026\tTravel\tFlight DEL-MUM\tSkymark\tCard\t₹6,888',
+            blank,
+        );
+        assert.equal(afterGrid[0].expense_date, '2026-08-24');
+        assert.equal(afterGrid[0].description, 'Flight DEL-MUM');
+        assert.equal(afterGrid[0].amount, 6888);
     });
 });

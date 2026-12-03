@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import {
     resolveReimbAccess,
@@ -7,6 +7,7 @@ import {
     getOrgReimbSettings,
     resolveCostMapping,
 } from '@/backend/lib/reimbursements/access';
+import { sendReimbOmnichannelNotification } from '@/backend/lib/reimbursements/notify';
 
 async function loadClaim(claimId: string, orgId: string) {
     const { data: claim } = await supabaseAdmin
@@ -194,6 +195,20 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         await supabaseAdmin.from('reimbursement_claims').update(updates).eq('id', id);
         await recomputeClaimStatus(id, submit ? 'submitted' : 'draft');
         const updated = await loadClaim(id, access.organizationId);
+        if (submit && updated) {
+            after(async () => {
+                await sendReimbOmnichannelNotification({
+                    organizationId: access.organizationId,
+                    recipientUserId: updated.manager_id,
+                    event: 'reimb_submitted',
+                    claimId: updated.id,
+                    claimNumber: updated.claim_number,
+                    claimTitle: updated.title,
+                    actorName: updated.employee?.full_name || updated.employee?.email || 'Employee',
+                    itemAmount: Number(updated.total_claimed || 0),
+                });
+            });
+        }
         return NextResponse.json({ claim: updated });
     }
 
@@ -204,6 +219,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         }
         const itemId = String(body.item_id || '');
         if (!itemId) return NextResponse.json({ error: 'item_id is required' }, { status: 400 });
+
+        const { data: itemRow } = await supabaseAdmin
+            .from('reimbursement_items')
+            .select('description, amount')
+            .eq('id', itemId)
+            .maybeSingle();
 
         const { error: upErr } = await supabaseAdmin
             .from('reimbursement_items')
@@ -221,6 +242,19 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
         if (upErr) return NextResponse.json({ error: upErr.message }, { status: 500 });
         await recomputeClaimStatus(id, 'in_review');
+        after(async () => {
+            await sendReimbOmnichannelNotification({
+                organizationId: access.organizationId,
+                recipientUserId: claim.manager_id,
+                event: 'reimb_bill_resubmitted',
+                claimId: claim.id,
+                claimNumber: claim.claim_number,
+                claimTitle: claim.title,
+                actorName: claim.employee?.full_name || claim.employee?.email || 'Employee',
+                itemDescription: itemRow?.description || undefined,
+                itemAmount: itemRow?.amount !== undefined ? Number(itemRow.amount) : undefined,
+            });
+        });
         return NextResponse.json({ claim: await loadClaim(id, access.organizationId) });
     }
 
@@ -235,11 +269,18 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             return NextResponse.json({ error: 'Valid item_id and status are required' }, { status: 400 });
         }
 
+        const { data: itemRow } = await supabaseAdmin
+            .from('reimbursement_items')
+            .select('description, amount')
+            .eq('id', itemId)
+            .maybeSingle();
+
+        const remark = body.manager_note ? String(body.manager_note).trim() : null;
         const { error: upErr } = await supabaseAdmin
             .from('reimbursement_items')
             .update({
                 status: itemStatus,
-                manager_note: body.manager_note ? String(body.manager_note).trim() : null,
+                manager_note: remark,
                 reviewed_by: access.user.id,
                 reviewed_at: new Date().toISOString(),
                 updated_at: new Date().toISOString(),
@@ -249,6 +290,22 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
         if (upErr) return NextResponse.json({ error: upErr.message }, { status: 500 });
         await recomputeClaimStatus(id, 'in_review');
+        after(async () => {
+            const { data: actor } = await supabaseAdmin.from('users').select('full_name, email').eq('id', access.user.id).maybeSingle();
+            await sendReimbOmnichannelNotification({
+                organizationId: access.organizationId,
+                recipientUserId: claim.employee_id,
+                event: 'reimb_row_reviewed',
+                claimId: claim.id,
+                claimNumber: claim.claim_number,
+                claimTitle: claim.title,
+                actorName: actor?.full_name || actor?.email || 'Manager',
+                itemDescription: itemRow?.description || undefined,
+                itemAmount: itemRow?.amount !== undefined ? Number(itemRow.amount) : undefined,
+                rowStatus: itemStatus as 'approved' | 'bill_requested' | 'rejected',
+                remark,
+            });
+        });
         return NextResponse.json({ claim: await loadClaim(id, access.organizationId) });
     }
 
@@ -257,10 +314,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         if (claim.manager_id !== access.user.id && !access.isAdmin) {
             return NextResponse.json({ error: 'Only the assigned manager can approve items' }, { status: 403 });
         }
+        const remark = body.manager_note ? String(body.manager_note).trim() : null;
         await supabaseAdmin
             .from('reimbursement_items')
             .update({
                 status: 'approved',
+                ...(remark ? { manager_note: remark } : {}),
                 reviewed_by: access.user.id,
                 reviewed_at: new Date().toISOString(),
                 updated_at: new Date().toISOString(),
@@ -269,7 +328,24 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             .eq('status', 'pending');
 
         await recomputeClaimStatus(id, 'in_review');
-        return NextResponse.json({ claim: await loadClaim(id, access.organizationId) });
+        const updated = await loadClaim(id, access.organizationId);
+        after(async () => {
+            const { data: actor } = await supabaseAdmin.from('users').select('full_name, email').eq('id', access.user.id).maybeSingle();
+            await sendReimbOmnichannelNotification({
+                organizationId: access.organizationId,
+                recipientUserId: claim.employee_id,
+                event: 'reimb_row_reviewed',
+                claimId: claim.id,
+                claimNumber: claim.claim_number,
+                claimTitle: claim.title,
+                actorName: actor?.full_name || actor?.email || 'Manager',
+                itemDescription: 'All pending transactions',
+                itemAmount: Number(updated?.total_approved || claim.total_claimed || 0),
+                rowStatus: 'approved',
+                remark,
+            });
+        });
+        return NextResponse.json({ claim: updated });
     }
 
     // 5. Accounts marks approved items as paid with UTR & payment date
@@ -302,7 +378,23 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
             .eq('id', id);
 
         await recomputeClaimStatus(id, 'paid');
-        return NextResponse.json({ claim: await loadClaim(id, access.organizationId) });
+        const updated = await loadClaim(id, access.organizationId);
+        after(async () => {
+            await sendReimbOmnichannelNotification({
+                organizationId: access.organizationId,
+                recipientUserId: claim.employee_id,
+                event: 'reimb_paid',
+                claimId: claim.id,
+                claimNumber: claim.claim_number,
+                claimTitle: claim.title,
+                itemAmount: Number(updated?.total_approved || claim.total_approved || 0),
+                rowStatus: 'paid',
+                utrNumber,
+                paymentDate,
+                remark: body.accounts_note ? String(body.accounts_note).trim() : null,
+            });
+        });
+        return NextResponse.json({ claim: updated });
     }
 
     return NextResponse.json({ error: 'Unknown action' }, { status: 400 });

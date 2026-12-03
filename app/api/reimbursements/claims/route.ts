@@ -1,6 +1,7 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextRequest, NextResponse, after } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveReimbAccess, readOrgId, getOrgReimbSettings, resolveCostMapping } from '@/backend/lib/reimbursements/access';
+import { sendReimbOmnichannelNotification } from '@/backend/lib/reimbursements/notify';
 
 interface IncomingItem {
     expense_date: string;
@@ -185,6 +186,22 @@ export async function POST(request: NextRequest) {
     if (itemsErr) {
         await supabaseAdmin.from('reimbursement_claims').delete().eq('id', claim.id);
         return NextResponse.json({ error: itemsErr.message }, { status: 500 });
+    }
+
+    if (submit) {
+        after(async () => {
+            const { data: actor } = await supabaseAdmin.from('users').select('full_name, email').eq('id', access.user.id).maybeSingle();
+            await sendReimbOmnichannelNotification({
+                organizationId: access.organizationId,
+                recipientUserId: managerId,
+                event: 'reimb_submitted',
+                claimId: claim.id,
+                claimNumber,
+                claimTitle: title,
+                actorName: actor?.full_name || actor?.email || 'Employee',
+                itemAmount: totalClaimed,
+            });
+        });
     }
 
     return NextResponse.json({ claim }, { status: 201 });

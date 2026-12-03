@@ -149,6 +149,59 @@ export function resolveCostMapping(
     return match ? { cost_center: match.cost_center || null, gl_code: match.gl_code || null } : { cost_center: null, gl_code: null };
 }
 
+export function normalizePasteDate(raw: string): string {
+    const s = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+    return s;
+}
+
+/**
+ * Applies a 2D clipboard paste (TSV from Excel/Sheets or single-column multi-line)
+ * starting at (startRow, startColIdx) across `colKeys`. Auto-appends rows as needed.
+ */
+export function applyExcelGridPaste(
+    existing: ReimbItem[],
+    startRow: number,
+    colKeys: string[],
+    startColIdx: number,
+    rawText: string,
+    createEmptyRow: () => ReimbItem,
+): ReimbItem[] {
+    const cleanLines = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+    if (cleanLines.length > 1 && cleanLines[cleanLines.length - 1] === '') cleanLines.pop();
+    const grid = cleanLines.map((l) => l.split('\t'));
+    if (grid.length === 0) return existing;
+
+    const next = existing.map((r) => ({ ...r, custom_fields: { ...(r.custom_fields || {}) } }));
+    while (next.length < startRow + grid.length) {
+        next.push(createEmptyRow());
+    }
+
+    for (let rOff = 0; rOff < grid.length; rOff++) {
+        const row = next[startRow + rOff];
+        const cells = grid[rOff];
+        for (let cOff = 0; cOff < cells.length; cOff++) {
+            const targetKey = colKeys[startColIdx + cOff];
+            if (!targetKey) continue;
+            const val = cells[cOff].trim();
+            if (targetKey === 'expense_date') row.expense_date = normalizePasteDate(val);
+            else if (targetKey === 'category') row.category = val || row.category;
+            else if (targetKey === 'description') row.description = val;
+            else if (targetKey === 'property_name') row.property_name = val;
+            else if (targetKey === 'payment_mode') row.payment_mode = val || row.payment_mode;
+            else if (targetKey === 'amount') {
+                const num = Number(val.replace(/[₹,\s]/g, ''));
+                row.amount = Number.isFinite(num) && num > 0 ? num : val;
+            } else {
+                row.custom_fields[targetKey] = val;
+            }
+        }
+    }
+    return next;
+}
+
 export function guessCategory(desc: string, categories: string[]): string {
     const d = desc.toLowerCase();
     const pick = (name: string) => categories.find((c) => c.toLowerCase().includes(name)) || categories[0] || 'Misc';

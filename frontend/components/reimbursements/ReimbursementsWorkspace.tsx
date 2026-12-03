@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { Plus, Receipt, Settings2, CheckSquare, IndianRupee, RefreshCw, Layers } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import ClaimSheetEditor from './ClaimSheetEditor';
@@ -21,6 +21,7 @@ type Tab = 'mine' | 'approvals' | 'accounts' | 'all' | 'cost_mapping' | 'setting
 
 export default function ReimbursementsWorkspace() {
     const params = useParams();
+    const searchParams = useSearchParams();
     const { user, membership } = useAuth();
     const orgId = (params?.orgId as string) || membership?.organization_id || membership?.org_id || '';
 
@@ -77,6 +78,23 @@ export default function ReimbursementsWorkspace() {
     useEffect(() => {
         loadClaims(tab);
     }, [tab, loadClaims]);
+
+    // Deep-link ?claim=<id> from omnichannel notifications
+    useEffect(() => {
+        const claimId = searchParams?.get('claim');
+        if (!orgId || !claimId || !user?.id) return;
+        fetch(`/api/reimbursements/claims/${encodeURIComponent(claimId)}?org_id=${encodeURIComponent(orgId)}`)
+            .then((r) => r.json())
+            .then((data) => {
+                if (!data?.claim) return;
+                if (data.claim.status === 'draft' && data.claim.employee_id === user.id) {
+                    setEditingDraft({ claim: data.claim, items: data.items || [] });
+                } else {
+                    setSelectedDetail({ claim: data.claim, items: data.items || [] });
+                }
+            })
+            .catch(() => {});
+    }, [orgId, searchParams, user?.id]);
 
     const openClaim = async (c: ReimbClaim) => {
         setError(null);
@@ -285,7 +303,8 @@ export default function ReimbursementsWorkspace() {
                             </p>
                         </div>
                     ) : (
-                        <div className="overflow-x-auto">
+                        <>
+                        <div className="hidden md:block overflow-x-auto">
                             <table className="w-full text-xs">
                                 <thead>
                                     <tr className="bg-surface-elevated border-b border-border text-left text-[11px] font-bold uppercase tracking-wider text-text-secondary">
@@ -326,6 +345,25 @@ export default function ReimbursementsWorkspace() {
                                 </tbody>
                             </table>
                         </div>
+                        <div className="md:hidden divide-y divide-border">
+                            {claims.map((c) => {
+                                const st = CLAIM_STATUS_META[c.status] || CLAIM_STATUS_META.draft;
+                                return (
+                                    <div key={c.id} onClick={() => openClaim(c)} className="p-3.5 space-y-1.5 cursor-pointer hover:bg-surface-elevated/50">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-mono font-bold text-xs text-primary">{c.claim_number}</span>
+                                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${st.cls}`}>{st.label}</span>
+                                        </div>
+                                        <div className="font-bold text-sm text-text-primary">{c.title}</div>
+                                        <div className="flex items-center justify-between text-xs text-text-secondary">
+                                            <span>{c.employee?.full_name || c.employee?.email || '—'} → {c.manager?.full_name || '—'}</span>
+                                            <span className="font-mono font-bold text-text-primary">{inr(c.total_claimed)}</span>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        </>
                     )}
                 </div>
             )}
