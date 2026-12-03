@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useParams } from 'next/navigation';
-import { Wallet, IndianRupee, ArrowLeft, LogOut, Menu, X, Lock, Target, Siren, Crosshair } from 'lucide-react';
+import { Wallet, IndianRupee, ArrowLeft, LogOut, Menu, X, Lock, Target, Siren, Crosshair, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { accountsCaps } from '@/frontend/lib/accounts/roles';
 import { canSeeAop } from '@/frontend/lib/aop/access';
@@ -45,6 +45,7 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
 
     const links = [
         caps.canSee && { href: `/${orgId}/accounts`, label: 'Payment Tracker', icon: IndianRupee },
+        { href: `/${orgId}/accounts/reimbursements`, label: 'Reimbursements', icon: Receipt },
         // The same AOP Bounty Procurement and super admins use. Invoice Control is a Payment Tracker tab.
         caps.canSee && { href: `/${orgId}/accounts/bounty`, label: 'AOP Bounty', icon: Crosshair },
         canSeeAopTracker && { href: `/${orgId}/aop`, label: 'AOP Budget vs Actual', icon: Target },
