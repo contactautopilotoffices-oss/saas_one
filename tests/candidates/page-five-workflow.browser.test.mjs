@@ -281,7 +281,10 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             const letterForm = page.getByRole('dialog', { name: 'LOI and salary annexure' });
             const preview = letterForm.getByRole('region', { name: 'LOI and annexure preview' });
             await preview.getByText('Dear Candidate, your start date is 2026-12-15.', { exact: true }).waitFor();
-            await letterForm.getByRole('textbox', { name: /Letter of intent/i }).fill('Dear Candidate, these are the edited terms.');
+            const letterEditor = letterForm.getByRole('textbox', { name: 'Edit letter of intent' });
+            const editorHeight = (await letterEditor.boundingBox())?.height ?? 0;
+            assert.ok(editorHeight >= 192, `letter editor is ${editorHeight}px tall at viewport width ${width}`);
+            await letterEditor.fill('Dear Candidate, these are the edited terms.');
             await preview.getByText('Dear Candidate, these are the edited terms.', { exact: true }).waitFor();
             await letterForm.getByRole('checkbox', { name: 'Email', exact: true }).uncheck();
             await letterForm.getByRole('checkbox', { name: 'WhatsApp', exact: true }).check();

@@ -378,7 +378,10 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                 </>}
                 {step === 'loi' && (preview ? <>
                     <label className="block text-sm"><span className={LABEL}>Joining date</span><input type="date" className={INPUT} required value={joiningDate} onChange={e => setJoiningDate(e.target.value)} /></label>
-                    <label className="block text-sm"><span className={LABEL}>Edit letter of intent</span><textarea rows={8} required minLength={20} maxLength={20000} className={INPUT} value={letter} onChange={e => setLetter(e.target.value)} /></label>
+                    <label className="block text-sm"><span className={LABEL}>Edit letter of intent</span>
+                        <textarea rows={8} required minLength={20} maxLength={20000} className={`${INPUT} h-auto min-h-48 resize-y py-2.5 leading-relaxed`}
+                            value={letter} onChange={e => setLetter(e.target.value)} />
+                    </label>
                     <section aria-label="LOI and annexure preview" className={`${CARD} space-y-4 p-4 text-sm`}>
                         <h4 className="text-base font-semibold">Preview for the candidate</h4>
                         <p className="whitespace-pre-wrap break-words">{letter.replace(/\{\{\s*joining_date\s*\}\}/g, joiningDate || '[Joining date]')}</p>
