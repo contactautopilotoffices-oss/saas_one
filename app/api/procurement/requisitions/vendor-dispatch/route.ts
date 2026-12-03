@@ -5,6 +5,10 @@ import { isProcurementAdmin } from '@/backend/lib/auth/procurementAccess';
 import { generateVendorRequisitionWorkbook, type VendorDispatchSiteGroup } from '@/backend/lib/excel/requisitionExcelGenerator';
 import { EmailService } from '@/backend/services/EmailService';
 import { WhatsAppService } from '@/backend/services/WhatsAppService';
+import {
+    buildVendorDispatchEmailTemplate,
+    buildVendorDispatchWhatsAppPayload,
+} from '@/backend/lib/procurement/vendorDispatchTemplates';
 
 const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -256,58 +260,19 @@ export async function POST(request: NextRequest) {
                 emailStatus = 'skipped_no_email';
             } else {
                 try {
-                    const totalItemsCount = sites.reduce((sum, s) => sum + (s.items?.length || 0), 0);
-                    const siteRowsHtml = sites
-                        .map(
-                            (s, idx) => `
-                            <tr>
-                                <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #64748b; font-size: 13px;">${idx + 1}</td>
-                                <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #0f172a; font-weight: 600; font-size: 13px;">${s.site_name}</td>
-                                <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0; color: #334155; text-align: right; font-size: 13px;">${s.items?.length || 0} item(s)</td>
-                            </tr>`
-                        )
-                        .join('');
-
-                    const html = `
-                        <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 620px; margin: 0 auto; color: #1e293b; background-color: #ffffff; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
-                            <div style="border-bottom: 2px solid #0284c7; padding-bottom: 14px; margin-bottom: 20px;">
-                                <h2 style="color: #0f172a; margin: 0; font-size: 20px;">Monthly Material Requisition — ${monthName} ${year}</h2>
-                                <p style="color: #64748b; font-size: 13px; margin: 4px 0 0 0;">Autopilot Offices · Procurement Dispatch</p>
-                            </div>
-
-                            <p style="font-size: 14px; line-height: 1.6; margin: 0 0 14px 0;">
-                                Dear <strong>${vendor.contact_name || vendor.vendor_name}</strong>,
-                            </p>
-                            <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 18px 0;">
-                                Please find attached the approved monthly material requisition workbook (<code>${filename}</code>) for <strong>${monthName} ${year}</strong> covering <strong>${sites.length}</strong> site(s) and <strong>${totalItemsCount}</strong> line item(s). Each site is organized into its own worksheet tab inside the attached Excel file.
-                            </p>
-
-                            <table style="width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; margin-bottom: 20px;">
-                                <thead>
-                                    <tr style="background-color: #f1f5f9;">
-                                        <th style="padding: 8px 12px; text-align: left; font-size: 12px; color: #475569; border-bottom: 1px solid #e2e8f0; width: 40px;">#</th>
-                                        <th style="padding: 8px 12px; text-align: left; font-size: 12px; color: #475569; border-bottom: 1px solid #e2e8f0;">Site / Property</th>
-                                        <th style="padding: 8px 12px; text-align: right; font-size: 12px; color: #475569; border-bottom: 1px solid #e2e8f0;">Items</th>
-                                    </tr>
-                                </thead>
-                                <tbody>${siteRowsHtml}</tbody>
-                            </table>
-
-                            <div style="text-align: center; margin: 22px 0;">
-                                <a href="${excelUrl}" style="display: inline-block; background-color: #0284c7; color: #ffffff; text-decoration: none; font-weight: 700; padding: 11px 24px; border-radius: 8px; font-size: 13px;">
-                                    Download Requisition Excel (.xlsx)
-                                </a>
-                            </div>
-
-                            <p style="font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 14px; margin: 0;">
-                                Please reply to this email with your dispatch schedule and confirmation.
-                            </p>
-                        </div>
-                    `;
+                    const { subject, html } = buildVendorDispatchEmailTemplate({
+                        vendorContactName: vendor.contact_name || vendor.vendor_name,
+                        vendorName: vendor.vendor_name,
+                        monthName,
+                        year,
+                        filename,
+                        excelUrl,
+                        sites,
+                    });
 
                     const ok = await EmailService.sendEmail({
                         to: vendor.contact_email,
-                        subject: `Approved Monthly Material Requisition — ${monthName} ${year} (${vendor.vendor_name})`,
+                        subject,
                         html,
                         attachments: [
                             {
@@ -318,6 +283,7 @@ export async function POST(request: NextRequest) {
                         ],
                     });
                     emailStatus = ok ? 'sent' : 'failed';
+                    if (!ok) emailError = 'Email delivery returned false (check SMTP configuration)';
                 } catch (err: any) {
                     emailStatus = 'failed';
                     emailError = err?.message || 'Email send failed';
@@ -333,22 +299,25 @@ export async function POST(request: NextRequest) {
                 whatsappStatus = 'skipped_no_phone';
             } else {
                 try {
-                    const campaignName = process.env.AISENSY_VENDOR_REQUISITION_CAMPAIGN || 'vendor_monthly_requisition_v1';
+                    const waPayload = buildVendorDispatchWhatsAppPayload({
+                        vendorContactName: vendor.contact_name || vendor.vendor_name,
+                        monthName,
+                        year,
+                        siteCount: sites.length,
+                        excelUrl,
+                        filename,
+                    });
                     const ok = await WhatsAppService.sendAsync(waPhone, {
-                        message: `Monthly Requisition (${monthName} ${year}) for ${vendor.vendor_name} across ${sites.length} site(s): ${excelUrl}`,
-                        mediaUrl: excelUrl,
-                        mediaType: 'document',
-                        mediaFilename: filename,
+                        message: waPayload.fallbackMessage,
+                        mediaUrl: waPayload.mediaUrl,
+                        mediaType: waPayload.mediaType,
+                        mediaFilename: waPayload.mediaFilename,
                         moduleName: 'procurement',
-                        templateName: campaignName,
-                        templateParams: [
-                            vendor.contact_name || vendor.vendor_name,
-                            `${monthName} ${year}`,
-                            String(sites.length),
-                            excelUrl,
-                        ],
+                        templateName: waPayload.campaignName,
+                        templateParams: waPayload.templateParams,
                     });
                     whatsappStatus = ok ? 'sent' : 'failed';
+                    if (!ok) whatsappError = `WhatsApp send failed (check AISENSY_API_KEY & "${waPayload.campaignName}" template)`;
                 } catch (err: any) {
                     whatsappStatus = 'failed';
                     whatsappError = err?.message || 'WhatsApp send failed';
