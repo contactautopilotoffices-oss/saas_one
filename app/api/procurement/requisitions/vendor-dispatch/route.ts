@@ -5,6 +5,10 @@ import { isProcurementAdmin } from '@/backend/lib/auth/procurementAccess';
 import { generateVendorRequisitionWorkbook, type VendorDispatchSiteGroup } from '@/backend/lib/excel/requisitionExcelGenerator';
 import { EmailService } from '@/backend/services/EmailService';
 import { WhatsAppService } from '@/backend/services/WhatsAppService';
+import {
+    buildVendorDispatchEmailTemplate,
+    buildVendorDispatchWhatsAppPayload,
+} from '@/backend/lib/procurement/vendorDispatchTemplates';
 
 const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -256,16 +260,20 @@ export async function POST(request: NextRequest) {
                 emailStatus = 'skipped_no_email';
             } else {
                 try {
-                    const siteListHtml = sites
-                        .map(s => `<li><b>${s.site_name}</b> (${s.items.length} items)</li>`)
-                        .join('');
+                    const { subject, html } = buildVendorDispatchEmailTemplate({
+                        vendorContactName: vendor.contact_name || vendor.vendor_name,
+                        vendorName: vendor.vendor_name,
+                        monthName,
+                        year,
+                        filename,
+                        excelUrl,
+                        sites,
+                    });
+
                     const ok = await EmailService.sendEmail({
                         to: vendor.contact_email,
-                        subject: `Monthly Material Requisition — ${monthName} ${year} (${vendor.vendor_name})`,
-                        html: `<p>Dear ${vendor.contact_name || vendor.vendor_name},</p>
-                               <p>Please find attached the approved monthly material requisition for <b>${monthName} ${year}</b> covering:</p>
-                               <ul>${siteListHtml}</ul>
-                               <p>You can also download the sheet directly here: <a href="${excelUrl}">${filename}</a></p>`,
+                        subject,
+                        html,
                         attachments: [
                             {
                                 filename,
@@ -275,6 +283,7 @@ export async function POST(request: NextRequest) {
                         ],
                     });
                     emailStatus = ok ? 'sent' : 'failed';
+                    if (!ok) emailError = 'Email delivery returned false (check SMTP configuration)';
                 } catch (err: any) {
                     emailStatus = 'failed';
                     emailError = err?.message || 'Email send failed';
@@ -290,22 +299,25 @@ export async function POST(request: NextRequest) {
                 whatsappStatus = 'skipped_no_phone';
             } else {
                 try {
-                    const campaignName = process.env.AISENSY_VENDOR_REQUISITION_CAMPAIGN || 'vendor_monthly_requisition_v1';
+                    const waPayload = buildVendorDispatchWhatsAppPayload({
+                        vendorContactName: vendor.contact_name || vendor.vendor_name,
+                        monthName,
+                        year,
+                        siteCount: sites.length,
+                        excelUrl,
+                        filename,
+                    });
                     const ok = await WhatsAppService.sendAsync(waPhone, {
-                        message: `Monthly Requisition (${monthName} ${year}) for ${vendor.vendor_name} across ${sites.length} site(s): ${excelUrl}`,
-                        mediaUrl: excelUrl,
-                        mediaType: 'document',
-                        mediaFilename: filename,
+                        message: waPayload.fallbackMessage,
+                        mediaUrl: waPayload.mediaUrl,
+                        mediaType: waPayload.mediaType,
+                        mediaFilename: waPayload.mediaFilename,
                         moduleName: 'procurement',
-                        templateName: campaignName,
-                        templateParams: [
-                            vendor.contact_name || vendor.vendor_name,
-                            `${monthName} ${year}`,
-                            String(sites.length),
-                            excelUrl,
-                        ],
+                        templateName: waPayload.campaignName,
+                        templateParams: waPayload.templateParams,
                     });
                     whatsappStatus = ok ? 'sent' : 'failed';
+                    if (!ok) whatsappError = `WhatsApp send failed (check AISENSY_API_KEY & "${waPayload.campaignName}" template)`;
                 } catch (err: any) {
                     whatsappStatus = 'failed';
                     whatsappError = err?.message || 'WhatsApp send failed';

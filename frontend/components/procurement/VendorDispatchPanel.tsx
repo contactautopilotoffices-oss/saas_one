@@ -280,16 +280,55 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
                                 <div key={grp.vendor.id} className="rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden">
                                     <div className="p-4 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
                                         <div>
-                                            <div className="flex items-center gap-2">
+                                            <div className="flex flex-wrap items-center gap-2">
                                                 <h3 className="text-sm font-black text-slate-900 dark:text-white">{grp.vendor.vendor_name}</h3>
                                                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-100 text-sky-800">
                                                     {grp.sites.length} site(s) · {totalItems} item(s)
                                                 </span>
-                                                {grp.last_dispatch && (
-                                                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
-                                                        Last sent: {new Date(grp.last_dispatch.sent_at).toLocaleDateString()}
-                                                    </span>
-                                                )}
+                                                {(() => {
+                                                    const d = grp.last_dispatch;
+                                                    const badgeStyle = (st?: string) =>
+                                                        st === 'sent'
+                                                            ? 'bg-emerald-100 text-emerald-700'
+                                                            : st === 'failed'
+                                                            ? 'bg-rose-100 text-rose-700'
+                                                            : st?.startsWith('skipped_no_')
+                                                            ? 'bg-amber-100 text-amber-700'
+                                                            : 'bg-slate-100 text-slate-600';
+                                                    const labelFor = (st?: string) =>
+                                                        st === 'sent'
+                                                            ? 'Sent'
+                                                            : st === 'failed'
+                                                            ? 'Failed'
+                                                            : st === 'skipped_no_email'
+                                                            ? 'No Email'
+                                                            : st === 'skipped_no_phone'
+                                                            ? 'No Phone'
+                                                            : 'Not Sent';
+                                                    return (
+                                                        <>
+                                                            <span
+                                                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${badgeStyle(d?.email_status)}`}
+                                                                title={d?.email_error || undefined}
+                                                            >
+                                                                <Mail className="w-2.5 h-2.5" />
+                                                                Email: {labelFor(d?.email_status)}
+                                                            </span>
+                                                            <span
+                                                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${badgeStyle(d?.whatsapp_status)}`}
+                                                                title={d?.whatsapp_error || undefined}
+                                                            >
+                                                                <MessageSquare className="w-2.5 h-2.5" />
+                                                                WhatsApp: {labelFor(d?.whatsapp_status)}
+                                                            </span>
+                                                            {d?.sent_at && (
+                                                                <span className="text-[10px] font-medium text-slate-500">
+                                                                    Last: {new Date(d.sent_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                                                </span>
+                                                            )}
+                                                        </>
+                                                    );
+                                                })()}
                                             </div>
                                             <p className="text-[11px] text-slate-500 mt-0.5">
                                                 Email: {grp.vendor.contact_email || '—'} · WhatsApp: {grp.vendor.whatsapp_number || grp.vendor.contact_phone || '—'}

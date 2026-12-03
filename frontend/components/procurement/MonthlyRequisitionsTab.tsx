@@ -1321,8 +1321,8 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                 </div>
                                             </td>
 
-                                            <td className="py-4 px-4 text-right align-middle whitespace-nowrap">
-                                                <div className="inline-flex items-center justify-end gap-2">
+                                            <td className="py-3 px-3 text-right align-middle">
+                                                <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-[240px]">
                                                     {/* Download Formatted Excel */}
                                                     <a
                                                         href={`/api/procurement/requisitions/${req.id}/export`}

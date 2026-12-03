@@ -51,6 +51,7 @@ export default function ApproverRequisitionModal({
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
     const [filterMode, setFilterMode] = useState<'all' | 'requested'>('all');
+    const [categoryFilter, setCategoryFilter] = useState<string>('all');
     const [searchQuery, setSearchQuery] = useState<string>('');
     const [isTableMaximized, setIsTableMaximized] = useState<boolean>(false);
 
@@ -532,6 +533,29 @@ export default function ApproverRequisitionModal({
                                 className="pl-8 pr-3 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 w-36 sm:w-56"
                             />
                         </div>
+                        {/* Category Filter Dropdown */}
+                        {(() => {
+                            const isBev = (c: string) => /bev|pantry|tea|coffee|ccd/i.test(c || '');
+                            const isHk = (c: string) => /hk|housekeeping|tissue|stationery|paper/i.test(c || '');
+                            const bevTotal = items.reduce((s: number, it: any) => isBev(it.category) ? s + ((Number(it.requested_qty) || 0) * (Number(it.unit_price) || 0)) : s, 0);
+                            const hkTotal = items.reduce((s: number, it: any) => (!isBev(it.category) && isHk(it.category)) ? s + ((Number(it.requested_qty) || 0) * (Number(it.unit_price) || 0)) : s, 0);
+                            const rawCats = Array.from(new Set(items.map((it: any) => (it.category || '').trim()).filter(Boolean))) as string[];
+                            return (
+                                <select
+                                    value={categoryFilter}
+                                    onChange={e => setCategoryFilter(e.target.value)}
+                                    aria-label="Filter items by category"
+                                    className="px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 focus:outline-hidden focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+                                >
+                                    <option value="all">All Categories</option>
+                                    <option value="__group_bev">Beverages (₹{Math.round(bevTotal).toLocaleString('en-IN')})</option>
+                                    <option value="__group_hk">HK &amp; Tissue (₹{Math.round(hkTotal).toLocaleString('en-IN')})</option>
+                                    {rawCats.map(cat => (
+                                        <option key={cat} value={cat}>{cat}</option>
+                                    ))}
+                                </select>
+                            );
+                        })()}
                         {/* Filter Toggle */}
                         <div className="flex items-center bg-slate-100 dark:bg-slate-800 p-0.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                             <button
@@ -581,32 +605,41 @@ export default function ApproverRequisitionModal({
                         <thead>
                             <tr className="bg-slate-100 dark:bg-slate-800 font-black text-slate-800 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700 sticky top-0 z-10">
                                 <th className="py-2.5 px-2.5 bg-slate-200 dark:bg-slate-700 border-r border-slate-300 dark:border-slate-600 w-10 text-center">#</th>
+                                <th className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 text-left">Category</th>
                                 <th className="py-2.5 px-3 bg-sky-100 dark:bg-sky-950 text-sky-950 dark:text-sky-200 border-r border-slate-200 dark:border-slate-700 text-left">Product Name</th>
                                 <th className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 text-left">Brand</th>
                                 <th className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 text-left">Specification / Details</th>
                                 <th className="py-2.5 px-3 bg-emerald-100 dark:bg-emerald-950 text-emerald-950 dark:text-emerald-200 border-r border-slate-200 dark:border-slate-700 text-center min-w-[95px]">Requested Qty</th>
                                 <th className="py-2.5 px-3 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 text-center min-w-[95px]">Available Stock</th>
-                                <th className="py-2.5 px-2.5 bg-slate-100 dark:bg-slate-800 text-center min-w-[65px]">UOM</th>
+                                <th className="py-2.5 px-2.5 bg-slate-100 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 text-center min-w-[65px]">UOM</th>
+                                <th className="py-2.5 px-3 bg-amber-50 dark:bg-amber-950/50 text-amber-950 dark:text-amber-200 text-right min-w-[90px]">Est. Amount</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                             {items
                                 .filter((item: any) => {
                                     if (filterMode === 'requested' && !(item.requested_qty > 0)) return false;
+                                    const cat = (item.category || '').trim();
+                                    if (categoryFilter === '__group_bev' && !/bev|pantry|tea|coffee|ccd/i.test(cat)) return false;
+                                    if (categoryFilter === '__group_hk' && (/bev|pantry|tea|coffee|ccd/i.test(cat) || !/hk|housekeeping|tissue|stationery|paper/i.test(cat))) return false;
+                                    if (categoryFilter !== 'all' && categoryFilter !== '__group_bev' && categoryFilter !== '__group_hk' && cat !== categoryFilter) return false;
                                     if (searchQuery.trim()) {
                                         const q = searchQuery.toLowerCase();
                                         return (item.name || '').toLowerCase().includes(q) ||
                                                (item.brand || '').toLowerCase().includes(q) ||
                                                (item.details || '').toLowerCase().includes(q) ||
+                                               (item.category || '').toLowerCase().includes(q) ||
                                                (item.remarks || '').toLowerCase().includes(q);
                                     }
                                     return true;
                                 })
                                 .map((item: any, idx: number) => {
                                     const isRequested = (item.requested_qty || 0) > 0;
+                                    const lineAmount = (Number(item.requested_qty) || 0) * (Number(item.unit_price) || 0);
                                     return (
                                         <tr key={idx} className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors ${isRequested ? 'bg-emerald-50/40 dark:bg-emerald-950/20' : ''}`}>
                                             <td className="py-2.5 px-2.5 text-center text-slate-500 dark:text-slate-400 font-semibold bg-slate-50/50 dark:bg-slate-800/40 border-r border-slate-100 dark:border-slate-800">{idx + 1}</td>
+                                            <td className="py-2.5 px-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300 border-r border-slate-100 dark:border-slate-800 whitespace-nowrap">{item.category || '—'}</td>
                                             <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white border-r border-slate-100 dark:border-slate-800">
                                                 <div className="flex flex-col">
                                                     <span>{item.name}</span>
@@ -623,7 +656,10 @@ export default function ApproverRequisitionModal({
                                                 {item.requested_qty || 0}
                                             </td>
                                             <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300 border-r border-slate-100 dark:border-slate-800 min-w-[95px] tabular-nums">{item.available_stock_qty || 0}</td>
-                                            <td className="py-2.5 px-2.5 text-center font-semibold text-slate-600 dark:text-slate-400 min-w-[65px]">{item.unit || 'pcs'}</td>
+                                            <td className="py-2.5 px-2.5 text-center font-semibold text-slate-600 dark:text-slate-400 border-r border-slate-100 dark:border-slate-800 min-w-[65px]">{item.unit || 'pcs'}</td>
+                                            <td className="py-2.5 px-3 text-right font-bold text-slate-800 dark:text-slate-200 tabular-nums">
+                                                {lineAmount > 0 ? `₹${lineAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}` : '—'}
+                                            </td>
                                         </tr>
                                     );
                                 })}

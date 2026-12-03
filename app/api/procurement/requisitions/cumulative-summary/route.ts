@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { resolveCaller, isCallerError, forbidden, isInternalOrgMember } from '@/backend/lib/auth/callerAccess';
-import { buildCumulativeSummary } from '@/backend/lib/procurement/cumulativeSummary';
+import { buildCumulativeSummary, buildCatalogCategoryMap } from '@/backend/lib/procurement/cumulativeSummary';
 import { generateCumulativeApprovalWorkbook } from '@/backend/lib/excel/requisitionExcelGenerator';
 
 const MONTH_NAMES = [
@@ -55,11 +55,16 @@ export async function GET(request: NextRequest) {
             if (ids.length > 0) reqQuery = reqQuery.in('id', ids);
         }
 
-        const [{ data: reqs, error: reqErr }, { data: budgets, error: budErr }] = await Promise.all([
+        const [{ data: reqs, error: reqErr }, { data: budgets, error: budErr }, { data: catalogRows }] = await Promise.all([
             reqQuery,
             admin
                 .from('property_monthly_requisition_budgets')
                 .select('*')
+                .eq('organization_id', organizationId)
+                .eq('is_active', true),
+            admin
+                .from('procurement_catalog')
+                .select('id, name, category')
                 .eq('organization_id', organizationId)
                 .eq('is_active', true),
         ]);
@@ -67,7 +72,8 @@ export async function GET(request: NextRequest) {
         if (reqErr) throw reqErr;
         if (budErr) throw budErr;
 
-        const { rows, totals } = buildCumulativeSummary(reqs || [], budgets || [], targetMonth, targetYear);
+        const catalogCategoryMap = buildCatalogCategoryMap(catalogRows || []);
+        const { rows, totals } = buildCumulativeSummary(reqs || [], budgets || [], targetMonth, targetYear, catalogCategoryMap);
 
         if (format === 'xlsx') {
             const monthName = MONTH_NAMES[targetMonth - 1] || 'Month';
