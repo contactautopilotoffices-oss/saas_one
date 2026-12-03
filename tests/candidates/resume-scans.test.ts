@@ -76,6 +76,8 @@ const PAGES: Record<string, string> = {
   "scan-invoice.pdf": "Tax Invoice No. 1023. GSTIN 27AAAAA. Bill to: Autopilot. Total amount: 45,000.",
   "scan-portfolio.pdf": "Design vision: a refined monochromatic palette. Case study: billboard campaign. Typography and colour palette explorations. Mockups of the watch range.",
   "scan-blank.pdf": "  \n ",
+  "direct-long.pdf": "Riya Shah. Accounts.",
+  "direct-blank.pdf": "[unclear]\n[unclear]",
 };
 const reader = async (_bytes: Uint8Array, fileName: string): Promise<string> => {
   const text = TEXTS[fileName];
@@ -146,11 +148,11 @@ describe("scanned resumes", () => {
       "select status, text_status, text_error, text_attempts, extract_status, resume_text, emails, candidate_id, match_reason, scan_model, scan_tokens_in, scan_tokens_out from public.candidate_resume_files where id = $1",
       [files[name]],
     )).rows[0];
-  const upload = async (names: string[]) => {
+  const upload = async (names: string[], keepAsResume = false) => {
     const { files: prepared } = await prepareResumeUploads(client, store.storage, ORG, USER_INFO, {
       device: "Roohi Idrishi",
       files: names.map((name, index) => ({ index, name, size: 1000, sha256: sha(name), modifiedAt: "2026-03-01T00:00:00.000Z" })),
-    });
+    }, { keepAsResume });
     const sent = prepared.filter((p): p is PreparedUpload & { id: string; signedUrl: string } => p.outcome === "upload");
     for (const p of sent) store.objects.add(p.signedUrl.slice("https://storage.test/upload/".length));
     await confirmResumeUploads(client, store.storage, ORG, sent.map((p) => p.id));
@@ -220,7 +222,7 @@ describe("scanned resumes", () => {
     // Nothing on the pages: left for HR, with the reason, out of the details queue.
     const blank = await row("scan-blank.pdf");
     assert.deepEqual([blank.text_status, blank.extract_status], ["unreadable", "skipped"]);
-    assert.match(blank.text_error ?? "", /nothing readable on its pages/);
+    assert.match(blank.text_error ?? "", /could not find readable text/);
     // Too many pages (a deck, a brochure): filed with the other documents, never sent to the model, not a failed resume.
     const book = await row("scan-book.pdf");
     assert.deepEqual([book.status, book.text_status, book.extract_status, book.scan_model], ["other", "ready", "skipped", null]);
@@ -280,6 +282,20 @@ describe("scanned resumes", () => {
     assert.equal(result.read, 1);
     assert.equal((await row("scan-asha.pdf")).text_status, "ready");
     assert.equal((await row("scan-asha.pdf")).candidate_id, asha, "a re-read keeps the link");
+  });
+
+  it("sends declared resumes to OCR without checking page count and keeps unreadable scans", async () => {
+    await upload(["direct-long.pdf", "direct-blank.pdf"], true);
+    const text = await processResumeText(client, store.storage, ORG, { read: async () => "", budgetMs: 30_000 });
+    assert.equal(text.scans, 2);
+    let pageChecks = 0;
+    const result = await processResumeScans(client, store.storage, ORG, { caller, budgetMs: 60_000, pages: async () => { pageChecks += 1; return 40; } });
+    assert.deepEqual([pageChecks, result.read, result.unreadable, result.other], [0, 1, 1, 0]);
+    const parsed = await row("direct-long.pdf");
+    assert.deepEqual([parsed.status, parsed.resume_text, parsed.extract_status], ["ready", "Riya Shah. Accounts.", "pending"]);
+    const blank = await row("direct-blank.pdf");
+    assert.deepEqual([blank.status, blank.text_status, blank.extract_status], ["ready", "unreadable", "skipped"]);
+    assert.equal(store.objects.has(`${ORG}/${files["direct-blank.pdf"]}.pdf`), true);
   });
 });
 

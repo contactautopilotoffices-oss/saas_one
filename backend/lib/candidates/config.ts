@@ -210,7 +210,7 @@ export const RESUME_EXTRACT_BUDGET_MS = { cron: 20_000, afterUpload: 25_000, nud
  * Scanned resumes (owner 2026-11-11): only a PDF with no text layer is sent to the model as the PDF itself (same
  * Control Center job as the details, 'candidate_extract'), which types out the pages. One call per scan, a few at a
  * time; a call is not started with less than RESUME_SCAN_MIN_START_MS of the run left, so a slow read is not cut off
- * and counted as a failure. A scan longer than RESUME_SCAN_MAX_PAGES is not a resume worth paying to read.
+ * and counted as a failure. The page-count cutoff applies only to unclassified imports.
  */
 export const SCAN_CALL = { effort: "low", maxTokens: 12_000, otherMaxTokens: 4000, timeoutMs: 40_000 } as const;
 export const RESUME_SCAN_MAX_PAGES = 6;

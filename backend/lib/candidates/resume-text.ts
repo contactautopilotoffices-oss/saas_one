@@ -311,8 +311,7 @@ export async function saveResumeText(
   // Postgres refuses a NUL in text or JSON ("unsupported Unicode escape sequence"); some PDFs carry one.
   const text = rawText.replace(/\u0000/g, "").slice(0, RESUME_TEXT_MAX_CHARS);
   const contacts = contactsInText(text);
-  // Owner 2026-11-15: a file HR marked as a resume is never judged again.
-  const { verdict, reason } = row.keep_as_resume ? { verdict: "resume" as ResumeVerdict, reason: null } : looksLikeResume(text, contacts);
+  const { verdict, reason } = isDeclaredResume(orgId, row) ? { verdict: "resume" as ResumeVerdict, reason: null } : looksLikeResume(text, contacts);
   if (verdict === "reject") {
     // Owner 2026-11-10: not a resume -> the bytes go, the row stays (status 'rejected') so the file is not uploaded again.
     // The submission owns its attachment even when the résumé classifier rejects it.
@@ -341,6 +340,10 @@ export async function saveResumeText(
   return "read";
 }
 
+export function isDeclaredResume(orgId: string, row: { storage_path: string; keep_as_resume?: boolean | null }) {
+  return row.keep_as_resume === true || row.storage_path.startsWith(`applications/${orgId}/`);
+}
+
 async function readOne(
   client: SupabaseClient,
   storage: ResumeStorage,
@@ -355,6 +358,7 @@ async function readOne(
     const { data, error } = await storage.download(row.storage_path);
     if (error || !data) throw new Error(`download failed: ${error?.message ?? "no data"}`);
     const text = await read(new Uint8Array(await data.arrayBuffer()), row.file_name);
+    if (!/[\p{L}\p{N}]/u.test(text)) throw new DocumentError("No text found in this file.");
     return await saveResumeText(client, storage, orgId, row, text, now);
   } catch (error) {
     if (await resumeReadingStopped(client, orgId, row.id)) return "cancelled";
@@ -557,14 +561,15 @@ export async function setResumeCandidate(client: SupabaseClient, orgId: string, 
  */
 export async function markAsResume(client: SupabaseClient, orgId: string, fileId: unknown): Promise<void> {
   if (typeof fileId !== "string" || !UUID.test(fileId)) throw new CandidateActionError(400, "id must be a uuid.");
-  const file = await client.from(TABLE).select("id, status").eq("organization_id", orgId).eq("id", fileId).maybeSingle();
+  const file = await client.from(TABLE).select("id, status, resume_text").eq("organization_id", orgId).eq("id", fileId).maybeSingle();
   if (file.error) failWith("mark the file as a resume", file.error);
   if (!file.data) throw new CandidateActionError(404, "That file is no longer here.");
   if (file.data.status !== "other") throw new CandidateActionError(400, "Only a document kept aside can be marked as a resume.");
   const at = new Date().toISOString();
   const { error } = await client
     .from(TABLE)
-    .update({ status: "ready", keep_as_resume: true, text_error: null, extract_status: "pending", extract_error: null, candidate_id: null, match_reason: null, matched_at: null, updated_at: at })
+    .update({ status: "ready", keep_as_resume: true, text_error: null, extract_status: "pending", extract_error: null, candidate_id: null, match_reason: null, matched_at: null, updated_at: at,
+      ...(file.data.resume_text?.trim() ? {} : { text_status: "pending", text_attempts: 0 }) })
     .eq("id", fileId)
     .eq("organization_id", orgId);
   if (error) {
@@ -572,6 +577,25 @@ export async function markAsResume(client: SupabaseClient, orgId: string, fileId
     failWith("mark the file as a resume", error);
   }
   await linkUnmatched(client, orgId);
+}
+
+export async function retryResumeParsing(client: SupabaseClient, orgId: string, fileId: unknown): Promise<void> {
+  if (typeof fileId !== "string" || !UUID.test(fileId)) throw new CandidateActionError(400, "id must be a uuid.");
+  const file = await client.from(TABLE).select("status,text_status,extract_status").eq("organization_id", orgId).eq("id", fileId).maybeSingle();
+  if (file.error) failWith("retry resume parsing", file.error);
+  if (!file.data) throw new CandidateActionError(404, "That file is no longer here.");
+  const row = file.data;
+  const retryText = row.text_status === "unreadable" || row.text_status === "failed";
+  if (row.status !== "ready" || (!retryText && !(row.text_status === "ready" && row.extract_status === "failed"))) {
+    throw new CandidateActionError(409, "This file is already queued or has no parsing error to retry.");
+  }
+  const { data, error } = await client.from(TABLE).update({
+    keep_as_resume: true, extract_status: "pending", extract_attempts: 0, extract_error: null, updated_at: new Date().toISOString(),
+    ...(retryText ? { text_status: "pending", text_attempts: 0, text_error: null } : {}),
+  }).eq("organization_id", orgId).eq("id", fileId).eq("status", "ready")
+    .eq("text_status", row.text_status).eq("extract_status", row.extract_status).select("id").maybeSingle();
+  if (error) failWith("retry resume parsing", error);
+  if (!data) throw new CandidateActionError(409, "This file changed. Refresh the list and try again.");
 }
 
 /**

@@ -1,7 +1,8 @@
 import { after, NextResponse } from "next/server";
 
-import { RESUME_EXTRACT_BUDGET_MS, RESUME_RATE_LIMIT, RESUME_TEXT_BUDGET_MS } from "@/backend/lib/candidates/config";
+import { RESUME_EXTRACT_BUDGET_MS, RESUME_RATE_LIMIT, RESUME_ROUTE_BUDGET_MS, RESUME_SCAN_BUDGET_MS, RESUME_TEXT_BUDGET_MS } from "@/backend/lib/candidates/config";
 import { processResumeExtraction } from "@/backend/lib/candidates/resume-extract";
+import { processResumeScans } from "@/backend/lib/candidates/resume-scan";
 import { processResumeText } from "@/backend/lib/candidates/resume-text";
 import { confirmResumeUploads, resumeStorage } from "@/backend/lib/candidates/resumes";
 
@@ -28,8 +29,13 @@ export async function POST(request: Request) {
     const result = await confirmResumeUploads(auth.admin, storage, auth.orgId, body.ids);
     if (result.ready.length) {
       after(async () => {
-        await processResumeText(auth.admin, storage, auth.orgId, { budgetMs: RESUME_TEXT_BUDGET_MS.afterUpload - RESUME_EXTRACT_BUDGET_MS.afterUpload + 10_000 });
-        await processResumeExtraction(auth.admin, auth.orgId, { budgetMs: RESUME_EXTRACT_BUDGET_MS.afterUpload });
+        const started = Date.now();
+        const remaining = () => RESUME_ROUTE_BUDGET_MS - (Date.now() - started);
+        const text = await processResumeText(auth.admin, storage, auth.orgId, { budgetMs: RESUME_TEXT_BUDGET_MS.afterUpload - RESUME_EXTRACT_BUDGET_MS.afterUpload + 10_000 });
+        if (text.scans) await processResumeScans(auth.admin, storage, auth.orgId, {
+          budgetMs: Math.min(RESUME_SCAN_BUDGET_MS.nudge, remaining() - RESUME_EXTRACT_BUDGET_MS.nudge),
+        });
+        await processResumeExtraction(auth.admin, auth.orgId, { budgetMs: Math.min(RESUME_EXTRACT_BUDGET_MS.afterUpload, remaining()) });
       });
     }
     return NextResponse.json(result);

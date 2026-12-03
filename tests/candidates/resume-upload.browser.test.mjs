@@ -35,12 +35,14 @@ test('resume preview and library work on desktop and phone without uploading bef
                     const body = init.body ? JSON.parse(init.body) : null;
                     window.requests.push({ path, method, body });
                     let data;
-                    if (method === 'PATCH') data = { ok: true };
+                    if (method === 'PATCH' || path.endsWith('/mark')) data = { ok: true };
                     else if (method === 'POST') data = { files: body.files.map(f => ({ index: f.index, outcome: 'duplicate' })) };
                     else if (path.includes('/resume-mail')) data = { connections: [] };
                     else if (path.includes('/positions')) data = { positions: [{ title: 'Facility Manager' }] };
                     else if (path.includes('/summary')) data = { total: 1, totalBytes: 1000, devices: [{ label: 'HR User', count: 1, bytes: 1000, oldest: null, newest: null, lastUploadedAt: null }], linked: 1, unlinked: 0, textPending: 0, extractPending: 0, unreadable: 0, rejected: 0, other: 0, scanPending: 0, uploader: 'HR User' };
                     else if (path.includes('/repeats')) data = { repeats: [], total: 0 };
+                    else if (path.includes('link=attention')) data = { files: [{ id: 'needs-review', fileName: 'Scanned.pdf', fileSize: 1000, createdAt: new Date().toISOString(),
+                        textStatus: 'unreadable', textError: 'OCR could not find readable text on the pages.', extractStatus: 'skipped', removed: false, other: false }], total: 1, page: 1, pageSize: 50 };
                     else if (path.includes('link=')) data = { files: [], total: 0, page: 1, pageSize: 50 };
                     else data = { files: [{ id: 'test-file', fileName: 'Existing_Naukri.pdf', fileSize: 1000, createdAt: new Date().toISOString(), downloadedAt: null, sourceKind: 'naukri', sourceName: null, sourcedRole: 'Facility Manager', deviceLabel: 'HR User', candidateName: 'Asha', textStatus: 'ready', extractStatus: 'done', matchReason: 'email', removed: false, other: false }], total: 1, page: 1, pageSize: 50 };
                     return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -56,6 +58,17 @@ test('resume preview and library work on desktop and phone without uploading bef
             assert.equal(filePickers.length, 0);
             await page.getByRole('button', { name: 'Bulk upload folder', exact: true }).waitFor();
             await page.getByRole('button', { name: 'Upload resume files', exact: true }).waitFor();
+            await page.locator('input[webkitdirectory]').evaluate(input => {
+                const selection = new DataTransfer();
+                const file = new File(['test CV'], 'Old_Invoice.pdf', { type: 'application/pdf', lastModified: Date.UTC(2024, 0, 1) });
+                Object.defineProperty(file, 'webkitRelativePath', { value: 'Resumes/Old_Invoice.pdf' });
+                selection.items.add(file);
+                selection.items.add(new File(['notes'], 'notes.txt'));
+                input.files = selection.files;
+                input.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            await page.getByRole('checkbox', { name: 'Untick Old_Invoice.pdf' }).waitFor();
+            assert.equal(await page.getByRole('button', { name: 'Upload 1 file', exact: true }).count(), 1);
             await page.getByLabel('Designation / role sourced for', { exact: true }).fill('Facility Manager');
             await page.locator('input[type=file][accept]').setInputFiles([
                 { name: 'Asha_Naukri.pdf', mimeType: 'application/pdf', buffer: Buffer.from('test CV one') },
@@ -82,6 +95,9 @@ test('resume preview and library work on desktop and phone without uploading bef
             await dialog.getByRole('button', { name: 'Save', exact: true }).click();
             await page.waitForFunction(() => window.requests.some(r => r.method === 'PATCH'));
             assert.equal(await page.evaluate(() => window.requests.find(r => r.method === 'PATCH').body.metadata.sourcedRole), 'Supervisor');
+            await page.getByRole('button', { name: /^Needs attention/ }).click();
+            await page.getByRole('button', { name: 'Retry parsing', exact: true }).click();
+            await page.waitForFunction(() => window.requests.some(r => r.path.endsWith('/needs-review/mark') && r.body?.as === 'retry'));
             assert.deepEqual(errors, []);
             assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no page-wide horizontal overflow');
             await page.close();

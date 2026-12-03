@@ -4,9 +4,8 @@
  * Only a PDF with no text layer reaches this file: the text reader (resume-text.ts) found nothing to read and left the
  * row at text_status 'scan'. One model call per scan (Control Center job 'candidate_extract', default Claude Haiku
  * 5.5): the PDF itself goes in, so the model sees the pages as pictures, and the text on them comes back. Code then
- * hands that text to the same step every other resume goes through (saveResumeText): "is it a resume?", the emails
- * and phones, the match to a candidate, and later the details read by resume-extract.ts. A scanned invoice is still
- * removed; a scanned portfolio is still kept aside.
+ * hands that text to the usual resume pipeline (saveResumeText), which extracts contacts and prepares the file for
+ * matching and detail extraction. Only unclassified imports go through the document-type check.
  *
  * Unlike the details call, nothing is masked: the email and phone are exactly what has to be read off the page.
  *
@@ -25,7 +24,7 @@ import {
 } from "./config";
 import { jobCaller, type JsonCaller, type JsonReply } from "./models";
 import { modelBusy } from "./resume-extract";
-import { linkUnmatched, linksMigrationMissing, saveResumeText } from "./resume-text";
+import { isDeclaredResume, linkUnmatched, linksMigrationMissing, saveResumeText } from "./resume-text";
 import { resumeReadingStopped, resumeStorage, type ResumeStorage } from "./resumes";
 
 const TABLE = "candidate_resume_files";
@@ -150,6 +149,7 @@ interface ScanRow {
   file_name: string;
   storage_path: string;
   text_attempts: number | string;
+  keep_as_resume?: boolean | null;
 }
 
 const message = (error: unknown): string => {
@@ -198,13 +198,16 @@ export async function processResumeScans(client: SupabaseClient, storage: Resume
     if (!ids.length) break;
 
     // Claim them: another run (the cron and the page's nudge can overlap) takes only what is still waiting.
-    const claimed = await client
+    const claim = (columns: string) => client
       .from(TABLE)
       .update({ text_status: "scanning", updated_at: new Date(now()).toISOString() })
       .eq("organization_id", orgId)
       .eq("text_status", "scan")
       .in("id", ids)
-      .select("id, file_name, storage_path, text_attempts");
+      .select(columns);
+    const columns = "id, file_name, storage_path, text_attempts";
+    let claimed = await claim(`${columns}, keep_as_resume`);
+    if (/keep_as_resume/.test(claimed.error?.message ?? "")) claimed = await claim(columns);
     if (claimed.error) {
       console.error("[candidates] resume scans: claim failed", message(claimed.error));
       break;
@@ -258,9 +261,8 @@ async function scanOne(
     if (error || !data) throw new Error(`download failed: ${error?.message ?? "no data"}`);
     const bytes = new Uint8Array(await data.arrayBuffer());
 
-    // A long scan is a brochure, a deck or a book, not a resume: not worth a paid read. Owner 2026-11-11: it is
-    // filed with the other documents (kept, never matched) instead of being shown as a resume that failed.
-    const count = await pages(bytes);
+    const declared = isDeclaredResume(orgId, row);
+    const count = declared ? null : await pages(bytes);
     if (count !== null && count > RESUME_SCAN_MAX_PAGES) {
       await update({
         status: "other", text_status: "ready", extract_status: "skipped", candidate_id: null, match_reason: null, matched_at: null,
@@ -273,8 +275,9 @@ async function scanOne(
     const reply = await scanResume(bytes, caller, deadline - now() - SAFETY_MS);
     if (await resumeReadingStopped(client, orgId, row.id)) return;
     const cost = { scan_model: reply.model, scan_tokens_in: reply.usage?.input ?? null, scan_tokens_out: reply.usage?.output ?? null };
-    if (reply.text.replace(/\s+/g, "").length < RESUME_SCAN_MIN_CHARS) {
-      await update({ text_status: "unreadable", extract_status: "skipped", text_error: "Scanned file: nothing readable on its pages; attach it to a candidate by hand", ...cost });
+    const text = reply.text.replace(/\[unclear\]/gi, "").replace(/\s+/g, "");
+    if (declared ? !/[\p{L}\p{N}]/u.test(text) : text.length < RESUME_SCAN_MIN_CHARS) {
+      await update({ text_status: "unreadable", extract_status: "skipped", text_error: "OCR could not find readable text on the pages.", ...cost });
       result.unreadable += 1;
       return;
     }

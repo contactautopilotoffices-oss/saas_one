@@ -11,7 +11,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import ExcelJS from "exceljs";
 
-import { daysSince, MAX_RESUME_BYTES, pickVerdict, sinceLastUpload, thisYearRange } from "../../backend/lib/candidates/resume-pick";
+import { daysSince, MAX_RESUME_BYTES, pickVerdict, thisYearRange } from "../../backend/lib/candidates/resume-pick";
 import {
   cleanDevice, confirmResumeUploads, deleteResumeFile, downloadName, listResumeFiles, NO_DEVICE, parseResumeQuery,
   prepareResumeUploads, resumeLink, resumeLinks, resumeManifest, resumeSummary, resumeWorkbook,
@@ -346,7 +346,7 @@ describe("which files are offered as resumes", () => {
   const range = { from: Date.UTC(2026, 0, 1), to: Date.UTC(2026, 11, 31) };
   const f = (name: string, over: Partial<{ size: number; lastModified: number }> = {}) => ({ name, size: 200_000, lastModified: Date.UTC(2026, 5, 1), ...over });
 
-  it("ticks PDF and Word files downloaded in the range that are not named like other documents", () => {
+  it("ticks eligible PDF and Word files regardless of their names", () => {
     assert.equal(pickVerdict(f("Asha Resume.pdf"), range), "ok");
     assert.equal(pickVerdict(f("Bilal_CV.DOCX"), range), "ok");
     assert.equal(pickVerdict(f("Chitra.doc"), range), "ok");
@@ -354,12 +354,9 @@ describe("which files are offered as resumes", () => {
     assert.equal(pickVerdict(f("big.pdf", { size: MAX_RESUME_BYTES + 1 }), range), "size");
     assert.equal(pickVerdict(f("empty.pdf", { size: 0 }), range), "size");
     assert.equal(pickVerdict(f("old.pdf", { lastModified: Date.UTC(2025, 11, 31) }), range), "date");
-    assert.equal(pickVerdict(f("Invoice_1023.pdf"), range), "name");
-    assert.equal(pickVerdict(f("623c607b64039647485013_GET_JD_Digital_Foundation.pdf"), range), "name", "a portal's random code and JD");
-    assert.equal(pickVerdict(f("Offer Vineet.pdf"), range), "name");
-    assert.equal(pickVerdict(f("aadhaar card.pdf"), range), "name");
-    assert.equal(pickVerdict(f("Salary Slip Oct.pdf"), range), "name");
-    assert.equal(pickVerdict(f("Billing Manager Resume.pdf"), range), "ok", "a word inside another word does not count");
+    assert.equal(pickVerdict(f("Invoice_1023.pdf"), range), "ok");
+    assert.equal(pickVerdict(f("623c607b64039647485013_GET_JD_Digital_Foundation.pdf"), range), "ok");
+    assert.equal(pickVerdict(f("Offer Vineet.pdf"), range), "ok");
   });
 
   it("this year's range runs from 1 January to the end of today", () => {
@@ -368,13 +365,7 @@ describe("which files are offered as resumes", () => {
     assert.equal(new Date(r.to).getTime(), new Date(2026, 10, 7, 23, 59, 59, 999).getTime());
   });
 
-  it("the next upload starts a day before the newest download already uploaded; a first run takes the year", () => {
-    const now = new Date(2026, 10, 10, 9, 0);
-    const since = sinceLastUpload("2026-11-08T06:30:00.000Z", now);
-    assert.equal(since.from, new Date("2026-11-07T06:30:00.000Z").getTime());
-    assert.equal(since.to, thisYearRange(now).to);
-    assert.deepEqual(sinceLastUpload(null, now), thisYearRange(now));
-    assert.deepEqual(sinceLastUpload("garbage", now), thisYearRange(now));
+  it("counts whole days since the last upload for the reminder", () => {
     assert.equal(daysSince("2026-11-01T12:00:00.000Z", new Date("2026-11-10T09:00:00.000Z")), 8);
     assert.equal(daysSince(null), 0);
   });
