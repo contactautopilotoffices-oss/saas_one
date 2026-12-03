@@ -81,6 +81,24 @@ export async function GET(request: NextRequest) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
 
+        // Resolve live categories from procurement_catalog so category edits in Manage Items reflect immediately
+        const orgIdsForCatalog = Array.from(new Set((data || []).map((r: any) => r.organization_id).filter(Boolean)));
+        const catalogCategoryMap = new Map<string, string>();
+        if (orgIdsForCatalog.length > 0) {
+            const { data: catRows } = await adminSupabase
+                .from('procurement_catalog')
+                .select('id, name, category')
+                .in('organization_id', orgIdsForCatalog)
+                .eq('is_active', true);
+            for (const c of catRows || []) {
+                const cat = (c.category || '').trim();
+                if (!cat) continue;
+                if (c.id) catalogCategoryMap.set(c.id, cat);
+                const key = (c.name || '').toLowerCase().trim();
+                if (key) catalogCategoryMap.set(key, cat);
+            }
+        }
+
         // Augment each record with parsed JSON metadata
         const enriched = (data || []).map((req: any) => {
             let parsedData: any = {};
@@ -102,10 +120,17 @@ export async function GET(request: NextRequest) {
                 ? req.over_budget_amount 
                 : (parsedData.over_budget_amount || 0);
 
+            const resolvedItems = (parsedData.items || []).map((it: any) => {
+                const liveCat =
+                    (it.catalog_id && catalogCategoryMap.get(it.catalog_id)) ||
+                    catalogCategoryMap.get((it.name || it.item_name || '').toLowerCase().trim());
+                return liveCat ? { ...it, category: liveCat } : it;
+            });
+
             return {
                 ...req,
                 floor_tag: req.floor_tag || parsedData.floor_tag || 'All Floors',
-                items: parsedData.items || [],
+                items: resolvedItems,
                 categories: parsedData.categories || [],
                 total_estimated_amount: parsedData.total_estimated_amount || req.total_estimated_amount || 0,
                 total_items_count: parsedData.items?.length || 0,
