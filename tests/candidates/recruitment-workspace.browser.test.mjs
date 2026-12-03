@@ -67,6 +67,10 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     institute:'Example University',preferredLocations:['Mumbai','Pune'],skills:['Budget control','Facility management','Procurement','Reporting','SAP','Excel','Team coordination','Security','Vendor management']};
    candidate.customFields={jobChangeReason:'Looking for a position with broader responsibilities across multiple locations. '.repeat(8)+'Available for a new role.'};
    const stages=[{key:'screening',name:'Screening',column:'Screening',kind:'progress',tone:'violet',whatsapp:false,message:null,needsRemark:false,hidden:false},{key:'interview',name:'Interview',column:'Interview',kind:'progress',tone:'teal',whatsapp:false,message:null,needsRemark:false,hidden:false}];
+   stages.push(
+    {...stages[0],key:'pending_approval',name:'Pending Approval',column:'Approval',tone:'amber'},
+    {...stages[0],key:'approval_granted',name:'Approval Granted',column:'Approval',tone:'green'},
+   );
    const position={id:'position-1',title:'Senior Facility Manager',status:'open',department:'Operations',location:'Mumbai',employmentType:'full_time',createdAt:'2026-11-20',daysOpen:6,targetDays:30,inPipeline:1,counts:{screening:1},filters:{},prefer:{},summary:'Lead workplace operations and a growing facilities team.',openings:2,recruiterId:null,budgetMin:null,budgetMax:null};
    Object.assign(position,{filters:{expMin:4,expMax:10,notice:['15'],keywords:[{text:'Facility management',required:true,alts:[]}]},
     budgetMinInhand:50000,budgetMaxInhand:60000,education:'Graduate',interviewRounds:['First round','Second round','Final round']});
@@ -386,16 +390,23 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
      await screen.getByText('1 candidate needs a follow-up').click();
      if (width===1440) {
+      await page.setViewportSize({width,height:1200});
       const source=screen.getByRole('group',{name:'Screening',exact:true});
       const target=screen.getByRole('group',{name:'Interview',exact:true});
       const card={name:'Move Asha Rao'};
-      const drop=async accepted=>{
-       const from=await source.getByRole('listitem',card).boundingBox();
-       const to=await target.boundingBox();
-       await page.mouse.move(from.x+from.width-22,from.y+12);
+      const dragFromName=async (origin,destination)=>{
+       const name=origin.getByRole('button',{name:'Asha Rao',exact:true});
+       await name.scrollIntoViewIfNeeded();
+       await destination.scrollIntoViewIfNeeded();
+       const from=await name.boundingBox();
+       const to=await destination.boundingBox();
+       await page.mouse.move(from.x+from.width/2,from.y+from.height/2);
        await page.mouse.down();
        await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:12});
        await page.mouse.up();
+      };
+      const drop=async accepted=>{
+       await dragFromName(source,target);
        try {
         await target.getByRole('listitem',card).waitFor({timeout:3000});
         assert.deepEqual(pendingDrop.move,{orgId:'test-org',stage:'interview',expectedStage:'screening'});
@@ -409,6 +420,19 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       await screen.getByLabel('Position',{exact:true}).locator('xpath=self::*[not(@disabled)]').waitFor();
       await target.getByRole('listitem',card).waitFor();
       assert.equal(pipelineReads,reads,'a successful move does not reload the board');
+      const lastDrop=pendingDrop;
+      await Promise.all([
+       page.waitForResponse(response=>response.url().includes('/members?') && response.ok()),
+       page.getByText('Approval Granted updates when a reviewer approves the request from Approval & Offer.',{exact:true}).waitFor(),
+       dragFromName(target,screen.getByRole('group',{name:'Approval Granted',exact:true})),
+      ]);
+      assert.equal(pendingDrop,lastDrop);
+      member.stage='pending_approval';
+      await page.getByRole('button',{name:'Refresh this tab'}).click();
+      await screen.getByRole('group',{name:'Pending Approval',exact:true}).getByRole('listitem',card).waitFor();
+      member.stage='approval_granted';
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await screen.getByRole('group',{name:'Approval Granted',exact:true}).getByRole('listitem',card).waitFor();
       await screen.getByRole('button',{name:/^table$/i}).click();
       const refreshed=page.waitForResponse(response=>response.url().includes('/members?') && response.ok());
       await page.getByRole('button',{name:'Refresh this tab'}).click();
