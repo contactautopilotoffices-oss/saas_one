@@ -2,15 +2,20 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
 import React, { useState, useEffect } from 'react';
 import {
     ShieldCheck, Users, Building2, AlertTriangle, Activity,
     LayoutGrid, Settings, Trash2, RefreshCcw,
     CheckCircle2, AlertCircle, Search, Plus, ExternalLink, XCircle, Filter,
-    Key, Eye, EyeOff, Globe, Copy, X, Ticket, Link as LinkIcon, LogOut,
+    Key, Eye, EyeOff, Globe, Copy, X, Ticket, Link as LinkIcon, Wallet, Briefcase,
     UserCircle, FileDown, Brain, Wrench, MessageCircle,
     TrendingUp, MapPin, Radio, Flame, Phone, Gauge,
-  MessageSquarePlus, Mail, Sparkles, Menu, ScanText
+  MessageSquarePlus, Mail, Sparkles, ScanText
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -140,6 +145,9 @@ const MasterAdminDashboard = () => {
     }, [searchParams]);
 
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Owner 2026-11-30: desktop icon rail, remembered in this browser (unified app shell).
+    const [sidebarCollapsedFlag, writeSidebarCollapsed] = useStoredValue('master-admin-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedFlag === '1';
     const [searchQuery, setSearchQuery] = useState('');
     const [organizations, setOrganizations] = useState<Organization[]>([]);
     const [users, setUsers] = useState<SystemUser[]>([]);
@@ -461,114 +469,69 @@ const MasterAdminDashboard = () => {
         fetchOrganizations();
     };
 
-    const navItems: { id: Tab, label: string, icon: any, section?: string }[] = [
-        { id: 'overview', label: 'Console', icon: ShieldCheck },
+    // Owner 2026-11-30: every tab sits in one of the unified app shell's fixed module groups (shellLook.ts).
+    const navItems: { id: Tab, label: string, icon: any, group: ShellGroupId }[] = [
+        { id: 'overview', label: 'Console', icon: ShieldCheck, group: 'home' },
         // Agent Council sits second on purpose. It was originally 15th of 21 in a
         // sidebar whose nav scrolls behind a 5px scrollbar, so it sat below the fold
         // on a 1080p screen and read as "not built". Position is the whole fix.
-        { id: 'council', label: 'Agent Council', icon: Sparkles },
-        { id: 'bd-pipeline', label: 'BD Pipeline', icon: TrendingUp },
-        { id: 'analytics', label: 'Engagement', icon: Activity },
-        { id: 'daily-progress', label: 'Daily Progress', icon: LayoutGrid },
-        { id: 'usage', label: 'Usage Overview', icon: Gauge, section: 'Reports' },
-        { id: 'ocr-monitor', label: 'OCR Monitor', icon: ScanText },
-        { id: 'resolvers', label: 'Resolvers', icon: Wrench },
-        { id: 'organizations', label: 'Organizations', icon: Building2 },
-        { id: 'tickets', label: 'Support Tickets', icon: Ticket },
-        { id: 'users', label: 'User Directory', icon: Users },
-        { id: 'super-tenants', label: 'Super Tenants', icon: Key },
-        { id: 'visitors', label: 'Visitors', icon: UserCircle },
-        { id: 'invite-links', label: 'Invite Links', icon: LinkIcon },
-        { id: 'ai-insights', label: 'AI Intelligence', icon: Brain },
-        { id: 'ai-assistant', label: 'AI Assistant', icon: MessageSquareCode },
-        { id: 'issue-config', label: 'Issue Mapping', icon: LayoutGrid },
-        { id: 'issues', label: 'Issue Tracker', icon: AlertTriangle },
-        { id: 'whatsapp-templates', label: 'WhatsApp Templates', icon: MessageCircle },
-        { id: 'modules', label: 'Module Control', icon: LayoutGrid },
-        { id: 'email-config', label: 'Email Control', icon: Mail },
-        { id: 'settings', label: 'System', icon: Settings },
+        { id: 'council', label: 'Agent Council', icon: Sparkles, group: 'insights' },
+        { id: 'bd-pipeline', label: 'BD Pipeline', icon: TrendingUp, group: 'work' },
+        { id: 'analytics', label: 'Engagement', icon: Activity, group: 'insights' },
+        { id: 'daily-progress', label: 'Daily Progress', icon: LayoutGrid, group: 'insights' },
+        { id: 'usage', label: 'Usage Overview', icon: Gauge, group: 'insights' },
+        { id: 'ocr-monitor', label: 'OCR Monitor', icon: ScanText, group: 'insights' },
+        { id: 'resolvers', label: 'Resolvers', icon: Wrench, group: 'people' },
+        { id: 'organizations', label: 'Organizations', icon: Building2, group: 'admin' },
+        { id: 'tickets', label: 'Support Tickets', icon: Ticket, group: 'work' },
+        { id: 'users', label: 'User Directory', icon: Users, group: 'people' },
+        { id: 'super-tenants', label: 'Super Tenants', icon: Key, group: 'people' },
+        { id: 'visitors', label: 'Visitors', icon: UserCircle, group: 'ops' },
+        { id: 'invite-links', label: 'Invite Links', icon: LinkIcon, group: 'admin' },
+        { id: 'ai-insights', label: 'AI Intelligence', icon: Brain, group: 'insights' },
+        { id: 'ai-assistant', label: 'AI Assistant', icon: MessageSquareCode, group: 'insights' },
+        { id: 'issue-config', label: 'Issue Mapping', icon: LayoutGrid, group: 'admin' },
+        { id: 'issues', label: 'Issue Tracker', icon: AlertTriangle, group: 'work' },
+        { id: 'whatsapp-templates', label: 'WhatsApp Templates', icon: MessageCircle, group: 'admin' },
+        { id: 'modules', label: 'Module Control', icon: LayoutGrid, group: 'admin' },
+        { id: 'email-config', label: 'Email Control', icon: Mail, group: 'admin' },
+        { id: 'settings', label: 'System', icon: Settings, group: 'admin' },
     ];
+
+    const fullName = (user?.user_metadata?.full_name as string | undefined) || 'Master Admin';
+    const photo = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
+    const tabLabel = dashboardContent !== undefined ? 'Petty Cash' : (navItems.find(item => item.id === activeTab)?.label || 'Console');
+    const fullBleed = activeTab === 'ai-assistant' || activeTab === 'council';
 
     return (
         <div className="min-h-screen bg-background flex font-inter text-foreground">
-            {/* Sidebar */}
-            {sidebarOpen && <button aria-label="Close menu" className="fixed inset-0 bg-black/40 z-40 lg:hidden" onClick={() => setSidebarOpen(false)} />}
-            <aside className={`w-72 bg-sidebar border-r border-border flex flex-col p-6 fixed inset-y-0 left-0 overflow-hidden z-50 transition-transform ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
-                <button className="lg:hidden self-end p-2" aria-label="Close menu" onClick={() => setSidebarOpen(false)}><X className="w-5 h-5" /></button>
-                <div className="flex items-center gap-3 mb-8 flex-shrink-0">
-                    <div className="w-10 h-10 bg-primary/10 rounded-xl flex items-center justify-center border border-primary/20">
-                        <div className="w-5 h-5 border-2 border-primary rounded-sm rotate-45"></div>
-                    </div>
-                    <div className="flex flex-col">
-                        <span className="font-black text-xl tracking-tighter text-text-primary">MASTER</span>
-                        <span className="text-[10px] font-bold text-text-tertiary uppercase tracking-widest -mt-1">Control Hub</span>
-                    </div>
-                </div>
-
-                <nav className="space-y-2 flex-1 overflow-y-auto pr-2 custom-scrollbar min-h-0">
-                    {navItems.map((item) => (
-                        <React.Fragment key={item.id}>
-                            {item.section && (
-                                <p className="px-4 pt-4 pb-1 text-[10px] font-black text-text-tertiary uppercase tracking-widest">{item.section}</p>
-                            )}
-                            <button
-                                onClick={() => handleTabChange(item.id)}
-                                className={`w-full flex items-center gap-3 px-4 py-3.5 rounded-2xl transition-all duration-300 font-bold text-sm ${activeTab === item.id
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-muted-foreground hover:text-foreground hover:bg-muted'
-                                    }`}
-                            >
-                                <item.icon className="w-4 h-4" />
-                                {item.label}
-                            </button>
-                        </React.Fragment>
-                    ))}
-
-                    <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-</nav>
-
-                <div className="pt-6 pb-12 border-t border-border flex-shrink-0">
-                    <div className="bg-orange-500/10 p-4 rounded-2xl border border-orange-500/20 mb-4">
-                        <p className="text-[10px] font-black text-brand-orange uppercase tracking-widest mb-1">Status</p>
-                        <div className="flex items-center gap-2">
-                            <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                            <span className="text-xs font-bold text-foreground">Production Mode</span>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 px-2 mb-6">
-                        <div className="w-10 h-10 bg-primary/10 rounded-full flex items-center justify-center text-primary font-bold text-sm">
-                            {user?.email?.[0]?.toUpperCase() || 'M'}
-                        </div>
-                        <div className="flex-1 overflow-hidden">
-                            <p className="font-bold text-sm text-foreground truncate">
-                                {user?.user_metadata?.full_name || 'Master Admin'}
-                            </p>
-                            <p className="text-[10px] text-muted-foreground truncate font-medium">
-                                {user?.email}
-                            </p>
-                        </div>
-                    </div>
-
-                    <button
-                        onClick={() => setShowFeedbackModal(true)}
-                        className="flex items-center gap-3 px-4 py-3.5 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-2xl w-full transition-all duration-300 text-sm font-bold group mb-1"
-                    >
-                        <MessageSquarePlus className="w-5 h-5 group-hover:scale-110 transition-transform" />
-                        Feedback / Bug
-                    </button>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Master Control Hub"
+                ariaLabel="Master admin"
+                quickActions={[
+                    { id: 'new-org', label: 'New Org', icon: Plus, title: 'Create organization', onSelect: () => setShowCreateOrgModal(true) },
+                    { id: 'new-user', label: 'New User', icon: Users, title: 'Add user', onSelect: () => setShowCreateUserModal(true) },
+                    { id: 'invite-links', label: 'Invite Links', icon: LinkIcon, title: 'Invite links', onSelect: () => handleTabChange('invite-links') },
+                ]}
+                items={[
+                    ...navItems.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => handleTabChange(item.id) })),
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    // Owner 2026-11-21: shown only to the people HR Configs picks
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                ]}
+                accountItems={[
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: fullName, detail: user?.email || undefined, photoUrl: photo }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => writeSidebarCollapsed(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="flex items-center gap-3 px-4 py-3.5 text-muted-foreground hover:text-rose-600 hover:bg-rose-500/10 rounded-2xl w-full transition-all duration-300 text-sm font-bold group"
-                    >
-                        <LogOut className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                        Sign Out
-                    </button>
-                </div>
-            </aside>
 
             <SignOutModal
                 isOpen={showSignOutModal}
@@ -577,52 +540,51 @@ const MasterAdminDashboard = () => {
             />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className={`flex-1 ${activeTab === 'ai-assistant' || activeTab === 'council' ? 'p-0' : 'p-12'} lg:ml-72 transition-all duration-500 overflow-y-auto`}>
+            <main id="main-scroll-container" className={`flex-1 min-w-0 transition-[margin] duration-300 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
-                {activeTab !== 'ai-assistant' && activeTab !== 'council' && (
-                    <header className="flex justify-between items-center mb-12">
-                    <button type="button" aria-label="Open menu" className="lg:hidden p-2" onClick={() => setSidebarOpen(true)}><Menu className="w-6 h-6" /></button>
-                        <div>
-                            <h2 className="text-3xl font-black text-text-primary tracking-tight capitalize">{activeTab.replace('-', ' ')}</h2>
-                            <p className="text-text-tertiary text-sm font-medium mt-1">Real-time system oversight and governance.</p>
-                        </div>
-
-                        <div className="flex items-center gap-4">
-                            <div className="relative">
-                                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-tertiary" />
-                                <input
-                                    type="text"
-                                    placeholder="Search master data..."
-                                    className="pl-10 pr-4 py-2.5 bg-surface-elevated border border-border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary/20 w-64"
-                                    value={searchQuery}
-                                    onChange={(e) => setSearchQuery(e.target.value)}
-                                />
-                            </div>
-                            {activeTab === 'organizations' && (
-                                <button
-                                    onClick={() => setShowCreateOrgModal(true)}
-                                    className="flex items-center gap-2 px-5 py-2.5 bg-primary text-text-inverse font-bold text-xs rounded-xl uppercase tracking-widest hover:opacity-90 transition-all shadow-lg shadow-primary/20"
-                                >
-                                    <Plus className="w-4 h-4" /> New Org
-                                </button>
-                            )}
-                            {activeTab === 'users' && (
-                                <button
-                                    onClick={() => setShowCreateUserModal(true)}
-                                    className="flex items-center gap-2 px-5 py-2.5 bg-primary text-text-inverse font-bold text-xs rounded-xl uppercase tracking-widest hover:opacity-90 transition-all shadow-lg shadow-primary/20"
-                                >
-                                    <Plus className="w-4 h-4" /> New User
-                                </button>
-                            )}
-                            <button
-                                onClick={() => setShowSignOutModal(true)}
-                                className="flex items-center gap-2 px-5 py-2.5 bg-rose-500 text-white font-bold text-xs rounded-xl uppercase tracking-widest hover:bg-rose-600 transition-all shadow-lg shadow-rose-100"
-                            >
-                                <LogOut className="w-4 h-4" /> Sign Out
-                            </button>
-                        </div>
-                    </header>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30). The AI Assistant and Agent Council tabs
+                    fill the screen with their own top row, so they get no header, as before. */}
+                {!fullBleed && (
+                    <AppHeader
+                        title={tabLabel}
+                        subtitle="Real-time system oversight and governance."
+                        onOpenMenu={() => setSidebarOpen(true)}
+                        actions={(
+                            <>
+                                <div className="relative hidden md:block">
+                                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-tertiary" />
+                                    <input
+                                        type="text"
+                                        placeholder="Search master data..."
+                                        className="pl-10 pr-4 py-2 bg-surface-elevated border border-border rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-primary/20 w-64"
+                                        value={searchQuery}
+                                        onChange={(e) => setSearchQuery(e.target.value)}
+                                    />
+                                </div>
+                                {activeTab === 'organizations' && (
+                                    <button
+                                        onClick={() => setShowCreateOrgModal(true)}
+                                        className="flex items-center gap-2 px-4 py-2 bg-primary text-text-inverse font-bold text-xs rounded-xl uppercase tracking-widest hover:opacity-90 transition-all"
+                                    >
+                                        <Plus className="w-4 h-4" /> New Org
+                                    </button>
+                                )}
+                                {activeTab === 'users' && (
+                                    <button
+                                        onClick={() => setShowCreateUserModal(true)}
+                                        className="flex items-center gap-2 px-4 py-2 bg-primary text-text-inverse font-bold text-xs rounded-xl uppercase tracking-widest hover:opacity-90 transition-all"
+                                    >
+                                        <Plus className="w-4 h-4" /> New User
+                                    </button>
+                                )}
+                            </>
+                        )}
+                        user={{ name: fullName, photoUrl: photo }}
+                        onFeedback={() => setShowFeedbackModal(true)}
+                        onSignOut={() => setShowSignOutModal(true)}
+                    />
                 )}
+                <div className={fullBleed ? 'p-0' : 'p-12'}>
                 {dashboardContent ?? (<>
 
 
@@ -730,6 +692,7 @@ const MasterAdminDashboard = () => {
                 </AnimatePresence>
 
                 </>)}
+                </div>
 </main>
 
             {/* Toast Notification */}

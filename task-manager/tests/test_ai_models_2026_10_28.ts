@@ -116,12 +116,17 @@ async function run() {
     check('Gemini picks go to Google, not Engy', /startsWith\(GEMINI_PREFIX\)/.test(read('task-manager/brain/llm.ts')));
     const route = read('app/api/task-manager/ai-models/route.ts');
     check('the API is Tech-only (Control Centre guard) on both GET and POST', (route.match(/requireControlCentre\(/g) || []).length === 2);
+    check('HR Configs owns Otto, recruitment and screening call models', C.AI_JOBS.filter(j => C.isHrModelGroup(j.group)).every(j => /^(hr_|candidate_|call_)/.test(j.key)) && C.AI_JOBS.filter(j => /^(hr_|candidate_|call_)/.test(j.key)).every(j => C.isHrModelGroup(j.group)));
     const sql = read('supabase/migrations/20261028140001_task_manager_ai_models.sql').split('\n').filter(l => !l.trim().startsWith('--')).join('\n');
     check('migration: one new table, RLS on, nothing destructive', /CREATE TABLE IF NOT EXISTS public\.task_manager_ai_models/.test(sql) && /ENABLE ROW LEVEL SECURITY/.test(sql) && !/^\s*(DROP|DELETE|UPDATE|TRUNCATE)\b/im.test(sql) && !/ALTER TABLE public\.(?!task_manager_ai_models)/i.test(sql));
     // 2026-11-02: the Candidate Search jobs are allowed by the follow-up migration that widens the job list
     // 2026-11-15: the newest migration restates the whole list (every earlier job plus the rest of the application's)
     // 2026-11-16: the Recruitment calls' two jobs (call_transcribe, call_analyse) make the newest list this one
-    const sqlJobs = read('supabase/migrations/20261116000002_ai_models_call_jobs.sql');
+    // 2026-11-19: ticket_rules_draft, then ticket_photo, then ticket_category_suggest make the newest list this one
+    // 2026-11-24: candidate_assignment_score (scoring a candidate's assignment) makes the newest list this one
+    // 2026-11-30: ECHO's two jobs (candidate_assistant_route, candidate_assistant_answer) make the newest list this one
+    // 2026-12-01: abm_assist (ABM tracker writing help) makes the newest list this one
+    const sqlJobs = read('supabase/migrations/20261201000002_ai_models_abm_assist.sql');
     check('every job in the catalog is allowed by the newest job list (which replaces the earlier ones)', C.AI_JOBS.every(j => sqlJobs.includes(`'${j.key}'`)));
     const earlier = [...read('supabase/migrations/20261114000001_unified_brain_ai_model_job.sql').matchAll(/'([a-z_]+)'/g)].map(m => m[1]).filter(j => /^(wa_|voice_|import_|superuser_|learning_|duplicate_|candidate_|brain_)/.test(j));
     check('and every job that could be saved before can still be saved', earlier.length >= 16 && earlier.every(j => sqlJobs.includes(`'${j}'`)), earlier.filter(j => !sqlJobs.includes(`'${j}'`)));
@@ -244,8 +249,12 @@ async function run() {
     console.log('\n11. Each call site reads its choice and keeps today\'s model as the fallback');
     const SITES: Array<[string, RegExp]> = [
         ['backend/lib/ticketing/aiClassifier.ts', /chainFor\('ticket_classify'\)/],
+        ['backend/lib/ticketing/categoryConfig.ts', /chainFor\('ticket_category_suggest'\)[\s\S]*withModelFallback\(chain, async model => \{\s+const res = await llm\.complete\(\{ model,/],
+        ['backend/lib/ticketing/ticketPhoto.ts', /chainFor\('ticket_photo'\)[\s\S]*withModelFallback\(chain, async m => checkPhotoVerdict\(extractJson\(await \(o\.deps\?\.read \?\? readWithModel\)\(m,/],
+        ['backend/lib/ticketing/sortRulesStore.ts', /chainFor\('ticket_rules_draft'\)[\s\S]*withModelFallback\(chain, async model => \{\s+const res = await llm\.complete\(\{ model,/],
         ['backend/lib/coaching/groqCoach.ts', /modelFor\('coaching_feedback', GROQ_MODEL\)[\s\S]*markFailed\('coaching_feedback'\);\s+return scoreWith\(GROQ_MODEL, input\)/],
         ['app/api/master-admin-chatbot/route.ts', /runWithModel\('admin_chatbot', MODEL,/],
+        ['app/api/crm/abm/assist/route.ts', /runWithModel\('abm_assist', TODAY_MODEL, model =>\s+anthropic\(\)\.messages\.create\(\{\s+model,/],
         ['backend/lib/documentBank/ocr.ts', /modelFor\('document_ocr', MODEL\)[\s\S]*callGroqWith\(MODEL, content\)/],
         ['backend/lib/electricity/billOcr.ts', /modelFor\('bill_ocr', MODEL\)[\s\S]*callGroqWith\(MODEL, content\)/],
         ['app/api/ocr/meter/route.ts', /runWithModel\('meter_ocr', MODEL, readMeter\)/],
@@ -259,20 +268,28 @@ async function run() {
         ['app/api/electricity/tracker/explain/route.ts', /modelFor\('electricity_explain', LLM_MODEL\)[\s\S]*callModelWith\(LLM_MODEL, aggregates, isBill\)/],
         ['backend/services/mailboxDigest.ts', /modelFor\('mailbox_digest', LLM_MODEL\)/],
         ['app/api/properties/[propertyId]/sop/analyze-layout/route.ts', /runWithModel\('sop_layout', 'qwen\/qwen3\.6-27b',/],
-        ['app/api/properties/[propertyId]/sop/completions/[completionId]/score-photo/route.ts', /modelFor\('sop_photo', 'qwen3\.8-27b'\)/],
+        ['app/api/properties/[propertyId]/sop/completions/[completionId]/score-photo/route.ts', /modelFor\('sop_photo', 'glm-5\.3-flash'\)[\s\S]*model: modelToTry,/],
         ['app/api/properties/[propertyId]/sop/test-vision/route.ts', /modelFor\('sop_photo', 'qwen3\.8-27b'\)/],
         ['backend/lib/hr-assistant/ask.ts', /hrChain\("hr_answer", ANSWER_MODELS\)/],
         ['backend/lib/hr-assistant/planner.ts', /hrChain\("hr_plan", PLANNER_MODELS\)/],
         ['backend/lib/whatsapp/assistant/runtime.ts', /modelFor\('assistant_interpret', ''\)/],
         // 2026-11-16: the Recruitment Calls tab reads its two chains (the candidates' chain caller for the LLM, chainFor for speech)
         ['backend/lib/callInsights/analyse.ts', /jobCaller\("call_analyse"\)/],
+    ['backend/lib/candidates/ingestion-ai.ts', /jobCaller\('candidate_fix'\)/],
+    ['backend/lib/candidates/email-work.ts', /jobCaller\('candidate_mail_triage'\)/],
+    ['backend/lib/candidates/email-work.ts', /jobCaller\('candidate_mail_profile'\)/],
+    ['backend/lib/candidates/dashboard-brief.ts', /jobCaller\('candidate_dashboard_brief'\)/],
+    ['backend/lib/candidates/assistant.ts', /jobCaller\("candidate_assistant_route"\)/],
+    ['backend/lib/candidates/assistant.ts', /jobCaller\("candidate_assistant_answer"\)/],
+    ['backend/lib/candidates/assignment-score.ts', /jobCaller\("candidate_assignment_score"\)/],
+    ['backend/lib/candidates/screening-questions.ts', /jobCaller\("candidate_screening_questions"\)/],
         ['backend/lib/callInsights/transcribe.ts', /chainFor\("call_transcribe"\)[\s\S]*return CALL_TRANSCRIBE_MODELS/],
     ];
     for (const [file, re] of SITES) check(file, re.test(read(file)));
     const stillConstant = SITES.map(([file]) => file).filter(file => /\bmodel: (GROQ_MODEL|LLM_MODEL|WIKI_MODEL|INVOICE_TEXT_MODEL|MODEL),/.test(read(file)) || /model: 'qwen(?:\/qwen)?3\.[68]-27b',/.test(read(file)));
     check('no call site still sends its constant in the request (each sends the model it was handed)', stillConstant.length === 0, stillConstant);
     check('the purchase digest retries once on today\'s model before giving up to the rules', /markFailed\('mailbox_digest'\);\s+return classifyOn\(LLM_MODEL, f\)/.test(read('backend/services/mailboxDigest.ts')));
-    check('the stored labels name the model that really answered', /modelUsed = `\$\{engyModel\} \(engy\.ai\)`/.test(read('app/api/properties/[propertyId]/sop/completions/[completionId]/score-photo/route.ts')) && /model: called\.model \?\? MODEL/.test(read('backend/lib/documentBank/ocr.ts')) && /model: result\.model,/.test(read('app/api/electricity/tracker/explain/route.ts')));
+    check('the stored labels name the model that really answered', /modelUsed = `\$\{modelToTry\} \(engy\.ai\)`/.test(read('app/api/properties/[propertyId]/sop/completions/[completionId]/score-photo/route.ts')) && /model: called\.model \?\? MODEL/.test(read('backend/lib/documentBank/ocr.ts')) && /model: result\.model,/.test(read('app/api/electricity/tracker/explain/route.ts')));
     check('a council call that names its own model is left alone', /if \(named\) return councilChatWith\(named, messages, purpose, opts\);/.test(read('backend/lib/council/llm.ts')));
     check('the HR safety check still uses its own fixed list', /chatWithFallback\("safety check", GUARD_MODELS,/.test(read('backend/lib/hr-assistant/guardrails.ts')) && !/hrChain|modelFor/.test(read('backend/lib/hr-assistant/guardrails.ts')));
     check('the interpreter takes a model only when its caller names one', /options\.model \|\| env\.GROQ_TASK_CHAT_MODEL \|\| 'llama-3\.3-70b-versatile'/.test(read('backend/lib/whatsapp/interpreter/interpret.mjs')));

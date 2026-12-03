@@ -12,11 +12,23 @@ import type { Outcome } from '@/backend/lib/aiLayer/brain/types';
 import type { Capability, ModelInfo, ModelStatus } from '@/task-manager/ai/aiCatalog';
 import type { InventoryRow } from '@/task-manager/ai/aiInventory';
 import type { TicketReviewView } from '@/backend/lib/ticketing/sortReview';
+import type { CategoriesView, CategoryInput } from '@/backend/lib/ticketing/categoryConfig';
 
 /** Review → Tickets (owner 2026-11-15): judge how a ticket was sorted. code = the right category, when wrong. */
-export type TicketJudgeBody = { ticketId: string; verdict: 'right' | 'wrong'; code: string | null };
+export type TicketJudgeBody = { ticketId: string; verdict: 'right' | 'wrong'; code: string | null }
+    /** 2026-11-19: take a judgement back (within 7 days), or keep one of two learning examples that disagree. */
+    | { action: 'undo'; ticketId: string }
+    | { action: 'keep'; keep: string; drop: string }
+    /** Sorting rules: draft now, carry on a test, test one's own rules, use / reject a version, stop using rules. */
+    | { action: 'rules_suggest' } | { action: 'rules_continue'; runId: string } | { action: 'rules_own'; text: string }
+    | { action: 'rules_use' | 'rules_reject'; versionId: string } | { action: 'rules_stop' };
 /** The judging reply also says what happened to the ticket (moved, not moved because closed, …). */
 export type TicketReviewResult = Result<TicketReviewView> & { message?: string };
+
+/** Categories & SLAs (owner 2026-11-19). Suggestions only on { action: 'suggest' }. */
+export type CategoryBody = ({ action: 'save' } & CategoryInput) | { action: 'switch_off' | 'switch_on'; code: string }
+    | { action: 'suggest' } | { action: 'dismiss' | 'merge'; id: string };
+export type CategoriesReply = { data: CategoriesView; message?: string };
 
 export type Days = 1 | 7 | 30;
 export type Track = 'live' | 'shadow';
@@ -79,6 +91,8 @@ export interface BrainApi {
     aiModels(): Promise<Plain<AiModelsData>>;
     saveAiModels(job: string, models: string[] | null): Promise<Plain<AiSaveReply>>;
     testAiModel(job: string, model: string): Promise<Plain<{ result: AiTestResult }>>;
+    categories(): Promise<Plain<CategoriesReply>>;
+    postCategories(body: CategoryBody): Promise<Plain<CategoriesReply>>;
 }
 
 export const FORBIDDEN = 'This console is for the Tech team only.';
@@ -127,12 +141,13 @@ async function plainCall<T>(url: string, init?: RequestInit): Promise<Plain<T>> 
     return { ok: true, data: body as unknown as T };
 }
 
-export function createHttpApi(orgId: string): BrainApi {
+export function createHttpApi(orgId: string, modelScope: 'brain' | 'hr' = 'brain'): BrainApi {
     const base = '/api/brain/console';
     const q = (params: Record<string, string | number>) =>
         new URLSearchParams({ orgId, ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])) }).toString();
     const view = <T,>(params: Record<string, string | number>) => call<T>(`${base}?${q(params)}`);
     const json = (method: 'PUT' | 'POST', body: unknown): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const modelUrl = `/api/task-manager/ai-models?${q({ scope: modelScope })}`;
 
     return {
         overview: days => view({ view: 'overview', days }),
@@ -151,8 +166,10 @@ export function createHttpApi(orgId: string): BrainApi {
         postTicketReview: body => call<TicketReviewView>(`${base}/tickets?${q({})}`, json('POST', body)) as Promise<TicketReviewResult>,
         guidance: () => call(`${base}/guidance?${q({})}`),
         postGuidance: body => call<GuidanceView>(`${base}/guidance?${q({})}`, json('POST', body)) as Promise<GuidanceResult>,
-        aiModels: () => plainCall(`/api/task-manager/ai-models?${q({})}`),
-        saveAiModels: (job, models) => plainCall(`/api/task-manager/ai-models?${q({})}`, json('POST', { action: 'save', job, models })),
-        testAiModel: (job, model) => plainCall(`/api/task-manager/ai-models?${q({})}`, json('POST', { action: 'test', job, model })),
+        aiModels: () => plainCall(modelUrl),
+        saveAiModels: (job, models) => plainCall(modelUrl, json('POST', { action: 'save', job, models })),
+        testAiModel: (job, model) => plainCall(modelUrl, json('POST', { action: 'test', job, model })),
+        categories: () => plainCall(`${base}/categories?${q({})}`),
+        postCategories: body => plainCall(`${base}/categories?${q({})}`, json('POST', body)),
     };
 }

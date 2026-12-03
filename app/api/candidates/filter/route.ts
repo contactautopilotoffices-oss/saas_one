@@ -1,9 +1,10 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { FILTER_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { filterRecords, parseFilters } from "@/backend/lib/candidates/filter-search";
+import { countSearchMatches, filterRecords, parseFilters } from "@/backend/lib/candidates/filter-search";
+import { audit } from "@/backend/lib/candidates/audit";
 
-import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess } from "../_lib/auth";
 
 export const runtime = "nodejs";
 
@@ -16,7 +17,18 @@ export async function POST(request: Request) {
   const limited = rateLimited("filter", auth.user.id, FILTER_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json(await filterRecords(auth.admin, auth.orgId, parseFilters(body.filters), Number(body.page) || 1, Number(body.pageSize) || 20));
+    const filters = parseFilters(body.filters);
+    if (body.countOnly === true) return NextResponse.json({ total: await countSearchMatches(auth.admin, auth.orgId, filters) });
+    const result = await filterRecords(auth.admin, auth.orgId, filters, Number(body.page) || 1, Number(body.pageSize) || 20, undefined, true);
+    if (result.page === 1 && result.total > 0 && result.pageSize > 1) {
+      // Read-only search results can return while the audit entry is recorded.
+      const by = { id: auth.user.id, name: null, ip: null };
+      after(async () => {
+        try { Object.assign(by, await actorFor(auth.admin, auth.user)); } catch (error) { console.error("[candidates] search auditor lookup failed", error); }
+        await audit(auth.admin, auth.orgId, by, { action: "search", entityType: "candidate_search", after: { count: result.total } });
+      });
+    }
+    return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't load candidates");
   }

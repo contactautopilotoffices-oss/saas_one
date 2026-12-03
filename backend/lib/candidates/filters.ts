@@ -66,6 +66,9 @@ export const DEFENCE_OPTIONS = [
 ] as const;
 export type DefenceBackground = (typeof DEFENCE_OPTIONS)[number]["id"];
 
+export const MAX_SEARCH_KEYWORDS = 20;
+export const MAX_SEARCH_TERM_LENGTH = 60;
+
 export interface KeywordToken {
   text: string;
   /** Starred: every starred keyword must be on the record. The rest: at least one of them. */
@@ -75,6 +78,8 @@ export interface KeywordToken {
    * when it has `text` or any one of these. Absent or empty for a plain keyword.
    */
   alts?: string[];
+  /** Positions show tools in their own field while search still treats them as keywords. */
+  source?: "tool";
 }
 
 /** Every spelling a keyword chip accepts: its text and its alternatives, each once. */
@@ -95,6 +100,9 @@ export function allKeywordTerms(keywords: KeywordToken[]): string[] {
 }
 
 export interface SearchFilters {
+  roles?: string[]; designations?: string[]; sources?: string[]; statuses?: RecordStatus[];
+  contactedAfter?: string | null; contactedBefore?: string | null; appliedPositionId?: string | null;
+  includeIncomplete?: boolean; salaryType?: "inhand" | "ctc";
   keywords: KeywordToken[];
   excludes: string[];
   locations: string[];
@@ -141,6 +149,8 @@ export interface SearchFilters {
   includeBlank: boolean;
   /** Owner 2026-11-15: blacklisted people are hidden from every search unless this is ticked. */
   showBlacklisted: boolean;
+  /** Owner 2026-11-24: leave out people the app contacted in the last N days (7, 30 or 90); null = no filter. */
+  notContactedDays?: number | null;
   sort: FilterSort;
 }
 
@@ -181,6 +191,7 @@ export const EMPTY_FILTERS: SearchFilters = {
   hasResume: "",
   includeBlank: false,
   showBlacklisted: false,
+  notContactedDays: null,
   sort: "recent",
 };
 
@@ -237,12 +248,12 @@ export function withoutResumeFields(f: SearchFilters): SearchFilters {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** The salary filter in the stored unit: rupees a month, in hand. Null when no salary filter is set. */
-export function salaryRupees(f: SearchFilters): { column: "current_inhand" | "expected_inhand"; min: number | null; max: number | null } | null {
+export function salaryRupees(f: SearchFilters): { column: "current_inhand" | "expected_inhand" | "current_ctc" | "expected_ctc"; min: number | null; max: number | null } | null {
   if (f.salaryMin === null && f.salaryMax === null) return null;
-  const perUnit = f.salaryUnit === "year" ? 100_000 / 12 : 1000;
+  const perUnit = f.salaryType === "ctc" ? (f.salaryUnit === "year" ? 100_000 : 12_000) : f.salaryUnit === "year" ? 100_000 / 12 : 1000;
   const rupees = (v: number | null) => (v === null ? null : Math.round(v * perUnit));
   return {
-    column: f.salaryBasis === "current" ? "current_inhand" : "expected_inhand",
+    column: f.salaryType === "ctc" ? f.salaryBasis === "current" ? "current_ctc" : "expected_ctc" : f.salaryBasis === "current" ? "current_inhand" : "expected_inhand",
     min: rupees(f.salaryMin),
     max: rupees(f.salaryMax),
   };
@@ -270,6 +281,14 @@ export interface FilterChip {
 export function filterChips(f: SearchFilters): FilterChip[] {
   const chips: FilterChip[] = [];
   const add = (id: string, label: string, clear: Partial<SearchFilters>) => chips.push({ id, label, clear });
+  if (f.roles?.length) add("roles", `Roles: ${f.roles.join(' / ')}`, {roles:[]});
+  if (f.designations?.length) add("designations", `Designations: ${f.designations.join(' / ')}`, {designations:[]});
+  if (f.sources?.length) add("sources", `Sources: ${f.sources.join(' / ')}`, {sources:[]});
+  if (f.statuses?.length) add("statuses", `Statuses: ${f.statuses.join(' / ')}`, {statuses:[]});
+  if (f.appliedPositionId) add("applied", "Applied for selected role", {appliedPositionId:null});
+  if (f.contactedAfter || f.contactedBefore) add("contactDates", `Contacted ${f.contactedAfter ?? 'any time'} to ${f.contactedBefore ?? 'now'}`, {contactedAfter:null,contactedBefore:null});
+  if (f.includeIncomplete) add("incomplete", "Including incomplete profiles", {includeIncomplete:false});
+
   if (f.locations.length) add("location", `Location: ${f.locations.join(" / ")}`, { locations: [] });
   if (f.preferredLocations.length) add("preferred", `Would move to: ${f.preferredLocations.join(" / ")}`, { preferredLocations: [] });
   if (f.expMin !== null || f.expMax !== null) {
@@ -310,6 +329,7 @@ export function filterChips(f: SearchFilters): FilterChip[] {
     add("defence", label, { defence: "" });
   }
   if (f.hasResume) add("resume", f.hasResume === "yes" ? "Has a resume" : "No resume yet", { hasResume: "" });
+  if (f.notContactedDays) add("contacted", `Not contacted in ${f.notContactedDays} days`, { notContactedDays: null });
   return chips;
 }
 
@@ -350,7 +370,7 @@ export function blankFields(r: CandidateRecord, f: SearchFilters): string[] {
   }
   if ((f.notice.length || f.servingNotice) && r.noticePeriodDays === null) out.push("notice period");
   const salary = salaryRupees(f);
-  if (salary && (salary.column === "current_inhand" ? r.currentInhand : r.expectedInhand) === null) out.push("salary");
+  if (salary && (salary.column === "current_ctc" ? r.currentAnnualCtc : salary.column === "expected_ctc" ? r.expectedAnnualCtc : salary.column === "current_inhand" ? r.currentInhand : r.expectedInhand) === null) out.push("salary");
   if (f.role.trim() && r.role === null) out.push("role");
   if (f.company.trim() && r.currentOrganization === null) out.push("company");
   if (f.designation.trim() && r.currentDesignation === null) out.push("designation");
@@ -491,7 +511,7 @@ export interface FilterResponse {
   resumeFields: boolean;
 }
 
-export type OptionField = "keyword" | "location" | "role" | "company" | "designation" | "industry" | "institute";
+export type OptionField = "source" | "keyword" | "location" | "role" | "company" | "designation" | "industry" | "institute";
 
 /** GET /api/candidates/options: what the dropdown offers while HR types, from the organisation's own records. */
 export interface OptionItem {

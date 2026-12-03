@@ -62,6 +62,7 @@ interface Props {
     propertyId: string;
     organizationId: string;
     isProcurementUser?: boolean; // Controls catalog management features & price visibility
+    inline?: boolean; // Renders directly on page body instead of a centered modal box
 }
 
 // SWR Stale-While-Revalidate In-Memory & Session Caches
@@ -103,7 +104,7 @@ function setCachedCatalog(key: string, data: CatalogItem[]) {
     }
 }
 
-export default function ProcurementCatalogModal({ isOpen, onClose, ticketId, propertyId, organizationId: propOrgId, isProcurementUser = false }: Props) {
+export default function ProcurementCatalogModal({ isOpen, onClose, ticketId, propertyId, organizationId: propOrgId, isProcurementUser = false, inline = false }: Props) {
     const { user, membership } = useAuth();
     const organizationId = propOrgId || membership?.org_id || '';
     const isManagementMode = ticketId === "dashboard_catalog_management";
@@ -573,8 +574,12 @@ export default function ProcurementCatalogModal({ isOpen, onClose, ticketId, pro
     );
 
     return (
-        <div className="fixed inset-0 z-[100] flex items-stretch justify-stretch bg-white lg:bg-slate-500/20 lg:backdrop-blur-sm">
-            <div className="bg-slate-50 w-full h-full lg:max-w-[1200px] lg:h-[90vh] lg:m-auto lg:rounded-3xl lg:shadow-2xl flex flex-col overflow-hidden relative">
+        <div className={inline
+            ? 'w-full flex flex-col relative'
+            : 'fixed inset-0 z-[100] flex items-stretch justify-stretch bg-white lg:bg-slate-500/20 lg:backdrop-blur-sm'}>
+            <div className={inline
+                ? 'bg-white w-full rounded-2xl border border-slate-200/80 shadow-xs flex flex-col overflow-hidden relative'
+                : 'bg-slate-50 w-full h-full lg:max-w-[1200px] lg:h-[90vh] lg:m-auto lg:rounded-3xl lg:shadow-2xl flex flex-col overflow-hidden relative'}>
                 
                 {/* Header */}
                 <div className="bg-white px-4 py-3 lg:px-6 lg:py-4 flex items-center justify-between border-b border-slate-100 lg:border-slate-200 flex-shrink-0 z-20">
@@ -610,23 +615,27 @@ export default function ProcurementCatalogModal({ isOpen, onClose, ticketId, pro
                                 </button>
                             </>
                         )}
-                        <button 
-                            onClick={() => {
-                                if (step === 'finalize') setStep('browse');
-                                else setStep('finalize');
-                            }}
-                            className="lg:hidden relative p-2 rounded-lg bg-slate-50 text-slate-600 border border-slate-100"
-                        >
-                            <ShoppingCart className="w-5 h-5" />
-                            {cart.length > 0 && (
-                                <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] bg-primary text-white text-[9px] font-black rounded-full flex items-center justify-center border-2 border-white px-1">
-                                    {cart.reduce((acc, i) => acc + i.quantity, 0)}
-                                </span>
-                            )}
-                        </button>
-                        <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-50 text-slate-400 transition-all">
-                            <X className="w-5 h-5" />
-                        </button>
+                        {!isManagementMode && (
+                            <button 
+                                onClick={() => {
+                                    if (step === 'finalize') setStep('browse');
+                                    else setStep('finalize');
+                                }}
+                                className="lg:hidden relative p-2 rounded-lg bg-slate-50 text-slate-600 border border-slate-100"
+                            >
+                                <ShoppingCart className="w-5 h-5" />
+                                {cart.length > 0 && (
+                                    <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] bg-primary text-white text-[9px] font-black rounded-full flex items-center justify-center border-2 border-white px-1">
+                                        {cart.reduce((acc, i) => acc + i.quantity, 0)}
+                                    </span>
+                                )}
+                            </button>
+                        )}
+                        {!inline && (
+                            <button onClick={onClose} className="p-2 rounded-lg hover:bg-slate-50 text-slate-400 transition-all">
+                                <X className="w-5 h-5" />
+                            </button>
+                        )}
                     </div>
                 </div>
 
@@ -661,7 +670,7 @@ export default function ProcurementCatalogModal({ isOpen, onClose, ticketId, pro
                             /* Manage Items: the catalog as procurement works with it —
                                Standard / Legacy sections, every template column editable.
                                The card grid below stays for the ticket "Buy Items" flow. */
-                            <div className="flex-1 overflow-y-auto p-4 lg:p-6 custom-scrollbar bg-white">
+                            <div className={inline ? 'flex-1 p-4 lg:p-6 bg-white' : 'flex-1 overflow-y-auto p-4 lg:p-6 custom-scrollbar bg-white'}>
                                 <CatalogManagerTable
                                     organizationId={organizationId}
                                     items={safeItems}

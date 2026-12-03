@@ -22,6 +22,7 @@ interface BulkApproverUploadModalProps {
     onRetryApprovers?: () => void;
     organizationId: string;
     currentUser: any;
+    cumulativeRows?: any[] | null;
     onSuccess: () => void;
 }
 
@@ -40,6 +41,7 @@ export default function BulkApproverUploadModal({
     onRetryApprovers,
     organizationId,
     currentUser,
+    cumulativeRows,
     onSuccess
 }: BulkApproverUploadModalProps) {
     // Selection state: set of selected requisition IDs
@@ -49,6 +51,7 @@ export default function BulkApproverUploadModal({
     const [vendorNotes, setVendorNotes] = useState<string>('');
     const [selectedApproverId, setSelectedApproverId] = useState<string>('');
     const [quoteFile, setQuoteFile] = useState<File | null>(null);
+    const [autoAttachCumulative, setAutoAttachCumulative] = useState<boolean>(true);
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -121,6 +124,11 @@ export default function BulkApproverUploadModal({
             formData.append('target_approver_id', selectedApproverId);
             if (quoteFile) {
                 formData.append('quote_file', quoteFile);
+            } else if (autoAttachCumulative) {
+                formData.append('auto_attach_cumulative', 'true');
+                if (Array.isArray(cumulativeRows) && cumulativeRows.length > 0) {
+                    formData.append('cumulative_rows', JSON.stringify(cumulativeRows));
+                }
             }
 
             const res = await fetch('/api/procurement/requisitions/bulk-approval', {
@@ -319,6 +327,17 @@ export default function BulkApproverUploadModal({
                                         </div>
                                     )}
                                 </div>
+                                {!quoteFile && (
+                                    <label className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={autoAttachCumulative}
+                                            onChange={e => setAutoAttachCumulative(e.target.checked)}
+                                            className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                                        />
+                                        <span>Auto-generate &amp; attach Cumulative Budget vs PI Sheet (.xlsx)</span>
+                                    </label>
+                                )}
                             </div>
 
                             <div className="mt-4">

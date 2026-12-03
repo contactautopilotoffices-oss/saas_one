@@ -5,12 +5,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createAdminClient } from "@/frontend/utils/supabase/admin";
-
 import { CANDIDATE_ACCESS_ROLES } from "./config";
 
 let admin: SupabaseClient | undefined;
 
-/** Service-role client: bypasses RLS. Only ever use it after canUseCandidateSearch() said yes. */
+/** Service-role client. Callers must enforce organisation and operation scope. */
 export function getCandidatesAdmin(): SupabaseClient {
   return (admin ??= createAdminClient());
 }
@@ -21,16 +20,40 @@ export interface CandidateRoleFacts {
   orgRoles: string[];
 }
 
+export type CandidatePermission = "workspace" | "hr" | "remove_data" | "privacy_review" | "configure" | "reports" | "audit" | "integrations";
+
 /** Pure decision, unit-tested. */
-export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRoleFacts): boolean {
-  return isMasterAdmin || orgRoles.some((role) => (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(role.toLowerCase()));
+export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRoleFacts, permission: CandidatePermission = "workspace"): boolean {
+  const roles = orgRoles.map(role => role.toLowerCase());
+  const head = roles.some(role => ["hr_head", "hr_manager"].includes(role));
+  const hr = roles.some(role => (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(role));
+  if (permission === "remove_data" || permission === "privacy_review" || permission === "configure") return head;
+  if (permission === "reports") return hr || roles.some(role => ["director", "org_super_admin"].includes(role));
+  if (permission === "audit") return head || isMasterAdmin || roles.some(role => ["tech", "org_admin"].includes(role));
+  if (permission === "integrations") return hr || isMasterAdmin || roles.some(role => ["tech", "org_admin"].includes(role));
+  return hr;
 }
 
-export async function canUseCandidateSearch(
+export function canActAtApprovalLevel(roles: CandidateRoleFacts | null, level: string): boolean {
+  if (!roles?.orgRoles.length) return false;
+  // Callers separately require the named department-head assignment.
+  if (level === "hod") return true;
+  if (roles.orgRoles.every(role => ["tech", "org_admin", "org_super_admin", "system_admin"].includes(role.toLowerCase()))) return false;
+  if (level === "hr_head") return resolveCandidateAccess(roles, "configure");
+  if (level === "director") return roles.orgRoles.some(role => role.toLowerCase() === "director");
+  return level === "hiring_manager";
+}
+
+export function canApproveRequisitionAtLevel(roles: CandidateRoleFacts | null, level: string): boolean {
+  return canActAtApprovalLevel(roles, level) || ((level === "hr_head" || level === "director") &&
+    Boolean(roles && (resolveCandidateAccess(roles, "hr") || roles.orgRoles.some(role => role.toLowerCase() === "tech"))));
+}
+
+export async function candidateRoleFacts(
   userId: string,
   organizationId: string,
   client: SupabaseClient = getCandidatesAdmin(),
-): Promise<boolean> {
+): Promise<CandidateRoleFacts | null> {
   const [userRow, orgRows] = await Promise.all([
     client.from("users").select("is_master_admin").eq("id", userId).maybeSingle(),
     client
@@ -42,10 +65,15 @@ export async function canUseCandidateSearch(
   ]);
   if (userRow.error || orgRows.error) {
     console.error("[candidates] failed to read roles", userRow.error ?? orgRows.error);
-    return false;
+    return null;
   }
-  return resolveCandidateAccess({
+  return {
     isMasterAdmin: Boolean(userRow.data?.is_master_admin),
     orgRoles: (orgRows.data ?? []).map((row) => row.role).filter((role): role is string => Boolean(role)),
-  });
+  };
+}
+
+export async function canManageRecruitmentIntegration(userId: string, organizationId: string, client?: SupabaseClient): Promise<boolean> {
+  const facts = await candidateRoleFacts(userId, organizationId, client);
+  return facts !== null && resolveCandidateAccess(facts, "integrations");
 }

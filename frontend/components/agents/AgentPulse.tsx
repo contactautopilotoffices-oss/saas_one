@@ -446,7 +446,7 @@ export default function AgentPulse({
                     ))}
                 </span>
                 <span className="min-w-0 flex-1 truncate text-xs text-text-secondary">
-                    {headline(agents, runsToday, lastActivity)}
+                    {module === 'tickets' && 'Org-wide · '}{headline(agents, runsToday, lastActivity)}
                 </span>
                 {attention && (
                     <span

@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
     Search, Loader2, Trash2, ImageIcon, AlertTriangle, ArchiveRestore,
     Archive, Package, Check, Building2, Globe, SlidersHorizontal, X,
-    CheckSquare, Square, RotateCcw, Filter, CheckCheck
+    CheckSquare, Square, RotateCcw, Filter, CheckCheck, Truck
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { compressImage } from '@/frontend/utils/image-compression';
@@ -31,6 +31,7 @@ export interface CatalogManagerItem {
     sort_order?: number;
     lifecycle?: Lifecycle;
     assigned_property_ids?: string[] | null;
+    assigned_vendor_ids?: string[] | null;
 }
 
 export interface ColumnFilters {
@@ -94,6 +95,7 @@ export default function CatalogManagerTable({
 
     // Properties state
     const [availableProperties, setAvailableProperties] = useState<PropertyOption[]>(propsProperties || []);
+    const [availableVendors, setAvailableVendors] = useState<Array<{ id: string; vendor_name: string; contact_email?: string | null; contact_phone?: string | null; whatsapp_number?: string | null }>>([]);
     const [selectedItemIds, setSelectedItemIds] = useState<Set<string>>(new Set());
 
     // Property Assignment Modal State
@@ -103,6 +105,14 @@ export default function CatalogManagerTable({
         initialPropIds: string[];
     } | null>(null);
     const [isSavingProp, setIsSavingProp] = useState(false);
+
+    // Vendor Assignment Modal State
+    const [vendorModalState, setVendorModalState] = useState<{
+        isOpen: boolean;
+        targetItemIds: string[];
+        initialVendorIds: string[];
+    } | null>(null);
+    const [isSavingVendor, setIsSavingVendor] = useState(false);
 
     const photoInputRef = useRef<HTMLInputElement>(null);
     const photoTargetId = useRef<string | null>(null);
@@ -135,6 +145,16 @@ export default function CatalogManagerTable({
 
         fetchProperties();
     }, [organizationId, propsProperties]);
+
+    useEffect(() => {
+        if (!organizationId) return;
+        fetch(`/api/procurement/requisition-vendors?organization_id=${organizationId}`)
+            .then(r => r.json())
+            .then(d => {
+                if (Array.isArray(d?.vendors)) setAvailableVendors(d.vendors);
+            })
+            .catch(err => console.warn('Failed to load requisition vendors:', err));
+    }, [organizationId]);
 
     const counts = useMemo(() => ({
         standard: items.filter(i => (i.lifecycle || 'standard') === 'standard').length,
@@ -762,6 +782,117 @@ export default function CatalogManagerTable({
         );
     };
 
+    const handleSaveVendorAssignments = async (selectedVendorIds: string[], strategy: 'replace' | 'append' = 'replace') => {
+        if (!vendorModalState) return;
+        const targetIds = vendorModalState.targetItemIds;
+        setIsSavingVendor(true);
+        setError('');
+        try {
+            if (strategy === 'append' && targetIds.length > 1) {
+                for (const id of targetIds) {
+                    const current = items.find(i => i.id === id)?.assigned_vendor_ids || [];
+                    const merged = Array.from(new Set([...current, ...selectedVendorIds]));
+                    const res = await fetch('/api/procurement/catalog', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ organization_id: organizationId, id, assigned_vendor_ids: merged }),
+                    });
+                    if (!res.ok) throw new Error('Failed to assign vendors');
+                    const cur = items.find(i => i.id === id);
+                    if (cur) onItemUpdated({ ...cur, assigned_vendor_ids: merged });
+                }
+            } else {
+                const payload = targetIds.length === 1
+                    ? { organization_id: organizationId, id: targetIds[0], assigned_vendor_ids: selectedVendorIds }
+                    : { organization_id: organizationId, item_ids: targetIds, assigned_vendor_ids: selectedVendorIds };
+                const res = await fetch('/api/procurement/catalog', {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to assign vendors');
+                targetIds.forEach(id => {
+                    const cur = items.find(i => i.id === id);
+                    if (cur) onItemUpdated({ ...cur, assigned_vendor_ids: selectedVendorIds });
+                });
+            }
+            setVendorModalState(null);
+        } catch (err: any) {
+            setError(err.message || 'Error saving vendor assignments');
+        } finally {
+            setIsSavingVendor(false);
+        }
+    };
+
+    const vendorMissingContact = (v?: { contact_email?: string | null; contact_phone?: string | null; whatsapp_number?: string | null }) => {
+        if (!v) return 'Missing vendor details';
+        const noEmail = !v.contact_email?.trim();
+        const noWa = !(v.whatsapp_number?.trim() || v.contact_phone?.trim());
+        if (noEmail && noWa) return 'Missing Email & WhatsApp';
+        if (noEmail) return 'Missing Email';
+        if (noWa) return 'Missing WhatsApp';
+        return '';
+    };
+
+    const renderVendorBadge = (item: CatalogManagerItem) => {
+        const assigned = item.assigned_vendor_ids || [];
+        if (assigned.length === 0) {
+            return (
+                <button
+                    onClick={() => canManage && setVendorModalState({ isOpen: true, targetItemIds: [item.id], initialVendorIds: [] })}
+                    disabled={!canManage}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-50 hover:bg-sky-50 text-slate-500 hover:text-sky-700 font-semibold text-[11px] border border-dashed border-slate-300"
+                >
+                    <Truck className="w-3 h-3 shrink-0" />
+                    <span>Assign Vendor</span>
+                </button>
+            );
+        }
+        const missingWarnings = assigned
+            .map(id => {
+                const v = availableVendors.find(av => av.id === id);
+                const msg = vendorMissingContact(v);
+                return msg ? `${v?.vendor_name || 'Vendor'}: ${msg}` : '';
+            })
+            .filter(Boolean);
+        const hasMissing = missingWarnings.length > 0;
+
+        if (assigned.length === 1) {
+            const vName = availableVendors.find(v => v.id === assigned[0])?.vendor_name || '1 Vendor';
+            return (
+                <button
+                    onClick={() => canManage && setVendorModalState({ isOpen: true, targetItemIds: [item.id], initialVendorIds: assigned })}
+                    disabled={!canManage}
+                    title={hasMissing ? missingWarnings.join('; ') : 'Click to edit vendor assignment'}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-[11px] border max-w-[180px] truncate ${
+                        hasMissing
+                            ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                            : 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+                    }`}
+                >
+                    {hasMissing ? <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" /> : <Truck className="w-3 h-3 text-sky-700 shrink-0" />}
+                    <span className="truncate">{vName}</span>
+                </button>
+            );
+        }
+        return (
+            <button
+                onClick={() => canManage && setVendorModalState({ isOpen: true, targetItemIds: [item.id], initialVendorIds: assigned })}
+                disabled={!canManage}
+                title={hasMissing ? missingWarnings.join('; ') : 'Click to edit vendor assignments'}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold text-[11px] border ${
+                    hasMissing
+                        ? 'bg-amber-50 hover:bg-amber-100 text-amber-900 border-amber-300'
+                        : 'bg-sky-50 hover:bg-sky-100 text-sky-900 border-sky-200'
+                }`}
+            >
+                {hasMissing ? <AlertTriangle className="w-3 h-3 text-amber-600 shrink-0" /> : <Truck className="w-3 h-3 text-sky-700 shrink-0" />}
+                <span>{assigned.length} Vendors</span>
+            </button>
+        );
+    };
+
     return (
         <div className="space-y-4">
             {/* ── Sections & Search ─────────────────────────────────────────────────── */}
@@ -1069,6 +1200,24 @@ export default function CatalogManagerTable({
 
                         <button
                             type="button"
+                            onClick={() => {
+                                const selectedArr = Array.from(selectedItemIds);
+                                const selectedItems = items.filter(i => selectedItemIds.has(i.id));
+                                const unionVendors = Array.from(new Set(selectedItems.flatMap(i => i.assigned_vendor_ids || [])));
+                                setVendorModalState({
+                                    isOpen: true,
+                                    targetItemIds: selectedArr,
+                                    initialVendorIds: unionVendors,
+                                });
+                            }}
+                            className="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-600 text-white text-xs font-black uppercase tracking-wider transition-all shadow-md flex items-center gap-2 border border-sky-600 active:scale-95"
+                        >
+                            <Truck className="w-4 h-4 text-sky-200" />
+                            Assign Vendors…
+                        </button>
+
+                        <button
+                            type="button"
                             onClick={() => setSelectedItemIds(new Set())}
                             className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white/80 text-xs font-bold transition-all"
                         >
@@ -1093,13 +1242,13 @@ export default function CatalogManagerTable({
 
             {/* ── Table ────────────────────────────────────────────────────── */}
             <div className="rounded-2xl border border-slate-200 overflow-hidden bg-white shadow-xs">
-                <div className="overflow-x-auto max-h-[62vh]">
+                <div className="overflow-x-auto max-h-[72vh]">
                     <table className="w-full text-xs border-collapse">
                         <thead className="sticky top-0 z-10 shadow-xs">
                             {/* Column Header Titles */}
                             <tr className="bg-slate-100 text-slate-500 text-[10px] font-black uppercase tracking-widest text-left">
                                 {canManage && (
-                                    <th className="py-2.5 px-3 w-10 border-b border-slate-200 text-center">
+                                    <th className="py-2.5 px-3 min-w-[44px] w-11 border-b border-slate-200 text-center">
                                         <button
                                             type="button"
                                             onClick={toggleSelectAll}
@@ -1110,15 +1259,16 @@ export default function CatalogManagerTable({
                                         </button>
                                     </th>
                                 )}
-                                <th className="py-2.5 px-2 w-20 border-b border-slate-200">Sr. No.</th>
-                                <th className="py-2.5 px-2 w-20 border-b border-slate-200">Image</th>
-                                <th className="py-2.5 px-2 min-w-[200px] border-b border-slate-200">Item Description</th>
-                                <th className="py-2.5 px-2 w-36 border-b border-slate-200">Category</th>
-                                <th className="py-2.5 px-2 w-28 border-b border-slate-200">Unit</th>
-                                <th className="py-2.5 px-2 w-36 border-b border-slate-200">Brands</th>
-                                <th className="py-2.5 px-2 w-32 border-b border-slate-200">Final Rate</th>
+                                <th className="py-2.5 px-2 min-w-[70px] border-b border-slate-200">Sr. No.</th>
+                                <th className="py-2.5 px-2 min-w-[76px] border-b border-slate-200">Image</th>
+                                <th className="py-2.5 px-2 min-w-[230px] border-b border-slate-200">Item Description</th>
+                                <th className="py-2.5 px-2 min-w-[125px] border-b border-slate-200">Category</th>
+                                <th className="py-2.5 px-2 min-w-[96px] border-b border-slate-200">Unit</th>
+                                <th className="py-2.5 px-2 min-w-[130px] border-b border-slate-200">Brands</th>
+                                <th className="py-2.5 px-2 min-w-[115px] border-b border-slate-200">Final Rate</th>
                                 <th className="py-2.5 px-3 min-w-[220px] border-b border-slate-200">Assigned Properties</th>
-                                {canManage && <th className="py-2.5 px-2 w-24 border-b border-slate-200 text-right">Actions</th>}
+                                <th className="py-2.5 px-3 min-w-[180px] border-b border-slate-200">Assigned Vendors</th>
+                                {canManage && <th className="py-2.5 px-2 min-w-[88px] border-b border-slate-200 text-right">Actions</th>}
                             </tr>
 
                             {/* ── Column Filters Row ────────────────────────────── */}
@@ -1395,6 +1545,11 @@ export default function CatalogManagerTable({
                                         </div>
                                     </th>
 
+                                    {/* Assigned Vendors Filter Placeholder */}
+                                    <th className="py-1.5 px-3 align-top text-[10px] font-medium text-slate-400">
+                                        {availableVendors.length} vendors
+                                    </th>
+
                                     {/* Actions Column Filter Reset */}
                                     {canManage && (
                                         <th className="py-1.5 px-2 text-right align-top">
@@ -1554,6 +1709,11 @@ export default function CatalogManagerTable({
                                             {renderPropertyBadge(item)}
                                         </td>
 
+                                        {/* Assigned Vendors */}
+                                        <td className="px-3 py-1.5">
+                                            {renderVendorBadge(item)}
+                                        </td>
+
                                         {/* Actions */}
                                         {canManage && (
                                             <td className="px-2 py-1.5">
@@ -1638,6 +1798,19 @@ export default function CatalogManagerTable({
                     }
                     onClose={() => setPropertyModalState(null)}
                     onSave={handleSavePropertyAssignments}
+                />
+            )}
+
+            {vendorModalState?.isOpen && (
+                <VendorAssignmentModal
+                    isOpen={vendorModalState.isOpen}
+                    targetItemCount={vendorModalState.targetItemIds.length}
+                    sampleItemName={vendorModalState.targetItemIds.length === 1 ? items.find(i => i.id === vendorModalState.targetItemIds[0])?.name : undefined}
+                    initialAssignedIds={vendorModalState.initialVendorIds}
+                    availableVendors={availableVendors}
+                    isSaving={isSavingVendor}
+                    onClose={() => setVendorModalState(null)}
+                    onSave={handleSaveVendorAssignments}
                 />
             )}
         </div>
@@ -1933,6 +2106,156 @@ function PropertyAssignmentModal({
                             ) : (
                                 'Save Assignments'
                             )}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function VendorAssignmentModal({
+    isOpen,
+    targetItemCount,
+    sampleItemName,
+    initialAssignedIds,
+    availableVendors,
+    isSaving,
+    onClose,
+    onSave,
+}: {
+    isOpen: boolean;
+    targetItemCount: number;
+    sampleItemName?: string;
+    initialAssignedIds: string[];
+    availableVendors: Array<{ id: string; vendor_name: string; contact_email?: string | null; contact_phone?: string | null; whatsapp_number?: string | null }>;
+    isSaving: boolean;
+    onClose: () => void;
+    onSave: (assignedVendorIds: string[], strategy?: 'replace' | 'append') => void;
+}) {
+    const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set(initialAssignedIds));
+    const [strategy, setStrategy] = useState<'replace' | 'append'>('replace');
+    const [search, setSearch] = useState('');
+
+    useEffect(() => {
+        if (isOpen) setSelectedIds(new Set(initialAssignedIds));
+    }, [isOpen, initialAssignedIds]);
+
+    if (!isOpen) return null;
+
+    const filtered = availableVendors.filter(v =>
+        v.vendor_name.toLowerCase().includes(search.toLowerCase())
+    );
+
+    const toggle = (id: string) => {
+        setSelectedIds(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[85vh]">
+                <div className="p-5 border-b border-slate-200 flex items-center justify-between">
+                    <div>
+                        <h3 className="text-sm font-black text-slate-900">
+                            Assign Vendors {targetItemCount > 1 ? `(${targetItemCount} items)` : sampleItemName ? `— ${sampleItemName}` : ''}
+                        </h3>
+                        <p className="text-xs text-slate-500">Select one or more onboarded vendors for this item.</p>
+                    </div>
+                    <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600">
+                        <X className="w-4 h-4" />
+                    </button>
+                </div>
+
+                <div className="p-4 space-y-3 overflow-y-auto flex-1">
+                    {targetItemCount > 1 && (
+                        <div className="flex items-center gap-2 text-xs">
+                            <button
+                                type="button"
+                                onClick={() => setStrategy('replace')}
+                                className={`px-3 py-1.5 rounded-lg font-bold border ${strategy === 'replace' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
+                            >
+                                Replace Existing
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setStrategy('append')}
+                                className={`px-3 py-1.5 rounded-lg font-bold border ${strategy === 'append' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}`}
+                            >
+                                Add to Existing
+                            </button>
+                        </div>
+                    )}
+
+                    <input
+                        type="text"
+                        placeholder="Search vendors..."
+                        value={search}
+                        onChange={e => setSearch(e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"
+                    />
+
+                    {filtered.length === 0 ? (
+                        <p className="text-xs text-slate-500 py-4 text-center">No active vendors found. Onboard vendors in the Requisition Vendors tab first.</p>
+                    ) : (
+                        <div className="space-y-1.5">
+                            {filtered.map(v => {
+                                const checked = selectedIds.has(v.id);
+                                const noEmail = !v.contact_email?.trim();
+                                const noWa = !(v.whatsapp_number?.trim() || v.contact_phone?.trim());
+                                const missingLabel = noEmail && noWa
+                                    ? 'Missing Email & WhatsApp'
+                                    : noEmail
+                                        ? 'Missing Email'
+                                        : noWa
+                                            ? 'Missing WhatsApp'
+                                            : '';
+                                return (
+                                    <label
+                                        key={v.id}
+                                        className={`flex items-center justify-between gap-2.5 p-2.5 rounded-xl border cursor-pointer text-xs ${checked ? 'bg-sky-50 border-sky-300 font-bold text-sky-950' : 'border-slate-200 hover:bg-slate-50'}`}
+                                    >
+                                        <div className="flex items-center gap-2.5 min-w-0">
+                                            <input
+                                                type="checkbox"
+                                                checked={checked}
+                                                onChange={() => toggle(v.id)}
+                                                className="rounded border-slate-300 text-sky-600 shrink-0"
+                                            />
+                                            <Truck className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                                            <span className="truncate">{v.vendor_name}</span>
+                                        </div>
+                                        {missingLabel && (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
+                                                <AlertTriangle className="w-3 h-3 text-amber-600" />
+                                                {missingLabel}
+                                            </span>
+                                        )}
+                                    </label>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+
+                <div className="p-4 border-t border-slate-200 flex items-center justify-between bg-slate-50">
+                    <span className="text-xs text-slate-500 font-semibold">{selectedIds.size} selected</span>
+                    <div className="flex items-center gap-2">
+                        <button type="button" onClick={onClose} disabled={isSaving} className="px-4 py-2 rounded-xl border border-slate-300 text-slate-700 text-xs font-bold">
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => onSave(Array.from(selectedIds), strategy)}
+                            disabled={isSaving}
+                            className="px-5 py-2 rounded-xl bg-slate-900 hover:bg-black text-white text-xs font-bold inline-flex items-center gap-2 disabled:opacity-50"
+                        >
+                            {isSaving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            <span>Save Vendors</span>
                         </button>
                     </div>
                 </div>

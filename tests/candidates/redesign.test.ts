@@ -240,7 +240,7 @@ describe("exporting the ticked candidates", () => {
     const [header, row, ...rest] = recordsToCsv([base]).split("\r\n");
     assert.match(header, /^Name,Email,Phone,Current company,/);
     assert.ok(row.includes('"Harbour Realty, Mumbai"'));
-    assert.ok(row.includes("8 yrs,6 yrs,30 days,82000,95000,Facility Manager,In process,Resume,2026-11-02,From resume,Yes"));
+    assert.ok(row.includes("8 yrs,6 yrs,30 days,,,,,82000,95000,Facility Manager,In process,Resume,2026-11-02,From resume,Yes"));
     assert.ok(row.includes('"Said ""open to a counter offer""'), "a quote inside a cell is doubled");
     assert.equal(rest.length, 0, "one candidate, one row");
     assert.ok(row.endsWith('Wants hybrid"'), "the remark's line break stays inside its quoted cell");

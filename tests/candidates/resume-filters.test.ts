@@ -25,10 +25,10 @@ const education = (level: "ug" | "pg" | "ppg", mode: "any" | "specific" | "none"
   ({ ...EMPTY_FILTERS.education, [level]: { mode, picks } });
 
 async function seed(client: SupabaseClient) {
-  await createRecord(client, ORG, USER, { fullName: "Asha", location: "Thane", role: "Leasing Manager", noticePeriodDays: 90, remark: "leasing" });
-  await createRecord(client, ORG, USER, { fullName: "Bilal", location: "Pune", role: "Leasing Executive", noticePeriodDays: 30, remark: "leasing" });
-  await createRecord(client, ORG, USER, { fullName: "Chitra", location: "Mumbai", role: "Architect", noticePeriodDays: 60 });
-  await createRecord(client, ORG, USER, { fullName: "Dev", location: "Thane", role: "BMS Operator" });
+  await createRecord(client, ORG, USER, { fullName: "Asha", email:"asha@example.test", location: "Thane", role: "Leasing Manager", noticePeriodDays: 90, remark: "leasing" });
+  await createRecord(client, ORG, USER, { fullName: "Bilal", email:"bilal@example.test", location: "Pune", role: "Leasing Executive", noticePeriodDays: 30, remark: "leasing" });
+  await createRecord(client, ORG, USER, { fullName: "Chitra", email:"chitra@example.test", location: "Mumbai", role: "Architect", noticePeriodDays: 60 });
+  await createRecord(client, ORG, USER, { fullName: "Dev", email:"dev@example.test", location: "Thane", role: "BMS Operator" });
 }
 
 describe("resume filters, migration applied", () => {
@@ -39,7 +39,7 @@ describe("resume filters, migration applied", () => {
     db.query(`update public.candidates set ${sql} where full_name = $${params.length + 1}`, [...params, name]);
 
   before(async () => {
-    db = await freshDb();
+    db = await freshDb({requisitionFollowups:false});
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     client = pgliteSupabase(db);

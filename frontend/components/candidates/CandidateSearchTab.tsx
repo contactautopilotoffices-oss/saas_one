@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Activity, lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
-import { CircleAlert, ClipboardList, FileSpreadsheet, FileText, FolderKanban, Layers, Lock, Search, Upload, Users, UserSearch } from 'lucide-react';
+import { BadgeIndianRupee, CircleAlert, ClipboardList, FileSpreadsheet, FileText, FolderKanban, Gauge, Layers, Lock, Mail, Search, Send, Settings2, Upload, Users, UserSearch } from 'lucide-react';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
 import type { PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
 import { Toast } from '@/frontend/components/ui/Toast';
@@ -10,15 +10,25 @@ import type { CandidateListResponse, Position, ResumeFilesResponse, ResumeSummar
 import type { ApiFailure } from './api';
 import { api, NO_ACCESS_MESSAGE, qs } from './api';
 import { formatCount } from './format';
-import RequisitionsView from '@/frontend/components/recruitment/RequisitionsView';
-import PipelineView from './PipelineView';
-import PositionsView from './PositionsView';
-import RecordsView from './RecordsView';
-import ResumesView from './ResumesView';
-import SearchView from './SearchView';
-import SheetsView from './SheetsView';
+import OfferLetterSettings from './OfferLetterSettings';
+import ApprovalFormSettings from './ApprovalFormSettings';
+import RejectionReasonsSettings from './RejectionReasonsSettings';
+import StagesSettings from './StagesSettings';
+import RecruitmentMailButton from './RecruitmentMailButton';
 import { IssueJobsWatcher } from './IssuesModal';
 import { BTN_SECONDARY, CARD, EASE_PATIENT, EmptyState, Spinner, UiProvider } from './ui';
+
+const HiringRequestsPage = lazy(() => import('@/frontend/components/recruitment/HiringRequestsPage'));
+const OffersView = lazy(() => import('./OffersView'));
+const RecruitmentDashboardView = lazy(() => import('./RecruitmentDashboardView'));
+const PipelineView = lazy(() => import('./PipelineView'));
+const PositionsView = lazy(() => import('./PositionsView'));
+const RecordsView = lazy(() => import('./RecordsView'));
+const ResumesView = lazy(() => import('./ResumesView'));
+const EmailView = lazy(() => import('./EmailView'));
+const OutreachView = lazy(() => import('./OutreachView'));
+const SearchView = lazy(() => import('./SearchView'));
+const SheetsView = lazy(() => import('./SheetsView'));
 
 /**
  * Recruitment (owner 2026-11-02 as Candidate Search; 2026-11-15 the Recruitment module): find people in the uploaded
@@ -38,26 +48,56 @@ const STATUS_POLL_MS = 10_000;
 interface Counts { candidates: number | null; sheets: number | null; resumes: number | null; positions: number | null; reading: number; attention: number }
 const NO_COUNTS: Counts = { candidates: null, sheets: null, resumes: null, positions: null, reading: 0, attention: 0 };
 
-type View = 'search' | 'requisitions' | 'positions' | 'pipeline' | 'candidates' | 'resumes' | 'sheets';
+type View = 'dashboard' | 'search' | 'requisitions' | 'positions' | 'pipeline' | 'offers' | 'candidates' | 'resumes' | 'email' | 'outreach' | 'sheets' | 'settings';
+/** Owner 2026-11-25: the Recruitment workspace (/recruitment) drives these views from its own rail. */
+export type RecruitmentView = View;
+export const RECRUITMENT_VIEW_IDS: readonly View[] = ['dashboard', 'search', 'requisitions', 'positions', 'pipeline', 'offers', 'candidates', 'resumes', 'email', 'outreach', 'sheets', 'settings'];
 const VIEWS: Array<{ id: View; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'search', label: 'Search', icon: Search },
+    // Owner 2026-11-21: the spec's dashboard views (Today, Roles, Funnel).
+    { id: 'dashboard', label: 'Dashboard', icon: Gauge },
     // Owner 2026-11-17: hiring requests (Stages 1 and 2 of the spec) sit before the positions they become. The tracker
     // lies with the HR team (the HR page's Recruitment tab) and the Tech dashboard; managers have no screen of their own yet.
     { id: 'requisitions', label: 'Requisitions', icon: ClipboardList },
     { id: 'positions', label: 'Positions', icon: FolderKanban },
     { id: 'pipeline', label: 'Pipeline', icon: Layers },
+    // Owner 2026-11-21: selection to joining (spec Stages 7-9).
+    { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
     { id: 'candidates', label: 'Candidates', icon: Users },
     { id: 'resumes', label: 'Resumes', icon: FileText },
+    { id: 'email', label: 'Email', icon: Mail },
+    // Owner 2026-11-24: bulk and automatic outreach, the job application form and its templates ("keep it configurable").
+    { id: 'outreach', label: 'Outreach', icon: Send },
     { id: 'sheets', label: 'Sheets', icon: FileSpreadsheet },
+    // Owner 2026-11-19: the pipeline's stages, which anyone in HR can change.
+    { id: 'settings', label: 'Configurations', icon: Settings2 },
 ];
 
-export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
+export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', view: viewProp, onViewChange, hideTabs = false, initialPositionId, refreshingView, importRefreshes }: {
     orgId: string;
+    initialPositionId?: string;
     /** The filters' collapse button follows the host console's sidebar button: "panel" (Tech) or "chevron" (HR logins). */
     collapseStyle?: PanelToggleVariant;
+    /**
+     * Owner 2026-11-25 (Recruitment workspace): when given, the host picks the view (null: none shown, e.g. while the
+     * workspace's Home is open) and `onViewChange` is asked to switch it. Views already opened stay mounted, hidden.
+     */
+    view?: View | null;
+    onViewChange?: (view: View) => void;
+    /** The host shows the module's name and its own navigation, so the name and the tab bar are left out. */
+    hideTabs?: boolean;
+    refreshingView?: View | null;
+    importRefreshes?: { resumes: number; sheets: number };
 }) {
-    const [view, setView] = useState<View>('search');
-    const [visited, setVisited] = useState<Record<View, boolean>>({ search: true, requisitions: false, positions: false, pipeline: false, candidates: false, sheets: false, resumes: false });
+    const [readingRequest, setReadingRequest] = useState(0);
+    const [importRequest, setImportRequest] = useState(0);
+    const controlled = viewProp !== undefined;
+    const [ownView, setOwnView] = useState<View>('search');
+    const view: View | null = controlled ? viewProp : ownView;
+    const [visited, setVisited] = useState<Record<View, boolean>>({ dashboard: false, search: !controlled || viewProp === 'search', requisitions: false, positions: false, pipeline: false, offers: false, candidates: false, sheets: false, resumes: false, email: false, outreach: false, settings: false });
+    // A view the host opened is mounted from then on (React allows this state update during render).
+    if (view && !visited[view]) setVisited(s => ({ ...s, [view]: true }));
+    const [requisitionVersion, setRequisitionVersion] = useState(0);
     const [noAccess, setNoAccess] = useState(false);
     // The last toast is kept after it hides so its exit animation has content; a new id remounts it (restarts the timer).
     const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info'; id: number } | null>(null);
@@ -66,7 +106,15 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
     const [dataVersion, setDataVersion] = useState(0);
     // A position opened in Search (its filters loaded) or in the Pipeline. The nonce makes the same position reopenable.
     const [searchRequest, setSearchRequest] = useState<{ position: Position; nonce: number } | null>(null);
-    const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number } | null>(null);
+    const [pipelineRequest, setPipelineRequest] = useState<{ positionId: string; nonce: number } | null>(
+        initialPositionId ? { positionId: initialPositionId, nonce: 1 } : null,
+    );
+    // Owner 2026-11-30: the host can name another position later (ECHO opening a role); same update-during-render as above.
+    const [hostPosition, setHostPosition] = useState(initialPositionId);
+    if (initialPositionId !== hostPosition) {
+        setHostPosition(initialPositionId);
+        if (initialPositionId) setPipelineRequest(r => ({ positionId: initialPositionId, nonce: (r?.nonce ?? 0) + 1 }));
+    }
 
     const notify = useCallback((message: string, type: 'success' | 'error' | 'info' = 'info') => {
         setToast(t => ({ message, type, id: (t?.id ?? 0) + 1 }));
@@ -86,7 +134,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
     const [counts, setCounts] = useState<Counts>(NO_COUNTS);
     const [tick, setTick] = useState(0);
     useEffect(() => {
-        if (noAccess) return;
+        if (noAccess || hideTabs) return;
         const ctrl = new AbortController();
         const signal = ctrl.signal;
         void Promise.all([
@@ -106,23 +154,24 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
                 // Open positions; absent before migration 20261115000002 (the call answers 409 then).
                 positions: positions.ok ? positions.data.positions.length : null,
                 // Files not finished yet: a file whose text is still being read is also waiting for its details.
-                reading: resumes.ok ? Math.max(resumes.data.textPending, resumes.data.extractPending) : 0,
+                reading: resumes.ok ? (resumes.data.textPending + resumes.data.extractPending) : 0,
                 // The same files the Resumes tab lists under "Needs attention": unread ones and the documents kept aside.
                 attention: (attention.ok ? attention.data.total : 0) + (resumes.ok ? resumes.data.other : 0),
             });
         });
         return () => ctrl.abort();
-    }, [orgId, dataVersion, view, tick, noAccess, reportError]);
-    const reading = counts.reading > 0;
+    }, [orgId, dataVersion, tick, noAccess, hideTabs, reportError]);
+    const reading = !hideTabs && counts.reading > 0;
     useEffect(() => {
         if (!reading) return;
         const t = setInterval(() => setTick(n => n + 1), STATUS_POLL_MS);
         return () => clearInterval(t);
     }, [reading]);
-    const countOf: Record<View, number | null> = { search: null, requisitions: null, positions: counts.positions, pipeline: null, candidates: counts.candidates, sheets: counts.sheets, resumes: counts.resumes };
+    const countOf: Record<View, number | null> = { dashboard: null, offers: null, search: null, requisitions: null, positions: counts.positions, pipeline: null, candidates: counts.candidates, sheets: counts.sheets, resumes: counts.resumes, email: null, outreach: null, settings: null };
 
     const open = (v: View) => {
-        setView(v);
+        if (controlled) { onViewChange?.(v); return; }
+        setOwnView(v);
         if (!visited[v]) setVisited(s => ({ ...s, [v]: true }));
     };
     const openSearch = (position: Position) => { setSearchRequest(r => ({ position, nonce: (r?.nonce ?? 0) + 1 })); open('search'); };
@@ -143,16 +192,17 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
             {/* One width for every view (owner 2026-11-11), so the tab bar does not shift when the view changes: the
                 whole width of the page, so nothing is left empty beside it when the sidebar is collapsed. */}
             <div className="w-full min-w-0 space-y-5">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {view !== null && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     {/* The module's name: this row replaces the HR page header on the Recruitment tab. */}
+                    {!hideTabs && <>
                     <div className="flex items-center gap-2">
-                        <div className="rounded-xl bg-indigo-50 p-2 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400"><UserSearch className="h-5 w-5" /></div>
+                        <div className="rounded-xl bg-stone-50 p-2 text-stone-600 dark:bg-stone-950/60 dark:text-stone-400"><UserSearch className="h-5 w-5" /></div>
                         <h1 className="font-display text-lg font-black tracking-tight text-text-primary sm:text-xl">Recruitment</h1>
                         {/* Owner 2026-11-16: the module is in beta while HR starts using it. */}
                         <span className="inline-flex h-[22px] items-center rounded-full bg-amber-100 px-2.5 text-xs font-semibold text-amber-800 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:ring-amber-800/60" title="New module: in use by the HR team, still being refined">Beta</span>
                     </div>
                     {/* Segmented control: L1 recessed track, active segment lifted to L2 (Linear: adjacent steps only). */}
-                    <div role="tablist" aria-label="Recruitment views" className={`grid w-full grid-cols-3 gap-x-1 gap-y-1 rounded-xl bg-surface-elevated px-1 py-1 ring-1 ring-inset ring-border-subtle sm:inline-grid sm:w-auto sm:grid-cols-7`}>
+                    <div role="tablist" aria-label="Recruitment views" className={`grid w-full grid-cols-3 gap-x-1 gap-y-1 rounded-xl bg-surface-elevated px-1 py-1 ring-1 ring-inset ring-border-subtle sm:inline-grid sm:w-auto sm:grid-cols-8`}>
                         {VIEWS.map(({ id, label, icon: Icon }) => {
                             const on = view === id;
                             return (
@@ -181,10 +231,11 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
                             );
                         })}
                     </div>
+                    </>}
                     <div className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-2" aria-live="polite">
                         {reading && (
-                            <button type="button" onClick={() => open('resumes')} className="inline-flex h-9 items-center gap-x-2 rounded-[10px] bg-surface px-3 text-sm font-semibold text-text-secondary shadow-[var(--w-shadow)] hover:text-text-primary" title="Resumes are being read in the background. You can keep working.">
-                                <Spinner className="h-3.5 w-3.5" /><span>Reading <span className="tabular-nums">{formatCount(counts.reading)}</span> {counts.reading === 1 ? 'resume' : 'resumes'}</span>
+                            <button type="button" onClick={() => { setReadingRequest(n => n + 1); open('resumes'); }} className="inline-flex h-9 items-center gap-x-2 rounded-[10px] bg-surface px-3 text-sm font-semibold text-text-secondary shadow-[var(--w-shadow)] hover:text-text-primary" title="Open queued resumes to inspect, cancel reading or delete.">
+                                <Spinner className="h-3.5 w-3.5" /><span>Reading queue: <span className="tabular-nums">{formatCount(counts.reading)}</span> {counts.reading === 1 ? 'resume' : 'resumes'}</span>
                             </button>
                         )}
                         {counts.attention > 0 && (
@@ -192,19 +243,32 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
                                 <CircleAlert className="h-4 w-4 text-warning" aria-hidden /><span><span className="tabular-nums">{formatCount(counts.attention)}</span> {counts.attention === 1 ? 'needs' : 'need'} attention</span>
                             </button>
                         )}
-                        <button type="button" onClick={() => open('resumes')} className={`${BTN_SECONDARY} h-9 rounded-[10px] px-3`} title="Upload resumes from the Resumes tab"><Upload className="h-4 w-4" />Upload resumes</button>
+                        {/* Owner 2026-11-24: link the HR mailbox, like Zoho Tasks */}
+                        <RecruitmentMailButton orgId={orgId} onOpenEmail={() => open('email')} />
+                        {view !== 'resumes' && <button type="button" onClick={() => { setImportRequest(n => n + 1); open('resumes'); }} className={`${BTN_SECONDARY} h-9 rounded-[10px] px-3`} title="Open Import & sources"><Upload className="h-4 w-4" />Upload resumes</button>}
                     </div>
-                </div>
+                </div>}
 
-                {VIEWS.map(({ id }) => visited[id] && (
-                    <div key={id} role="tabpanel" id={`cand-panel-${id}`} aria-labelledby={`cand-tab-${id}`} hidden={view !== id} className="min-w-0">
+                {VIEWS.map(({ id, label }) => visited[id] && (
+                    <div key={id} data-recruitment-screen={id} role={hideTabs ? "region" : "tabpanel"} id={`cand-panel-${id}`} aria-label={hideTabs ? label : undefined} aria-labelledby={hideTabs ? undefined : `cand-tab-${id}`} hidden={view !== id} className="min-w-0">
+                      {/* Resume and sheet imports finish even when their tabs are hidden. */}
+                      <Activity mode={(view === id && refreshingView !== id) || id === 'resumes' || id === 'sheets' ? 'visible' : 'hidden'}>
+                        <Suspense fallback={<p role="status" className="flex items-center gap-2 py-4 text-sm text-text-secondary"><Spinner />Loading {label.toLowerCase()}…</p>}>
                         {id === 'search' && <SearchView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
-                        {id === 'requisitions' && <RequisitionsView orgId={orgId} mode="hr" />}
+                        {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
+                        {id === 'requisitions' && <HiringRequestsPage key={requisitionVersion} orgId={orgId} embedded mode="hr" />}
+                        {id === 'offers' && <OffersView orgId={orgId} />}
                         {id === 'positions' && <PositionsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} onSearch={openSearch} onPipeline={openPipeline} />}
                         {id === 'pipeline' && <PipelineView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} selectPosition={pipelineRequest} onSearch={openSearch} />}
                         {id === 'candidates' && <RecordsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} />}
-                        {id === 'sheets' && <SheetsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} />}
-                        {id === 'resumes' && <ResumesView orgId={orgId} />}
+                        {id === 'sheets' && <SheetsView orgId={orgId} dataVersion={dataVersion + (importRefreshes?.sheets ?? 0)} onDataChanged={onDataChanged} />}
+                        {id === 'resumes' && <ResumesView orgId={orgId} readingRequest={readingRequest} importRequest={importRequest} refreshVersion={importRefreshes?.resumes} onDataChanged={onDataChanged} />}
+                        {id === 'outreach' && <OutreachView orgId={orgId} onSearch={() => open('search')} />}
+                        {id === 'email' && <EmailView orgId={orgId} onSettings={() => open('resumes')} onRequisitions={() => { setRequisitionVersion(n => n + 1); open('requisitions'); }} />}
+                        {/* Owner 2026-11-20: the hiring request approvers are in the Tech dashboard's HR Configs tab */}
+                        {id === 'settings' && <RecruitmentSettings orgId={orgId} />}
+                        </Suspense>
+                      </Activity>
                     </div>
                 ))}
             </div>
@@ -221,4 +285,29 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel' }: {
             </ModalPortal>
         </UiProvider>
     );
+}
+
+function RecruitmentSettings({ orgId }: { orgId: string }) {
+    const [section, setSection] = useState('stages');
+    const sections = [
+        { id: 'stages', title: 'Hiring stages', description: 'Define the journey candidates follow and the rules for each transition.' },
+        { id: 'rejections', title: 'Decision reasons', description: 'Give your team consistent reasons for candidate decisions and reporting.' },
+        { id: 'letters', title: 'Offer letters', description: 'Manage the templates and salary structure used when preparing offers.' },
+        { id: 'approval', title: 'Candidate approval form', description: 'Choose the fields recruiters fill in and reviewers see on candidate approval requests.' },
+        { id: 'ctc', title: 'CTC calculator', description: 'Choose how salary negotiation fields appear in Salary Discussion.' },
+    ];
+    const current = sections.find(item => item.id === section)!;
+    return <div className="recruitment-workbench">
+        <nav className="recruitment-section-nav" aria-label="Recruitment settings">
+            {sections.map(item => <button key={item.id} type="button" aria-pressed={section === item.id} onClick={() => setSection(item.id)}>{item.title}</button>)}
+        </nav>
+        <div className="min-w-0 space-y-5">
+            <div className="recruitment-hero"><h2 className="text-xl font-semibold">{current.title}</h2><p className="mt-2 text-sm text-text-secondary">{current.description}</p></div>
+            <div hidden={section !== 'stages'}><StagesSettings orgId={orgId} /></div>
+            <div hidden={section !== 'rejections'}><RejectionReasonsSettings orgId={orgId} /></div>
+            <div hidden={section !== 'letters'}><OfferLetterSettings orgId={orgId} /></div>
+            {section === 'approval' && <ApprovalFormSettings orgId={orgId} />}
+            {section === 'ctc' && <ApprovalFormSettings orgId={orgId} kind="ctc" />}
+        </div>
+    </div>;
 }

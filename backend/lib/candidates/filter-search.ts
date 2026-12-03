@@ -1,3 +1,5 @@
+import { distinctCandidateIds } from "./distinct";
+import { MatchFilters, matchArgs, matchingPage } from "./match-query";
 /**
  * The filter panel's server side (owner 2026-11-06): filtering, the typing dropdown and reading a job description.
  * Runs on the candidate_records view with no AI and no embedding, so a click answers at once.
@@ -10,25 +12,29 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import {
-  allKeywordTerms, conflictChoices, DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, EMPTY_FILTERS, filtersFromSpec, hasBlankableFilter, keywordTerms as termsOf,
+  allKeywordTerms, conflictChoices, DEFENCE_OPTIONS, EDUCATION_LEVELS, EDUCATION_TYPES, EMPTY_FILTERS, filtersFromSpec, hasBlankableFilter, keywordTerms as termsOf, MAX_SEARCH_KEYWORDS, MAX_SEARCH_TERM_LENGTH,
   NO_QUALIFICATION, NOTICE_BUCKETS, RESUME_FIELD_COLUMNS, RESUME_FIELDS, salaryRupees, SORTS, SOURCED_MONTHS, sourcedSince, withoutResumeFields,
   type FieldAvailability, type FilterResponse, type KeywordToken, type OptionField, type OptionItem, type PreferredItem, type ResumeField, type SearchFilters,
 } from "./filters";
 import { specChips, type Preferences, type SearchSpec } from "./query-spec";
 import { loadBlacklist, markBlacklisted } from "./actions";
-import { attachInferred, CandidateActionError, getRecord, markResumes, RECORD_COLUMNS, RESUME_COLUMNS, toRecord, type RecordRow } from "./records";
+import { attachInferred, CandidateActionError, getRecord, markResumes, readRecordColumns, RECORD_COLUMNS, RESUME_COLUMNS, toRecord, type RecordRow } from "./records";
 import { resumeSnippet } from "./snippet";
 import { RECORD_STATUSES, type CandidateRecord } from "./types";
 
-const word = z.string().trim().min(1).max(60);
+const word = z.string().trim().min(1).max(MAX_SEARCH_TERM_LENGTH);
 const name = z.string().trim().max(80);
 const number = z.number().min(0).max(1000).nullable();
 const year = z.number().int().min(1950).max(2100).nullable();
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>!Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0,10)===v).nullable();
 const educationLevel = z.object({ mode: z.enum(["any", "specific", "none"]), picks: z.array(word).max(20) });
 
 const FiltersSchema = z.object({
-  keywords: z.array(z.object({ text: word, required: z.boolean(), alts: z.array(word).max(10).optional() })).max(20),
+  roles: z.array(word).max(20).optional(), designations: z.array(word).max(20).optional(), sources: z.array(word).max(20).optional(),
+  statuses: z.array(z.enum(RECORD_STATUSES)).max(RECORD_STATUSES.length).optional(),
+  contactedAfter: isoDate.optional(), contactedBefore: isoDate.optional(), appliedPositionId: z.string().uuid().nullable().optional(),
+  includeIncomplete: z.boolean().optional(), salaryType: z.enum(["inhand", "ctc"]).optional(),
+  keywords: z.array(z.object({ text: word, required: z.boolean(), alts: z.array(word).max(10).optional(), source: z.literal("tool").optional() })).max(MAX_SEARCH_KEYWORDS),
   excludes: z.array(word).max(20),
   locations: z.array(word).max(20),
   relocate: z.boolean(),
@@ -62,6 +68,7 @@ const FiltersSchema = z.object({
   hasResume: z.enum(["", "yes", "no"]),
   includeBlank: z.boolean(),
   showBlacklisted: z.boolean(),
+  notContactedDays: z.union([z.literal(7), z.literal(30), z.literal(90), z.literal(180), z.null()]).optional(),
   sort: z.enum(SORTS),
 });
 
@@ -73,6 +80,7 @@ export function parseFilters(value: unknown): SearchFilters {
     education: { ...EMPTY_FILTERS.education, ...(given.education ?? {}) },
   });
   if (!parsed.success) throw new CandidateActionError(400, "Those filters are not valid. Please check them and try again.");
+  if(parsed.data.contactedAfter && parsed.data.contactedBefore && parsed.data.contactedAfter>parsed.data.contactedBefore) throw new CandidateActionError(400,'The contact start date must be before the end date.');
   return parsed.data as SearchFilters;
 }
 
@@ -99,6 +107,7 @@ interface Filterable<T> {
   ilike(column: string, pattern: string): T;
   eq(column: string, value: string): T;
   not(column: string, operator: string, value: string): T;
+  contains(column: string, value: string[]): T;
 }
 
 /**
@@ -106,11 +115,22 @@ interface Filterable<T> {
  * is often incomplete; HR chooses to see those through "more have blank details"). Call with `withoutResumeFields(f)`
  * before migration 20261107000001.
  */
-export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters, allowBlank: boolean, today: string, resumeText = false): T {
+export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters, allowBlank: boolean, today: string, resumeText = false, legacy = false): T {
   let q = query;
   const either = (column: string, terms: string[], blankOk = allowBlank) => {
     q = q.or((blankOk ? [`${column}.is.null`, ...terms] : terms).join(","));
   };
+
+  // shortcut: legacy views expose contact fields, not validity keys; upgrade the profile migration for strict completeness.
+  if (!f.includeIncomplete) q = legacy ? q.or("email.not.is.null,phone.not.is.null") : q.eq("incomplete", "false");
+  if (f.roles?.length) q = q.or(f.roles.map(value => ilike("role", value)).join(","));
+  if (f.designations?.length) q = q.or(f.designations.map(value => ilike("current_designation", value)).join(","));
+  if (f.sources?.length) q = q.or(f.sources.map(value => ilike("candidate_source", value)).join(","));
+  if (f.statuses?.length) q = q.or(f.statuses.map(value => `status.eq.${value}`).join(","));
+  if (f.contactedAfter) q = q.or(`last_contacted_at.gte.${quoted(f.contactedAfter + 'T00:00:00+05:30')}`);
+  if (f.contactedBefore) q = q.or(`last_contacted_at.lte.${quoted(f.contactedBefore + 'T23:59:59.999+05:30')}`);
+  if (f.notContactedDays) q = q.or(`last_contacted_at.is.null,last_contacted_at.lt.${quoted(new Date(Date.now()-f.notContactedDays*86400000).toISOString())}`);
+  if (f.appliedPositionId) q = q.contains("applied_position_ids", [f.appliedPositionId]);
 
   // Keywords are checked on the text HR can see on a record, so a match is always explainable; with phase 4's view
   // (resumeText) a word that is only in the resume's text counts too. Owner 2026-11-15: in the resume a keyword of
@@ -130,7 +150,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   // Location: where they are, or (ticked) where they would move to. "Change preferred location" names other places.
   const moveTo = f.preferredLocations.length ? f.preferredLocations : f.locations;
   const moving = f.relocate ? moveTo.map((l) => ilike("preferred_text", l)) : [];
-  if (f.locations.length) either("location", [...f.locations.map((l) => ilike("location", l)), ...moving]);
+  if (f.locations.length) either("location", [...f.locations.flatMap(l => [ilike("location", l), ...(!legacy ? [ilike("state", l)] : [])]), ...moving, ...(f.relocate && !legacy ? ["willing_to_relocate.is.true"] : [])]);
   else if (moving.length) q = q.or(moving.join(","));
 
   if (f.expMin !== null || f.expMax !== null) {
@@ -187,6 +207,16 @@ const SORT_COLUMNS: Record<SearchFilters["sort"], { column: string; ascending: b
   salary: { column: "expected_inhand", ascending: true },
 };
 
+const searchSort = (f: SearchFilters) => f.sort === "salary" && f.salaryType === "ctc"
+  ? { column: f.salaryBasis === "current" ? "current_ctc" : "expected_ctc", ascending: true }
+  : SORT_COLUMNS[f.sort];
+
+export function searchMatchArgs(orgId: string, f: SearchFilters, allowBlank = f.includeBlank, today = new Date().toISOString().slice(0, 10)) {
+  const query = new MatchFilters().eq("sheet_live", true).is("deleted_at", null);
+  if (!f.showBlacklisted) query.eq("blacklisted", false);
+  return matchArgs(orgId, applyFilters(query, f, allowBlank, today, true).terms, searchSort(f));
+}
+
 /** candidate_records plus the resume columns (migration 20261107000001). */
 const FILTER_VIEW = "candidate_filter_records";
 
@@ -223,6 +253,7 @@ function visible(
 
 function failed(error: { message?: string; code?: string }): never {
   console.error("[candidates] filter failed", error);
+  if (error.code === "57014") throw new CandidateActionError(503, "The search took too long. Retry or narrow the filters.");
   throw new CandidateActionError(500, "Couldn't load candidates. Please try again.");
 }
 
@@ -243,12 +274,25 @@ export function resetResumeColumnsCheck(): void {
   resumeColumnsMissingAt = 0;
 }
 
-async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string): Promise<number> {
-  const run = () => applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW);
+async function withLegacyFilters<T extends {error:{message?:string;code?:string}|null}>(run:(legacy:boolean)=>PromiseLike<T>):Promise<T>{
+  const result=await run(false);
+  return result.error?.code==='42703' && /incomplete|willing_to_relocate|\bstate\b/.test(result.error.message??'') ? run(true) : result;
+}
+async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string, distinct = false): Promise<number> {
+  if (distinct) {
+    const page = view === FILTER_VIEW ? await matchingPage(client, searchMatchArgs(orgId, f, allowBlank, today), 0, 0) : null;
+    return page?.total ?? (await distinctCandidateIds((a,b)=>withLegacyFilters(legacy=>applyFilters(visible(client,orgId,"id,candidate_id",undefined,view,f.showBlacklisted),f,allowBlank,today,view===FILTER_VIEW,legacy).order("id").range(a,b)))).length;
+  }
+  const run = () => withLegacyFilters(legacy=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW,legacy));
   let { count, error } = await run();
   if (noteBlacklistMissing(error)) ({ count, error } = await run());
   if (error) failed(error);
   return count ?? 0;
+}
+
+export async function countSearchMatches(client: SupabaseClient, orgId: string, filters: SearchFilters): Promise<number> {
+  const fast = await matchingPage(client, searchMatchArgs(orgId, filters), 0, 0);
+  return fast?.total ?? (await filterRecords(client, orgId, filters, 1, 1, undefined, true)).total;
 }
 
 export async function filterRecords(
@@ -258,18 +302,34 @@ export async function filterRecords(
   page: number,
   pageSize: number,
   today = new Date().toISOString().slice(0, 10),
+  distinct = false,
 ): Promise<FilterResponse> {
   const size = Math.min(100, Math.max(1, Math.floor(pageSize) || 20));
   // "Show more" walks a page at a time, so this is far past real use; it stops a very deep, slow offset.
   const current = Math.min(1000, Math.max(1, Math.floor(page) || 1));
   const from = (current - 1) * size;
-  const sort = SORT_COLUMNS[given.sort];
+  const sort = searchSort(given);
 
   const run = (f: SearchFilters, columns: string, view: string) =>
-    applyFilters(visible(client, orgId, columns, { count: "exact" }, view, f.showBlacklisted), f, f.includeBlank, today, view === FILTER_VIEW)
-      .order(sort.column, { ascending: sort.ascending, nullsFirst: false })
-      .order("id")
-      .range(from, from + size - 1);
+    readRecordColumns(recordColumns=>withLegacyFilters(async legacy=>{
+      const query=(fields:string)=>applyFilters(visible(client,orgId,fields,distinct ? undefined : {count:'exact'},view,f.showBlacklisted),f,f.includeBlank,today,view===FILTER_VIEW,legacy)
+        .order(sort.column,{ascending:sort.ascending,nullsFirst:false}).order('id');
+      if(!distinct)return query(columns.replace(RECORD_COLUMNS,recordColumns)).range(from,from+size-1);
+      try{
+        const fast = view === FILTER_VIEW && !legacy ? await matchingPage(client, searchMatchArgs(orgId, f, f.includeBlank, today), from, size) : null;
+        if (fast) {
+          if (!fast.ids.length) return { data: [], error: null, count: fast.total };
+          const result = await visible(client, orgId, columns.replace(RECORD_COLUMNS,recordColumns), undefined, view, f.showBlacklisted)
+            .in("id", fast.ids).order(sort.column,{ascending:sort.ascending,nullsFirst:false}).order("id");
+          return { ...result, count: fast.total };
+        }
+        const ids = await distinctCandidateIds((a,b)=>query('id,candidate_id').range(a,b));
+        const selected = ids.slice(from,from+size);
+        if (!selected.length) return { data: [], error: null, count: ids.length };
+        const result = await query(columns.replace(RECORD_COLUMNS,recordColumns)).in('id',selected);
+        return { ...result, count: ids.length };
+      }catch(error){return {data:null,error:error as {code:string;message:string},count:null};}
+    }));
 
   let resumeFields = !resumeColumnsKnownMissing(Date.now());
   let f = resumeFields ? given : withoutResumeFields(given);
@@ -288,7 +348,10 @@ export async function filterRecords(
 
   const total = count ?? 0;
   const blankable = hasBlankableFilter(f);
-  const other = blankable ? await countMatching(client, orgId, f, !f.includeBlank, today, resumeFields ? FILTER_VIEW : "candidate_records") : 0;
+  const other = blankable ? await countMatching(client, orgId, f, !f.includeBlank, today, resumeFields ? FILTER_VIEW : "candidate_records",distinct).catch(error => {
+    console.error("[candidates] could not count matches with blank details", error);
+    return total;
+  }) : 0;
   const records = ((data ?? []) as unknown as RecordRow[]).map(toRecord);
   if (resumeFields && f.keywords.length) await attachSnippets(client, orgId, records, f.keywords);
   if (resumeFields) await attachInferred(client, orgId, records);
@@ -314,11 +377,12 @@ export async function keywordCounts(client: SupabaseClient, orgId: string, terms
   const view = resumeFields ? FILTER_VIEW : "candidate_records";
   return Promise.all(terms.map(async (text) => {
     const f: SearchFilters = { ...EMPTY_FILTERS, keywords: [{ text, required: true }] };
-    const run = () => applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view), resumeFields ? f : withoutResumeFields(f), true, today, resumeFields);
-    let { count, error } = await run();
-    if (noteBlacklistMissing(error)) ({ count, error } = await run());
-    if (error && resumeFields && isMissingResumeView(error)) resumeColumnsMissingAt = Date.now();
-    return { text, count: error ? null : count ?? 0 };
+    try {
+      return {text,count:await countMatching(client,orgId,resumeFields?f:withoutResumeFields(f),true,today,view,true)};
+    } catch(error) {
+      if(resumeFields && isMissingResumeView(error as {code?:string;message?:string}))resumeColumnsMissingAt=Date.now();
+      return {text,count:null};
+    }
   }));
 }
 
@@ -392,11 +456,16 @@ export function keywordHits(record: CandidateRecord, resumeText: string | null, 
  */
 export async function getFullRecord(client: SupabaseClient, orgId: string, id: string): Promise<CandidateRecord> {
   if (!resumeColumnsKnownMissing(Date.now())) {
-    const { data, error } = await client.from(FILTER_VIEW).select(`${RECORD_COLUMNS}, ${RESUME_COLUMNS}`).eq("organization_id", orgId).eq("id", id).maybeSingle();
+    const { data, error } = await readRecordColumns(columns=>client.from(FILTER_VIEW).select(`${columns}, ${RESUME_COLUMNS}`).eq("organization_id", orgId).eq("id", id).maybeSingle());
     if (!error && data) {
       const full = toRecord(data as unknown as RecordRow);
-      await attachInferred(client, orgId, [full]);
-      full.blacklist = await loadBlacklist(client, orgId, full.candidateId);
+      const [, blacklist, profile] = await Promise.all([
+        attachInferred(client, orgId, [full]),
+        loadBlacklist(client, orgId, full.candidateId),
+        client.from("candidates").select("profile_data").eq("organization_id", orgId).eq("id", full.candidateId).maybeSingle(),
+      ]);
+      full.blacklist = blacklist;
+      if (!profile.error) full.customFields = profile.data?.profile_data ?? {};
       full.blacklisted = full.blacklist !== null && full.blacklist !== undefined;
       return full;
     }
@@ -411,6 +480,9 @@ export async function getFullRecord(client: SupabaseClient, orgId: string, id: s
 /** Which resume filters have data yet, so the panel greys out the rest. */
 export async function resumeFieldAvailability(client: SupabaseClient, orgId: string): Promise<FieldAvailability> {
   const empty = Object.fromEntries(RESUME_FIELDS.map((field) => [field, 0])) as Record<ResumeField, number>;
+  const fast = await client.rpc("recruitment_filter_field_counts", { p_org: orgId });
+  if (!fast.error) return { applied: true, counts: { ...empty, ...fast.data } };
+  if (!["42883", "PGRST202", "42703", "42P01"].includes(fast.error.code)) failed(fast.error);
   const counted = await Promise.all(RESUME_FIELDS.map(async (field) => {
     const column = RESUME_FIELD_COLUMNS[field];
     const run = () => {
@@ -434,6 +506,7 @@ export async function resumeFieldAvailability(client: SupabaseClient, orgId: str
 
 // The typing dropdown --------------------------------------------------------------------------------------------------
 const OPTION_COLUMNS: Record<Exclude<OptionField, "keyword">, { column: string; kind: string; view?: string }> = {
+  source: { column: "candidate_source", kind: "Source" },
   role: { column: "role", kind: "Role" },
   designation: { column: "current_designation", kind: "Designation" },
   company: { column: "current_organization", kind: "Company" },

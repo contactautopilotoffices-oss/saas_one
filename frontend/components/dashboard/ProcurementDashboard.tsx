@@ -2,20 +2,24 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@utils/supabase/client';
 import { 
     LayoutDashboard, Package, ShoppingCart, ShoppingBag, CheckCircle2, 
-    Settings, UserCircle, LogOut, Search, Filter, 
-    ChevronDown, ChevronRight, Building2, Calendar, Menu, X,
+    Settings, UserCircle, Search, Filter, 
+    ChevronDown, ChevronRight, Building2, Calendar, X,
     ArrowUpRight, Scan, Truck, RefreshCw, Box, Clock,
     AlertCircle, ExternalLink, Trash2, Camera, Link2, Shield, User, Loader2, FileText, MessageSquarePlus, FileSpreadsheet, FileUp, Eye, FileCheck2, Target
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
-import NotificationBell from './NotificationBell';
+import AppSidebar, { type ShellNavItem } from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import HRTicketsContent from '@/frontend/components/hr/HRTicketsContent';
-import { ShieldCheck, Plus } from 'lucide-react';
+import { ShieldCheck, Plus, Wallet, Briefcase } from 'lucide-react';
 import ProcurementPOProcessor from '../procurement/ProcurementPOProcessor';
 import ProcurementStatusModal from './ProcurementStatusModal';
 import StockSettingsPanel from '../stock/StockSettingsPanel';
@@ -25,6 +29,8 @@ import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import ProcurementFeedbackTab from '../procurement/ProcurementFeedbackTab';
 import MonthlyRequisitionsTab from '../procurement/MonthlyRequisitionsTab';
+import RequisitionVendorsTab from '../procurement/RequisitionVendorsTab';
+import PropertyBudgetsTab from '../procurement/PropertyBudgetsTab';
 import dynamic from 'next/dynamic';
 import TabLoading from './TabLoading';
 import { SHOW_LEGACY_PER_PROPERTY_CONTROLS } from '../procurement/procurementFeatureFlags';
@@ -78,7 +84,7 @@ interface MaterialRequest {
     };
 }
 
-type Tab = 'overview' | 'vendor-discovery' | 'tasks' | 'payment-tracker' | 'invoice-control' | 'bounty' | 'requests' | 'vendor_tickets' | 'meeting-assistant' | 'monthly-requisitions' | 'monthly-feedback' | 'site-pricing' | 'history' | 'manage-items' | 'stock-settings' | 'po-generator' | 'settings' | 'profile' | 'grievance';
+type Tab = 'overview' | 'vendor-discovery' | 'tasks' | 'payment-tracker' | 'invoice-control' | 'bounty' | 'requests' | 'vendor_tickets' | 'meeting-assistant' | 'monthly-requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'history' | 'manage-items' | 'stock-settings' | 'po-generator' | 'settings' | 'profile' | 'grievance';
 
 // Shared by the Active Orders status pills and their counts so both read a request the same way.
 const matchesStatusTab = (r: { status?: string }, filter: string) => {
@@ -110,7 +116,13 @@ export default function ProcurementDashboard() {
     const [activities, setActivities] = useState<any[]>([]);
     const [procurementUsers, setProcurementUsers] = useState<any[]>([]);
     const [allProperties, setAllProperties] = useState<any[]>([]);
-    const [dashboardTab, setActiveTabState] = useState<Tab>('overview');
+    const [dashboardTab, setActiveTabState] = useState<Tab>(() => {
+        const tabParam = searchParams?.get('tab') as string | null;
+        if (tabParam === 'urgency-tracker' || tabParam === 'task-sheet') return 'payment-tracker';
+        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance', 'site-pricing', 'meeting-assistant'];
+        if (tabParam && linkableTabs.includes(tabParam)) return tabParam as Tab;
+        return 'overview';
+    });
     // When the dashboard is showing a content page (petty cash), that wins over the tab state.
     const activeTab = dashboardContent !== undefined ? 'petty-cash' as Tab : dashboardTab;
     // Stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
@@ -135,7 +147,7 @@ export default function ProcurementDashboard() {
 
     useEffect(() => {
         const tabParam = searchParams?.get('tab') as string | null;
-        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance'];
+        const linkableTabs = ['overview', 'vendor-discovery', 'tasks', 'payment-tracker', 'invoice-control', 'bounty', 'requests', 'vendor_tickets', 'monthly-requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'history', 'manage-items', 'stock-settings', 'po-generator', 'settings', 'profile', 'grievance'];
         if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-pricing');
         if (canUseMeetingAssistant) linkableTabs.push('meeting-assistant');
         if (tabParam === 'urgency-tracker' || tabParam === 'task-sheet') {
@@ -174,6 +186,9 @@ export default function ProcurementDashboard() {
     const [searchQuery, setSearchQuery] = useState('');
     const [isLoading, setIsLoading] = useState(true);
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Desktop icon rail, remembered per browser (unified app shell, owner 2026-11-30).
+    const [collapsedFlag, writeCollapsed] = useStoredValue('procurement-sidebar-collapsed', '0');
+    const sidebarCollapsed = collapsedFlag === '1';
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [updatingId, setUpdatingId] = useState<string | null>(null);
     const [reassigningId, setReassigningId] = useState<string | null>(null);
@@ -569,22 +584,102 @@ export default function ProcurementDashboard() {
         return ordersScope.filter(r => matchesStatusTab(r, statusFilter));
     }, [ordersScope, statusFilter]);
 
+    // --- Sidebar + header (unified app shell, owner 2026-11-30) ---
+    const raiseGrievance = () => {
+        setActiveTab('grievance');
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', 'grievance');
+        url.searchParams.set('action', 'create');
+        window.history.pushState({}, '', url.toString());
+    };
+    const openTab = (id: Tab) => {
+        if (dashboardContent !== undefined) navigateDashboard(id); else setActiveTab(id);
+        setSidebarOpen(false);
+    };
+    const countBadge = (count: number | undefined, active: boolean) => count === undefined ? undefined : (
+        <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-semibold ${active ? 'bg-primary/15 text-primary' : 'bg-muted text-text-secondary'}`}>{count}</span>
+    );
+    const tabItem = (id: Tab, label: string, group: ShellGroupId, icon: React.ComponentType<{ className?: string }>, count?: number): ShellNavItem => ({
+        id, label, group, icon,
+        active: activeTab === id,
+        badge: countBadge(count, activeTab === id),
+        onSelect: () => {
+            // Active Orders always opens on the Pending queue.
+            if (id === 'requests') setStatusFilter('pending');
+            openTab(id);
+        },
+    });
+    // The old Core Operations / System & Personal sections, sorted into the shell's module groups (same order within a
+    // group). Settings, Profile and Feedback are the shell's pinned account rows.
+    const navItems: ShellNavItem[] = [
+        tabItem('overview', 'Dashboard', 'home', LayoutDashboard),
+        tabItem('tasks', 'Tasks', 'work', ClipboardList),
+        // A page of its own, not a tab: the meeting room needs the whole screen.
+        ...(user?.user_metadata?.organization_id ? [{
+            id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic,
+            onSelect: () => router.push(`/${user.user_metadata.organization_id}/meetings`),
+        }] : []),
+        ...(canUseMeetingAssistant ? [tabItem('meeting-assistant', 'Meeting Assistant', 'work', Mic)] : []),
+        tabItem('vendor-discovery', 'Vendor Discovery (Meera)', 'fin', PhoneCall),
+        tabItem('payment-tracker', 'Payment Tracker', 'fin', IndianRupee),
+        tabItem('invoice-control', 'Invoice Control', 'fin', FileCheck2),
+        tabItem('bounty', 'AOP Bounty', 'fin', Target),
+        tabItem('requests', 'Active Orders', 'fin', Package, activeOrdersCount),
+        tabItem('vendor_tickets', 'Vendor Requests', 'fin', ShoppingBag, sidebarCounts.vendorTickets),
+        tabItem('monthly-requisitions', 'Monthly Requisitions', 'fin', FileSpreadsheet, sidebarCounts.monthlyRequisitions),
+        tabItem('site-budgets', 'Property Budgets', 'fin', IndianRupee),
+        tabItem('requisition-vendors', 'Requisition Vendors', 'fin', Truck),
+        // Per-property rates — superseded by the standard item master (see procurementFeatureFlags)
+        ...(SHOW_LEGACY_PER_PROPERTY_CONTROLS
+            ? [tabItem('site-pricing', 'Site Pricing & Aliases', 'fin', DollarSign, sidebarCounts.sitePricing > 0 ? sidebarCounts.sitePricing : undefined)]
+            : []),
+        tabItem('history', 'Order History', 'fin', CheckCircle2, orderHistoryCount > 0 ? orderHistoryCount : undefined),
+        tabItem('manage-items', 'Manage Items', 'fin', ShoppingCart, sidebarCounts.manageItems > 0 ? sidebarCounts.manageItems : undefined),
+        {
+            ...tabItem('po-generator', 'PO Generator', 'fin', FileText),
+            badge: <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-text-secondary">Coming Soon</span>,
+        },
+        // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
+        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        tabItem('grievance', 'My Grievances', 'people', ShieldCheck),
+        { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        tabItem('monthly-feedback', 'Monthly Feedback Reports', 'insights', MessageSquarePlus),
+        tabItem('stock-settings', 'Stock Settings', 'admin', Box),
+    ];
+    const headerTitle = activeTab === 'requests' ? 'Active Orders' : activeTab.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const userName: string = user?.user_metadata?.full_name || 'Procurement User';
+    const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
+
     // --- Main Render ---
     return (
         <div className="min-h-screen bg-slate-50 flex font-inter text-slate-900 overflow-hidden">
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div 
-                        initial={{ opacity: 0 }} 
-                        animate={{ opacity: 1 }} 
-                        exit={{ opacity: 0 }} 
-                        onClick={() => setSidebarOpen(false)}
-                        className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-40 lg:hidden"
-                    />
-                )}
-            </AnimatePresence>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Procurement"
+                ariaLabel="Procurement"
+                // Owner 2026-11-30: the same three quick-action tiles every console has (same handlers as the header / nav)
+                quickActions={[
+                    { id: 'grievance', label: 'Grievance', icon: Plus, title: 'Raise HR Request / Grievance', onSelect: raiseGrievance },
+                    { id: 'orders', label: 'Orders', icon: Package, title: 'Active Orders', onSelect: () => navItems.find(i => i.id === 'requests')?.onSelect?.() },
+                    { id: 'requisitions', label: 'Requisitions', icon: FileSpreadsheet, title: 'Monthly Requisitions', onSelect: () => navItems.find(i => i.id === 'monthly-requisitions')?.onSelect?.() },
+                ]}
+                items={navItems}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => openTab('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => openTab('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: userName, detail: 'Access: Procurement', photoUrl: userPhoto }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => writeCollapsed(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
-            <aside className={`fixed inset-y-0 left-0 z-50 w-72 bg-white border-r border-slate-300 transition-transform duration-300 transform ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}>
+            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
+
+            {/* Toast, delete confirm and status pop-ups (they used to sit inside the old sidebar) */}
                 <Toast 
                     message={notification?.message || ''} 
                     type={notification?.type || 'info'} 
@@ -632,256 +727,46 @@ export default function ProcurementDashboard() {
           }}
         />
 
-                <div className="h-full flex flex-col pt-4">
-                    <button onClick={() => setSidebarOpen(false)} className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-slate-100 transition-colors">
-                        <X className="w-5 h-5 text-slate-400" />
-                    </button>
-                    <div className="px-10 mb-10 mt-6 flex flex-col items-start">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-10 w-auto object-contain mb-1" />
-                        <p className="text-[11px] text-slate-400 font-bold uppercase tracking-[0.4em] leading-relaxed mb-6">Procurement</p>
-                        <div className="h-[2px] w-full bg-slate-100 mb-6 hidden lg:block" />
-                    </div>
+            <main className={`flex-1 min-w-0 min-h-screen flex flex-col bg-slate-50 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
-                    <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                        <div className="mb-8">
-                            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                                <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                                Core Operations
-                            </p>
-                            <div className="space-y-1">
-                                {[
-                                    {
-                                        id: 'vendor-discovery',
-                                        icon: PhoneCall,
-                                        label: 'Vendor Discovery (Meera)'
-                                    },
-                                    { 
-                                        id: 'overview', 
-                                        icon: LayoutDashboard, 
-                                        label: 'Dashboard' 
-                                    },
-                                    { id: 'tasks', icon: ClipboardList, label: 'Tasks' },
-                                    { 
-                                        id: 'payment-tracker', 
-                                        icon: IndianRupee, 
-                                        label: 'Payment Tracker',
-                                    },
-                                    { 
-                                        id: 'invoice-control', 
-                                        icon: FileCheck2, 
-                                        label: 'Invoice Control',
-                                    },
-                                    { 
-                                        id: 'bounty', 
-                                        icon: Target, 
-                                        label: 'AOP Bounty',
-                                    },
-                                    { 
-                                        id: 'requests', 
-                                        icon: Package, 
-                                        label: 'Active Orders',
-                                        count: activeOrdersCount
-                                    },
-                                    { 
-                                        id: 'vendor_tickets', 
-                                        icon: ShoppingBag, 
-                                        label: 'Vendor Requests',
-                                        count: sidebarCounts.vendorTickets
-                                    },
-                                    // A page of its own, not a tab: the meeting room needs the whole screen.
-                                    ...(user?.user_metadata?.organization_id ? [{
-                                        id: 'meetings',
-                                        icon: Mic,
-                                        label: 'Meetings (Ira)',
-                                        href: `/${user.user_metadata.organization_id}/meetings`,
-                                    }] : []),
-                                    ...(canUseMeetingAssistant ? [{
-                                        id: 'meeting-assistant',
-                                        icon: Mic,
-                                        label: 'Meeting Assistant',
-                                    }] : []),
-                                    { 
-                                        id: 'monthly-requisitions', 
-                                        icon: FileSpreadsheet, 
-                                        label: 'Monthly Requisitions',
-                                        count: sidebarCounts.monthlyRequisitions
-                                    },
-                                    { 
-                                        id: 'monthly-feedback', 
-                                        icon: MessageSquarePlus, 
-                                        label: 'Monthly Feedback Reports'
-                                    },
-                                    // Per-property rates — superseded by the standard item master (see procurementFeatureFlags)
-                                    ...(SHOW_LEGACY_PER_PROPERTY_CONTROLS ? [{
-                                        id: 'site-pricing',
-                                        icon: DollarSign,
-                                        label: 'Site Pricing & Aliases',
-                                        count: sidebarCounts.sitePricing > 0 ? sidebarCounts.sitePricing : undefined
-                                    }] : []),
-                                    { 
-                                        id: 'history', 
-                                        icon: CheckCircle2, 
-                                        label: 'Order History',
-                                        count: orderHistoryCount > 0 ? orderHistoryCount : undefined
-                                    },
-                                    { 
-                                        id: 'manage-items', 
-                                        icon: ShoppingCart, 
-                                        label: 'Manage Items',
-                                        count: sidebarCounts.manageItems > 0 ? sidebarCounts.manageItems : undefined
-                                    },
-                                    {
-                                        id: 'stock-settings',
-                                        icon: Box,
-                                        label: 'Stock Settings'
-                                    },
-                                    { 
-                                        id: 'po-generator', 
-                                        icon: FileText, 
-                                        label: 'PO Generator',
-                                        isComingSoon: true
-                                    },
-                                ].map((item: any) => (
-                                    <button
-                                        key={item.id}
-                                        onClick={() => {
-                                            if (item.href) { router.push(item.href); return; }
-                                            // Active Orders always opens on the Pending queue.
-                                            if (item.id === 'requests') setStatusFilter('pending');
-                                            if (dashboardContent !== undefined) navigateDashboard(item.id); else setActiveTab(item.id as Tab);
-                                            setSidebarOpen(false);
-                                        }}
-                                        className={`w-full flex items-center justify-between px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === item.id 
-                                            ? 'bg-primary text-white shadow-md' 
-                                            : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'}`}
-                                    >
-                                        <div className="flex items-center gap-3 min-w-0">
-                                            <item.icon className="w-4 h-4 flex-shrink-0" />
-                                            <span className="truncate">{item.label}</span>
-                                        </div>
-
-                                        {item.isComingSoon ? (
-                                            <span className="ml-auto px-1.5 py-0.5 rounded-full text-[9px] font-black bg-slate-100 text-slate-500 uppercase tracking-wider">
-                                                Coming Soon
-                                            </span>
-                                        ) : item.count !== undefined && item.count !== null ? (
-                                            <span className={`ml-auto px-2 py-0.5 rounded-full text-xs font-semibold transition-all ${
-                                                activeTab === item.id 
-                                                    ? 'bg-white/20 text-white font-bold' 
-                                                    : 'bg-slate-100 text-slate-500'
-                                            }`}>
-                                                {item.count}
-                                            </span>
-                                        ) : null}
-                                    </button>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={headerTitle}
+                    subtitle={
+                        activeTab === 'overview' ? 'Operational Overview' :
+                        activeTab === 'vendor-discovery' ? 'Meera finds, calls and ranks vendors' :
+                        activeTab === 'tasks' ? 'Your team task board' :
+                        activeTab === 'payment-tracker' ? 'PO Compilation, Alignments & Status' :
+                        activeTab === 'invoice-control' ? 'Vendor invoices, PO matching & payment plans' :
+                        activeTab === 'bounty' ? 'What this month\'s AOP still needs from you' :
+                        activeTab === 'meeting-assistant' ? 'Record a meeting, get the notes and tasks' :
+                        activeTab === 'manage-items' ? `Catalog · ${stats.total} Items` :
+                        activeTab === 'stock-settings' ? 'Old stock list or requisition items, per property' :
+                        activeTab === 'po-generator' ? 'AI Purchase Order Processor' :
+                        activeTab === 'requests' ? `${statusFilter === 'all' ? 'All Requests' : statusFilter} · ${filteredRequests.length} Items` :
+                        `Awaiting Fulfillment · ${stats.pending} Items`
+                    }
+                    hideTitleOnMobile
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    property={dropdownProperties.length > 0 ? (
+                        <div className="relative hidden lg:block">
+                            <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                            <select
+                                value={propertyFilter}
+                                onChange={(e) => setPropertyFilter(e.target.value)}
+                                className="pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-700 outline-none focus:ring-4 focus:ring-primary/10 transition-all appearance-none cursor-pointer min-w-[180px]"
+                            >
+                                <option value="all">All Properties</option>
+                                {dropdownProperties.map((p: any) => (
+                                    <option key={p.id} value={p.id}>{p.name}</option>
                                 ))}
-                            </div>
+                            </select>
+                            <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400 pointer-events-none" />
                         </div>
-
-                        <div className="mb-8">
-                            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                                <span className="w-0.5 h-3 bg-slate-300 rounded-full"></span>
-                                System & Personal
-                            </p>
-                            <div className="space-y-1">
-                                {[
-                                    { id: 'grievance', icon: ShieldCheck, label: 'My Grievances' },
-                                    { id: 'settings', icon: Settings, label: 'Settings' },
-                                    { id: 'profile', icon: UserCircle, label: 'Profile' },
-                                ].map((item) => (
-                                    <button
-                                        key={item.id}
-                                        onClick={() => { if (dashboardContent !== undefined) navigateDashboard(item.id); else setActiveTab(item.id as Tab); setSidebarOpen(false); }}
-                                        className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl font-bold text-sm transition-all ${activeTab === item.id 
-                                            ? 'bg-primary text-white shadow-md' 
-                                            : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'}`}
-                                    >
-                                        <item.icon className="w-4 h-4" />
-                                        {item.label}
-                                    </button>
-                                ))}
-                            <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                            </div>
-                        </div>
-
-
-</nav>
-
-                    <div className="px-6 py-6 border-t border-slate-100 mt-auto flex-shrink-0 bg-slate-50/50">
-                        <div className="flex items-center gap-4 mb-6">
-                            <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center text-primary font-black shadow-sm border border-slate-200 text-lg">
-                                {user?.email?.[0].toUpperCase() || 'P'}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-sm font-black text-slate-900 truncate">{user?.user_metadata?.full_name || 'Procurement User'}</p>
-                                <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest">Access: Procurement</p>
-                            </div>
-                        </div>
-                        <div className="flex items-center justify-between">
-                            <button onClick={() => setShowFeedbackModal(true)} className="flex items-center gap-2 text-slate-500 hover:text-primary transition-all font-black text-[10px] uppercase tracking-widest group">
-                                <MessageSquarePlus className="w-3.5 h-3.5 group-hover:scale-110 transition-transform" />
-                                Feedback
-                            </button>
-
-            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-
-                            <button onClick={() => setShowSignOutModal(true)} className="flex items-center gap-2 text-rose-500 hover:text-rose-600 transition-all font-black text-[10px] uppercase tracking-widest group">
-                                <LogOut className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
-                                Sign Out
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </aside>
-
-            <main className="flex-1 lg:ml-72 min-h-screen flex flex-col bg-slate-50 overflow-y-auto">
-
-                <header className="h-20 bg-white/80 backdrop-blur-md border-b border-slate-200 sticky top-0 z-40 px-8 flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                        <button onClick={() => setSidebarOpen(true)} className="lg:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-xl">
-                            <Menu className="w-6 h-6" />
-                        </button>
-                        <div className="hidden xl:block">
-                            <h1 className="text-2xl font-black text-slate-900 leading-none mb-1 capitalize">
-                                {activeTab === 'requests' ? 'Active Orders' : activeTab.replace(/-/g, ' ')}
-                            </h1>
-                            <p className="text-[10px] text-slate-400 font-black uppercase tracking-widest">
-                                {activeTab === 'overview' ? 'Operational Overview' :
-                                 activeTab === 'vendor-discovery' ? 'Meera finds, calls and ranks vendors' :
-                                 activeTab === 'tasks' ? 'Your team task board' :
-                                 activeTab === 'payment-tracker' ? 'PO Compilation, Alignments & Status' :
-                                 activeTab === 'invoice-control' ? 'Vendor invoices, PO matching & payment plans' :
-                                 activeTab === 'bounty' ? 'What this month\'s AOP still needs from you' :
-                                 activeTab === 'meeting-assistant' ? 'Record a meeting, get the notes and tasks' :
-                                 activeTab === 'manage-items' ? `Catalog · ${stats.total} Items` :
-                                 activeTab === 'stock-settings' ? 'Old stock list or requisition items, per property' :
-                                 activeTab === 'po-generator' ? 'AI Purchase Order Processor' :
-                                 activeTab === 'requests' ? `${statusFilter === 'all' ? 'All Requests' : statusFilter} · ${filteredRequests.length} Items` :
-                                 `Awaiting Fulfillment · ${stats.pending} Items`}
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex items-center gap-6">
-                        <div className="hidden lg:flex items-center gap-4">
-                            {dropdownProperties.length > 0 && (
-                                <div className="relative">
-                                    <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                                    <select
-                                        value={propertyFilter}
-                                        onChange={(e) => setPropertyFilter(e.target.value)}
-                                        className="pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-700 outline-none focus:ring-4 focus:ring-primary/10 transition-all appearance-none cursor-pointer min-w-[180px]"
-                                    >
-                                        <option value="all">All Properties</option>
-                                        {dropdownProperties.map((p: any) => (
-                                            <option key={p.id} value={p.id}>{p.name}</option>
-                                        ))}
-                                    </select>
-                                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-3 h-3 text-slate-400 pointer-events-none" />
-                                </div>
-                            )}
-
-                            <div className="relative w-64 xl:w-80">
+                    ) : undefined}
+                    actions={
+                        <>
+                            <div className="relative hidden w-64 lg:block xl:w-80">
                                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-300" />
                                 <input
                                     type="text"
@@ -891,30 +776,22 @@ export default function ProcurementDashboard() {
                                     className="w-full pl-11 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-bold placeholder:text-slate-300 outline-none focus:ring-4 focus:ring-primary/10 transition-all"
                                 />
                             </div>
-                        </div>
-
-                        <div className="flex items-center gap-4">
                             <button
-                                onClick={() => {
-                                    setActiveTab('grievance');
-                                    const url = new URL(window.location.href);
-                                    url.searchParams.set('tab', 'grievance');
-                                    url.searchParams.set('action', 'create');
-                                    window.history.pushState({}, '', url.toString());
-                                }}
+                                onClick={raiseGrievance}
                                 className="flex items-center gap-1.5 px-3 py-2 bg-[#587e85] hover:bg-[#48686e] text-white rounded-xl text-xs font-bold transition-all shadow-xs active:scale-95 shrink-0"
                                 title="Raise HR Request / Grievance"
                             >
                                 <Plus className="w-4 h-4" />
                                 <span className="hidden sm:inline">Raise Grievance</span>
                             </button>
-                            <NotificationBell />
-                            <div className="w-10 h-10 bg-slate-50 border border-slate-200 rounded-2xl flex items-center justify-center text-slate-400 font-black text-sm">
-                                {user?.email?.[0].toUpperCase() || 'P'}
-                            </div>
-                        </div>
-                    </div>
-                </header>
+                        </>
+                    }
+                    user={{ name: userName, photoUrl: userPhoto }}
+                    onProfile={() => openTab('profile')}
+                    onSettings={() => openTab('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
                 {dashboardContent ?? (<>
 
 
@@ -988,7 +865,20 @@ export default function ProcurementDashboard() {
                                 user={user}
                                 organizationId={userOrgId || user?.user_metadata?.organization_id}
                                 userRole={isAdmin ? 'org_super_admin' : (user?.user_metadata?.role || 'procurement')}
+                                onNavigateToBudgets={() => setActiveTab('site-budgets')}
                                 onNavigateToFeedback={() => setActiveTab('monthly-feedback')}
+                            />
+                        )}
+                        {activeTab === 'site-budgets' && (userOrgId || user?.user_metadata?.organization_id) && (
+                            <PropertyBudgetsTab
+                                user={user}
+                                organizationId={userOrgId || user?.user_metadata?.organization_id}
+                                properties={allProperties}
+                            />
+                        )}
+                        {activeTab === 'requisition-vendors' && (userOrgId || user?.user_metadata?.organization_id) && (
+                            <RequisitionVendorsTab
+                                organizationId={userOrgId || user?.user_metadata?.organization_id}
                             />
                         )}
                         {activeTab === 'monthly-feedback' && (
@@ -1187,33 +1077,17 @@ function ActivityRow({ log }: any) {
 }
 
 function ManageItemsTab({ organizationId, propertyId, isProcurementUser }: any) {
-    const [showModal, setShowModal] = useState(true);
-
     return (
-        <div className="relative min-h-[80vh]">
+        <div className="w-full min-w-0">
             <ProcurementCatalogModal 
-                isOpen={showModal}
-                onClose={() => setShowModal(false)}
+                isOpen={true}
+                inline={true}
+                onClose={() => {}}
                 ticketId="dashboard_catalog_management"
                 propertyId={propertyId}
                 organizationId={organizationId}
                 isProcurementUser={isProcurementUser}
             />
-            {!showModal && (
-                <div className="flex flex-col items-center justify-center py-32 text-center">
-                    <div className="w-20 h-20 bg-slate-100 rounded-[2.5rem] flex items-center justify-center mb-6">
-                        <ShoppingCart className="w-10 h-10 text-slate-300" />
-                    </div>
-                    <h3 className="text-xl font-black text-slate-900">Catalog Closed</h3>
-                    <p className="text-slate-400 font-bold uppercase tracking-widest text-[10px] mt-2">Click below to reopen the catalog manager</p>
-                    <button 
-                        onClick={() => setShowModal(true)}
-                        className="mt-8 px-8 py-4 bg-primary text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-xl shadow-primary/20 hover:-translate-y-1 transition-all"
-                    >
-                        Open Catalog
-                    </button>
-                </div>
-            )}
         </div>
     );
 }

@@ -1,42 +1,58 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { Ban, Download, ExternalLink, FileText, Paperclip, PencilLine, ScanText, Search, Unlink } from 'lucide-react';
-import { DEFENCE_OPTIONS, EDUCATION_TYPES, NO_QUALIFICATION } from '@/backend/lib/candidates/filters';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
-    BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, originLabel, RECORD_STATUSES, STAGE_LABELS, STATUS_LABELS, TEXT_STATUS_LABELS,
+    BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
     type BlacklistReason, type CandidateRecord, type Position, type RecordStatus, type ResumeFile, type ResumeFilesResponse, type Stage,
 } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import CallsTab from './CallsTab';
-import { formatDate, formatInr, formatMonths, formatNotice, STATUS_DOT } from './format';
-import { OutreachSection } from './OutreachPanel';
+import AssignmentsTab from './AssignmentsTab';
+import { MessageLog, RemoveDataButton } from './PrivacyControls';
+import AssessmentSender from './AssessmentSender';
+import { formatDate, formatMonths, STATUS_DOT } from './format';
+import { InterviewsList } from './InterviewScheduler';
+import { StageChip, useStages } from './stage-ui';
+import { findStage, unlistedStage } from '@/backend/lib/candidates/stage-list';
 import { PipelineStrip, PositionFitCard, type PipelineContext } from './PipelineContext';
-import { ActivityTimeline, BlacklistedTag, BTN_DANGER_FILLED, REMARK_MAX, statusNeedsRemark } from './Remarks';
-import { WorkedOut } from './ResultCard';
+import { ActivityTimeline, BlacklistedTag, CandidateRemarks, BTN_DANGER_FILLED, REMARK_MAX, statusNeedsRemark } from './Remarks';
+import { JobApplicationTag, RoundAvatar } from './ResultCard';
+import { DetailTile, DrawerHead } from './drawer-kit';
+import SourceProfile from './SourceProfile';
+import BulkOutreachDialog from './BulkOutreachDialog';
+import { CandidateApplications, CandidateOverviewDetails, CandidateScorecards } from './CandidateOverview';
+import CandidateApproval from './CandidateApproval';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
-import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, Drawer, EmptyState, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
-
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
-    return (
-        <div className="min-w-0">
-            <dt className="text-xs font-medium text-text-secondary">{label}</dt>
-            <dd className="mt-0.5 break-words text-sm font-medium text-text-primary">{value || <span className="font-normal text-text-tertiary">Not on record</span>}</dd>
-        </div>
-    );
-}
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
 type Files = { candidateId: string; files: ResumeFile[]; error: string };
-type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'calls';
+type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
+export type CandidateTab = Tab;
 /** The inline form open under the header, if any. */
-type Panel = null | 'status' | 'positions' | 'blacklist' | 'outreach';
+type Panel = null | 'status' | 'positions' | 'blacklist' | 'assessment';
 /** The mockup's small header buttons (36 px, 13 px text). */
-const BTN_SM = 'h-9 rounded-xl px-3 text-[13px]';
+const BTN_SM = 'h-9 rounded-[10px] px-3.5 text-[13px]';
+/** Reference layout (owner 2026-11-25): small square outline buttons in the header, and the "‹ ›" walkers. */
+const BTN_OUTLINE = 'inline-flex h-9 shrink-0 items-center justify-center gap-x-1.5 rounded-[10px] border border-border bg-surface px-3 text-[13px] font-semibold text-text-primary transition-[background-color,transform] duration-200 hover:-translate-y-px hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0';
+const NAV_BTN = 'inline-flex h-8 w-8 items-center justify-center rounded-[10px] border border-border bg-surface text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-40';
+/** The section tabs (owner 2026-11-30 revamp): an underline under the open one, a small count pill beside the label. */
+const TAB = 'inline-flex h-10 shrink-0 items-center gap-x-1.5 whitespace-nowrap border-b-2 px-3 text-[13px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1';
+const TAB_ON = 'border-primary font-semibold text-primary-dark dark:text-primary';
+const TAB_OFF = 'border-transparent font-medium text-text-secondary hover:text-text-primary';
+const TAB_COUNT = 'inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary/10 px-1.5 text-[11px] font-bold tabular-nums text-primary-dark dark:text-primary';
+/** The status pill's tint: green while the person is in play, red when rejected, amber on hold, grey otherwise. */
+const statusPill = (s: RecordStatus) => (
+    s === 'rejected' ? 'bg-red-50 text-red-800 dark:bg-red-950/40 dark:text-red-200'
+        : s === 'on_hold' ? 'bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200'
+        : s === 'not_responding' || s === 'others' ? 'bg-muted text-text-primary'
+        : 'bg-green-50 text-green-800 dark:bg-green-950/40 dark:text-green-200'
+);
+/** The contact pills on the right panel: light green with teal text. */
+const CONTACT_PILL = 'inline-flex max-w-full items-center rounded-full bg-primary/10 pl-2.5 text-[13px] font-medium text-primary-dark dark:text-primary-light';
 
 /** Email and phone with the middle hidden, as the panel's meta line shows them. */
-const maskEmail = (email: string) => { const [user, domain] = email.split('@'); return domain && user.length > 3 ? `${user.slice(0, 3)}•••@${domain}` : email; };
-const maskPhone = (phone: string) => (phone.length > 6 ? `${phone.slice(0, 2)}•••• ${phone.slice(-4)}` : phone);
 
 /**
  * One candidate's panel (owner 2026-11-15, to the mockup): the person at the top with the actions that matter
@@ -44,7 +60,7 @@ const maskPhone = (phone: string) => (phone.length > 6 ? `${phone.slice(0, 2)}�
  * A status change opens "Change status" inline: "Others" needs a remark. Nothing here changes by accident: every
  * action is a click on a named button, and every one of them is in the history.
  */
-export default function CandidateDetails({ record, open, onClose, onEdit, orgId, onChanged, keywords = [], pipeline = null }: {
+export default function CandidateDetails({ record, open, onClose, onEdit, orgId, onChanged, keywords = [], pipeline = null, showTab = null, positionPicker }: {
     record: CandidateRecord; open: boolean; onClose: () => void; onEdit: () => void;
     orgId: string;
     /**
@@ -54,28 +70,37 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     pipeline?: PipelineContext | null;
     /** Something changed (status, resume, blacklist, position): the lists behind the panel refetch. */
     onChanged?: () => void;
+    positionPicker?: React.ReactNode;
     /** The search's keywords, marked in the resume's text. */
     keywords?: string[];
+    /** Owner 2026-11-25: open on this tab (a new nonce asks again, e.g. "Send assessment" from a pipeline card). */
+    showTab?: { tab: Tab; nonce: number } | null;
 }) {
     const { notify, reportError } = useUi();
 
     // The lists hand over a record without the resume fields or the blacklist entry: fetch the full record once per opening.
     const [full, setFull] = useState<{ id: string; record: CandidateRecord } | null>(null);
-    const needsFull = open && (record.extras === undefined || record.blacklist === undefined) && full?.id !== record.id;
+    const [removalAccess, setRemovalAccess] = useState<{ orgId: string; recordId: string } | null>(null);
+    const [refreshNonce, setRefreshNonce] = useState(0);
+    const [refreshed, setRefreshed] = useState(0);
     useEffect(() => {
-        if (!needsFull) return;
+        if (!open) return;
         const ctrl = new AbortController();
-        void api<{ record: CandidateRecord }>(`/api/candidates/${encodeURIComponent(record.id)}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ record: CandidateRecord; canRemoveData?: boolean }>(`/api/candidates/${encodeURIComponent(record.id)}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
-            if (res.ok) setFull({ id: record.id, record: res.data.record });
+            setRefreshed(refreshNonce);
+            if (res.ok) {
+                setFull({ id: record.id, record: res.data.record });
+                setRemovalAccess(res.data.canRemoveData ? { orgId, recordId: record.id } : null);
+            }
             else if (res.noAccess) reportError(res);
+            else if (refreshNonce) notify(res.error, 'error');
         });
         return () => ctrl.abort();
-    }, [needsFull, record.id, orgId, reportError]);
+    }, [open, record.id, orgId, refreshNonce, notify, reportError]);
     const r: CandidateRecord = full?.id === record.id
         ? { ...record, ...full.record, keywordHits: record.keywordHits ?? full.record.keywordHits, resumeSnippet: record.resumeSnippet ?? full.record.resumeSnippet }
         : record;
-    const x = r.extras;
     const replace = (saved: CandidateRecord) => { setFull({ id: record.id, record: saved }); onChanged?.(); };
 
     const [tab, setTab] = useState<Tab>('overview');
@@ -88,11 +113,21 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     // Opening one closes the others, and moving to another tab, closing the panel or opening another candidate closes
     // it: a form never stays open behind the user's back, and the next one opens with its defaults.
     const [panel, setPanel] = useState<Panel>(null);
+    const [sendApplication, setSendApplication] = useState<{ positionId?: string } | null>(null);
     const [picking, setPicking] = useState(false);
     const closeForms = () => { setPanel(null); setPicking(false); };
     const goTo = (next: Tab) => { closeForms(); setTab(next); };
-    const [seenFor, setSeenFor] = useState(`${record.id}:${open}`);
-    if (seenFor !== `${record.id}:${open}`) { setSeenFor(`${record.id}:${open}`); closeForms(); }
+    const tabRequest = showTab?.nonce ?? null;
+    const [seenTabRequest, setSeenTabRequest] = useState<number | null>(null);
+    const profileKey = `${record.id}:${open}`;
+    const [seenProfile, setSeenProfile] = useState(profileKey);
+    if (profileKey !== seenProfile || (open && showTab && tabRequest !== seenTabRequest)) {
+        setSeenProfile(profileKey);
+        closeForms();
+        setSendApplication(null);
+        setTab(open && showTab && tabRequest !== seenTabRequest ? showTab.tab : 'overview');
+        setSeenTabRequest(tabRequest);
+    }
 
     // The candidate's resume files.
     const [nonce, setNonce] = useState(0);
@@ -101,12 +136,23 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     useEffect(() => {
         if (!open) return;
         const ctrl = new AbortController();
-        void api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, candidateId: r.candidateId, pageSize: 20 })}`, { signal: ctrl.signal }).then(res => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        async function loadFiles(polling = false) {
+            if (polling && document.visibilityState === 'hidden') { timer = setTimeout(() => void loadFiles(true), 15_000); return; }
+            const res = await api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, candidateId: r.candidateId, pageSize: 20 })}`, { signal: ctrl.signal });
             if (ctrl.signal.aborted) return;
-            if (!res.ok) { if (res.noAccess) reportError(res); setLoaded({ candidateId: r.candidateId, files: [], error: res.error }); return; }
+            if (!res.ok) {
+                if (res.noAccess) reportError(res);
+                else if (polling) { timer = setTimeout(() => void loadFiles(true), 15_000); return; }
+                setLoaded({ candidateId: r.candidateId, files: [], error: res.error });
+                return;
+            }
             setLoaded({ candidateId: r.candidateId, files: res.data.files, error: '' });
-        });
-        return () => ctrl.abort();
+            if (res.data.files.some(applicationResumePending)) timer = setTimeout(() => void loadFiles(true), 15_000);
+            else if (polling) setRefreshNonce(n => n + 1);
+        }
+        void loadFiles();
+        return () => { ctrl.abort(); clearTimeout(timer); };
     }, [open, filesKey, orgId, r.candidateId, reportError]);
     const mine = loaded?.candidateId === r.candidateId ? loaded : null;
     const files = mine?.files ?? [];
@@ -179,72 +225,106 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         notify(method === 'POST' ? `${r.fullName} is blacklisted and hidden from searches` : `${r.fullName} is back in the searches`, 'success');
     };
 
-    const qualifications = x ? [x.ugQualification, x.pgQualification, x.ppgQualification].filter(q => q && q.toLowerCase() !== NO_QUALIFICATION) : [];
-    const resumeRows: [string, React.ReactNode][] = x ? [
-        ['Industry', x.industry],
-        ['Education', qualifications.join(', ')],
-        ['Institute', x.institute],
-        ['Degree completed', x.degreeYear ? String(x.degreeYear) : null],
-        ['Education type', EDUCATION_TYPES.find(t => t.id === x.educationType)?.label],
-        ['Would move to', x.preferredLocations.join(', ')],
-        ['Career break', x.careerBreak === null ? null : x.careerBreak ? 'Yes' : 'No'],
-        ['Defence background', DEFENCE_OPTIONS.find(d => d.id === x.defenceBackground)?.label],
-        ['Serving notice', x.servingNotice === null ? null : x.servingNotice ? 'Yes' : 'No'],
-    ].filter(([, value]) => !!value) as [string, React.ReactNode][] : [];
-    const headline = [[r.currentDesignation, r.currentOrganization].filter(Boolean).join(' @ '), r.location, [r.totalExpMonths !== null && `${formatMonths(r.totalExpMonths)} total`, r.relevantExpMonths !== null && `${formatMonths(r.relevantExpMonths)} relevant`].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
-    const meta = [r.email && maskEmail(r.email), r.phone && maskPhone(r.phone), r.sourcingDate && `sourced ${formatDate(r.sourcingDate)}${r.candidateSource ? ` via ${r.candidateSource}` : ''}`].filter(Boolean).join(' · ');
+    const headline = [[r.currentDesignation, r.currentOrganization].filter(Boolean).join(' @ '), [r.totalExpMonths !== null && `${formatMonths(r.totalExpMonths)} total`, r.relevantExpMonths !== null && `${formatMonths(r.relevantExpMonths)} relevant`].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
     const hits = r.keywordHits ?? [];
+    // Owner 2026-11-25 (reference layout): the small label/value pairs under the name, only the ones on record.
+    const facts: [string, string][] = [
+        ['Added on', formatDate(r.createdAt)],
+        ...(pipeline ? [['Position', pipeline.position.title] as [string, string]] : []),
+    ];
+    const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
+    const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
+    const openJobApplication = (positionId = pipeline?.position.id) => setSendApplication({ positionId });
+    const MENU_ITEM = 'flex h-9 w-full items-center rounded-lg px-3 text-left text-[13px] font-semibold text-text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 
+    // Phase 4 (owner 2026-11-30): the header is the shared DrawerHead, the same block the hiring request drawer and ECHO use.
     const header = (
-        <div className="px-5 pb-0 pt-5 sm:px-6 sm:pt-6">
-            <div className="flex items-start gap-x-3.5 pr-10">
-                <Avatar name={r.fullName} size="lg" />
-                <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="font-display text-xl font-bold leading-tight text-text-primary">{r.fullName}</span>
+        <DrawerHead pad="px-5 pb-0 pt-4 sm:px-6" reserveClose={!pipeline}
+            /* Previous / next among the people the panel was opened among (from the Pipeline tab): "‹ ›  1 out of 56". */
+            top={pipeline && (
+                <div className="mb-3 flex min-h-8 items-center gap-x-1.5 pr-10">
+                    <button type="button" onClick={() => pipeline.onPrev?.()} disabled={!pipeline.onPrev} aria-label="Previous candidate" title="Previous candidate" className={NAV_BTN}><ChevronLeft className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => pipeline.onNext?.()} disabled={!pipeline.onNext} aria-label="Next candidate" title="Next candidate" className={NAV_BTN}><ChevronRight className="h-4 w-4" /></button>
+                    <span className="ml-1.5 text-xs tabular-nums text-text-secondary" aria-live="polite">
+                        <span className="font-semibold text-text-primary">{pipeline.index}</span> out of {pipeline.total}<span className="text-text-tertiary"> · {pipeline.scopeLabel}</span>
+                    </span>
+                </div>
+            )}
+            /* The avatar, drawn large (72 px) and round for the profile, tinted like the cards. */
+            visual={<span className="shrink-0 [&>span]:h-[72px] [&>span]:w-[72px] [&>span]:text-2xl"><RoundAvatar name={r.fullName} size="xl" /></span>}
+            title={r.fullName}
+            pills={<>
+                        <button type="button" onClick={openStatus} aria-expanded={statusOpen} aria-label={`Status: ${STATUS_LABELS[r.status]}. Change status`} title="Change status"
+                            className={`inline-flex h-7 items-center gap-x-1.5 rounded-full px-2.5 text-xs font-semibold transition-[filter] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1 ${statusPill(r.status)}`}>
+                            <span className={`h-2 w-2 rounded-full ${STATUS_DOT[r.status]}`} aria-hidden />{STATUS_LABELS[r.status]}<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
+                        </button>
                         {r.hasResume === true && <Tag tone="success" icon={FileText}>Resume{files.length > 1 ? ` · ${files.length}` : ''}</Tag>}
                         {r.hasResume === false && <Tag>No resume</Tag>}
+                        {r.hasJobApplication && <JobApplicationTag />}
+                        {files.some(applicationResumePending) && <Tag tone="info"><Spinner className="h-3 w-3" />Reading résumé</Tag>}
                         <MembershipCount orgId={orgId} record={r} nonce={membershipNonce} />
                         {r.blacklisted && <BlacklistedTag entry={r.blacklist} />}
-                    </div>
-                    {headline && <p className="mt-0.5 text-sm text-text-primary">{headline}</p>}
-                    {meta && <p className="mt-0.5 text-xs text-text-secondary">{meta}</p>}
-                </div>
-                <button type="button" onClick={() => { closeForms(); onEdit(); }} className={`${BTN_GHOST} -mt-1 shrink-0`} title="Edit details"><PencilLine className="h-4 w-4" />Edit</button>
-            </div>
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-                <button type="button" onClick={openStatus} aria-expanded={statusOpen} className={`${BTN_SECONDARY} ${BTN_SM} gap-x-2 ring-[1.5px] ring-inset ring-primary`}>
-                    <span className={`h-2 w-2 rounded-full ${STATUS_DOT[r.status]}`} aria-hidden />{STATUS_LABELS[r.status]}<span className="text-text-tertiary" aria-hidden>▾</span>
-                </button>
-                <button type="button" onClick={togglePositions} aria-expanded={positionsOpen} className={`${BTN_PRIMARY} ${BTN_SM}`}>Add to position</button>
-                <button type="button" onClick={() => { goTo('activity'); setFocusRemark(n => n + 1); }} className={`${BTN_SECONDARY} ${BTN_SM}`}>Add remark</button>
-                <button type="button" onClick={() => { goTo('resume'); setPicking(true); }} className={`${BTN_SECONDARY} ${BTN_SM}`}>Attach a resume</button>
-                {!r.blacklisted && (
-                    <button type="button" onClick={() => { setPicking(false); setPanel(panel === 'outreach' ? null : 'outreach'); }} aria-expanded={panel === 'outreach'} className={`${BTN_SECONDARY} ${BTN_SM}`} title="Tell the candidate on WhatsApp">Send update</button>
-                )}
-                {r.blacklist !== undefined && !r.blacklisted && (
-                    <button type="button" onClick={toggleBlacklist} aria-expanded={blacklistOpen} className="ml-auto inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-error hover:bg-error/[.08]">Blacklist…</button>
-                )}
-            </div>
-            <div role="tablist" aria-label="Candidate sections" className="mt-4 flex flex-wrap">
-                {([['overview', 'Overview', null], ['resume', 'Resume', files.length || null], ['activity', 'Activity', null], ['positions', 'Positions', null], ['calls', 'Calls', null]] as const).map(([id, label, n]) => (
-                    <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => goTo(id)}
-                        className={`-mb-px mr-5 h-10 border-b-2 px-0.5 text-sm font-semibold transition-colors ${tab === id ? 'border-primary text-text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'}`}>
-                        {label}{n ? <span className="ml-1.5 text-xs font-medium text-text-tertiary">{n}</span> : null}
+            </>}
+            meta={headline}
+            /* Small grey labels over bold values, each on a light tile, side by side. */
+            tiles={facts.map(([label, value]) => <DetailTile key={label} label={label} value={value} />)}
+            actions={<>
+                    <button type="button" onClick={() => { setRefreshNonce(n => n + 1); setNonce(n => n + 1); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); setMembershipNonce(n => n + 1); onChanged?.(); }}
+                        disabled={refreshed !== refreshNonce} aria-label="Refresh profile" title="Refresh profile" className={BTN_OUTLINE}>
+                        <RefreshCw className={`h-4 w-4 ${refreshed !== refreshNonce ? 'animate-spin' : ''}`} aria-hidden />
+                    </button>
+                    <button type="button" onClick={() => { closeForms(); onEdit(); }} className={BTN_OUTLINE} title="Edit details"><PencilLine className="h-4 w-4" />Edit</button>
+                    {canSendApplication && (
+                        <button type="button" onClick={() => openJobApplication()} className={BTN_OUTLINE}><Send className="h-4 w-4" aria-hidden />Send job application</button>
+                    )}
+                    {/* Owner 2026-11-25: the less frequent actions in a "…" menu, each still one named button. */}
+                    <OverflowMenu label="More actions">
+                        {close => (
+                            <>
+                                <button type="button" onClick={() => { close(); addRemark(); }} className={MENU_ITEM}>Add remark</button>
+                                <button type="button" onClick={() => { close(); goTo('resume'); setPicking(true); }} className={MENU_ITEM}>Attach a resume</button>
+                                {canSendApplication && <button type="button" onClick={() => { close(); openJobApplication(); }} className={MENU_ITEM}>Send job application</button>}
+                                {!r.blacklisted && <button type="button" onClick={() => { close(); setPicking(false); setPanel(panel === 'assessment' ? null : 'assessment'); }} aria-expanded={panel === 'assessment'} className={MENU_ITEM}>Send assessment</button>}
+                                {r.blacklist !== undefined && !r.blacklisted && (
+                                    <button type="button" onClick={() => { close(); toggleBlacklist(); }} aria-expanded={blacklistOpen} className={`${MENU_ITEM} text-error hover:bg-error/[.08]`}>Blacklist…</button>
+                                )}
+                                {/* Owner 2026-11-24: on the person's request, their details are wiped and nothing is sent to them again. */}
+                                {r.fullName !== 'Removed on request' && (
+                                    <div className="[&>button]:w-full [&>button]:justify-start [&>button]:rounded-lg" onClickCapture={close}>
+                                        {removalAccess?.orgId === orgId && removalAccess.recordId === r.id && <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { setFull(null); setHistoryNonce(n => n + 1); onChanged?.(); }} />}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                    </OverflowMenu>
+                    <button type="button" onClick={togglePositions} aria-expanded={positionsOpen} className={`${BTN_PRIMARY} ${BTN_SM} rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2`}>Add to position</button>
+            </>}
+        >
+            {positionPicker}
+            {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
+            <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
+                {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['interviews', 'Interviews', null, CalendarDays], ['approval', 'Approval & Offer', null, Handshake], ['calls', 'Calls', null, PhoneCall], ['work', 'Assignment & documents', null, ClipboardList]] as const).map(([id, label, n, Icon]) => (
+                    <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
+                        className={`${TAB} ${tab === id ? TAB_ON : TAB_OFF}`}>
+                        <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        {label}{n ? <span className={TAB_COUNT}>{n}</span> : null}
                         {id === 'activity' && <ActivityCount orgId={orgId} record={r} nonce={historyNonce} />}
                         {id === 'calls' && <CallsCount orgId={orgId} record={r} nonce={callsNonce} />}
                     </button>
                 ))}
             </div>
-        </div>
+        </DrawerHead>
     );
-
     return (
-        <Drawer open={open} onClose={onClose} labelId="candidate-details-title" title={r.fullName} header={header}
-            resize={{ storeKey: 'candidate-details-width', initial: 640, min: 520 }}
+        <Drawer open={open} onClose={onClose} closeOnEscape={!sendApplication} labelId="candidate-details-title" title={r.fullName} header={header}
+            resize={{ storeKey: 'candidate-details-width', initial: 980, min: 520 }}
         >
-            <div className="@container space-y-4">
-                {pipeline && <PipelineStrip key={`${r.id}:${pipeline.member.id}`} orgId={orgId} record={r} ctx={pipeline} onHistory={() => { setHistoryNonce(n => n + 1); setMembershipNonce(n => n + 1); }} />}
+            {/* Owner 2026-11-25 (reference layout): the section on the left, the person on the right; one column below ~770 px. */}
+            <div className="@container -mx-4 -my-5 min-h-[calc(100%+2.5rem)] bg-background px-4 py-4 sm:-mx-6 sm:px-5">
+            <div className="grid items-start gap-x-5 gap-y-5 @3xl:grid-cols-[minmax(0,1fr)_minmax(260px,300px)]">
+            {/* The left column: the section's cards, white on the grey ground. */}
+            <div className="@container min-w-0 space-y-3.5">
+                {pipeline && <PipelineStrip key={`${r.id}:${pipeline.member.id}`} orgId={orgId} record={r} ctx={pipeline} tab={tab} onHistory={() => { setHistoryNonce(n => n + 1); setMembershipNonce(n => n + 1); }} />}
 
                 {/* Change status */}
                 {statusOpen && (
@@ -278,10 +358,8 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </section>
                 )}
 
-                {/* Send update on WhatsApp (owner 2026-11-16) */}
-                {panel === 'outreach' && !r.blacklisted && (
-                    <OutreachSection orgId={orgId} record={r} onClose={() => setPanel(null)} onSent={() => { setPanel(null); setHistoryNonce(n => n + 1); onChanged?.(); }} />
-                )}
+                {panel === 'assessment' && !r.blacklisted && <AssessmentSender key={r.id} orgId={orgId} record={r} onClose={() => setPanel(null)} onSent={() => { setHistoryNonce(n => n + 1); onChanged?.(); }} />}
+
 
                 {/* Blacklist */}
                 {r.blacklist && (
@@ -308,46 +386,23 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
                 {tab === 'overview' && (
                     <>
+                        {open && <CandidateScorecards key={`scorecards:${r.candidateId}:${pipeline?.position.id ?? ''}`} orgId={orgId} candidateId={r.candidateId}
+                            position={pipeline?.position} nonce={refreshNonce + historyNonce} />}
                         {pipeline && <PositionFitCard record={r} position={pipeline.position} />}
-                        {/* Owner 2026-11-16: the cards sit side by side only when the panel is wide enough for one-line values. */}
-                        <div className="grid gap-3 @4xl:grid-cols-2">
-                            {(hits.length > 0 || r.resumeSnippet) && (
-                                <section className={`${CARD} px-4 py-3`} aria-label="Match">
-                                    <p className={LABEL}>Match to the search</p>
-                                    <ul className="mt-2 space-y-1.5">
-                                        {hits.map(h => <li key={h.text}><Tag tone={h.required ? 'success' : 'neutral'}>✓ {h.text} · {h.where === 'both' ? 'record + resume' : h.where}</Tag></li>)}
-                                        {hits.length === 0 && <li className="text-sm text-text-tertiary">No keyword matched on record.</li>}
-                                    </ul>
-                                </section>
-                            )}
-                            <section className={`${CARD} @container px-4 py-3 ${hits.length > 0 || r.resumeSnippet ? '' : '@4xl:col-span-2'}`} aria-label="Essentials">
-                                <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1.5 text-sm @2xl:grid-cols-[110px_minmax(0,1fr)_110px_minmax(0,1fr)] @2xl:gap-x-5">
-                                    <dt className="text-text-secondary">Notice</dt><dd className="font-semibold text-text-primary">{r.noticePeriodDays !== null ? `${formatNotice(r.noticePeriodDays)}${x?.servingNotice ? ' · serving' : ''}` : '—'}</dd>
-                                    <dt className="text-text-secondary">In-hand</dt><dd className="font-semibold text-text-primary">{r.currentInhand !== null || r.expectedInhand !== null ? `${r.currentInhand !== null ? formatInr(r.currentInhand) : '—'} → ${r.expectedInhand !== null ? formatInr(r.expectedInhand) : '—'} / month` : '—'}</dd>
-                                    <dt className="text-text-secondary">Relocate</dt><dd className="font-semibold text-text-primary">{x?.preferredLocations?.length ? x.preferredLocations.join(', ') : r.location ? `${r.location} only` : '—'}</dd>
-                                    <dt className="text-text-secondary">Education</dt><dd className="font-semibold text-text-primary">{[qualifications.join(', '), x?.degreeYear].filter(Boolean).join(' · ') || '—'}</dd>
-                                    <dt className="text-text-secondary">Sourced for</dt><dd className="font-semibold text-text-primary">{r.role ?? '—'}</dd>
-                                </dl>
+                        {(hits.length > 0 || r.resumeSnippet) && (
+                            <section className={`${CARD} px-4 py-3`} aria-label="Match">
+                                <p className={LABEL}>Match to the search</p>
+                                <ul className="mt-2 space-y-1.5">
+                                    {hits.map(h => <li key={h.text}><Tag tone={h.required ? 'success' : 'neutral'}>✓ {h.text} · {h.where === 'both' ? 'record + resume' : h.where}</Tag></li>)}
+                                    {hits.length === 0 && <li className="text-sm text-text-tertiary">No keyword matched on record.</li>}
+                                </ul>
                             </section>
-                        </div>
-                        <dl className="grid grid-cols-2 gap-x-4 gap-y-3.5 @2xl:grid-cols-3 @5xl:grid-cols-4">
-                            <Row label="Current designation" value={r.currentDesignation && <>{r.currentDesignation}{r.inferred?.includes('currentDesignation') && <WorkedOut what="the latest employer" />}</>} />
-                            <Row label="Current company" value={r.currentOrganization && <>{r.currentOrganization}{r.inferred?.includes('currentOrganization') && <WorkedOut what="the latest employer" />}</>} />
-                            <Row label="Location" value={r.location} />
-                            <Row label="Total experience" value={r.totalExpMonths !== null && <>{formatMonths(r.totalExpMonths)}{r.inferred?.includes('totalExpMonths') && <WorkedOut />}</>} />
-                            <Row label="Relevant experience" value={r.relevantExpMonths !== null && formatMonths(r.relevantExpMonths)} />
-                            <Row label="Source" value={r.candidateSource} />
-                            <Row label="Came from" value={`${originLabel(r)}${r.sourceRow ? `, row ${r.sourceRow}` : ''}`} />
-                            <Row label="Updated" value={formatDate(r.updatedAt)} />
-                            {resumeRows.filter(([label]) => label !== 'Education' && label !== 'Would move to' && label !== 'Serving notice').map(([label, value]) => <Row key={label} label={label} value={value} />)}
-                        </dl>
-                        <div>
-                            <p className="text-xs font-medium text-text-secondary">Remark on the record</p>
-                            <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-text-primary">{r.remark || <span className="text-text-tertiary">No remark</span>}</p>
-                        </div>
+                        )}
+                        <CandidateOverviewDetails key={`overview:${r.id}`} record={r} onViewPositions={() => goTo('positions')} />
+                        {open && <SourceProfile key={r.id} orgId={orgId} id={r.id} section="profile" />}
+                        {open && <CandidateApplications key={`applications:${r.candidateId}`} orgId={orgId} candidateId={r.candidateId} nonce={refreshNonce} />}
                     </>
                 )}
-
                 {tab === 'resume' && (
                     <>
                         <ResumeSection
@@ -357,20 +412,98 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                             picking={picking} onPicking={p => { if (p) setPanel(null); setPicking(p); }}
                         />
                         <ResumeReader orgId={orgId} record={r} file={viewing} ready={filesReady} keywords={keywords} />
+                        {open && <SourceProfile orgId={orgId} id={r.id} section="resume" />}
                     </>
                 )}
 
-                {tab === 'activity' && open && <ActivityTimeline orgId={orgId} record={r} nonce={historyNonce} focusNonce={focusRemark} position={pipeline ? { id: pipeline.position.id, title: pipeline.position.title } : null} />}
+                {tab === 'activity' && open && <ActivityTimeline orgId={orgId} record={r} nonce={historyNonce} focusNonce={focusRemark} position={pipeline ? { id: pipeline.position.id, title: pipeline.position.title } : null} onAdded={() => setHistoryNonce(n => n + 1)} />}
+                {/* Owner 2026-11-24: the one message log */}
+                {tab === 'activity' && open && <MessageLog key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} />}
 
                 {tab === 'positions' && open && <MembershipsList orgId={orgId} record={r} nonce={membershipNonce} />}
+                {/* Owner 2026-11-19: the interviews scheduled, their links and, after the call, the notes */}
+                {tab === 'interviews' && open && <InterviewsList orgId={orgId} record={r} nonce={historyNonce} onRecord={saved => { replace(saved); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }} />}
+                {tab === 'approval' && open && <CandidateApproval key={r.candidateId} orgId={orgId} record={r} nonce={refreshNonce + membershipNonce}
+                    activePosition={pipeline?.position.id} activeStage={pipeline?.member.stage} onChanged={() => { pipeline?.onMoved(); setHistoryNonce(n => n + 1); }} />}
+
+                {/* Owner 2026-11-24: the assignment (with the AI score, HR only) and the documents after selection */}
+                {tab === 'work' && open && <AssignmentsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} onChanged={() => setHistoryNonce(n => n + 1)} />}
 
                 {tab === 'calls' && open && (
-                    <CallsTab orgId={orgId} record={r}
+                    <CallsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r}
+                        currentPositionId={pipeline?.position.id} onSendApplication={canSendApplication ? openJobApplication : undefined}
                         onLogged={() => { setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }}
                         onRecord={saved => replace(saved)} />
                 )}
             </div>
+
+            {/* The person, on every tab (owner 2026-11-25, the reference layout's right panel). */}
+            <aside aria-label={`About ${r.fullName}`} className="min-w-0 divide-y divide-border-subtle rounded-[20px] border border-border-subtle bg-surface px-4 shadow-[var(--w-shadow)] @3xl:sticky @3xl:top-0">
+                {open && <CandidateRemarks key={r.id} orgId={orgId} record={r} nonce={historyNonce} onAdd={addRemark} />}
+                <section aria-labelledby="cand-personal-title" className="py-4">
+                    <h3 id="cand-personal-title" className="text-sm font-semibold text-text-primary">Personal Information</h3>
+                    {r.email || r.phone || r.location ? (
+                        <dl className="mt-3 space-y-3">
+                            {r.email && (
+                                <InfoRow icon={Mail} label="Email">
+                                    <span className={CONTACT_PILL}><span className="min-w-0 break-all">{r.email}</span><CopyButton value={r.email} label="email address" /></span>
+                                </InfoRow>
+                            )}
+                            {r.phone && (
+                                <InfoRow icon={Phone} label="Phone">
+                                    <span className={`${CONTACT_PILL} tabular-nums`}><span className="min-w-0 break-all">{r.phone}</span><CopyButton value={r.phone} label="phone number" /></span>
+                                </InfoRow>
+                            )}
+                            {r.location && <InfoRow icon={MapPin} label="Location">{r.location}</InfoRow>}
+                        </dl>
+                    ) : <p className="mt-2 text-sm text-text-tertiary">No contact details on record.</p>}
+                </section>
+            </aside>
+            </div>
+            </div>
+            {open && sendApplication && <BulkOutreachDialog orgId={orgId} applicationIds={[r.id]} open
+                candidate={{ name: r.fullName, positionId: sendApplication.positionId }} onClose={() => { setSendApplication(null); setHistoryNonce(n => n + 1); }} />}
         </Drawer>
+    );
+}
+
+const applicationResumePending = (file: ResumeFile) => file.deviceLabel === 'Job application' &&
+    (['pending', 'working', 'scan', 'scanning'].includes(file.textStatus) || ['pending', 'working'].includes(file.extractStatus));
+
+/** One line of the right-hand panel (reference layout): a small grey icon and label on the left, the value on the right. */
+function InfoRow({ icon: Icon, label, children }: { icon: React.ComponentType<{ className?: string }>; label: string; children: React.ReactNode }) {
+    return (
+        <div className="flex min-h-7 items-center justify-between gap-x-3">
+            <dt className="flex shrink-0 items-center gap-x-2 text-[13px] text-text-secondary">
+                <Icon className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />{label}
+            </dt>
+            <dd className="min-w-0 break-words text-right text-[13px] font-semibold text-text-primary">{children}</dd>
+        </div>
+    );
+}
+
+/**
+ * The header's "…" menu: a disclosure (button + panel), closed by a click outside, Escape or picking an item. The panel
+ * stays mounted while hidden, so an item that opens its own dialog (Remove data) keeps it open.
+ */
+function OverflowMenu({ label, children }: { label: string; children: (close: () => void) => React.ReactNode }) {
+    const [open, setOpen] = useState(false);
+    const wrap = useRef<HTMLDivElement>(null);
+    const trigger = useRef<HTMLButtonElement>(null);
+    const id = useId();
+    useEffect(() => {
+        if (!open) return;
+        const onDown = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false); };
+        document.addEventListener('mousedown', onDown);
+        return () => document.removeEventListener('mousedown', onDown);
+    }, [open]);
+    const close = () => setOpen(false);
+    return (
+        <div ref={wrap} className="relative" onKeyDown={e => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); trigger.current?.focus(); } }}>
+            <button ref={trigger} type="button" onClick={() => setOpen(o => !o)} aria-label={label} title={label} aria-expanded={open} aria-controls={id}
+                className={`${BTN_OUTLINE} w-9 px-0`}><MoreHorizontal className="h-4 w-4" /></button>
+            <div id={id} className={`${open ? '' : 'hidden'} absolute right-0 top-full z-30 mt-1.5 w-56 rounded-xl p-1.5 ${OVERLAY}`}>{children(close)}</div>
+        </div>
     );
 }
 
@@ -383,7 +516,7 @@ function CallsCount({ orgId, record, nonce }: { orgId: string; record: Candidate
         return () => ctrl.abort();
     }, [orgId, record.id, record.candidateId, nonce]);
     if (!n || n.id !== record.id || n.n === 0) return null;
-    return <span className="ml-1.5 text-xs font-medium text-text-tertiary">{n.n}</span>;
+    return <span className={TAB_COUNT}>{n.n}</span>;
 }
 
 /** The "In N positions" tag in the header. */
@@ -407,7 +540,7 @@ function ActivityCount({ orgId, record, nonce }: { orgId: string; record: Candid
         return () => ctrl.abort();
     }, [orgId, record.id, nonce]);
     if (!n || n.id !== record.id || n.n === 0) return null;
-    return <span className="ml-1.5 text-xs font-medium text-text-tertiary">{n.n}</span>;
+    return <span className={TAB_COUNT}>{n.n}</span>;
 }
 
 /** The positions this person is in, with the stage in each. */
@@ -425,6 +558,7 @@ function MembershipsList({ orgId, record, nonce }: { orgId: string; record: Cand
         return () => ctrl.abort();
     }, [orgId, record.id, reportError, nonce]);
     const rows = state?.id === record.id ? state.rows : null;
+    const stages = useStages(orgId)?.stages ?? [];
     return (
         <section aria-label="Positions">
             {rows === null ? (
@@ -439,7 +573,7 @@ function MembershipsList({ orgId, record, nonce }: { orgId: string; record: Cand
                                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary">{position.title}{position.location ? <span className="font-normal text-text-secondary"> · {position.location}</span> : null}</span>
                                 <Tag tone={position.status === 'open' ? 'success' : 'neutral'}>{position.status === 'open' ? 'Open' : 'Closed'}</Tag>
                             </div>
-                            <p className="mt-1 text-xs text-text-secondary">Stage <span className="font-semibold text-text-primary">{STAGE_LABELS[member.stage]}</span> since {formatDate(member.stageChangedAt)}</p>
+                            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-text-secondary"><StageChip stage={findStage(stages, member.stage) ?? unlistedStage(member.stage)} /> since {formatDate(member.stageChangedAt)}</p>
                             {member.remark && <p className="mt-0.5 text-xs italic text-text-secondary">“{member.remark}”</p>}
                         </li>
                     ))}
