@@ -325,7 +325,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     }
 
     return <dialog ref={dialog} aria-labelledby={id} aria-modal="true"
-        className="m-auto h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] w-[calc(100%-1rem)] max-w-[78rem] overflow-hidden rounded-2xl border border-indigo-200/60 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] dark:border-indigo-400/20"
+        className={`m-auto w-[calc(100%-1rem)] overflow-hidden rounded-2xl border border-indigo-200/60 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] dark:border-indigo-400/20 ${step === 'calculate'
+            ? 'h-[min(calc(94dvh/var(--app-zoom,1)),60rem)] max-w-[90rem]' : 'h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] max-w-[78rem]'}`}
         onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
         onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
         <form onSubmit={submit} aria-labelledby={id} className="flex h-full min-h-0 flex-col">
@@ -333,7 +334,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                 <div><h3 id={id} className="font-display text-lg font-semibold">{heading}</h3><p className="text-sm text-text-secondary">{record.fullName} · {p.title}</p></div>
                 <button type="button" className={BTN_GHOST} aria-label="Close" onClick={onClose} disabled={busy}><X aria-hidden className="size-5" /></button>
             </header>
-            <fieldset disabled={busy} className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-6">
+            <fieldset disabled={busy} className={`min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-6 ${step === 'calculate' ? 'bg-slate-50/75 dark:bg-slate-950/20' : ''}`}>
                 {step === 'request' && <>
                     {reviewReason && <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">
                         <p className="font-semibold">Reviewer’s notes</p>
