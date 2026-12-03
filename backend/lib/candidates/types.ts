@@ -13,6 +13,7 @@ import type { SearchFilters } from "./filters";
 import type { InferableField } from "./infer";
 import type { OutreachSettings } from "./outreach-settings";
 import type { ApprovalFormField } from "./candidate-approval-types";
+import type { CtcField } from "./ctc-calculator";
 import type { Preferences } from "./query-spec";
 import type { SnippetPart } from "./snippet";
 import type { Stage } from "./stage-list";
@@ -1184,6 +1185,7 @@ export interface RecruitmentConfig {
   /** Owner 2026-11-21: the offer letter template ({{candidate_name}}, {{role}}, {{ctc}}, {{joining_date}}, …). Empty: the default. */
   offerLetter: string;
   candidateApprovalForm?: ApprovalFormField[];
+  ctcForm?: CtcField[];
   /**
    * Owner 2026-11-24: the company hierarchy for the request form's dropdowns: each department and its designations, kept
    * in the Tech dashboard → HR Configs. Empty: the form uses the employee master (departments and designations of the

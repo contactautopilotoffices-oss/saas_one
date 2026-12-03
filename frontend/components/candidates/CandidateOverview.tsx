@@ -185,7 +185,7 @@ export function CandidateApplications({ orgId, candidateId, nonce }: { orgId: st
                             {Object.entries(application.answers).filter(([, value]) => value != null && value !== '').map(([id, value]) =>
                                 <div key={id}>
                                     <dt className="text-xs text-text-secondary">{application.questionLabels[id] ?? id.replaceAll('_', ' ')}</dt>
-                                    <dd className="text-sm"><ReadMore label={application.questionLabels[id] ?? id.replaceAll('_', ' ')} text={String(value)} /></dd>
+                                    <dd className="text-sm"><ReadMore label={application.questionLabels[id] ?? id.replaceAll('_', ' ')} text={Array.isArray(value) ? value.join('\n') : String(value)} /></dd>
                                 </div>,
                             )}
                             {application.resumeName && <div><dt className="text-xs text-text-secondary">Attached resume</dt><dd className="break-words text-sm">{application.resumeName}</dd></div>}

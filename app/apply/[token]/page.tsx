@@ -17,7 +17,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
     const { token } = use(params);
     const [form, setForm] = useState<PublicForm | null>(null);
     const [loadError, setLoadError] = useState<string | null>(null);
-    const [answers, setAnswers] = useState<Record<string, string>>({});
+    const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
     const [file, setFile] = useState<File | null>(null);
     // Owner 2026-11-24: the assignment and documents pages take one file per question.
     const [files, setFiles] = useState<Record<string, File>>({});
@@ -89,13 +89,28 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
     const field = (f: ApplicationField) => {
         const id = `f-${f.id}`;
         const uploaded = form?.documents?.[f.id];
-        const value = answers[f.id] ?? '';
-        const set = (v: string) => setAnswers(a => ({ ...a, [f.id]: v }));
+        const answer = answers[f.id];
+        const value = typeof answer === 'string' ? answer : '';
+        const set = (v: string | string[]) => setAnswers(a => ({ ...a, [f.id]: v }));
         const invalid = error?.field === f.id;
         const common = { id, name: f.id, required: f.required, disabled: busy, 'aria-invalid': invalid || undefined,
             'aria-describedby': [f.help && id + '-help', invalid && id + '-error'].filter(Boolean).join(' ') || undefined,
             className: `${INPUT} ${invalid ? 'border-rose-500' : ''}` };
         let input: React.ReactNode;
+        const label = <>{f.label}{f.required ? <span className="text-rose-600"> *</span> : <span className="font-normal text-slate-400"> (optional)</span>}</>;
+        if (f.type === 'radio' || f.type === 'checkbox') {
+            const selected = Array.isArray(answer) ? answer : [];
+            return <fieldset key={f.id} id={id} tabIndex={-1} disabled={busy} aria-describedby={common['aria-describedby']} aria-invalid={common['aria-invalid']} className="rf-field">
+                <legend className="text-sm font-semibold text-slate-800">{label}</legend>
+                {f.help && <p id={id + '-help'} className="rf-sub text-sm">{f.help}</p>}
+                <div className="mt-2 grid gap-2">{(f.options ?? []).map(option => <label key={option} className="flex items-center gap-2 text-sm text-slate-800">
+                    <input name={f.id} type={f.type} value={option} checked={f.type === 'radio' ? value === option : selected.includes(option)}
+                        onChange={e => set(f.type === 'radio' ? option : e.target.checked ? [...selected, option] : selected.filter(item => item !== option))} />
+                    {option}
+                </label>)}</div>
+                {invalid && <p id={id + '-error'} role="alert" className="mt-1 text-sm text-rose-700">{error?.text}</p>}
+            </fieldset>;
+        }
         if (f.type === 'textarea') input = <textarea {...common} rows={4} value={value} onChange={e => set(e.target.value)} maxLength={3000} />;
         else if (f.type === 'select') input = (
             <select {...common} value={value} onChange={e => set(e.target.value)}>
@@ -114,7 +129,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
         );
         return (
             <div key={f.id} className={['textarea', 'file'].includes(f.type) ? 'rf-field rf-wide' : 'rf-field'}>
-                <label htmlFor={id} className="text-sm font-semibold text-slate-800">{f.label}{f.required ? <span className="text-rose-600"> *</span> : <span className="font-normal text-slate-400"> (optional)</span>}</label>
+                <label htmlFor={id} className="text-sm font-semibold text-slate-800">{label}</label>
                 {uploaded && <div className={`mt-1 rounded-lg px-3 py-2 text-sm ${uploaded.status === 'rejected' ? 'bg-amber-50 text-amber-950' : 'bg-slate-50 text-slate-800'}`}>
                     <p className="break-words"><strong>{uploaded.status === 'rejected' ? 'Changes requested' : uploaded.status === 'verified' ? 'Verified' : 'Waiting for review'}</strong>{uploaded.fileName ? ` · ${uploaded.fileName}` : ''}</p>
                     {uploaded.reviewNote && <p className="mt-1 whitespace-pre-wrap break-words">{uploaded.reviewNote}</p>}
@@ -143,7 +158,14 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                         <h1 className="text-xl font-bold">{form.kind === 'assignment' ? 'Assignment submitted' : form.kind === 'documents' ? 'Documents received' : form.kind === 'screening' ? 'Answers sent' : 'Application sent'}</h1>
                         <p className="mt-2 text-[15px] text-slate-700">{thanks}</p>
                         {editResponse && <button type="button" className="rf-secondary mt-3" onClick={() => {
-                            setAnswers(Object.fromEntries(Object.entries(editResponse.answers).map(([id, value]) => [id, value === null ? '' : String(value)])));
+                            setAnswers(Object.fromEntries(form.form.fields.map(field => {
+                                const answer = editResponse.answers[field.id];
+                                if (field.type === 'checkbox') {
+                                    const selected = Array.isArray(answer) ? answer : typeof answer === 'string' ? [answer] : [];
+                                    return [field.id, selected.filter(option => field.options?.includes(option))];
+                                }
+                                return [field.id, Array.isArray(answer) ? answer.join(', ') : String(answer ?? '')];
+                            })));
                             setConsent(true);
                             setError(null);
                             setThanks(null);

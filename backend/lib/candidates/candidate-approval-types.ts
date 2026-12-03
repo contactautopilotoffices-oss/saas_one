@@ -1,5 +1,5 @@
 import type { OfferStatus } from './types';
-import { ctcTotals, type CtcBreakup, type CtcInputs, type CtcScenario, type CtcSkill } from './ctc-calculator';
+import type { CtcBreakup, CtcInputs, CtcScenario, CtcSkill } from './ctc-calculator';
 
 export const APPROVAL_FIELDS = {
   candidateName: 'Candidate name', profile: 'Candidate profile', department: 'Department', location: 'Location',
@@ -27,19 +27,11 @@ export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previ
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
 export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey, string>>;
 export type ApprovalTarget = 'raiser' | 'hr' | 'tech';
-export const APPROVAL_TARGETS: Record<ApprovalTarget, string> = { raiser: 'Requisition raiser', hr: 'Entire HR team (test)', tech: 'Entire Tech team (test)' };
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';
 export type DeliveryChannels = { email: boolean; whatsapp: boolean };
 export type ApprovalCompensation = { scenario: CtcScenario; inputs: CtcInputs; skill: CtcSkill; lines: CtcBreakup };
-
-export function approvalCompensationFields(lines: CtcBreakup) {
-  const totals = ctcTotals(lines);
-  return {
-    proposedCtc: String(totals.annual), joiningCtcMonthly: monthlyCtc(String(totals.annual)),
-    joiningGrossMonthly: String(totals.gross), proposedSalary: String(totals.net),
-  };
-}
+export type SalaryCtcDraft = ApprovalCompensation & { id: string; savedAt: string };
 
 export interface ApprovalPacket {
   id: string;
@@ -49,6 +41,7 @@ export interface ApprovalPacket {
   reviewedAt: string | null;
   details: ApprovalDetails;
   compensation?: ApprovalCompensation | null;
+  salaryDraft?: SalaryCtcDraft | null;
   meetingUrl: string | null;
   meetingAt: string | null;
   breakup: Record<string, number> | null;

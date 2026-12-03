@@ -294,6 +294,7 @@ function RecruitmentSettings({ orgId }: { orgId: string }) {
         { id: 'rejections', title: 'Decision reasons', description: 'Give your team consistent reasons for candidate decisions and reporting.' },
         { id: 'letters', title: 'Offer letters', description: 'Manage the templates and salary structure used when preparing offers.' },
         { id: 'approval', title: 'Candidate approval form', description: 'Choose the fields recruiters fill in and reviewers see on candidate approval requests.' },
+        { id: 'ctc', title: 'CTC calculator', description: 'Choose how salary negotiation fields appear in Salary Discussion.' },
     ];
     const current = sections.find(item => item.id === section)!;
     return <div className="recruitment-workbench">
@@ -306,6 +307,7 @@ function RecruitmentSettings({ orgId }: { orgId: string }) {
             <div hidden={section !== 'rejections'}><RejectionReasonsSettings orgId={orgId} /></div>
             <div hidden={section !== 'letters'}><OfferLetterSettings orgId={orgId} /></div>
             {section === 'approval' && <ApprovalFormSettings orgId={orgId} />}
+            {section === 'ctc' && <ApprovalFormSettings orgId={orgId} kind="ctc" />}
         </div>
     </div>;
 }

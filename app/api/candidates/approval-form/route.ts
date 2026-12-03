@@ -1,14 +1,17 @@
 import { NextResponse } from 'next/server';
 import { DEFAULT_APPROVAL_FORM } from '@/backend/lib/candidates/candidate-approval-types';
+import { DEFAULT_CTC_FORM } from '@/backend/lib/candidates/ctc-calculator';
 import { WRITE_RATE_LIMIT } from '@/backend/lib/candidates/config';
-import { loadRecruitmentConfig, saveCandidateApprovalForm } from '@/backend/lib/candidates/requisitions';
+import { loadRecruitmentConfig, saveCandidateApprovalForm, saveCtcForm } from '@/backend/lib/candidates/requisitions';
 import { errorResponse, rateLimited, readJson, requireCandidateAccess } from '../_lib/auth';
 
 export async function GET(request: Request) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get('orgId'));
+  const query = new URL(request.url).searchParams;
+  const auth = await requireCandidateAccess(query.get('orgId'));
   if (auth.error) return auth.error;
   const config = await loadRecruitmentConfig(auth.admin, auth.orgId);
-  return NextResponse.json({ fields: config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM }, { headers: { 'Cache-Control': 'private, no-store' } });
+  const fields = query.get('kind') === 'ctc' ? config.ctcForm ?? DEFAULT_CTC_FORM : config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM;
+  return NextResponse.json({ fields }, { headers: { 'Cache-Control': 'private, no-store' } });
 }
 
 export async function PUT(request: Request) {
@@ -19,6 +22,7 @@ export async function PUT(request: Request) {
   const limited = rateLimited('write', auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ fields: await saveCandidateApprovalForm(auth.admin, auth.orgId, body.fields) });
-  } catch (error) { return errorResponse(error, 'Could not save the candidate approval form.'); }
+    const save = body.kind === 'ctc' ? saveCtcForm : saveCandidateApprovalForm;
+    return NextResponse.json({ fields: await save(auth.admin, auth.orgId, body.fields) });
+  } catch (error) { return errorResponse(error, 'Could not save the form fields.'); }
 }
