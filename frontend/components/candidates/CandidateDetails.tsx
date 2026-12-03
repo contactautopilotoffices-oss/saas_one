@@ -5,7 +5,7 @@ import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, C
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
     BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
-    type BlacklistReason, type CandidateRecord, type Position, type RecordStatus, type ResumeFile, type ResumeFilesResponse, type Stage,
+    type BlacklistReason, type CandidateRecord, type Position, type PositionMember, type RecordStatus, type ResumeFile, type ResumeFilesResponse,
 } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import CallsTab from './CallsTab';
@@ -28,6 +28,7 @@ import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
 type Files = { candidateId: string; files: ResumeFile[]; error: string };
+type Membership = { member: Omit<PositionMember, 'record'>; position: Pick<Position, 'id' | 'title' | 'location' | 'status'> };
 type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
 export type CandidateTab = Tab;
 /** The inline form open under the header, if any. */
@@ -60,7 +61,7 @@ const CONTACT_PILL = 'inline-flex max-w-full items-center rounded-full bg-primar
  * A status change opens "Change status" inline: "Others" needs a remark. Nothing here changes by accident: every
  * action is a click on a named button, and every one of them is in the history.
  */
-export default function CandidateDetails({ record, open, onClose, onEdit, orgId, onChanged, keywords = [], pipeline = null, showTab = null, positionPicker }: {
+export default function CandidateDetails({ record, open, onClose, onEdit, orgId, onChanged, keywords = [], pipeline: boardPipeline, showTab = null, preferredPositionId }: {
     record: CandidateRecord; open: boolean; onClose: () => void; onEdit: () => void;
     orgId: string;
     /**
@@ -70,7 +71,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     pipeline?: PipelineContext | null;
     /** Something changed (status, resume, blacklist, position): the lists behind the panel refetch. */
     onChanged?: () => void;
-    positionPicker?: React.ReactNode;
+    preferredPositionId?: string;
     /** The search's keywords, marked in the resume's text. */
     keywords?: string[];
     /** Owner 2026-11-25: open on this tab (a new nonce asks again, e.g. "Send assessment" from a pipeline card). */
@@ -194,6 +195,55 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         return () => ctrl.abort();
     }, [positionsOpen, positions, orgId]);
     const [membershipNonce, setMembershipNonce] = useState(0);
+    const membershipKey = `${orgId}:${r.id}`;
+    const [memberships, setMemberships] = useState<{ key: string; rows: Membership[]; error: string } | null>(null);
+    const [selection, setSelection] = useState<{ key: string; positionId: string } | null>(null);
+    const [positionDetails, setPositionDetails] = useState<{ orgId: string; position: Position } | null>(null);
+    const rows = memberships?.key === membershipKey ? memberships.rows : null;
+    const membershipError = memberships?.key === membershipKey ? memberships.error : '';
+    const activeRoles = rows?.filter(row => row.position.status === 'open') ?? [];
+    const selectionKey = `${membershipKey}:${preferredPositionId ?? ''}`;
+    const selectedId = selection?.key === selectionKey ? selection.positionId : preferredPositionId;
+    const activeRole = boardPipeline === undefined
+        ? (selectedId ? activeRoles.find(row => row.position.id === selectedId) : activeRoles[0])
+        : undefined;
+    const activeRoleId = activeRole?.position.id;
+
+    useEffect(() => {
+        if (!open) return;
+        const ctrl = new AbortController();
+        void api<{ memberships: Membership[] }>(`/api/candidates/${encodeURIComponent(r.id)}/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            if (!res.ok && res.noAccess) reportError(res);
+            setMemberships({ key: membershipKey, rows: res.ok ? res.data.memberships : [], error: res.ok ? '' : res.error });
+        });
+        return () => ctrl.abort();
+    }, [open, r.id, orgId, membershipKey, membershipNonce, reportError]);
+
+    useEffect(() => {
+        if (!open || !activeRoleId) return;
+        const ctrl = new AbortController();
+        void api<{ position: Position }>(`/api/candidates/positions/${encodeURIComponent(activeRoleId)}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            if (res.ok) setPositionDetails({ orgId, position: res.data.position });
+            else { setPositionDetails(null); reportError(res); }
+        });
+        return () => ctrl.abort();
+    }, [open, activeRoleId, orgId, membershipNonce, reportError]);
+
+    const position = positionDetails?.orgId === orgId && positionDetails.position.id === activeRoleId
+        && positionDetails.position.status === 'open' ? positionDetails.position : null;
+    const refreshMemberships = () => { setMembershipNonce(n => n + 1); onChanged?.(); };
+    const pipeline: PipelineContext | null = boardPipeline ?? (activeRole && position ? {
+        position, member: { ...activeRole.member, record: r }, index: 1, total: 1, scopeLabel: position.title,
+        onPrev: null, onNext: null, onMoved: refreshMemberships,
+        onRemoved: () => {
+            setSelection({ key: selectionKey, positionId: '' });
+            setMemberships(current => current?.key === membershipKey
+                ? { ...current, rows: current.rows.filter(row => row.member.id !== activeRole.member.id) } : current);
+            refreshMemberships();
+        },
+    } : null);
     const addTo = async (p: Position) => {
         setBusy(true);
         const res = await api<{ added: number; skipped: number }>(`/api/candidates/positions/${encodeURIComponent(p.id)}/members`, { json: { orgId, applicationIds: [r.id] } });
@@ -201,9 +251,12 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         setPanel(null);
         setHistoryNonce(n => n + 1);
-        setMembershipNonce(n => n + 1);
+        if (boardPipeline === undefined) {
+            setSelection({ key: selectionKey, positionId: p.id });
+            setRefreshNonce(n => n + 1);
+        }
         notify(res.data.added ? `${r.fullName} added to ${p.title}` : `${r.fullName} is already in ${p.title}`, res.data.added ? 'success' : 'info');
-        onChanged?.();
+        refreshMemberships();
     };
 
     // Blacklist, inline.
@@ -239,14 +292,14 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
     // Phase 4 (owner 2026-11-30): the header is the shared DrawerHead, the same block the hiring request drawer and ECHO use.
     const header = (
-        <DrawerHead pad="px-5 pb-0 pt-4 sm:px-6" reserveClose={!pipeline}
+        <DrawerHead pad="px-5 pb-0 pt-4 sm:px-6" reserveClose={!boardPipeline}
             /* Previous / next among the people the panel was opened among (from the Pipeline tab): "‹ ›  1 out of 56". */
-            top={pipeline && (
+            top={boardPipeline && (
                 <div className="mb-3 flex min-h-8 items-center gap-x-1.5 pr-10">
-                    <button type="button" onClick={() => pipeline.onPrev?.()} disabled={!pipeline.onPrev} aria-label="Previous candidate" title="Previous candidate" className={NAV_BTN}><ChevronLeft className="h-4 w-4" /></button>
-                    <button type="button" onClick={() => pipeline.onNext?.()} disabled={!pipeline.onNext} aria-label="Next candidate" title="Next candidate" className={NAV_BTN}><ChevronRight className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => boardPipeline.onPrev?.()} disabled={!boardPipeline.onPrev} aria-label="Previous candidate" title="Previous candidate" className={NAV_BTN}><ChevronLeft className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => boardPipeline.onNext?.()} disabled={!boardPipeline.onNext} aria-label="Next candidate" title="Next candidate" className={NAV_BTN}><ChevronRight className="h-4 w-4" /></button>
                     <span className="ml-1.5 text-xs tabular-nums text-text-secondary" aria-live="polite">
-                        <span className="font-semibold text-text-primary">{pipeline.index}</span> out of {pipeline.total}<span className="text-text-tertiary"> · {pipeline.scopeLabel}</span>
+                        <span className="font-semibold text-text-primary">{boardPipeline.index}</span> out of {boardPipeline.total}<span className="text-text-tertiary"> · {boardPipeline.scopeLabel}</span>
                     </span>
                 </div>
             )}
@@ -262,7 +315,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         {r.hasResume === false && <Tag>No resume</Tag>}
                         {r.hasJobApplication && <JobApplicationTag />}
                         {files.some(applicationResumePending) && <Tag tone="info"><Spinner className="h-3 w-3" />Reading résumé</Tag>}
-                        <MembershipCount orgId={orgId} record={r} nonce={membershipNonce} />
+                        {!!rows?.length && <Tag tone="info">In {rows.length} {rows.length === 1 ? 'position' : 'positions'}</Tag>}
                         {r.blacklisted && <BlacklistedTag entry={r.blacklist} />}
             </>}
             meta={headline}
@@ -300,7 +353,15 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     <button type="button" onClick={togglePositions} aria-expanded={positionsOpen} className={`${BTN_PRIMARY} ${BTN_SM} rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-2`}>Add to position</button>
             </>}
         >
-            {positionPicker}
+            {boardPipeline === undefined && (activeRoles.length > 1 || (!activeRole && activeRoles.length > 0)) && (
+                <label className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-text-secondary">
+                    Position in this profile
+                    <select className={`${INPUT} h-8 w-auto max-w-full`} value={activeRoleId ?? ''} onChange={e => setSelection({ key: selectionKey, positionId: e.target.value })}>
+                        {!activeRole && <option value="" disabled>Choose a position</option>}
+                        {activeRoles.map(({ position: role }) => <option key={role.id} value={role.id}>{role.title}{role.location ? ` · ${role.location}` : ''}</option>)}
+                    </select>
+                </label>
+            )}
             {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
             <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
                 {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['interviews', 'Interviews', null, CalendarDays], ['approval', 'Approval & Offer', null, Handshake], ['calls', 'Calls', null, PhoneCall], ['work', 'Assignment & documents', null, ClipboardList]] as const).map(([id, label, n, Icon]) => (
@@ -420,7 +481,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {/* Owner 2026-11-24: the one message log */}
                 {tab === 'activity' && open && <MessageLog key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} />}
 
-                {tab === 'positions' && open && <MembershipsList orgId={orgId} record={r} nonce={membershipNonce} />}
+                {tab === 'positions' && open && <MembershipsList orgId={orgId} rows={rows} error={membershipError} />}
                 {/* Owner 2026-11-19: the interviews scheduled, their links and, after the call, the notes */}
                 {tab === 'interviews' && open && <InterviewsList orgId={orgId} record={r} nonce={historyNonce} onRecord={saved => { replace(saved); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }} />}
                 {tab === 'approval' && open && <CandidateApproval key={r.candidateId} orgId={orgId} record={r} nonce={refreshNonce + membershipNonce}
@@ -519,18 +580,6 @@ function CallsCount({ orgId, record, nonce }: { orgId: string; record: Candidate
     return <span className={TAB_COUNT}>{n.n}</span>;
 }
 
-/** The "In N positions" tag in the header. */
-function MembershipCount({ orgId, record, nonce }: { orgId: string; record: CandidateRecord; nonce: number }) {
-    const [n, setN] = useState<{ id: string; n: number } | null>(null);
-    useEffect(() => {
-        const ctrl = new AbortController();
-        void api<{ memberships: unknown[] }>(`/api/candidates/${encodeURIComponent(record.id)}/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted && res.ok) setN({ id: record.id, n: res.data.memberships.length }); });
-        return () => ctrl.abort();
-    }, [orgId, record.id, nonce]);
-    if (!n || n.id !== record.id || n.n === 0) return null;
-    return <Tag tone="info">In {n.n} {n.n === 1 ? 'position' : 'positions'}</Tag>;
-}
-
 /** The number beside the Activity tab. */
 function ActivityCount({ orgId, record, nonce }: { orgId: string; record: CandidateRecord; nonce: number }) {
     const [n, setN] = useState<{ id: string; n: number } | null>(null);
@@ -544,24 +593,11 @@ function ActivityCount({ orgId, record, nonce }: { orgId: string; record: Candid
 }
 
 /** The positions this person is in, with the stage in each. */
-function MembershipsList({ orgId, record, nonce }: { orgId: string; record: CandidateRecord; nonce: number }) {
-    const { reportError } = useUi();
-    const [state, setState] = useState<{ id: string; rows: { member: { id: string; stage: Stage; stageChangedAt: string; remark: string | null }; position: { id: string; title: string; location: string | null; status: 'open' | 'closed' } }[] } | null>(null);
-    useEffect(() => {
-        const ctrl = new AbortController();
-        void api<{ memberships: NonNullable<typeof state>['rows'] }>(`/api/candidates/${encodeURIComponent(record.id)}/positions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
-            if (ctrl.signal.aborted) return;
-            if (res.ok) setState({ id: record.id, rows: res.data.memberships });
-            else if (res.noAccess) reportError(res);
-            else setState({ id: record.id, rows: [] });
-        });
-        return () => ctrl.abort();
-    }, [orgId, record.id, reportError, nonce]);
-    const rows = state?.id === record.id ? state.rows : null;
+function MembershipsList({ orgId, rows, error }: { orgId: string; rows: Membership[] | null; error: string }) {
     const stages = useStages(orgId)?.stages ?? [];
     return (
         <section aria-label="Positions">
-            {rows === null ? (
+            {error ? <p role="alert" className="text-sm text-error">{error}</p> : rows === null ? (
                 <p className="flex items-center gap-x-2 text-sm text-text-tertiary"><Spinner className="h-3.5 w-3.5" />Loading</p>
             ) : rows.length === 0 ? (
                 <p className="text-sm text-text-tertiary">Not in any position yet. Use Add to position above.</p>

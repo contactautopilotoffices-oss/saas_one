@@ -357,7 +357,7 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
     }
     if (list === null) return <p className="flex items-center gap-x-2 text-sm text-text-tertiary"><Spinner className="h-3.5 w-3.5" />Loading</p>;
     if (state?.error) return <p role="alert" className="text-sm text-error">{state.error}</p>;
-    if (!list.length) return <p className="text-sm text-text-tertiary">No interviews yet. Open the candidate from a position&rsquo;s pipeline and use Schedule interview.</p>;
+    if (!list.length) return <p className="text-sm text-text-tertiary">No interviews yet.</p>;
     return (
         <ul className="space-y-2.5">
             {list.map(i => {
