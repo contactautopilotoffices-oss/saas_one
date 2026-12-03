@@ -32,8 +32,9 @@ test('matches the cached Basic, HRA, monthly tax, gross, take-home and CTC cells
 test('all seven modes reach the same Excel example from equivalent inputs', () => {
     const modes: CtcScenario[] = [
         { mode: 'gross', target: 45000 }, { mode: 'net', target: 42092 }, { mode: 'monthlyCtc', target: 48333 },
-        { mode: 'annualCtc', target: 579996 }, { mode: 'grossHike', target: 12.5, previousGross: 40000 },
-        { mode: 'ctcHike', target: 50, previousAnnual: 386664 }, { mode: 'ctcIncrease', target: 50000, previousAnnual: 529996 },
+        { mode: 'annualCtc', target: 579996 }, { mode: 'grossHike', target: 30000, hikePercent: 12.5, previousGross: 40000 },
+        { mode: 'ctcHike', target: 30000, hikePercent: 50, previousAnnual: 386664 },
+        { mode: 'ctcIncrease', target: 30000, ctcIncrease: 50000, previousAnnual: 529996 },
     ];
     for (const scenario of modes) assert.equal(calculateCompensation(scenario, mp)?.targetGross, 45000, scenario.mode);
     assert.equal(ctcTotals(calculateCtc(579997, mp)!).annual, 579996);
@@ -48,6 +49,10 @@ test('reserves bonus before HRA, applies ESI rounding and honors payroll month a
     assert.equal(lines['Employee ESI'], 150);
     assert.equal(lines['Employer ESI'], 650 * 12);
     assert.equal(calculateCompensation({ mode: 'gross', target: 21001 }, mp)!.lines['Employer ESI'], 0);
+    assert.equal(calculateCompensation({ mode: 'gross', target: 20000 }, { ...mp, esi: 'off' })!.lines['Employee ESI'], 0);
+    const maharashtra = inputs('Maharashtra');
+    assert.equal(calculateCompensation({ mode: 'gross', target: 25000 }, { ...maharashtra, gender: 'Female' })!.lines['Professional tax'], 0);
+    assert.equal(calculateCompensation({ mode: 'gross', target: 25000 }, { ...maharashtra, gender: 'Other' })!.lines['Professional tax'], 200);
     const feb = calculateCompensation({ mode: 'gross', target: 45000 }, { ...mp, payrollMonth: 2 })!.lines;
     assert.equal(feb['Professional tax'], 212);
     const override = calculateCompensation({ mode: 'gross', target: 45000 }, { ...mp, payrollMonth: 2, ptOverride: 0, otherDeductions: 75 })!.lines;

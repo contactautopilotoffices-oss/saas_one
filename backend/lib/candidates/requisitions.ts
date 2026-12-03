@@ -1,4 +1,5 @@
 import { APPROVAL_FORM_LABELS, DEFAULT_APPROVAL_FORM, type ApprovalFormKey } from './candidate-approval-types';
+import { CTC_INPUT_LABELS, CTC_REQUIRED_FIELDS, DEFAULT_CTC_FORM, type CtcFieldKey } from './ctc-calculator';
 
 /**
  * Manpower requisitions and their approval (owner 2026-11-17; migration 20261117000003). Stages 1 and 2 of the
@@ -124,6 +125,13 @@ const approvalFormSchema = z.array(z.object({
 })).length(DEFAULT_APPROVAL_FORM.length).refine(fields =>
   new Set(fields.map(field => field.key)).size === fields.length && fields.some(field => field.visible),
   'Keep each approval field once and show at least one field.');
+const ctcFormSchema = z.array(z.object({
+  key: z.enum(Object.keys(CTC_INPUT_LABELS) as CtcFieldKey[]),
+  label: z.string().trim().min(1).max(80), visible: z.boolean(), required: z.boolean(),
+})).length(DEFAULT_CTC_FORM.length).refine(fields =>
+  new Set(fields.map(field => field.key)).size === fields.length &&
+  fields.every(field => !CTC_REQUIRED_FIELDS.includes(field.key) || field.visible && field.required),
+  'Keep each calculator field once and retain the inputs used by the calculation modes.');
 
 function toConfig(raw: unknown): RecruitmentConfig {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -134,6 +142,7 @@ function toConfig(raw: unknown): RecruitmentConfig {
   };
   const overrides = r.requisitionApprovers as Partial<Pick<RecruitmentConfig, "hrHead" | "director">> | undefined;
   const approvalForm = approvalFormSchema.safeParse(r.candidateApprovalForm);
+  const ctcForm = ctcFormSchema.safeParse(r.ctcForm);
   return {
     hrHead: slot(r.hrHead),
     director: slot(r.director),
@@ -145,17 +154,26 @@ function toConfig(raw: unknown): RecruitmentConfig {
     rejectionReasons: toReasons(r.rejectionReasons),
     offerLetter: typeof r.offerLetter === "string" ? r.offerLetter.slice(0, 20_000) : "",
     ...(approvalForm.success ? { candidateApprovalForm: approvalForm.data } : {}),
+    ...(ctcForm.success ? { ctcForm: ctcForm.data } : {}),
     hierarchy: toHierarchy(r.hierarchy),
     outreach: toOutreachSettings(r.outreach),
   };
 }
 
 export async function saveCandidateApprovalForm(client: SupabaseClient, orgId: string, input: unknown) {
-  const parsed = approvalFormSchema.safeParse(input);
+  return saveFormFields(client, orgId, 'candidateApprovalForm', approvalFormSchema, input);
+}
+
+export async function saveCtcForm(client: SupabaseClient, orgId: string, input: unknown) {
+  return saveFormFields(client, orgId, 'ctcForm', ctcFormSchema, input);
+}
+
+async function saveFormFields<T>(client: SupabaseClient, orgId: string, key: 'candidateApprovalForm' | 'ctcForm', schema: z.ZodType<T>, input: unknown) {
+  const parsed = schema.safeParse(input);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? 'Check the approval fields.');
   const { data, error } = await client.from(SETTINGS).select('recruitment_config, updated_at').eq('organization_id', orgId).maybeSingle();
   if (error) fail('save the candidate approval form', error);
-  const values = { recruitment_config: { ...data?.recruitment_config, candidateApprovalForm: parsed.data }, updated_at: new Date().toISOString() };
+  const values = { recruitment_config: { ...data?.recruitment_config, [key]: parsed.data }, updated_at: new Date().toISOString() };
   if (data) {
     const update = client.from(SETTINGS).update(values).eq('organization_id', orgId);
     const result = await (data.updated_at ? update.eq('updated_at', data.updated_at) : update.is('updated_at', null)).select('organization_id').maybeSingle();
@@ -645,6 +663,7 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
     rejectionReasons: current.rejectionReasons,
     offerLetter: current.offerLetter,
     candidateApprovalForm: current.candidateApprovalForm,
+    ctcForm: current.ctcForm,
     hierarchy: current.hierarchy,
     outreach: current.outreach,
   };

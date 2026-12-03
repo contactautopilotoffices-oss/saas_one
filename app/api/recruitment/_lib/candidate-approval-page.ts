@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getCandidatesAdmin } from '@/backend/lib/candidates/access';
 import { openApprovalLink, respondToApprovalLink } from '@/backend/lib/candidates/candidate-approval';
 import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, salaryHike, type ApprovalDetails } from '@/backend/lib/candidates/candidate-approval-types';
-import { CANDIDATE_ACCESS_ROLES } from '@/backend/lib/candidates/config';
 import { CTC_ROWS, ctcSnapshot } from '@/backend/lib/candidates/ctc-calculator';
 import { breakupGroups, defaultFlowDeps, istText } from '@/backend/lib/candidates/hiring';
 import { CandidateActionError } from '@/backend/lib/candidates/records';
@@ -22,9 +21,11 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
   const { row, member } = link;
   const review = kind === 'review';
   const title = link.test ? 'Candidate approval test' : review ? 'Candidate approval' : 'Salary discussion';
-  const { details: d } = row;
-  const hike = salaryHike(d.previousCtc, d.proposedCtc);
   const calculated = ctcSnapshot(row.breakup);
+  const g = !review && row.breakup
+    ? breakupGroups(row.breakup, calculated ? CTC_ROWS : (await loadRecruitmentConfig(client, row.organization_id)).outreach.offer) : null;
+  const d = g ? { ...row.details, proposedCtc: String(g.gross * 12 + g.benefitsTotal), proposedSalary: String(g.net) } : row.details;
+  const hike = salaryHike(d.previousCtc, d.proposedCtc);
   const fields = review ? Object.keys(APPROVAL_FIELDS) : ['profile', 'previousSalary', ...(!calculated ? ['proposedSalary'] : []), 'previousCtc', 'proposedCtc', 'joiningDate'];
   const configured = review ? d._form?.filter(field => field.visible) : undefined;
   const formatValue = (key: keyof ApprovalDetails) => {
@@ -41,8 +42,7 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
     </fieldset><label for="reason">Reason or notes</label><textarea id="reason" name="reason" maxlength="2000" placeholder="${review ? 'Required to reject or send back' : 'Tell HR what you’d like to discuss'}"></textarea>
     <button type="submit" class="rf-primary">Submit response</button></form></section>`;
   let salary = '';
-  if (!review && row.breakup) {
-    const g = breakupGroups(row.breakup, calculated ? CTC_ROWS : (await loadRecruitmentConfig(client, row.organization_id)).outreach.offer);
+  if (g) {
     const group = (label: string, rows: [string, number][]) => rows.length ? `<h3>${label}</h3>${table(rows.map(([k, v]) => [k, inr(v)]))}` : '';
     const when = row.salary_meeting_at ? `<p>${esc(istText(new Date(row.salary_meeting_at)))}</p>` : '';
     const meeting = row.meeting_url && row.meeting_url.startsWith('https://') ? `${when}<p><a class="rf-secondary" href="${esc(row.meeting_url)}" rel="noreferrer">Join salary discussion meeting</a></p>` : '';
@@ -71,8 +71,7 @@ export async function candidateApprovalPage(request: NextRequest, token: string,
     const { row } = link;
     if (kind === 'review') {
       if (!row.reviewer_id) return notice('This link is closed', 'Ask HR to assign a new reviewer.', 410);
-      const blocked = await requireAssignedReviewer(request, { userId: row.reviewer_id, organizationId: row.organization_id }, link.test ? 'team-test' : undefined,
-        roles => !!roles?.orgRoles.some(role => role === 'tech' || (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(role)));
+      const blocked = await requireAssignedReviewer(request, { userId: row.reviewer_id, organizationId: row.organization_id });
       if (blocked) return blocked;
     }
     if (!posting) return await page(client, link, kind);

@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, Copy, ExternalLink, FileText, Inbox, Link2, PanelRi
 import type { ApplicationEntry } from '@/backend/lib/candidates/applications';
 import type { CampaignSendEntry, CampaignSummary } from '@/backend/lib/candidates/outreach-campaigns';
 import {
-    APPLICATION_FIELD_TYPES, REQUIRED_TARGETS,
+    APPLICATION_FIELD_TYPES, REQUIRED_TARGETS, hasApplicationChoices,
     type ApplicationField, type ApplicationTarget, type OutreachSettings, type OutreachTemplate, type Placeholder,
 } from '@/backend/lib/candidates/outreach-settings';
 import type { Position } from '@/backend/lib/candidates/types';
@@ -39,7 +39,7 @@ const SECTIONS: { id: Section; label: string }[] = [
     { id: 'sources', label: 'Sources' },
     { id: 'headcount', label: 'Headcount plan' },{id:'integrations',label:'Integrations'},
 ];
-const TYPE_LABELS: Record<ApplicationField['type'], string> = { text: 'Short answer', textarea: 'Paragraph', number: 'Number', email: 'Email', phone: 'Mobile number', select: 'Choice', date: 'Date', file: 'File (resume)' };
+const TYPE_LABELS: Record<ApplicationField['type'], string> = { text: 'Short answer', textarea: 'Paragraph', number: 'Number', email: 'Email', phone: 'Mobile number', select: 'Dropdown', radio: 'Multiple choice', checkbox: 'Checkboxes', date: 'Date', file: 'File (resume)' };
 const STATUS_TONE: Record<CampaignSummary['status'], PillTone> = { queued: 'amber', sending: 'blue', done: 'green', cancelled: 'grey' };
 const SEND_TONE: Record<CampaignSendEntry['status'], PillTone> = { queued: 'amber', sending: 'blue', sent: 'green', failed: 'red', unknown: 'amber', skipped: 'grey' };
 const INPUT = `${K_FIELD} w-full`;
@@ -274,16 +274,17 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
                 </div>}>
                 {current && data && (
                     <dl className="space-y-3 text-sm">
-                        {data.form.fields.filter(f => f.type !== 'file').map(f => (
-                            <div key={f.id}>
+                        {data.form.fields.filter(f => f.type !== 'file').map(f => {
+                            const answer = current.answers[f.id];
+                            return <div key={f.id}>
                                 <dt className={K_LABEL}>{f.label}</dt>
                                 <dd className="mt-0.5 break-words text-text-primary">
-                                    <span className="whitespace-pre-wrap">{current.answers[f.id] === null || current.answers[f.id] === undefined || current.answers[f.id] === '' ? '—' : String(current.answers[f.id])}</span>
+                                    <span className="whitespace-pre-wrap">{Array.isArray(answer) ? answer.join('\n') : answer === '' ? '—' : answer ?? '—'}</span>
                                     {f.target === 'email' && current.email && <CopyButton value={current.email} label="email address" />}
                                     {f.target === 'phone' && current.phone && <CopyButton value={current.phone} label="phone number" />}
                                 </dd>
-                            </div>
-                        ))}
+                            </div>;
+                        })}
                     </dl>
                 )}
             </Drawer>
@@ -465,12 +466,12 @@ function FieldsEditor({ fields, targets, onChange, screening = false }: { fields
                     <li key={f.id} className={`${K_WELL} grid gap-2 px-3 py-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1.3fr)_auto] md:items-end`}>
                         <label className="block"><span className={K_LABEL}>Question</span><input value={f.label} onChange={e => setField(i, { label: e.target.value })} maxLength={200} className={`${INPUT} mt-1`} /></label>
                         <label className="block"><span className={K_LABEL}>Answer type</span>
-                            <select value={f.type} disabled={locked(f) || f.target === 'resume'} onChange={e => setField(i, { type: e.target.value as ApplicationField['type'], ...(e.target.value === 'select' && !f.options?.length ? { options: ['Yes', 'No'] } : {}) })} className={`${INPUT} mt-1`}>
+                            <select value={f.type} disabled={locked(f) || f.target === 'resume'} onChange={e => setField(i, { type: e.target.value as ApplicationField['type'], ...(e.target.value === 'checkbox' ? { target: null } : {}) })} className={`${INPUT} mt-1`}>
                                 {APPLICATION_FIELD_TYPES.filter(t => t !== 'file' || f.target === 'resume').map(t => <option key={t} value={t}>{TYPE_LABELS[t]}</option>)}
                             </select>
                         </label>
                         <label className="block"><span className={K_LABEL}>Fills on the record</span>
-                            <select value={f.target ?? ''} disabled={locked(f)} onChange={e => setField(i, { target: (e.target.value || null) as ApplicationTarget | null, ...(e.target.value === 'resume' ? { type: 'file' } : f.type === 'file' ? { type: 'text' } : {}) })} className={`${INPUT} mt-1`}>
+                            <select value={f.target ?? ''} disabled={locked(f) || f.type === 'checkbox'} onChange={e => setField(i, { target: (e.target.value || null) as ApplicationTarget | null, ...(e.target.value === 'resume' ? { type: 'file' } : f.type === 'file' ? { type: 'text' } : {}) })} className={`${INPUT} mt-1`}>
                                 <option value="">{screening ? 'Kept with the answers only' : 'Kept with the application only'}</option>
                                 {allowedTargets.filter(t => t === f.target || !used.includes(t)).map(t => <option key={t} value={t}>{targets[t]}</option>)}
                             </select>
@@ -482,7 +483,7 @@ function FieldsEditor({ fields, targets, onChange, screening = false }: { fields
                             <button type="button" aria-label={`Remove "${f.label}"`} disabled={locked(f)} onClick={() => onChange(fields.filter((_, j) => j !== i))} className={K_ICON_BTN_DANGER} title={locked(f) ? 'Always asked' : undefined}><Trash2 className="h-4 w-4" /></button>
                         </div>
                         <label className="block md:col-span-2"><span className={K_LABEL}>Hint (optional)</span><input value={f.help ?? ''} onChange={e => setField(i, { help: e.target.value || undefined })} maxLength={200} className={`${INPUT} mt-1`} /></label>
-                        {f.type === 'select' && <label className="block md:col-span-2"><span className={K_LABEL}>Options, comma-separated</span><input value={(f.options ?? []).join(', ')} onChange={e => setField(i, { options: e.target.value.split(',').map(x => x.trim()).filter(Boolean) })} className={`${INPUT} mt-1`} /></label>}
+                        {hasApplicationChoices(f.type) && <label className="block md:col-span-2"><span className={K_LABEL}>Options, one per line</span><textarea rows={3} value={(f.options ?? []).join('\n')} onChange={e => setField(i, { options: e.target.value.split('\n') })} className={`${INPUT} mt-1`} /></label>}
                     </li>
                 ))}
             </ol>

@@ -314,6 +314,7 @@ export async function prepareResumeUploads(
   orgId: string,
   user: { id: string; email: string | null },
   input: unknown,
+  { keepAsResume = false } = {},
 ): Promise<{ files: PreparedUpload[] }> {
   const parsed = PrepareInput.safeParse(input);
   if (!parsed.success) {
@@ -362,7 +363,10 @@ export async function prepareResumeUploads(
     type ExistingRow = { id: string; sha256: string; status: string; keep_as_resume?: boolean | null; file_name?: string; candidate_id?: string | null; created_at?: unknown; device_label?: string | null; uploaded_by?: string | null };
     const existingQuery = (columns: string) => client.from(TABLE).select(columns).eq("organization_id", orgId).in("sha256", wanted.map((f) => f.sha256));
     let { data: existingRows, error } = await existingQuery("id, sha256, status, keep_as_resume, file_name, candidate_id, created_at, device_label, uploaded_by");
-    if (error && /keep_as_resume/.test(error.message ?? "")) ({ data: existingRows, error } = await existingQuery("id, sha256, status, file_name, candidate_id, created_at, device_label, uploaded_by"));
+    if (error && /keep_as_resume/.test(error.message ?? "")) {
+      if (keepAsResume) throw new CandidateActionError(503, "Apply recruitment migration 20261115000002 before uploading resumes.");
+      ({ data: existingRows, error } = await existingQuery("id, sha256, status, file_name, candidate_id, created_at, device_label, uploaded_by"));
+    }
     if (error) fail("prepare the upload", error);
     const existing = new Map(((existingRows ?? []) as unknown as ExistingRow[]).map((r) => [r.sha256, r]));
     // Whose copy it is, so the upload summary can say "already there: Prakash Menon" rather than only a count.
@@ -408,6 +412,7 @@ export async function prepareResumeUploads(
         uploaded_by: user.id,
         uploaded_by_email: user.email,
         updated_at: now,
+        ...(keepAsResume ? { keep_as_resume: true } : {}),
         // An older caller retrying an unfinished upload must not erase an already chosen source.
         ...(!row || f.source !== undefined || parsed.data.source
           ? { source_kind: source.kind, source_name: source.kind ? source.name || null : null } : {}),

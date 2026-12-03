@@ -37,7 +37,7 @@ export async function POST(request: Request) {
   try {
     const user = { id: auth.user.id, email: auth.user.email ?? null };
     const device = await uploaderName(auth.admin, user);
-    return NextResponse.json(await prepareResumeUploads(auth.admin, resumeStorage(auth.admin), auth.orgId, user, { ...body, device }));
+    return NextResponse.json(await prepareResumeUploads(auth.admin, resumeStorage(auth.admin), auth.orgId, user, { ...body, device }, { keepAsResume: true }));
   } catch (error) {
     return errorResponse(error, "Couldn't prepare the upload");
   }

@@ -12,8 +12,9 @@ import type { StageNotification } from "./types";
 
 // The job application form ----------------------------------------------------------------------------------------------
 
-export const APPLICATION_FIELD_TYPES = ["text", "textarea", "number", "email", "phone", "select", "date", "file"] as const;
+export const APPLICATION_FIELD_TYPES = ["text", "textarea", "number", "email", "phone", "select", "radio", "checkbox", "date", "file"] as const;
 export type ApplicationFieldType = (typeof APPLICATION_FIELD_TYPES)[number];
+export const hasApplicationChoices = (type: ApplicationFieldType) => type === "select" || type === "radio" || type === "checkbox";
 
 /** Where an answer goes on the candidate's record ("" = kept with the application only). */
 export const APPLICATION_TARGETS = {
@@ -46,7 +47,7 @@ export interface ApplicationField {
   type: ApplicationFieldType;
   required: boolean;
   help?: string;
-  /** For "select". */
+  /** Choices offered by a dropdown, radio group, or checkbox group. */
   options?: string[];
   target?: ApplicationTarget | null;
 }
@@ -425,7 +426,7 @@ export const FieldInput = z.object({
   type: z.enum(APPLICATION_FIELD_TYPES),
   required: z.boolean(),
   help: z.string().trim().max(200).optional(),
-  options: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+  options: z.array(z.string().trim().max(100)).max(50).transform(options => options.filter(Boolean)).optional(),
   target: z.enum(TARGET_KEYS).nullable().optional(),
 });
 const FormInput = z.object({
@@ -568,7 +569,11 @@ export function validateOutreachSettings(body: unknown): OutreachSettings {
   const twice = targets.find((t, i) => targets.indexOf(t) !== i);
   if (twice) throw new SettingsError(`Two questions fill "${APPLICATION_TARGETS[twice as ApplicationTarget]}". Keep one.`);
   for (const f of s.applicationForm.fields) {
-    if (f.type === "select" && !(f.options?.length)) throw new SettingsError(`"${f.label}" is a choice: give it at least one option.`);
+    if (hasApplicationChoices(f.type)) {
+      if (!f.options?.length) throw new SettingsError(`"${f.label}": add at least one option.`);
+      if (new Set(f.options).size !== f.options.length) throw new SettingsError(`"${f.label}": options must be distinct.`);
+    }
+    if (f.type === "checkbox" && f.target) throw new SettingsError(`"${f.label}": keep multiple answers with the application only.`);
     if (f.target === "resume" && f.type !== "file") throw new SettingsError(`"${f.label}" fills the resume, so it must be a file upload.`);
     if (f.type === "file" && f.target !== "resume") throw new SettingsError(`"${f.label}": only the resume can be a file upload.`);
   }
@@ -598,7 +603,8 @@ export function validateOutreachSettings(body: unknown): OutreachSettings {
   for (const f of s.screening.fields) {
     if (f.type === "file" || f.target === "resume") throw new SettingsError(`Screening question "${f.label}": no file uploads in screening.`);
     if (f.target && REQUIRED_TARGETS.includes(f.target)) throw new SettingsError(`Screening question "${f.label}": the name, email and mobile are already known; ask something else.`);
-    if (f.type === "select" && !(f.options?.length)) throw new SettingsError(`Screening question "${f.label}" is a choice: give it at least one option.`);
+    if (hasApplicationChoices(f.type) && (!f.options?.length || new Set(f.options).size !== f.options.length)) throw new SettingsError(`"${f.label}": add distinct options.`);
+    if (f.type === "checkbox" && f.target) throw new SettingsError(`"${f.label}": keep multiple answers with the screening response only.`);
   }
   const sTargets = s.screening.fields.map((f) => f.target).filter(Boolean);
   const sTwice = sTargets.find((t, i) => sTargets.indexOf(t) !== i);

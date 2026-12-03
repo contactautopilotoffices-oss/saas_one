@@ -11,7 +11,7 @@ export async function attachCandidateResume(db:SupabaseClient,storage:ResumeStor
   const contentType=RESUME_TYPES[fileExtension(file.name)];
   if(!contentType || !file.bytes.length || file.bytes.length>MAX_RESUME_BYTES)throw new CandidateActionError(400,'Choose a PDF or Word resume, up to 15 MB.');
   const hash=createHash('sha256').update(file.bytes).digest('hex');
-  const prepared=await prepareResumeUploads(db,storage,orgId,user,{device:await uploaderName(db,user),files:[{index:0,name:file.name,size:file.bytes.length,sha256:hash}]});
+  const prepared=await prepareResumeUploads(db,storage,orgId,user,{device:await uploaderName(db,user),files:[{index:0,name:file.name,size:file.bytes.length,sha256:hash}]},{keepAsResume:true});
   const outcome=prepared.files[0];
   if(outcome.outcome==='rejected')throw new CandidateActionError(400,outcome.reason??'This file cannot be uploaded.');
   const found=await db.from('candidate_resume_files').select('id,storage_path,candidate_id,status').eq('organization_id',orgId).eq('sha256',hash).maybeSingle();

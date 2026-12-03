@@ -10,7 +10,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createRecord } from "../../backend/lib/candidates/records";
-import { allowReupload, markAsResume, processResumeText } from "../../backend/lib/candidates/resume-text";
+import { allowReupload, markAsResume, processResumeText, retryResumeParsing } from "../../backend/lib/candidates/resume-text";
 import { confirmResumeUploads, prepareResumeUploads, type ResumeStorage } from "../../backend/lib/candidates/resumes";
 import type { PreparedUpload } from "../../backend/lib/candidates/types";
 
@@ -60,8 +60,8 @@ describe("Needs attention: This is a resume, Allow re-upload", () => {
   const read = async (_data: Uint8Array, fileName: string) => texts.get(fileName) ?? "";
   const q = async <T>(sql: string, params: unknown[] = []) => (await db.query<T>(sql, params)).rows;
 
-  async function upload(name: string, seed: string): Promise<string> {
-    const { files } = await prepareResumeUploads(client, store.storage, ORG, USER_INFO, { device: "Roohi's laptop", files: [{ index: 0, name, size: 1000, sha256: sha(seed) }] });
+  async function upload(name: string, seed: string, keepAsResume = false): Promise<string> {
+    const { files } = await prepareResumeUploads(client, store.storage, ORG, USER_INFO, { device: "Roohi's laptop", files: [{ index: 0, name, size: 1000, sha256: sha(seed) }] }, { keepAsResume });
     const sent = files[0] as PreparedUpload & { id: string; signedUrl: string };
     assert.equal(sent.outcome, "upload", `${name} should be accepted for upload`);
     store.objects.add(sent.signedUrl.slice("https://storage.test/upload/".length));
@@ -125,5 +125,21 @@ describe("Needs attention: This is a resume, Allow re-upload", () => {
     [row] = await q("select status, text_error from public.candidate_resume_files where id = $1", [id]);
     assert.deepEqual([row.status, row.text_error], ["ready", null]);
     await assert.rejects(allowReupload(client, ORG, id), /Only a file removed/);
+  });
+
+  it("stores a declared resume even if the old heuristic would reject it and retries a failed parse on the same file", async () => {
+    const name = "Notes.pdf";
+    texts.set(name, JD);
+    const id = await upload(name, "direct", true);
+    const readState = async () => (await q(
+      "select status, text_status, resume_text, extract_status, extract_attempts from public.candidate_resume_files where id = $1", [id],
+    ))[0];
+    assert.deepEqual(await readState(), { status: "ready", text_status: "ready", resume_text: JD, extract_status: "pending", extract_attempts: 0 });
+    assert.equal(store.objects.has(`${ORG}/${id}.pdf`), true);
+    await db.query("update public.candidate_resume_files set extract_status = 'failed', extract_attempts = 3 where id = $1", [id]);
+    await assert.rejects(retryResumeParsing(client, USER, id), { status: 404 });
+    await retryResumeParsing(client, ORG, id);
+    assert.deepEqual(await readState(), { status: "ready", text_status: "ready", resume_text: JD, extract_status: "pending", extract_attempts: 0 });
+    await assert.rejects(retryResumeParsing(client, ORG, id), { status: 409 });
   });
 });

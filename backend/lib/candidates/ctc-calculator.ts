@@ -71,18 +71,18 @@ export type CtcInputs = {
     vda: number;
     pf: boolean;
     esi: 'auto' | 'off';
+    gender?: 'Male' | 'Female' | 'Other';
     maharashtraExemption: boolean;
     statutoryBonus: boolean;
     mediclaim: number;
     payrollMonth: number;
     ptOverride?: number;
     otherDeductions: number;
-    monthlyBonus?: number;
 };
 
 export const CTC_MODES = {
-    annualCtc: 'Annual CTC', monthlyCtc: 'Monthly CTC', gross: 'Monthly gross', net: 'Monthly take-home',
-    grossHike: 'Gross pay increase (%)', ctcHike: 'CTC increase (%)', ctcIncrease: 'Annual CTC increase (₹)',
+    net: 'Monthly In-hand', gross: 'Monthly Gross', monthlyCtc: 'Monthly CTC', annualCtc: 'Annual CTC',
+    grossHike: 'Hike % on Gross', ctcHike: 'Hike % on CTC', ctcIncrease: 'CTC Hike ₹',
 } as const;
 export type CtcMode = keyof typeof CTC_MODES;
 export type CtcScenario = {
@@ -90,14 +90,35 @@ export type CtcScenario = {
     target: number;
     previousGross?: number;
     previousAnnual?: number;
+    hikePercent?: number;
+    ctcIncrease?: number;
 };
+
+export const CTC_INPUT_LABELS = {
+    mode: 'Calculation mode', target: 'Target amount (₹)', previousGross: 'Existing Monthly Gross (₹)',
+    hikePercent: 'Hike percentage', previousAnnual: 'Existing Annual CTC (₹)', skill: 'Wage skill category',
+    gender: 'Gender', pf: 'PF covered?', state: 'State', payrollMonth: 'Payroll month (1–12)',
+    mediclaim: 'Medical insurance / month', ptSetting: 'PT setting', statutoryBonus: 'Statutory bonus?',
+    esi: 'ESIC covered?', ptOverride: 'PT override / month', otherDeductions: 'Other deductions / month',
+    ctcIncrease: 'CTC hike amount (annual ₹)', basicFloor: 'Basic floor (₹)', vda: 'VDA floor (₹)',
+} as const;
+export type CtcFieldKey = keyof typeof CTC_INPUT_LABELS;
+export type CtcField = { key: CtcFieldKey; label: string; visible: boolean; required: boolean };
+export const CTC_REQUIRED_FIELDS: CtcFieldKey[] = ['mode', 'target', 'previousGross', 'hikePercent', 'previousAnnual', 'skill', 'state', 'ctcIncrease', 'basicFloor', 'vda'];
+export const DEFAULT_CTC_FORM: CtcField[] = (Object.keys(CTC_INPUT_LABELS) as CtcFieldKey[]).map(key => ({
+    key, label: CTC_INPUT_LABELS[key], visible: true, required: CTC_REQUIRED_FIELDS.includes(key),
+}));
+
+export const ctcWageSource = (state: CtcState, skill: CtcSkill) => !CTC_WAGES[state][skill] ? 'MISSING - UPDATE WAGE MASTER'
+    : state === 'Karnataka' || (state === 'Maharashtra' || state === 'Uttar Pradesh') && skill === 'Unskilled' || state === 'Madhya Pradesh' && skill === 'Semi-skilled'
+        ? 'VERIFY MINIMUM WAGES' : 'PAYROLL SNAPSHOT - VERIFY LAW';
 
 function payrollCosts(gross: number, input: CtcInputs) {
     const basic = Math.max(input.basicFloor, Math.round(gross / 2) - input.vda);
     const pfWage = Math.min(basic + input.vda, 25_000);
     const pf = input.pf ? Math.round(pfWage * 0.12) : 0;
     const esi = input.esi === 'auto' && gross <= 21_000;
-    const [pt, ptFeb] = workbookProfessionalTax(input.state, gross, input.maharashtraExemption);
+    const [pt, ptFeb] = workbookProfessionalTax(input.state, gross, input.gender ? input.gender === 'Female' : input.maharashtraExemption);
     return {
         basic, pf, employeeEsi: esi ? Math.ceil(gross * 0.0075) : 0,
         employerEsi: esi ? Math.round(gross * 0.0325) : 0,
@@ -108,7 +129,7 @@ function payrollCosts(gross: number, input: CtcInputs) {
 
 function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
     const { basic, pf, employeeEsi, employerEsi, admin, pt } = payrollCosts(gross, input);
-    const bonus = input.monthlyBonus ?? (input.statutoryBonus && gross <= 21_000 ? Math.round(input.basicFloor * 0.0833) : 0);
+    const bonus = input.statutoryBonus && gross <= 21_000 ? Math.round(input.basicFloor * 0.0833) : 0;
     const left = gross - basic - input.vda - bonus;
     const hra = Math.min(Math.max(0, left), Math.round(basic * 0.5));
     const lta = gross >= 50_000 ? Math.min(Math.max(0, left - hra), Math.round(basic * 0.1)) : 0;
@@ -120,8 +141,9 @@ function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
     };
 }
 
-export function calculateCompensation({ mode, target, previousAnnual = 0, previousGross = 0 }: CtcScenario, input: CtcInputs) {
-    if (!Number.isFinite(target) || input.basicFloor <= 0) return null;
+export function calculateCompensation({ mode, target, previousAnnual = 0, previousGross = 0, hikePercent, ctcIncrease }: CtcScenario, input: CtcInputs) {
+    const amount = mode === 'grossHike' || mode === 'ctcHike' ? hikePercent ?? target : mode === 'ctcIncrease' ? ctcIncrease ?? target : target;
+    if (!Number.isFinite(amount) || input.basicFloor <= 0) return null;
     const result = (gross: number) => {
         const lines = salaryLines(gross, input);
         const totals = ctcTotals(lines);
@@ -130,12 +152,10 @@ export function calculateCompensation({ mode, target, previousAnnual = 0, previo
             : totals.net < 0 ? 'The deductions exceed monthly gross pay.' : '';
         return { lines, issue, targetGross: gross };
     };
-    if (mode === 'gross') return target > 0 ? result(target) : null;
-    if (mode === 'grossHike') return previousGross > 0 && target > -100 ? result(previousGross * (1 + target / 100)) : null;
+    if (mode === 'gross') return amount > 0 ? result(amount) : null;
+    if (mode === 'grossHike') return previousGross > 0 && amount > -100 ? result(previousGross * (1 + amount / 100)) : null;
     if ((mode === 'ctcHike' || mode === 'ctcIncrease') && previousAnnual <= 0) return null;
-    const metric = mode === 'annualCtc' ? target / 12
-        : mode === 'ctcHike' ? previousAnnual * (1 + target / 100) / 12
-        : mode === 'ctcIncrease' ? (previousAnnual + target) / 12 : target;
+    const metric = ctcTargetMonthly({ mode, target, previousAnnual, hikePercent, ctcIncrease });
     if (metric <= 0) return null;
 
     // Excel rows 48–71 use 24 midpoints and then round the final gross to whole rupees.
@@ -151,6 +171,13 @@ export function calculateCompensation({ mode, target, previousAnnual = 0, previo
         else high = gross;
     }
     return result(Math.round(gross));
+}
+
+export function ctcTargetMonthly({ mode, target, previousAnnual = 0, hikePercent, ctcIncrease }: CtcScenario) {
+    if (mode === 'annualCtc') return target / 12;
+    if (mode === 'ctcHike') return previousAnnual * (1 + (hikePercent ?? target) / 100) / 12;
+    if (mode === 'ctcIncrease') return (previousAnnual + (ctcIncrease ?? target)) / 12;
+    return mode === 'gross' || mode === 'grossHike' ? 0 : target;
 }
 
 export function calculateCtc(annual: number, input: CtcInputs) {

@@ -134,7 +134,8 @@ interface LinkRow {
   id: string; organization_id: string; token: string; kind: "personal" | "open" | "screening" | "assignment" | "documents"; candidate_id: string | null; application_id: string | null;
   position_id: string | null; created_by: string | null; disabled_at: string | null; posting_source?: string | null;
 }
-type Answers = Record<string, string | number | null>;
+export type ApplicationAnswer = string | number | string[] | null;
+type Answers = Record<string, ApplicationAnswer>;
 type SavedResponse = {
   id: string; candidate_id: string | null; answers: Answers; resume_path: string | null; resume_name: string | null;
 };
@@ -273,7 +274,15 @@ export class FormError extends Error {
 }
 
 /** One answer, checked against its question. Returns the cleaned value ("" / null when left blank). */
-function answerOf(field: ApplicationField, raw: unknown): string | number | null {
+function answerOf(field: ApplicationField, raw: unknown): ApplicationAnswer {
+  if (field.type === "checkbox") {
+    if (raw != null && (!Array.isArray(raw) || raw.length > 50 || raw.some(value => typeof value !== "string" || !field.options?.includes(value)))) {
+      throw new FormError(field.id, `Choose from the options for "${field.label}".`);
+    }
+    const selected = Array.isArray(raw) ? [...new Set<string>(raw)] : [];
+    if (field.required && !selected.length) throw new FormError(field.id, `Please answer "${field.label}".`);
+    return selected.length ? selected : null;
+  }
   const s = typeof raw === "string" ? raw.trim() : typeof raw === "number" ? String(raw) : "";
   if (!s) {
     if (field.required && field.type !== "file") throw new FormError(field.id, `Please answer "${field.label}".`);
@@ -294,6 +303,7 @@ function answerOf(field: ApplicationField, raw: unknown): string | number | null
     case "date":
       if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) throw new FormError(field.id, `"${field.label}" must be a date.`);
       return s;
+    case "radio":
     case "select":
       if (!(field.options ?? []).includes(s)) throw new FormError(field.id, `Choose one of the options for "${field.label}".`);
       return s;
@@ -623,7 +633,7 @@ async function submitScreening(client: SupabaseClient, link: LinkRow, settings: 
   if (!row) throw new CandidateActionError(404, "This link is no longer open.");
   if (row.status === "answered") throw new CandidateActionError(409, "These questions were already answered. Thank you.");
   const form = screeningForm(settings, await ownQuestions(client, orgId, row.position_id));
-  const answers: Record<string, string | number | null> = {};
+  const answers: Answers = {};
   for (const field of form.fields) answers[field.id] = answerOf(field, raw[field.id]);
 
   // Claimed once: a second submit at the same moment finds it answered.
@@ -654,7 +664,7 @@ async function submitScreening(client: SupabaseClient, link: LinkRow, settings: 
 
 export interface ApplicationEntry {
   id: string; createdAt: string; candidateId: string | null; applicationId: string | null; positionId: string | null; positionTitle: string | null;
-  name: string; email: string | null; phone: string | null; answers: Record<string, string | number | null>; hasResume: boolean; resumeName: string | null; via: "personal" | "open" | null;
+  name: string; email: string | null; phone: string | null; answers: Answers; hasResume: boolean; resumeName: string | null; via: "personal" | "open" | null;
   questionLabels: Record<string, string>;
 }
 
@@ -681,7 +691,7 @@ export async function listApplications(client: SupabaseClient, orgId: string, op
   ]);
   const titleOf = new Map(((titles.data ?? []) as { id: string; title: string }[]).map((t) => [t.id, t.title]));
   const kindOf = new Map(((links.data ?? []) as { id: string; kind: "personal" | "open" }[]).map((l) => [l.id, l.kind]));
-  const by = (target: ApplicationTarget, answers: Record<string, string | number | null>) => {
+  const by = (target: ApplicationTarget, answers: Answers) => {
     const f = form.fields.find((x) => x.target === target);
     const v = f ? answers[f.id] : null;
     return v === null || v === undefined || v === "" ? null : String(v);
