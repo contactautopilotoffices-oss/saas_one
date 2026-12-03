@@ -124,7 +124,7 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
         positionType: requisition?.request_type === 'replacement' ? 'Replacement' : requisition?.request_type === 'new' ? 'New Position' : '',
         proposedCtc: String(selection?.meta.proposedCtc ?? '') },
       loi: loi ? { status: loi.status, reason: loi.response_reason } : null,
-      offerLetter: loi?.candidate_approval_id && ((member.stage === 'offer' && ['approved', 'released', 'accepted'].includes(loi.status)) || loi.final_offer_file_name)
+      offerLetter: loi?.candidate_approval_id && (loi.status === 'accepted' || loi.final_offer_file_name)
         ? { offerId: loi.id, fileName: loi.final_offer_file_name, emailState: loi.final_offer_email_state, emailedAt: loi.final_offer_emailed_at } : null,
     };
   }));
@@ -236,7 +236,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     throw new CandidateActionError(409, 'The salary draft changed. Reopen it to use the latest version.');
   }
   if (input.action === 'draft') {
-    if (packet?.state !== 'approved') {
+    if (!packet || packet.state !== 'approved' || !['approval_granted', 'salary_pending', 'salary_completed'].includes(member.stage)) {
       throw new CandidateActionError(409, 'Open the calculator after candidate approval.');
     }
     const data = input.compensation;
@@ -291,7 +291,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
 
   if (!packet) throw new CandidateActionError(409, 'Request candidate approval first.');
   if (input.action === 'share') {
-    if (packet.state !== 'approved') throw new CandidateActionError(409, 'Candidate approval is required before scheduling a salary discussion.');
+    if (member.stage !== 'approval_granted' || packet.state !== 'approved') throw new CandidateActionError(409, 'Candidate approval is required before scheduling a salary discussion.');
     const breakup = salaryDraft?.lines ?? input.breakup;
     if (!breakup) throw new CandidateActionError(400, 'Save the salary draft before sharing it.');
     if (salaryDraft && !input.payrollConfirmed) throw new CandidateActionError(400, 'Confirm payroll details before sharing the salary breakdown.');
@@ -361,8 +361,8 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     return { url, warnings };
   }
 
-  if (!['salary_completed', 'offer'].includes(member.stage) || packet.state !== 'approved') {
-    throw new CandidateActionError(409, 'Open the approved package at Salary Discussion Completed or Offer Letter to send the LOI.');
+  if (member.stage !== 'salary_completed' || packet.salary_response !== 'agreed') {
+    throw new CandidateActionError(409, 'Complete the salary discussion before sending the LOI.');
   }
   const letter = input.letter.replace(/\{\{\s*joining_date\s*\}\}/g, input.joiningDate);
   if (letterGaps(letter).length) throw new CandidateActionError(400, 'Fill all the blanks in the LOI before sending.');
@@ -412,10 +412,10 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
 
 export async function approvalLetter(client: SupabaseClient, orgId: string, memberId: string, by: Actor) {
   const member = await memberFor(client, orgId, memberId);
-  if (!['salary_completed', 'offer'].includes(member.stage)) throw new CandidateActionError(409, 'Open the LOI at Salary Discussion Completed or Offer Letter.');
-  const row = checked(await client.from(TABLE).select('id,details,breakup,state').eq('organization_id', orgId).eq('member_id', memberId)
+  if (member.stage !== 'salary_completed') throw new CandidateActionError(409, 'Complete the salary discussion before opening the LOI.');
+  const row = checked(await client.from(TABLE).select('id,details,breakup,salary_response').eq('organization_id', orgId).eq('member_id', memberId)
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle());
-  if (row?.state !== 'approved') throw new CandidateActionError(409, 'Approve the candidate before opening the LOI.');
+  if (!row || row.salary_response !== 'agreed') throw new CandidateActionError(409, 'The candidate must agree to the salary first.');
   const saved = checked(await client.from('recruitment_offers').select('letter,joining_date,proposed_ctc').eq('organization_id', orgId).eq('candidate_approval_id', row.id).maybeSingle());
   const config = await loadRecruitmentConfig(client, orgId);
   const d = row.details as PacketRow['details'];
@@ -482,5 +482,5 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
     ]);
     if (attempts.some(attempt => attempt.status === 'rejected')) console.error('[candidates] Some approval notifications failed');
   } catch { console.error('[candidates] Could not notify HR about the candidate response'); }
-  return link.test ? advanced ? 'Test approval saved. The candidate moved to the next stage.' : 'Test response saved.' : message;
+  return link.test ? advanced ? 'Test approval saved. The candidate moved to Approval Granted.' : 'Test response saved.' : message;
 }

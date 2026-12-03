@@ -82,6 +82,12 @@ export const STAGE_MESSAGE_MAX = 400;
 export const MAX_STAGES = 60;
 export const CANDIDATE_APPROVAL_STAGES = ['pending_approval', 'approval_granted', 'salary_pending', 'salary_completed'] as const;
 
+export function canManuallyMoveStage(from: string, to: string): boolean {
+  if (to === 'approval_granted' || to === 'salary_pending') return false;
+  if (to === 'salary_completed') return from === 'salary_pending';
+  return to !== 'offer' || !CANDIDATE_APPROVAL_STAGES.some(stage => stage === from);
+}
+
 const REJECT_TEXT = "After careful review, we will not be moving forward with your application for this role. We will keep your profile with us and reach out when a suitable role opens up. We wish you the very best.";
 
 const s = (key: string, name: string, column: string | null, kind: StageKind, tone: StageTone, extra: Partial<StageDef> = {}): StageDef => ({
