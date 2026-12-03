@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { Briefcase, Check, CircleHelp, Info, Star, X } from 'lucide-react';
 import { positionFit, type FitVerdict } from '@/backend/lib/candidates/position-fit';
-import { boardColumns, CANDIDATE_APPROVAL_STAGES, findStage, nextRoundStage, reasonNeeded, rejectStageFor, stageGroups, unlistedStage, withReason, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, findStage, nextRoundStage, reasonNeeded, rejectStageFor, stageGroups, unlistedStage, withReason, type StageDef } from '@/backend/lib/candidates/stage-list';
 import type { CandidateRecord, Interview, Position, PositionMember, Stage, StageNotification } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { formatDate } from './format';
@@ -127,7 +127,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
                 <select id="pipe-move" value="" disabled={busy} onChange={e => { if (e.target.value) open({ kind: 'move', stage: e.target.value as Stage }); }}
                     className="h-9 shrink-0 cursor-pointer rounded-xl border border-primary bg-surface px-3 text-[13px] font-bold text-text-primary outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-60">
                     <option value="">Move stage…</option>
-                    <StageOptions groups={stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage) })).filter(g => g.stages.length)} />
+                    <StageOptions groups={stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && canManuallyMoveStage(member.stage, x.key)) })).filter(g => g.stages.length)} />
                 </select>
             </div>
             {member.remark && <p className="mt-1.5 text-xs italic text-text-secondary">“{member.remark}”</p>}
@@ -151,7 +151,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
 
             <div className="mt-3.5 flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-3">
                 {quick('Schedule interview', { kind: 'interview' })}
-                {next && quick(`Next: ${next.name}`, { kind: 'move', stage: next.key })}
+                {next && canManuallyMoveStage(member.stage, next.key) && quick(`Next: ${next.name}`, { kind: 'move', stage: next.key })}
                 {reject && reject.key !== member.stage && quick(`Reject${reject.name.toLowerCase() === 'rejected' ? '' : ` (${reject.name})`}`, { kind: 'move', stage: reject.key })}
                 {quick('Add feedback', { kind: 'feedback' })}
                 <button type="button" onClick={() => open({ kind: 'remove' })} aria-expanded={form?.kind === 'remove'} className="ml-auto inline-flex h-8 items-center rounded-lg px-2.5 text-xs font-semibold text-error hover:bg-error/[.08]">Remove from position</button>

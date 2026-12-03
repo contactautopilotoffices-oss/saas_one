@@ -168,6 +168,13 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.goto(`${base}/approval`);
             const summary = page.getByRole('region', { name: 'Approval & Offer', exact: true });
             await summary.getByText('Hiring Manager', { exact: true }).waitFor();
+            approval.stage = 'salary_pending'; approval.stageName = 'Salary Discussion Pending';
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+            await summary.getByText('Salary Discussion Pending', { exact: true }).waitFor();
+            assert.equal(await summary.getByRole('button', { name: 'Open CTC calculator' }).count(), 0);
+            assert.equal(await summary.getByRole('button', { name: 'Mark salary discussion completed' }).count(), 0);
+            approval.stage = 'pending_approval'; approval.stageName = 'Pending Approval';
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             assert.equal(await summary.getByRole('button', { name: 'Preview LOI and annexure', exact: true }).count(), 0);
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
             const requestPopup = page.getByRole('dialog', { name: 'Candidate approval details' });

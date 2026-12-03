@@ -30,7 +30,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await db.exec(readFileSync('supabase/migrations/20261201000005_recruitment_offer_letter_email.sql', 'utf8'));
     await db.exec(readFileSync('supabase/migrations/20261202000001_recruitment_approval_test_reviews.sql', 'utf8'));
     await db.exec('create table if not exists task_assignments (id uuid primary key)');
-    for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression']) {
+    for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
     const stages = (await db.query<{ key: string }>('select key from recruitment_stages where organization_id=$1 order by sort_order', [org])).rows;
@@ -86,6 +86,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const request = { action: 'request', target: 'raiser', memberId: member.id, details, channels: { email: true, whatsapp: false } };
     assert.equal((await overview()).raiser, manager.name);
     await assert.rejects(approvalAction(client, org, hr, request, deps), /Pending Approval/);
+    await assert.rejects(moveMember(client, org, hr, position.id, member.id, 'approval_granted', null), /automatically/);
     const move = (target: string) => moveMember(client, org, hr, position.id, member.id, target, null);
     await move('pending_approval');
     await assert.rejects(approvalAction(client, org, hr, { ...request, details: { ...details, reason: '' } }, deps), /Fill in Hiring reason/);
@@ -174,13 +175,12 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal(instantToIst(new Date(link.row.salary_meeting_at!)), meetingAt);
     assert.ok(Date.parse(link.row.salary_expires_at!) > Date.parse(link.row.salary_meeting_at!));
     assert.deepEqual((await db.query("select id from meeting_notes where status='scheduled'")).rows, savedMeeting);
-    await db.exec('begin');
-    try {
-      await respondToApprovalLink(client, link, salaryToken, 'salary', null, { decision: 'agreed', reason: '' }, deps);
-      assert.equal((await db.query<{ stage: string }>('select stage from candidate_position_members where id=$1', [member.id])).rows[0].stage, 'salary_pending');
-    } finally { await db.exec('rollback'); }
+    await assert.rejects(move('salary_completed'), /must agree/);
+    await respondToApprovalLink(client, link, salaryToken, 'salary', null, { decision: 'agreed', reason: '' }, deps);
+    assert.equal((await overview()).stage, 'salary_pending');
+    assert.equal((await overview()).packet?.salaryResponse, 'agreed');
+    await assert.rejects(approvalLetter(client, org, member.id, hr), /Complete the salary discussion/);
     await move('salary_completed');
-    assert.equal((await overview()).packet?.salaryResponse, null, 'HR can move forward before the candidate responds');
 
     const edited = (await save(48000, firstDraft.id)).draft!;
     await assert.rejects(save(50000, firstDraft.id), /draft changed/);
@@ -208,13 +208,14 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal((await overview()).offerLetter, null);
     const [offer] = (await db.query<{ id: string }>('select id from recruitment_offers where candidate_approval_id=$1', [second.row.id])).rows;
     const pdf = Buffer.from('%PDF-1.7\n% Offer letter');
-    await assert.rejects(attachOfferPdf(client, org, hr, offer.id, 'Offer Letter.pdf', pdf, true), /Offer Letter stage/);
+    await assert.rejects(attachOfferPdf(client, org, hr, offer.id, 'Offer Letter.pdf', pdf, true), /must accept the LOI/);
+    await assert.rejects(move('offer'), /must accept the LOI/);
     await db.exec('begin');
     try {
       await db.query("update recruitment_offers set status='declined', response_reason='Accepted another position' where id=$1", [offer.id]);
       assert.equal((await db.query<{ stage: string }>('select stage from candidate_position_members where id=$1', [member.id])).rows[0].stage, 'backout');
     } finally { await db.exec('rollback'); }
-    await move('offer');
+    await respondOnPage(client, loiToken, { response: 'accepted' }, deps);
     assert.equal((await overview()).stageName, 'Offer Letter');
     assert.deepEqual((await overview()).offerLetter, { offerId: offer.id, fileName: null, emailState: null, emailedAt: null });
     const mail = { email: 'candidate@example.test', subject: 'Your Engineer offer letter', message: 'Please review the attached offer letter.' };
@@ -238,35 +239,30 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal((await overview()).offerLetter?.emailState, 'sent');
     assert.ok((await overview()).offerLetter?.emailedAt);
     await assert.rejects(sendFinalOfferEmail(client, org, hr, offer.id, mail, deps), /already been emailed/);
-    assert.equal((await overview()).loi?.status, 'released', 'the final offer letter can be sent before the candidate accepts the LOI');
-    await respondToApprovalLink(client, link, salaryToken, 'salary', null, { decision: 'agreed', reason: '' }, deps);
-    assert.equal((await overview()).stage, 'offer', 'a late salary response does not move the candidate backward');
-    await respondOnPage(client, loiToken, { response: 'accepted' }, deps);
-    assert.equal((await overview()).stage, 'offer');
 
-    await db.query('update recruitment_stages set sort_order=sort_order*10 where organization_id=$1', [org]);
-    await db.query("insert into recruitment_stages(organization_id,key,name,column_name,kind,sort_order) select $1,'compensation_check','Compensation Check','Approval','progress',sort_order+1 from recruitment_stages where organization_id=$1 and key='pending_approval'", [org]);
-    const testPosition = await createPosition(client, org, hr, { title: 'Test Engineer' });
-    await addMembers(client, org, hr, testPosition.id, [record.id]);
-    const [testMember] = await listMembers(client, org, testPosition.id);
-    await moveMember(client, org, hr, testPosition.id, testMember.id, 'pending_approval', null);
-    const testerLinks = [];
+    const alternatePosition = await createPosition(client, org, hr, { title: 'Test Engineer' });
+    await addMembers(client, org, hr, alternatePosition.id, [record.id]);
+    const [alternateMember] = await listMembers(client, org, alternatePosition.id);
+    const alternateStage = (stage: string) => moveMember(client, org, hr, alternatePosition.id, alternateMember.id, stage, null);
+    await alternateStage('pending_approval');
+    await assert.rejects(alternateStage('salary_pending'), /automatically/);
+    const approvals = [];
     for (const [reviewer, target] of [[hr, 'hr'], [tech, 'tech']] as const) {
-      await approvalAction(client, org, hr, { ...request, memberId: testMember.id, target, reviewerId: reviewer.id,
-        details: { ...details, profile: testPosition.title } }, deps);
+      await approvalAction(client, org, hr, { ...request, memberId: alternateMember.id, target, reviewerId: reviewer.id,
+        details: { ...details, profile: alternatePosition.title } }, deps);
       const token = getToken(email.at(-1)!.html);
-      testerLinks.push({ reviewer, token, link: (await openApprovalLink(client, token, 'review'))! });
+      approvals.push({ reviewer, token, link: (await openApprovalLink(client, token, 'review'))! });
     }
-    const responses = await Promise.all(testerLinks.map(({ reviewer, token, link: testApproval }) =>
-      respondToApprovalLink(client, testApproval, token, 'review', reviewer, { decision: 'approved', reason: '' }, deps)));
-    assert.equal(responses.filter(response => response.includes('moved')).length, 1);
-    const testOverview = (await candidateApprovalOverview(client, org, record.candidateId)).find(row => row.positionId === testPosition.id)!;
-    assert.equal(testOverview.raiser, null);
-    assert.equal(testOverview.stage, 'compensation_check');
-    assert.equal(testOverview.packet?.state, 'approved');
-    assert.equal(testOverview.packet?.details.profile, testPosition.title);
-    assert.equal(testOverview.testReviews?.filter(test => test.state === 'approved').length, 2);
-    await moveMember(client, org, hr, testPosition.id, testMember.id, 'offer', null);
-    assert.equal((await listMembers(client, org, testPosition.id))[0].stage, 'offer');
+    const results = await Promise.all(approvals.map(({ reviewer, token, link: approval }) =>
+      respondToApprovalLink(client, approval, token, 'review', reviewer, { decision: 'approved', reason: '' }, deps)));
+    assert.equal(results.filter(result => result.includes('moved to Approval Granted')).length, 1);
+    const alternate = (await candidateApprovalOverview(client, org, record.candidateId)).find(row => row.memberId === alternateMember.id)!;
+    assert.equal(alternate.raiser, null);
+    assert.equal(alternate.stage, 'approval_granted');
+    assert.equal(alternate.packet?.state, 'approved');
+    assert.equal(alternate.packet?.details.profile, alternatePosition.title);
+    assert.equal(alternate.testReviews?.filter(review => review.state === 'approved').length, 2);
+    await assert.rejects(alternateStage('salary_completed'), /must agree/);
+    await assert.rejects(alternateStage('offer'), /must accept the LOI/);
   } finally { await db.close(); }
 });
