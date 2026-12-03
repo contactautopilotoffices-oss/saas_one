@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
     ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
-    Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Sparkles, Users, Sun, Moon,
+    Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Users, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
@@ -244,7 +244,11 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             >
                 {/* Brand and the collapse button */}
                 <div className="relative mb-4 hidden h-10 items-center gap-2.5 pl-1 md:flex">
-                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-primary text-white shadow-[0_4px_12px_rgba(8,127,156,.3)] transition-opacity duration-200 ${collapsed ? 'opacity-0' : ''}`} aria-hidden><Sparkles className="h-[18px] w-[18px]" /></span>
+                    <span
+                        aria-hidden
+                        className={`h-9 w-9 shrink-0 bg-black transition-opacity duration-200 dark:bg-white ${collapsed ? 'opacity-0' : ''}`}
+                        style={{ mask: "url('/autopilot-recruitment-mark.png') center / contain no-repeat" }}
+                    />
                     <span className={`flex min-w-0 flex-col leading-tight transition-opacity duration-200 ${collapsed ? 'pointer-events-none opacity-0' : ''}`}>
                         <span className="truncate text-[15px] font-bold tracking-[-0.01em]">Autopilot</span>
                         <span className="truncate text-xs text-text-secondary">Recruitment</span>
