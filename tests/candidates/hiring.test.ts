@@ -138,8 +138,7 @@ describe("the hiring flow after booking", () => {
     assert.equal((await runInterviewJobs(client, ORG, { ...deps, now: () => new Date(istToInstant("2026-11-23T15:00").getTime() + 30 * 3_600_000) })).chasers, 0);
   });
 
-  it("shows only the assigned candidate's job description and resume to the unused scorecard link", async () => {
-    const [card] = await q<{ id: string }>("select id from public.recruitment_scorecards where interview_id = $1 and panel_user_id = $2", [interviewId, PANEL]);
+  it("loads an unused scorecard only for its assigned interviewer with the candidate and role", async () => {
     const fresh = await fileInterview(client, ORG, ME, {
       id: "22222222-2222-4222-8222-222222222223", candidateId: farah.candidateId, applicationId: farah.id, positionId,
       round: "Technical", atLocal: "2026-11-25T11:00", mode: "in_person", venue: null, interviewers: [{ id: PANEL, name: "Priya Shah" }], joinPath: null,
@@ -151,15 +150,17 @@ describe("the hiring flow after booking", () => {
       ($1, null, repeat('b', 64), 'Unrelated.pdf', 'application/pdf', 10, 'unrelated.pdf', 'ready', 'Private unrelated resume')`, [ORG, farah.candidateId]);
     const context = await scorecardContext(client, token);
     assert.equal(context?.candidate, "Farah Naik");
-    assert.equal(context?.jd, "Review monthly accounts");
-    assert.deepEqual([context?.resume.name, context?.resume.text], ["Farah.pdf", "Reconciled monthly accounts"]);
-    assert.ok(context?.resume.id);
+    assert.equal(context?.role, "Accounts Executive");
+    assert.equal(context && "jd" in context, false);
+    assert.equal(context && "resume" in context, false);
     assert.equal(await scorecardContext(client, { ...token, userId: PANEL2 }), null);
     assert.equal(await scorecardContext(client, { ...token, organizationId: PANEL2 }), null);
-    assert.equal(await scorecardContext(client, { ...token, entityId: card.id }), null);
-    await q("update public.candidates set removed_at = now() where id = $1", [farah.candidateId]);
-    assert.equal(await scorecardContext(client, token), null);
-    await q("update public.candidates set removed_at = null where id = $1", [farah.candidateId]);
+    await db.exec("begin");
+    try {
+      await db.exec("alter table public.candidates add column if not exists consent_status text");
+      await q("update public.candidates set do_not_contact_at = now() where id = $1", [farah.candidateId]);
+      assert.equal(await scorecardContext(client, token), null);
+    } finally { await db.exec("rollback"); }
     await q("update public.recruitment_interviews set status = 'cancelled' where id = $1", ["22222222-2222-4222-8222-222222222223"]);
     assert.equal(await scorecardContext(client, token), null);
   });

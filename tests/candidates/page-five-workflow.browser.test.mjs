@@ -49,7 +49,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             let applicationAnswers;
             let fields = [{ key: 'candidateName', label: 'Candidate Name', visible: true, required: true }, { key: 'reason', label: 'Reason', visible: true, required: false }];
             const workflow = { positions: [{ memberId: 'member', positionId: 'position', title: 'Engineer', stage: 'pending_approval', stageName: 'Pending Approval',
-                raiser: 'Hiring Manager', packet: null, defaults: { profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
+                raiser: 'Hiring Manager', packet: null, testReviews: [], defaults: { profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
             const approval = workflow.positions[0];
             await page.route('**/api/**', route => {
                 const req = new URL(route.request().url());
@@ -76,6 +76,8 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                             benefits: [['Employer PF', 22704]], gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 29496 } } });
                     if (route.request().method() === 'GET') return route.fulfill({ json: workflow });
                     saved = route.request().postDataJSON();
+                    if (saved.action === 'request' && saved.target === 'tech') approval.testReviews = [{ id: 'test-request', reviewer_name: 'Tech Reviewer',
+                        state: 'changes', review_reason: 'Check gross salary', revision: { reviewerId: 'tech', details: saved.details } }];
                     if (saved.action === 'request' && saved.target === 'raiser') approval.packet = { id: 'request', state: 'pending', reviewer: 'Hiring Manager', details: saved.details };
                     if (saved.action === 'draft') approval.packet.salaryDraft = { ...saved.compensation, id: 'draft', savedAt: '2026-12-01T08:00:00Z',
                         lines: { 'Basic pay': 11632, 'Personal allowance': 18368, 'Employee PF': 1892, 'Professional tax': 200, 'Employer PF': 29496 } };
@@ -180,7 +182,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.ok(frame.width < width && footer.y + footer.height < 1000, 'the popup fits the viewport and keeps Submit visible');
             await requestPopup.getByRole('option', { name: 'Requisition raiser · Hiring Manager', exact: true }).waitFor({ state: 'attached' });
             await requestPopup.getByLabel('Send approval to').selectOption({ label: 'Tech Reviewer' });
-            await requestPopup.getByRole('button', { name: 'Send test approval', exact: true }).click();
+            await requestPopup.getByRole('button', { name: 'Test approval', exact: true }).click();
             await requestPopup.waitFor({ state: 'detached' });
             await summary.getByRole('button', { name: 'Request approval', exact: true }).waitFor();
             assert.equal(saved.target, 'tech');
@@ -188,10 +190,24 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.equal(saved.compensation, undefined);
             assert.equal(saved.reviewerId, 'tech');
             assert.equal(approval.packet, null);
+            await summary.getByText('Test reviews', { exact: true }).click();
+            await summary.getByRole('button', { name: 'Revise test approval', exact: true }).click();
+            await requestPopup.getByText('Check gross salary', { exact: true }).waitFor();
+            assert.equal(await requestPopup.getByLabel('Joining Gross Monthly', { exact: true }).inputValue(), '30000');
+            await requestPopup.getByRole('button', { name: 'Test approval', exact: true }).waitFor();
+            await requestPopup.getByRole('button', { name: 'Cancel', exact: true }).click();
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
             await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).click();
             await summary.getByText('Awaiting approval', { exact: true }).waitFor();
             assert.equal(saved.target, 'raiser');
+            approval.packet.state = 'changes'; approval.packet.reviewReason = 'Confirm joining location';
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+            const changes = summary.getByRole('region', { name: 'Approval changes requested', exact: true });
+            await changes.getByText('Confirm joining location', { exact: true }).waitFor();
+            await changes.getByRole('button', { name: 'Revise and resend approval' }).click();
+            await requestPopup.getByText('Confirm joining location', { exact: true }).waitFor();
+            assert.equal(await requestPopup.getByLabel('Joining CTC Monthly', { exact: true }).inputValue(), '50000');
+            await requestPopup.getByRole('button', { name: 'Cancel', exact: true }).click();
             approval.packet.state = 'approved'; approval.packet.reviewReason = 'Budget confirmed';
             approval.stage = 'approval_granted'; approval.stageName = 'Approval Granted';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));

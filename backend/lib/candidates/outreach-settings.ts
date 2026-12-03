@@ -96,6 +96,7 @@ export const PLACEHOLDERS = {
   joining_venue:"Joining location",
   first_name: "The candidate's first name",
   full_name: "The candidate's full name",
+  candidate_name: 'The candidate’s name on the approval request',
   role: "The role (the position's title)",
   location: "The role's location",
   company: "Your company's name",
@@ -220,7 +221,8 @@ export const SELECTION_EMAIL: OutreachTemplate = {
 
 const CANDIDATE_APPROVAL_WHATSAPP: OutreachTemplate = {
   id: 'wa_candidate_approval', name: 'Candidate approval request', channel: 'whatsapp', campaign: 'hr_candidate_approval_v1',
-  params: ['first_name', 'approval_link'], body: 'Hello {{first_name}}, a candidate is awaiting your approval. Review the request here: {{approval_link}}',
+  params: ['first_name', 'candidate_name', 'role', 'approval_link'],
+  body: 'Hi {{first_name}},\n\nPlease review the approval request for {{candidate_name}} for the {{role}} position. You can approve, reject, or request changes.\n\nReview the request: {{approval_link}}\n\nThank you,\nRecruitment Team',
 };
 
 export function stageNotification(stage: StageDef, whatsappSupported: boolean, rejectionEmailTemplateId: string | null): StageNotification | null {

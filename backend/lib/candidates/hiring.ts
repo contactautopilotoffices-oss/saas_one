@@ -414,18 +414,11 @@ export async function scorecardContext(client: SupabaseClient, token: { entityId
     .eq("organization_id", orgId).eq("id", interview.candidate_id).is("removed_at", null).maybeSingle();
   if (error) fail("load the scorecard candidate", error);
   if (!candidate) return null;
-  const [position, resume] = await Promise.all([
-    interview.position_id ? client.from("candidate_positions").select("title, summary, jd_text").eq("organization_id", orgId)
-      .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : Promise.resolve({ data: null }),
-    client.from("candidate_resume_files").select("id, file_name, resume_text").eq("organization_id", orgId)
-      .eq("candidate_id", interview.candidate_id).eq("status", "ready").order("created_at", { ascending: false })
-      .order("id", { ascending: false }).limit(1).maybeSingle(),
-  ]);
+  const position = interview.position_id ? await client.from("candidate_positions").select("title").eq("organization_id", orgId)
+    .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : null;
   return {
-    candidateId: interview.candidate_id, candidate: candidate.full_name as string, role: (position.data?.title ?? null) as string | null,
+    candidate: candidate.full_name as string, role: (position?.data?.title ?? null) as string | null,
     round: interview.round, when: istText(new Date(interview.at)), panelName: card.panelName,
-    jd: [position.data?.summary, position.data?.jd_text].filter(Boolean).join("\n\n").slice(0, 20_000),
-    resume: { id: (resume.data?.id ?? null) as string | null, name: (resume.data?.file_name ?? null) as string | null, text: String(resume.data?.resume_text ?? "").trim().slice(0, 30_000) },
   };
 }
 

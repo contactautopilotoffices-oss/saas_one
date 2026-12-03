@@ -3,8 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { scorecardContext, SCORECARD_ENTITY, submitScorecard } from "@/backend/lib/candidates/hiring";
 import { requireAssignedReviewer } from "@/app/api/recruitment/_lib/reviewer";
-import { requireAudit } from "@/backend/lib/candidates/audit";
-import { resumeLink, resumeStorage } from "@/backend/lib/candidates/resumes";
 import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
 import { RECOMMENDATION_LABELS, SCORECARD_SKILLS, type Scorecard } from "@/backend/lib/candidates/types";
@@ -12,10 +10,7 @@ import { actionPage } from "@/backend/lib/emailActions/page";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult, revokeTokensForEntity } from "@/backend/lib/emailActions/tokens";
 
 /**
- * An interviewer's scorecard from their one-time link (owner 2026-11-21; spec screen 10: "resume and JD on screen,
- * competency ratings, recommendation, comments; mandatory comment on reject; no sight of others' ratings until
- * submitted"). GET shows the form and never changes anything; POST claims the link once and saves the card, then shows
- * the other interviewers' submitted cards, which this interviewer may now see.
+ * The assigned interviewer's one-time scorecard link. Other panel ratings appear after submission.
  */
 export const dynamic = "force-dynamic";
 
@@ -26,9 +21,6 @@ function form(p: NonNullable<Awaited<ReturnType<typeof scorecardContext>>>, erro
   return reviewPage(`Scorecard: ${p.candidate}`, `<div class="rf-card rf-hero"><p class="rf-kicker">Interview scorecard</p><h1>${esc(p.candidate)}</h1>
 <p class="muted">${esc([p.round, p.role, p.when].filter(Boolean).join(" · "))}${p.panelName ? ` · for ${esc(p.panelName)}` : ""}</p>
 </div>
-<section class="rf-card"><h2>Job description</h2>${p.jd ? `<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.jd)}</p>` : '<p class="muted">No job description is available.</p>'}</section>
-<section class="rf-card"><h2>Résumé</h2>${p.resume.id ? `<p><a href="?resume=1" target="_blank" rel="noopener noreferrer">Download ${esc(p.resume.name ?? "résumé")}</a></p>` : ""}
-${p.resume.text ? `<details><summary>Read résumé text</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(p.resume.text)}</p></details>` : `<p class="muted">${p.resume.id ? "Use the download to read the original résumé." : "No résumé is linked to this candidate."}</p>`}</section>
 <div class="rf-card"><h2>Competency ratings</h2><p class="muted">Rate each skill from 1 (poor) to 5 (excellent).</p>
 ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
 <form method="POST" action="">
@@ -58,12 +50,6 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const admin = getCandidatesAdmin();
   const context = await scorecardContext(admin, peek).catch(() => null);
   if (!context) return gone();
-  if (request.nextUrl.searchParams.get("resume") === "1") {
-    if (!context.resume.id) return gone();
-    const file = await resumeLink(admin, resumeStorage(admin), peek.organizationId, context.resume.id, context.candidateId).catch(() => null);
-    if (file) await requireAudit(admin, peek.organizationId, { id: peek.userId, name: context.panelName }, { action: "resume_download", entityType: "resume", entityId: context.resume.id, after: { count: 1 } });
-    return file ? NextResponse.redirect(file.url, { headers: privateHeaders }) : gone();
-  }
   return html(form(context, null, {}));
 }
 
