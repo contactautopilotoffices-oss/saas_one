@@ -13,6 +13,8 @@ export interface AiSensyTemplateOptions {
     mediaFilename?: string;
     /** Value for an authentication template's copy-code button (the OTP itself). */
     copyCode?: string;
+    /** Dynamic suffix for a template's URL button (index 0, sub_type 'url'). */
+    urlButtonParam?: string;
 }
 
 export interface AiSensySendResult {
@@ -87,13 +89,14 @@ export class AiSensyService {
                 };
             }
 
-            if (options.copyCode) {
-                // Meta sends the copy-code button of an authentication template as a URL-type button parameter.
+            const btnText = options.copyCode || options.urlButtonParam;
+            if (btnText) {
+                // Meta sends copy-code / dynamic website URL button as a URL-type button parameter.
                 bodyPayload.buttons = [{
                     type: 'button',
                     sub_type: 'url',
                     index: 0,
-                    parameters: [{ type: 'text', text: options.copyCode }],
+                    parameters: [{ type: 'text', text: btnText }],
                 }];
             }
 

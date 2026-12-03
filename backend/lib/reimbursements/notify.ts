@@ -41,6 +41,7 @@ function normalisePhone(raw: string | null | undefined): string | null {
 
 function buildCopy(input: ReimbNotifyInput, recipientName: string) {
     const deepLink = `/${input.organizationId}/accounts/reimbursements?claim=${encodeURIComponent(input.claimId)}`;
+    const buttonSuffix = `${input.organizationId}/accounts/reimbursements?claim=${encodeURIComponent(input.claimId)}`;
     const fullUrl = `${APP_BASE}${deepLink}`;
     const amtText = input.itemAmount !== undefined ? `Rs. ${Number(input.itemAmount).toLocaleString('en-IN')}` : '';
     const remarkPart = input.remark ? ` Remark: "${input.remark}"` : '';
@@ -54,7 +55,8 @@ function buildCopy(input: ReimbNotifyInput, recipientName: string) {
                 message,
                 deepLink,
                 fullUrl,
-                waParams: [recipientName, input.actorName || 'Employee', input.claimNumber, amtText || input.claimTitle, fullUrl],
+                buttonSuffix,
+                waParams: [recipientName, input.actorName || 'Employee', input.claimNumber, amtText || input.claimTitle],
             };
         }
         case 'reimb_row_reviewed': {
@@ -72,7 +74,8 @@ function buildCopy(input: ReimbNotifyInput, recipientName: string) {
                 message,
                 deepLink,
                 fullUrl,
-                waParams: [recipientName, input.claimNumber, actionLabel, input.itemDescription || input.claimTitle, input.remark || 'None', fullUrl],
+                buttonSuffix,
+                waParams: [recipientName, input.claimNumber, actionLabel, input.itemDescription || input.claimTitle, input.remark || 'None'],
             };
         }
         case 'reimb_bill_resubmitted': {
@@ -83,7 +86,8 @@ function buildCopy(input: ReimbNotifyInput, recipientName: string) {
                 message,
                 deepLink,
                 fullUrl,
-                waParams: [recipientName, input.actorName || 'Employee', input.claimNumber, input.itemDescription || input.claimTitle, fullUrl],
+                buttonSuffix,
+                waParams: [recipientName, input.actorName || 'Employee', input.claimNumber, input.itemDescription || input.claimTitle],
             };
         }
         case 'reimb_paid': {
@@ -94,7 +98,8 @@ function buildCopy(input: ReimbNotifyInput, recipientName: string) {
                 message,
                 deepLink,
                 fullUrl,
-                waParams: [recipientName, input.claimNumber, amtText, input.utrNumber || '—', input.paymentDate || '—', fullUrl],
+                buttonSuffix,
+                waParams: [recipientName, input.claimNumber, amtText, input.utrNumber || '—', input.paymentDate || '—'],
             };
         }
     }
@@ -167,6 +172,7 @@ export async function sendReimbOmnichannelNotification(input: ReimbNotifyInput):
                 campaignName,
                 templateParams: copy.waParams,
                 userName: recipientName,
+                urlButtonParam: copy.buttonSuffix,
             }).catch((e) => console.warn('[reimb notify] whatsapp failed:', e));
         }
     } catch (err) {
