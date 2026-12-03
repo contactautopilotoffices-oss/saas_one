@@ -88,11 +88,13 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
         {data && position && [position].map(p => {
             const packet = p.packet;
             const savedDraft = packet?.salaryDraft;
-            const canEdit = packet?.state === 'approved' && ['approval_granted', 'salary_pending', 'salary_completed'].includes(p.stage)
-                && (!p.loi || !['released', 'accepted', 'joined'].includes(p.loi.status));
+            const approvalGranted = packet?.state === 'approved';
+            const loiSent = p.loi && ['released', 'accepted', 'joined'].includes(p.loi.status);
+            const canEdit = approvalGranted && !loiSent;
             const upcomingMeetingAt = packet?.meetingAt && Date.parse(packet.meetingAt) > readAt ? packet.meetingAt : null;
-            const action = p.stage === 'pending_approval' ? 'request' : p.stage === 'approval_granted' && packet?.state === 'approved' ? 'share'
-                : p.stage === 'salary_completed' && packet?.salaryResponse === 'agreed' && (!p.loi || ['approved', 'pending', 'rejected', 'withdrawn'].includes(p.loi.status)) ? 'loi' : null;
+            const action = p.stage === 'pending_approval' ? 'request'
+                : approvalGranted && ['salary_completed', 'offer'].includes(p.stage) && !loiSent ? 'loi'
+                : approvalGranted && !loiSent && packet.salaryResponse !== 'agreed' ? 'share' : null;
             const actionLabel = action === 'request' ? packet?.state === 'changes' || packet?.state === 'rejected' ? 'Revise and resend approval' : packet?.state === 'pending' ? 'Resend approval request' : 'Request approval'
                 : action === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule salary discussion' : 'Preview LOI and annexure';
             const needsChanges = packet?.state === 'changes';
@@ -134,7 +136,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                     <p className="text-sm font-medium">Salary draft saved · {formatDateTime(savedDraft.savedAt)}</p><SalaryTotals lines={savedDraft.lines} />
                 </div> : packet?.breakup && ctcSnapshot(packet.breakup) && <SalaryTotals lines={packet.breakup} />}
                 {p.offerLetter && (p.stage === 'offer' || p.offerLetter.fileName) && <OfferLetterUpload orgId={orgId} letter={p.offerLetter} record={record} role={p.title}
-                    canUpload={p.stage === 'offer' && p.loi?.status === 'accepted'} onUploaded={() => setVersion(n => n + 1)} />}
+                    canUpload={p.stage === 'offer'} onUploaded={() => setVersion(n => n + 1)} />}
                 {!!p.responses?.length && <details className="rounded-xl border border-border-subtle px-3 py-2.5 text-sm"><summary className="cursor-pointer font-semibold"><History className="mr-2 inline size-4 align-text-bottom text-primary" aria-hidden />Response history</summary>
                     <ul className="ml-2 mt-3 space-y-3 border-l border-indigo-200 pl-3 dark:border-indigo-400/30">{p.responses.map(reply => <li key={reply.id}>
                         <p>{reply.message}{reply.byName && ` · ${reply.byName}`} <span className="text-text-secondary">· {formatDateTime(reply.at)}</span></p>
@@ -147,12 +149,12 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                             onClick={() => setOpen({ memberId: p.memberId, step: 'request', testReview: review })}>Revise test approval</button>}
                     </li>)}</ul>
                 </details>}
-                {sharedLink?.memberId === p.memberId && p.stage === 'approval_granted' && <p className="flex flex-wrap items-center gap-2 break-all text-sm"><a href={sharedLink.url} className="text-primary underline" target="_blank" rel="noreferrer">Open the salary discussion link</a><CopyButton value={sharedLink.url} label="Copy salary discussion link" /></p>}
+                {sharedLink?.memberId === p.memberId && <p className="flex flex-wrap items-center gap-2 break-all text-sm"><a href={sharedLink.url} className="text-primary underline" target="_blank" rel="noreferrer">Open the salary discussion link</a><CopyButton value={sharedLink.url} label="Copy salary discussion link" /></p>}
                 <div className="flex flex-wrap gap-2">
                     {canEdit && <button type="button" className={action ? BTN_SECONDARY : BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: 'calculate' })}>{savedDraft ? 'Edit salary draft' : 'Open CTC calculator'}</button>}
                     {action && !(action === 'request' && needsChanges) && <button type="button" className={BTN_PRIMARY} disabled={action === 'share' && !savedDraft || action === 'loi' && !savedDraft && !packet?.breakup}
                         onClick={() => setOpen({ memberId: p.memberId, step: action })}>{actionLabel}</button>}
-                    {p.stage === 'salary_pending' && packet?.salaryResponse === 'agreed' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
+                    {p.stage === 'salary_pending' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
                 </div>
                 {open?.memberId === p.memberId && (open.step === action || open.step === 'calculate' && canEdit) && <WorkflowForm key={`${p.memberId}:${open.step}:${open.testReview?.id ?? packet?.id}`} orgId={orgId} record={record}
                     position={p} fields={data.fields ?? DEFAULT_APPROVAL_FORM} ctcFields={data.ctcFields ?? DEFAULT_CTC_FORM} step={open.step} testReview={open.testReview}
@@ -363,7 +365,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                         </optgroup>)}
                     </select></label>
                     {!teams && <p role="status" className="text-sm text-text-secondary">{teamError || 'Loading HR and Tech members…'}</p>}
-                    {teamTest && <p className="text-sm text-text-secondary">The selected person receives a personal test link. Their response is recorded under Test reviews and emailed to HR.</p>}
+                    {teamTest && <p className="text-sm text-text-secondary">The selected person receives a personal test link. Approving moves the candidate to the next pipeline stage.</p>}
                 </>}
                 {step === 'calculate' && <SalaryCalculator draft={salary} onChange={setSalary} approved={details} fields={ctcFields} />}
                 {step === 'share' && <>

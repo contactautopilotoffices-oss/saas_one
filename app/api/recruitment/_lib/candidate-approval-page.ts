@@ -35,7 +35,7 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
   const values: [string, unknown][] = configured ? configured.map(({ key, label }) => [label, formatValue(key)])
     : (fields as (keyof typeof APPROVAL_FIELDS)[]).filter(key => d[key]).map(key => [APPROVAL_FIELDS[key], formatValue(key)]);
   if (!configured && hike !== null) values.push(['CTC hike', `${hike.toFixed(1)}%`]);
-  const open = review ? row.state === 'pending' && (link.test || member.stage === 'pending_approval') : row.state === 'approved' && !row.salary_response && member.stage === 'approval_granted';
+  const open = review ? row.state === 'pending' && (link.test || member.stage === 'pending_approval') : row.state === 'approved' && !row.salary_response;
   const choices = review ? [['approved', 'Approve'], ['rejected', 'Reject'], ['changes', 'Send back for changes']] : [['agreed', 'I agree to the proposed salary'], ['changes', 'I’d like to discuss changes']];
   const form = `<section class="rf-card"><form method="POST" action=""><fieldset><legend>Your response</legend>
     ${choices.map(([value, label]) => `<label class="opt"><input type="radio" name="decision" value="${value}" required><span>${esc(label)}</span></label>`).join('')}
@@ -53,7 +53,7 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
     : row.salary_response === 'agreed' ? 'You agreed to the proposed salary.' : row.salary_response === 'changes' ? 'HR received your request to discuss changes.' : 'This discussion is closed.';
   const heading = review ? !configured || configured.some(field => field.key === 'candidateName') ? d.candidateName : title : d.profile;
   return html(title, `<section class="rf-card rf-hero"><p class="rf-kicker">${title}</p><h1>${esc(heading)}</h1>
-    ${link.test ? '<p>Responses are recorded as tests.</p>' : ''}
+    ${link.test ? '<p>Approving moves a candidate who is pending approval to the next pipeline stage.</p>' : ''}
     ${error ? `<p role="alert" class="err">${esc(error)}</p>` : ''}${!open ? `<p role="status">${esc(response)}</p>` : ''}</section>
     <section class="rf-card"><h2>${review ? 'Details for review' : 'Proposed salary'}</h2>${table(values)}</section>${salary}${open ? form : ''}`, status);
 }

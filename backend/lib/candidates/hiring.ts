@@ -967,11 +967,11 @@ export async function attachOfferPdf(client: SupabaseClient, orgId: string, by: 
   }
   const row = await loadOffer(client, orgId, id);
   if (final) {
-    if (!row.candidate_approval_id || row.status !== "accepted") throw new CandidateActionError(409, "The candidate must accept the LOI before you can upload the offer letter.");
+    if (!row.candidate_approval_id || !["approved", "released", "accepted"].includes(row.status as string)) throw new CandidateActionError(409, "An active offer is required to upload the offer letter.");
     if (!canUseCandidate(await candidateConsent(client, orgId, row.candidate_id as string))) throw new CandidateActionError(404, "This candidate is unavailable.");
     const { data, error } = await client.from(OFFERS).update({ updated_by: by.id, final_offer_file_name: fileName,
       final_offer_pdf_base64: bytes.toString("base64"), updated_at: new Date().toISOString() }).eq("organization_id", orgId).eq("id", id)
-      .eq("status", "accepted").eq("updated_at", iso(row.updated_at)).select("id");
+      .eq("status", row.status as string).eq("updated_at", iso(row.updated_at)).select("id");
     if (error) fail("attach the final offer letter", error);
     if (!data?.length) throw new CandidateActionError(409, "The offer changed. Reload it before attaching the PDF.");
     await event(client, orgId, id, by, "final_letter_attached", null, fileName);

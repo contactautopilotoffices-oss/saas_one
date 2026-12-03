@@ -124,7 +124,7 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
         positionType: requisition?.request_type === 'replacement' ? 'Replacement' : requisition?.request_type === 'new' ? 'New Position' : '',
         proposedCtc: String(selection?.meta.proposedCtc ?? '') },
       loi: loi ? { status: loi.status, reason: loi.response_reason } : null,
-      offerLetter: loi?.candidate_approval_id && (loi.status === 'accepted' || loi.final_offer_file_name)
+      offerLetter: loi?.candidate_approval_id && ((member.stage === 'offer' && ['approved', 'released', 'accepted'].includes(loi.status)) || loi.final_offer_file_name)
         ? { offerId: loi.id, fileName: loi.final_offer_file_name, emailState: loi.final_offer_email_state, emailedAt: loi.final_offer_emailed_at } : null,
     };
   }));
@@ -207,7 +207,7 @@ const actions = z.discriminatedUnion('action', [
 async function step(client: SupabaseClient, member: { id: string }, orgId: string, latest: string | null, action: string, by: Pick<Actor, 'id' | 'name'> | null, values: object) {
   return checked(await client.rpc('recruitment_candidate_step', {
     p_org: orgId, p_member: member.id, p_latest: latest, p_action: action, p_by: by?.id ?? null, p_name: by?.name ?? null, p_values: values,
-  })) as string;
+  })) as string | null;
 }
 
 function reviewEmail(name: string, url: string, link = 'Open candidate profile', reason?: string) {
@@ -236,7 +236,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     throw new CandidateActionError(409, 'The salary draft changed. Reopen it to use the latest version.');
   }
   if (input.action === 'draft') {
-    if (!packet || packet.state !== 'approved' || !['approval_granted', 'salary_pending', 'salary_completed'].includes(member.stage)) {
+    if (packet?.state !== 'approved') {
       throw new CandidateActionError(409, 'Open the calculator after candidate approval.');
     }
     const data = input.compensation;
@@ -291,7 +291,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
 
   if (!packet) throw new CandidateActionError(409, 'Request candidate approval first.');
   if (input.action === 'share') {
-    if (member.stage !== 'approval_granted' || packet.state !== 'approved') throw new CandidateActionError(409, 'Candidate approval is required before scheduling a salary discussion.');
+    if (packet.state !== 'approved') throw new CandidateActionError(409, 'Candidate approval is required before scheduling a salary discussion.');
     const breakup = salaryDraft?.lines ?? input.breakup;
     if (!breakup) throw new CandidateActionError(400, 'Save the salary draft before sharing it.');
     if (salaryDraft && !input.payrollConfirmed) throw new CandidateActionError(400, 'Confirm payroll details before sharing the salary breakdown.');
@@ -361,8 +361,8 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     return { url, warnings };
   }
 
-  if (member.stage !== 'salary_completed' || packet.salary_response !== 'agreed') {
-    throw new CandidateActionError(409, 'Complete the salary discussion before sending the LOI.');
+  if (!['salary_completed', 'offer'].includes(member.stage) || packet.state !== 'approved') {
+    throw new CandidateActionError(409, 'Open the approved package at Salary Discussion Completed or Offer Letter to send the LOI.');
   }
   const letter = input.letter.replace(/\{\{\s*joining_date\s*\}\}/g, input.joiningDate);
   if (letterGaps(letter).length) throw new CandidateActionError(400, 'Fill all the blanks in the LOI before sending.');
@@ -412,10 +412,10 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
 
 export async function approvalLetter(client: SupabaseClient, orgId: string, memberId: string, by: Actor) {
   const member = await memberFor(client, orgId, memberId);
-  if (member.stage !== 'salary_completed') throw new CandidateActionError(409, 'Complete the salary discussion before opening the LOI.');
-  const row = checked(await client.from(TABLE).select('id,details,breakup,salary_response').eq('organization_id', orgId).eq('member_id', memberId)
+  if (!['salary_completed', 'offer'].includes(member.stage)) throw new CandidateActionError(409, 'Open the LOI at Salary Discussion Completed or Offer Letter.');
+  const row = checked(await client.from(TABLE).select('id,details,breakup,state').eq('organization_id', orgId).eq('member_id', memberId)
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle());
-  if (!row || row.salary_response !== 'agreed') throw new CandidateActionError(409, 'The candidate must agree to the salary first.');
+  if (row?.state !== 'approved') throw new CandidateActionError(409, 'Approve the candidate before opening the LOI.');
   const saved = checked(await client.from('recruitment_offers').select('letter,joining_date,proposed_ctc').eq('organization_id', orgId).eq('candidate_approval_id', row.id).maybeSingle());
   const config = await loadRecruitmentConfig(client, orgId);
   const d = row.details as PacketRow['details'];
@@ -456,16 +456,13 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
   const decision = kind === 'review' ? z.enum(['approved', 'rejected', 'changes']) : z.enum(['agreed', 'changes']);
   const result = z.object({ decision, reason: z.string().trim().max(2000) }).safeParse(body);
   if (!result.success) throw new CandidateActionError(400, 'Choose a response and use up to 2,000 characters for the reason.');
+  let advanced = false;
   if (link.test) {
     if (kind !== 'review' || !by || by.id !== row.reviewer_id) throw new CandidateActionError(409, 'Open the test link with the assigned account.');
     if (result.data.decision !== 'approved' && !result.data.reason) throw new CandidateActionError(409, 'Enter a reason to reject or send back for changes.');
     const teams = await approvalTeams(client, row.organization_id, by.id);
     if (!teams.hr.length && !teams.tech.length) throw new CandidateActionError(409, 'The assigned reviewer is no longer active.');
-    const now = new Date().toISOString();
-    const saved = checked(await client.from(TEST_TABLE).update({ state: result.data.decision, review_reason: result.data.reason || null, reviewed_at: now })
-      .eq('id', row.id).eq('organization_id', row.organization_id).eq('reviewer_id', by.id).eq('review_hash', hash(token)).eq('state', 'pending')
-      .gt('review_expires_at', now).select('id').maybeSingle());
-    if (!saved) throw new CandidateActionError(409, 'This test review has already been answered or expired.');
+    advanced = !!await step(client, member, row.organization_id, row.id, 'review_test', by, { hash: hash(token), ...result.data });
   } else {
     await step(client, member, row.organization_id, row.id, kind === 'review' ? 'review' : 'respond', by,
       { hash: hash(token), ...result.data });
@@ -481,9 +478,9 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
     const title = `${message} · ${row.details.candidateName}`;
     const attempts = await Promise.allSettled([
       ...hr.filter(u => u.email).map(u => deps.sendEmail(u.email!, title, reviewEmail(title, url, undefined, result.data.reason))),
-      ...(!link.test ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
+      ...(!link.test || advanced ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
     ]);
     if (attempts.some(attempt => attempt.status === 'rejected')) console.error('[candidates] Some approval notifications failed');
   } catch { console.error('[candidates] Could not notify HR about the candidate response'); }
-  return link.test ? 'Test response saved. The live approval and candidate stage are unchanged.' : message;
+  return link.test ? advanced ? 'Test approval saved. The candidate moved to the next stage.' : 'Test response saved.' : message;
 }
