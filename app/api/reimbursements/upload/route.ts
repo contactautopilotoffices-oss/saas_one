@@ -177,7 +177,7 @@ export async function POST(request: NextRequest) {
 
                 const usage = vr.usage || { prompt: 0, completion: 0, total: 0 };
                 const pricing = priceOf(vr.model);
-                const costUsd = ((usage.prompt * pricing.input) + (usage.output * pricing.output)) / 1_000_000;
+                const costUsd = ((usage.prompt * pricing.input) + (usage.completion * pricing.output)) / 1_000_000;
 
                 let status: AiBillCheckResult['status'] = 'verified';
                 if (dupRows && dupRows.length > 0) status = 'duplicate';
