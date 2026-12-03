@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, type ReactNode } from 'react';
+import { Briefcase, Calculator, ChartColumnIncreasing, ChevronDown, MapPin } from 'lucide-react';
 import type { ApprovalDetails, ApprovalPacket } from '@/backend/lib/candidates/candidate-approval-types';
 import {
     calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, CTC_WAGES,
@@ -75,9 +76,10 @@ const employer = [
     ['ESIC Employer', CTC_ROWS.benefits[1], '3.25% gross if eligible'],
     ['Medical Insurance', CTC_ROWS.benefits[3], 'Monthly company cost'],
 ];
-const rowClass = 'border-b border-border-subtle [&>*]:px-2 [&>*]:py-2';
-const headerClass = 'bg-indigo-50/80 font-semibold text-text-primary dark:bg-indigo-400/10';
-const editClass = `${INPUT} bg-amber-50 dark:bg-amber-400/10`;
+const rowClass = '[&>*]:px-2.5 [&>*]:py-1!';
+const headerClass = 'bg-indigo-50/70 text-text-primary dark:bg-indigo-400/10';
+const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
+const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200';
 
 export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_CTC_FORM }: {
     draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: ApprovalDetails; fields?: CtcField[];
@@ -139,23 +141,38 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
             case 'basicFloor': case 'vda': return number(draft[key], value => change({ [key]: value }), { min: 0 });
         }
     }
-    const tableRow = (label: string, amount: number | undefined, rule?: string, strong = false, annualOnly = false) =>
-        <tr key={label} className={`${rowClass} ${strong ? headerClass : ''}`}>
-            <th scope="row" className="text-left font-medium">{label}</th>
-            <td className="text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount / 12 : amount)}</td>
-            <td className="text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount : amount * 12)}</td>
-            <td className="text-xs text-text-secondary">{rule}</td>
+    const tableRow = (label: string, amount: number | undefined, annualOnly: boolean, total = false) =>
+        <tr key={label} className={`${rowClass} ${total ? `${headerClass} font-semibold` : ''}`}>
+            <th scope="row" className={`text-left ${total ? 'font-semibold' : 'font-medium'}`}>{label}</th>
+            <td className="whitespace-nowrap text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount / 12 : amount)}</td>
+            <td className="whitespace-nowrap text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount : amount * 12)}</td>
         </tr>;
-    const group = (title: string, rows: string[][], annual = false) => <>
-        <tr className={`${rowClass} ${headerClass}`}><th colSpan={4} scope="colgroup" className="text-left">{title}</th></tr>
-        {rows.map(([label, key, rule]) => tableRow(label, lines?.[key], rule, false, annual))}
-    </>;
-    const summary: [string, ReactNode][] = [
+    const breakdown = (title: string, rows: string[][], summaryRows: [string, number | undefined][], annual = false) =>
+        <div className="min-w-0 overflow-x-auto rounded-xl border border-border">
+            <table className="w-full text-xs">
+                <caption className={`${headerClass} px-3 py-2 text-left text-sm font-semibold`}>{title}</caption>
+                <thead><tr className={`${rowClass} text-xs text-text-secondary`}>
+                    <th scope="col" className="text-left font-medium">Component</th>
+                    <th scope="col" className="text-right font-medium">Monthly</th>
+                    <th scope="col" className="text-right font-medium">Annual</th>
+                </tr></thead>
+                <tbody className="divide-y divide-border-subtle border-y border-border-subtle">
+                    {rows.map(([label, key]) => tableRow(label, lines?.[key], annual))}
+                </tbody>
+                <tfoot className="divide-y divide-border-subtle">
+                    {summaryRows.map(([label, value]) => tableRow(label, value, annual, true))}
+                </tfoot>
+            </table>
+        </div>;
+    const summary = [
+        ['Annual CTC', totals?.annual],
+        ['Monthly CTC', totals && totals.annual / 12],
+        ['Monthly gross', totals?.gross],
+        ['Monthly in-hand', totals?.net],
+    ] as const;
+    const checks: [string, ReactNode][] = [
         ['Target monthly metric', totals && salaryMoney(ctcTargetMonthly(scenario))],
         ['Calculated monthly gross', calculation && salaryMoney(calculation.targetGross)],
-        ['In-hand / month', totals && salaryMoney(totals.net)],
-        ['CTC / year', totals && salaryMoney(totals.annual)],
-        ['CTC / month', totals && salaryMoney(totals.annual / 12)],
         ['Effective gross hike %', calculation && `${(scenario.previousGross ? (calculation.targetGross / scenario.previousGross - 1) * 100 : 0).toFixed(1)}%`],
         ['Effective annual CTC hike %', totals && `${(scenario.previousAnnual ? (totals.annual / scenario.previousAnnual - 1) * 100 : 0).toFixed(1)}%`],
         ['Wage compliance check', issue || (totals ? 'CHECK SOURCE STATUS' : '—')],
@@ -164,44 +181,70 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
         ['Important', '₹0 gross or missing wage reference = do not issue offer'],
         ['Offer readiness', issue || !totals ? 'STOP / REVIEW' : 'PRELIMINARY ONLY'],
     ];
-    return <section aria-label="CTC negotiation calculator" className="space-y-3 rounded-xl border border-border-subtle p-3">
-        <h4 className="font-semibold tracking-wide">WORKSQUARE · {state ? state.toUpperCase() + ' · ' : ''}CTC NEGOTIATION CALCULATOR</h4>
-        <p className="text-sm">Designation / Candidate <strong>{approved.profile} · {approved.candidateName}</strong>{approved.location && <> · {approved.location}</>}</p>
-        <p className="text-sm">Approved annual CTC <strong>{salaryMoney(Number(approved.proposedCtc))}</strong>
-            {Number(approved.joiningGrossMonthly) > 0 && <> · Approved monthly gross <strong>{salaryMoney(Number(approved.joiningGrossMonthly))}</strong></>}
-            {Number(approved.proposedSalary) > 0 && <> · Approved monthly in-hand <strong>{salaryMoney(Number(approved.proposedSalary))}</strong></>}
-        </p>
-        {warnings.length > 0 && <ul role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-400/15 dark:text-amber-200">
-            {warnings.map(warning => <li key={warning}>{warning}</li>)}
-        </ul>}
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
-            <div className="min-w-0 overflow-x-auto rounded-lg border border-border-subtle">
-                <table className="w-full min-w-[30rem] text-sm">
-                    <thead className={headerClass}><tr className={`${rowClass} text-left`}><th scope="col">Components in salary</th><th scope="col">Per month (₹)</th><th scope="col">Per annum (₹)</th><th scope="col">Remarks / Rule</th></tr></thead>
-                    <tbody>
-                        {earnings.map(([label, key, rule]) => tableRow(label, lines?.[key], rule))}
-                        {tableRow('GROSS TOTAL (A)', totals?.gross, 'Gross amount is controllable / back-solved', true)}
-                        {group('DEDUCTION FROM EMPLOYEE', deductions)}
-                        {tableRow('TOTAL DEDUCTION (B)', totals?.deductions, undefined, true)}
-                        {tableRow('SALARY IN-HAND (A-B)', totals?.net, undefined, true)}
-                        {group('EMPLOYER CONTRIBUTIONS', employer, true)}
-                        {tableRow('TOTAL EMPLOYER CONTRIBUTION', totals?.benefits, undefined, true, true)}
-                        {tableRow('TOTAL CTC (A+C)', totals?.annual, 'Annual CTC includes 12 months; excludes variable payout', true, true)}
-                    </tbody>
-                </table>
-                <p className="px-3 py-2 text-xs text-text-secondary">For negotiation use only. Check the latest state and zone wage rates, PF and ESIC coverage, professional tax, bonus eligibility, appointment terms, TDS, gratuity and site rules before issuing an official annexure.</p>
-            </div>
-            <div className="order-first lg:order-none">
-                <h5 className={`rounded-t-lg px-3 py-2 text-sm ${headerClass}`}>NEGOTIATION INPUTS · EDIT YELLOW CELLS</h5>
-                <div className="grid gap-2 border border-border-subtle p-2">
-                    {fields.filter(field => field.visible).map(field => <div key={field.key} className="grid grid-cols-[1fr_minmax(6rem,1fr)] items-center gap-2 text-sm">
-                        <label htmlFor={`${inputId}-${field.key}`}>{field.label}</label>{input(field)}
+    return <section aria-label="CTC negotiation calculator" className="space-y-3">
+        <div className="grid items-start gap-4 rounded-2xl border border-border bg-surface p-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,21%)] xl:p-4">
+            <div className="min-w-0">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-2 text-base font-semibold">
+                        <span className={iconClass}><Briefcase className="size-4" aria-hidden /></span>
+                        Work location &amp; compensation
+                    </h4>
+                    {approved.location && <p className="flex items-center gap-1 text-xs text-text-secondary"><MapPin className="size-3.5" aria-hidden />{approved.location}</p>}
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-3 xl:grid-cols-5">
+                    {fields.filter(field => field.visible).map(field => <div key={field.key} className="flex min-w-0 flex-col justify-end gap-1">
+                        <label className="text-xs font-medium leading-tight text-text-secondary" htmlFor={`${inputId}-${field.key}`}>{field.label}</label>
+                        {input(field)}
                     </div>)}
                 </div>
-                <dl aria-live="polite" className="divide-y divide-border-subtle rounded-b-lg border border-t-0 border-border-subtle text-sm">
-                    {summary.map(([label, value]) => <div key={label} className="grid grid-cols-2 gap-2 px-2 py-1.5"><dt>{label}</dt><dd className="font-semibold">{value ?? '—'}</dd></div>)}
-                </dl>
             </div>
+            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50/75 p-3.5 dark:border-indigo-400/20 dark:bg-indigo-400/10">
+                <h4 className="flex items-center gap-2 text-sm font-semibold">
+                    <span className={iconClass}><Calculator className="size-4" aria-hidden /></span>CTC summary
+                </h4>
+                <dl aria-live="polite" className="mt-2 space-y-0.5 text-sm">
+                    {summary.map(([label, value], index) => <div key={label}
+                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-1 ${index === 3 ? 'mt-1.5 border-t border-indigo-200/70 pt-2 dark:border-indigo-400/25' : ''}`}>
+                        <dt className="text-xs text-text-secondary">{label}</dt>
+                        <dd className={`font-semibold tabular-nums ${index === 0 || index === 3 ? 'text-base' : ''}`}>{value === undefined ? '—' : salaryMoney(value)}</dd>
+                    </div>)}
+                </dl>
+                <p className="mt-2 border-t border-indigo-200/70 pt-2 text-xs text-text-secondary dark:border-indigo-400/25">
+                    Approved annual CTC <strong className="text-text-primary">{salaryMoney(Number(approved.proposedCtc))}</strong>
+                    {Number(approved.joiningGrossMonthly) > 0 && <span className="mt-1 block">Monthly gross {salaryMoney(Number(approved.joiningGrossMonthly))}</span>}
+                    {Number(approved.proposedSalary) > 0 && <span className="mt-1 block">Monthly in-hand {salaryMoney(Number(approved.proposedSalary))}</span>}
+                </p>
+                {issue ? <p role="alert" className="mt-2 text-xs font-medium text-error">{issue}</p>
+                    : !totals && <p className="mt-2 text-xs text-text-secondary">Enter the pay target, work state, and wage category to calculate compensation.</p>}
+                {warnings.length > 0 && <ul role="status" className="mt-2 space-y-1 rounded-lg bg-amber-100/70 px-2.5 py-2 text-xs text-amber-950 dark:bg-amber-400/15 dark:text-amber-200">
+                    {warnings.map(warning => <li key={warning}>{warning}</li>)}
+                </ul>}
+            </aside>
         </div>
+        <section aria-label="Salary breakdown" className="rounded-2xl border border-border bg-surface p-3.5 xl:p-4">
+            <h4 className="mb-3 flex items-center gap-2 text-base font-semibold">
+                <span className={iconClass}><ChartColumnIncreasing className="size-4" aria-hidden /></span>Salary breakdown
+            </h4>
+            <div className="grid items-start gap-3 lg:grid-cols-3">
+                {breakdown('Earnings', earnings, [['GROSS TOTAL (A)', totals?.gross]])}
+                {breakdown('Employee deductions', deductions, [['TOTAL DEDUCTION (B)', totals?.deductions], ['SALARY IN-HAND (A-B)', totals?.net]])}
+                {breakdown('Employer contributions', employer, [['Total employer contribution', totals?.benefits], ['TOTAL CTC (A+C)', totals?.annual]], true)}
+            </div>
+        </section>
+        <details className="group rounded-xl border border-border bg-surface px-3.5 py-2 text-xs">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-0.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
+                Calculation notes and wage checks
+                <ChevronDown className="size-4 text-text-secondary group-open:rotate-180" aria-hidden />
+            </summary>
+            <dl className="mt-2 grid gap-2 border-t border-border-subtle pt-2 sm:grid-cols-2 lg:grid-cols-3">
+                {checks.map(([label, value]) => <div key={label}><dt className="font-medium">{label}</dt><dd className="text-text-secondary">{value ?? '—'}</dd></div>)}
+            </dl>
+            <ul className="mt-3 grid gap-x-4 gap-y-1 text-text-secondary sm:grid-cols-2">
+                {[...earnings, ...deductions, ...employer, ['Gross total', '', 'Gross amount is controllable or back-solved.'],
+                    ['Annual CTC', '', 'Annual CTC includes 12 months and excludes variable payout.']].map(([label, , rule]) =>
+                    <li key={label}><strong className="text-text-primary">{label}</strong> · {rule}</li>)}
+            </ul>
+            <p className="mt-3 text-text-secondary">For negotiation use only. Check the latest state and zone wage rates, PF and ESIC coverage, professional tax, bonus eligibility, appointment terms, TDS, gratuity and site rules before issuing an official annexure.</p>
+        </details>
     </section>;
 }

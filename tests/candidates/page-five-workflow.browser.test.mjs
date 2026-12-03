@@ -34,9 +34,15 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
     const popupCss = (await postcss([tailwind()]).process(globals.replace('@import "tailwindcss";',
         '@import "tailwindcss" source(none);\n@source "../frontend/components/candidates/CandidateApproval.tsx";\n@source "../frontend/components/candidates/SalaryCalculator.tsx";\n@source "../frontend/components/candidates/ui.tsx";'),
     { from: resolve('app/globals.css') })).css;
+    const manrope = await readFile('public/fonts/manrope/Manrope-Variable.ttf');
     const server = createServer((request, response) => {
+        if (request.url === '/fonts/manrope/Manrope-Variable.ttf') {
+            response.setHeader('Content-Type', 'font/ttf');
+            return response.end(manrope);
+        }
+        const approval = request.url === '/approval';
         response.setHeader('Content-Type', 'text/html');
-        response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">${request.url === '/approval' ? `<style>${popupCss}</style>` : ''}<div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+        response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">${approval ? `<style>${popupCss}</style>` : ''}<div id="root"${approval ? ' data-recruitment-workspace' : ''}></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
     });
     await new Promise(done => server.listen(0, '127.0.0.1', done));
     let browser;
@@ -231,6 +237,24 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await calculator.getByLabel('Payroll month (1–12)').selectOption('11');
             await calculator.getByRole('row', { name: /SALARY IN-HAND \(A-B\).*27,908/ }).waitFor();
             await calculator.getByText(/Annual CTC is .* below the approved amount/).waitFor();
+            const summaryBox = calculator.getByRole('complementary', { name: 'CTC summary' });
+            assert.equal(await summaryBox.getByText('₹3,89,496', { exact: true }).count(), 1);
+            if (width === 1440) {
+                const content = calculator.locator('form > fieldset');
+                await page.setViewportSize({ width: 1366, height: 768 });
+                const scroll = await content.evaluate(element => element.scrollHeight - element.clientHeight);
+                assert.ok(scroll <= 150, `laptop calculator needs ${scroll}px of scrolling`);
+                if (process.env.CTC_CALCULATOR_SCREENSHOT) {
+                    await page.setViewportSize({ width, height: 900 });
+                    await content.evaluate(element => { element.scrollTop = 0; document.activeElement?.blur(); });
+                    await calculator.screenshot({ path: process.env.CTC_CALCULATOR_SCREENSHOT, animations: 'disabled' });
+                }
+                await page.setViewportSize({ width, height: 1000 });
+            }
+            const calculationNotes = calculator.getByText('Calculation notes and wage checks', { exact: true });
+            await calculationNotes.click();
+            await calculator.getByText('10% Basic if gross ≥ ₹50,000 and residual permits', { exact: false }).waitFor();
+            await calculationNotes.click();
             await calculator.getByRole('button', { name: 'Save salary draft' }).click();
             await summary.getByRole('button', { name: 'Edit salary draft' }).click();
             assert.equal(await calculator.getByLabel('Target amount (₹)', { exact: true }).inputValue(), '30000');
