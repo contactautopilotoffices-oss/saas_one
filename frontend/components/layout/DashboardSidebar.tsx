@@ -4,7 +4,7 @@ import React from 'react';
 import { usePathname, useParams, useSearchParams } from 'next/navigation';
 import {
     LayoutDashboard, Users, Ticket, Package, Settings, Menu, GitMerge, Calendar, ShoppingCart, UsersRound, BarChart3,
-    FileUp, Bot, CalendarDays, Droplets, Coffee, Sparkles, ClipboardList, Target, TrendingUp,
+    FileUp, Bot, CalendarDays, Droplets, Coffee, Sparkles, ClipboardList, ListTodo, Target, TrendingUp,
     BellRing, HelpCircle, Megaphone, Radio, BookOpen, Smartphone, MessageSquarePlus,
     ShieldCheck, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch, Wallet, Briefcase,
 } from 'lucide-react';
@@ -175,6 +175,7 @@ export default function DashboardSidebar({
             { label: 'Follow Ups', href: '/crm/followups', icon: BellRing, group: 'work' },
             { label: 'Calendar', href: '/crm/calendar', icon: Calendar, group: 'work' },
             { label: 'Tasks', href: '/crm/tasks', icon: ClipboardList, group: 'work' },
+            { label: 'Task Manager', href: '/crm/task-manager', icon: ListTodo, group: 'work' },
             { label: 'Target', href: '/crm/target', icon: Target, group: 'insights' },
             { label: 'AI Copilot', href: '/crm/ai', icon: Sparkles, group: 'insights' },
             { label: 'Performance', href: '/crm/performance', icon: TrendingUp, group: 'insights' },
@@ -190,6 +191,7 @@ export default function DashboardSidebar({
         { label: 'ABM Tracker', href: '/crm/abm', icon: Target, group: 'work' },
         { label: 'Calendar', href: '/crm/calendar', icon: Calendar, group: 'work' },
         { label: 'Tasks', href: '/crm/tasks', icon: ClipboardList, group: 'work' },
+        { label: 'Task Manager', href: '/crm/task-manager', icon: ListTodo, group: 'work' },
         { label: 'Team Performance', href: '/crm/performance', icon: TrendingUp, group: 'insights' },
         { label: 'Reports', href: '/crm/reports', icon: BarChart3, group: 'insights' },
         { label: 'AI Agent', href: '/crm/ai', icon: Bot, group: 'insights' },
@@ -275,14 +277,14 @@ export default function DashboardSidebar({
             });
         }
 
-        if (isOrgSuperAdmin) {
+        if (isOrgSuperAdmin && !isCrmRoute) {
             add({
                 id: 'task-manager',
                 label: 'Task Manager',
                 group: 'work',
                 icon: ClipboardList,
-                href: isCrmRoute ? `/${orgId}/crm/tasks` : `/${orgId}/dashboard?tab=tasks`,
-                active: isCrmRoute ? !!pathname?.startsWith(`/${orgId}/crm/tasks`) : !!pathname?.includes('tab=tasks'),
+                href: `/${orgId}/dashboard?tab=tasks`,
+                active: !!pathname?.includes('tab=tasks'),
             });
         }
 
