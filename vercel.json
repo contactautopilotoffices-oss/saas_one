@@ -88,6 +88,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/cron/pratiksha-ticket-review",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/whatsapp-reminders",
       "schedule": "*/5 * * * *"
     },
@@ -234,6 +238,14 @@
     {
       "path": "/api/cron/candidate-source-resumes",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/abm-reply-alerts",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/abm-cadence",
+      "schedule": "0 * * * *"
     }
   ]
 }

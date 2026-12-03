@@ -103,6 +103,7 @@ interface Ticket {
   raised_by: string;
   created_by?: string; // Support both for safety
   assigned_to?: string;
+  organization_id?: string | null;
   property_id: string;
   property?: { name: string };
   category_id?: string;

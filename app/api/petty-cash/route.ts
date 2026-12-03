@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
 import { PC_SELECT, pcError, isUuid } from '@/backend/lib/pettyCash/api';
+import { walletTotalsByRequester } from '@/backend/lib/pettyCash/wallet';
 export async function GET(request: NextRequest) {
     const access = await resolvePettyCashAccess(request, readOrgId(request));
     if (isPettyCashAccessError(access)) return access;
@@ -25,11 +26,61 @@ export async function GET(request: NextRequest) {
     const property = q.get('property_id');
     if (property) { if (!isUuid(property)) return NextResponse.json({ error: 'Invalid property' }, { status: 400 }); query = query.eq('property_id', property); }
     if (q.get('status')) query = query.eq('status', q.get('status')!);
-    const search = (q.get('search') || '').replace(/[^a-zA-Z0-9 @._-]/g, '').slice(0, 100);
-    if (search) query = query.ilike('purpose', `%${search}%`);
+    const search = (q.get('search') || '').replace(/[^a-zA-Z0-9 @._-]/g, '').slice(0, 100).trim();
+    if (search) {
+        const [{ data: matchedUsers }, { data: matchedProps }] = await Promise.all([
+            supabaseAdmin
+                .from('users')
+                .select('id')
+                .or(`full_name.ilike.%${search}%,email.ilike.%${search}%`)
+                .limit(50),
+            supabaseAdmin
+                .from('properties')
+                .select('id')
+                .eq('organization_id', access.organizationId)
+                .or(`name.ilike.%${search}%,code.ilike.%${search}%`)
+                .limit(50),
+        ]);
+        const userIds = (matchedUsers || []).map((u: { id: string }) => u.id).filter(Boolean);
+        const propIds = (matchedProps || []).map((p: { id: string }) => p.id).filter(Boolean);
+        const orParts = [
+            `purpose.ilike.%${search}%`,
+            `request_no.ilike.%${search}%`,
+            `recipient_name.ilike.%${search}%`,
+            `department.ilike.%${search}%`,
+        ];
+        if (userIds.length > 0) {
+            const idList = userIds.join(',');
+            orParts.push(`requester_id.in.(${idList})`, `assigned_allocator_id.in.(${idList})`, `assigned_approver_id.in.(${idList})`);
+        }
+        if (propIds.length > 0) {
+            orParts.push(`property_id.in.(${propIds.join(',')})`);
+        }
+        query = query.or(orParts.join(','));
+    }
     const { data, error, count } = await query.order('created_at', { ascending: false }).range((page - 1) * pageSize, page * pageSize - 1);
     if (error) return pcError(error);
-    return NextResponse.json({ requests: data, pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.ceil((count || 0) / pageSize) } });
+
+    const rows = data || [];
+    let walletsByRequester: Record<string, ReturnType<typeof walletTotalsByRequester>[string]> = {};
+    const requesterIds = Array.from(new Set(rows.map((r: any) => r.requester_id).filter(Boolean)));
+    if (requesterIds.length > 0) {
+        const walletRes = await supabaseAdmin
+            .from('petty_cash_wallet_entries')
+            .select('requester_id, kind, amount')
+            .eq('organization_id', access.organizationId)
+            .in('requester_id', requesterIds);
+        if (!walletRes.error && walletRes.data) {
+            walletsByRequester = walletTotalsByRequester(walletRes.data);
+        }
+    }
+
+    const enriched = rows.map((r: any) => ({
+        ...r,
+        requester_wallet: walletsByRequester[r.requester_id] || { received: 0, spent: 0, returned: 0, balance: 0 },
+    }));
+
+    return NextResponse.json({ requests: enriched, pagination: { page, page_size: pageSize, total: count || 0, total_pages: Math.ceil((count || 0) / pageSize) } });
 }
 export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null);

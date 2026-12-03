@@ -55,15 +55,24 @@ export async function GET(request: NextRequest) {
             .eq('organization_id', organizationId);
 
         const budgetsList = budgetsData || [];
+        const targetMonth = (reqMonthParam && reqMonthParam !== 'all') ? parseInt(reqMonthParam) : (new Date().getMonth() + 1);
+        const targetYear = (reqYearParam && reqYearParam !== 'all') ? parseInt(reqYearParam) : new Date().getFullYear();
         const budgetMap = new Map<string, any>(); // key: `${property_id}_${floor_tag.toLowerCase()}`
-        budgetsList.forEach((b: any) => {
-            const key = `${b.property_id}_${(b.floor_tag || 'All Floors').toLowerCase()}`;
-            budgetMap.set(key, b);
-            // Also fallback for property_id alone
-            if (!budgetMap.has(b.property_id)) {
+        // Load default (0, 0) rows first, then override with exact (targetYear, targetMonth) rows
+        budgetsList
+            .filter((b: any) => (b.budget_year ?? 0) === 0 && (b.budget_month ?? 0) === 0)
+            .forEach((b: any) => {
+                const key = `${b.property_id}_${(b.floor_tag || 'All Floors').toLowerCase()}`;
+                budgetMap.set(key, b);
+                if (!budgetMap.has(b.property_id)) budgetMap.set(b.property_id, b);
+            });
+        budgetsList
+            .filter((b: any) => b.budget_year === targetYear && b.budget_month === targetMonth)
+            .forEach((b: any) => {
+                const key = `${b.property_id}_${(b.floor_tag || 'All Floors').toLowerCase()}`;
+                budgetMap.set(key, b);
                 budgetMap.set(b.property_id, b);
-            }
-        });
+            });
 
         // 4. Fetch All Requisitions for this Org with applied filters
         let reqQuery = adminSupabase

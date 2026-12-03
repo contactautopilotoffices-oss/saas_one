@@ -1451,6 +1451,7 @@ export class NotificationService {
     static async sendOutboxPush(payload: NotificationPayload & { deliveryId: string }): Promise<{ success: boolean; ambiguous?: boolean; error?: string; providerReference?: string }> {
         const { error: insertError } = await supabaseAdmin.from('notifications').upsert({
             id: payload.deliveryId, user_id: payload.userId, organization_id: payload.organizationId,
+            ...(payload.ticketId ? { ticket_id: payload.ticketId } : {}),
             property_id: payload.propertyId, notification_type: payload.type, title: payload.title,
             message: payload.message, deep_link: payload.deepLink, is_read: false
         }, { onConflict: 'id', ignoreDuplicates: true });

@@ -404,6 +404,24 @@ export class ZohoMailService {
         return 'grant' in source ? this.tokenFromGrant(source.grant) : this.getAccessToken(source.prefix);
     }
 
+    static async searchReference(source: MailSource, address: string, reference: string): Promise<ZohoMailMessage[]> {
+        if (!/^[a-z0-9][a-z0-9-]{3,63}$/i.test(reference)) throw new Error('Invalid mail search reference');
+        const { token, apiDomain } = await this.tokenFor(source);
+        const accountId = await this.accountIdFor(token, apiDomain, address);
+        const params = new URLSearchParams({ searchKey: `entire:"${reference}"`, receivedTime: String(Date.now()), limit: '20' });
+        const response = await fetch(`${apiDomain}/api/accounts/${accountId}/messages/search?${params}`, {
+            headers: { Authorization: `Zoho-oauthtoken ${token}` },
+            signal: AbortSignal.timeout(8_000),
+        });
+        const result = await response.json().catch(() => null);
+        if (response.status === 404 && /no (records|messages)/i.test(String(result?.status?.description ?? result?.data?.errorCode ?? ''))) return [];
+        if (!response.ok || !Array.isArray(result?.data)) throw new Error(`Zoho reference search failed (HTTP ${response.status})`);
+        return (result.data as Record<string, unknown>[]).flatMap(row => {
+            const message = this.toMessage({ ...row, receivedTime: row.receivedTime ?? row.receivedtime });
+            return message ? [message] : [];
+        });
+    }
+
     /** Mint (and cache) an access token for a caller-supplied refresh token. */
     private static async tokenFromGrant(grant: ZohoMailGrant): Promise<{ token: string; apiDomain: string }> {
         let apps = grant.legacyApps;

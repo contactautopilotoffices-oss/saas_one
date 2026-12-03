@@ -342,10 +342,10 @@ function GenericPettyCashDashboard({ children }: { children: React.ReactNode }) 
     };
     return <div className="flex min-h-screen bg-[#fafbfc]">
         <MobileHeader onMenuToggle={() => setMobileOpen(true)} />
-        <DashboardSidebar isOpen={sidebarOpen} onClose={() => toggleSidebar(false)} isMobileOpen={mobileOpen} onMobileClose={() => setMobileOpen(false)} />
-        <div className={`flex-1 flex flex-col min-w-0 pt-[56px] lg:pt-0 ${sidebarOpen ? 'lg:pl-72' : 'lg:pl-0'} transition-[padding] duration-300 ease-in-out border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10 bg-background`}>
+        <DashboardSidebar isOpen={sidebarOpen} onClose={() => toggleSidebar(false)} onOpen={() => toggleSidebar(true)} isMobileOpen={mobileOpen} onMobileClose={() => setMobileOpen(false)} />
+        <div className={`flex-1 flex flex-col min-w-0 pt-[56px] lg:pt-0 ${sidebarOpen ? 'lg:pl-72' : 'lg:pl-20'} transition-[padding] duration-300 ease-in-out border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10 bg-background`}>
             <div className="hidden lg:block">
-                <ContextBar isSidebarOpen={sidebarOpen} onToggleSidebar={() => toggleSidebar(true)} />
+                <ContextBar isSidebarOpen={true} onToggleSidebar={() => toggleSidebar(true)} />
             </div>
             <main className="flex-1 overflow-y-auto overflow-x-hidden max-w-full min-w-0 touch-scroll responsive-container py-4 lg:py-6">{children}</main>
         </div>

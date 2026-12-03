@@ -125,7 +125,8 @@ async function run() {
     // 2026-11-19: ticket_rules_draft, then ticket_photo, then ticket_category_suggest make the newest list this one
     // 2026-11-24: candidate_assignment_score (scoring a candidate's assignment) makes the newest list this one
     // 2026-11-30: ECHO's two jobs (candidate_assistant_route, candidate_assistant_answer) make the newest list this one
-    const sqlJobs = read('supabase/migrations/20261130000001_ai_models_echo_assistant.sql');
+    // 2026-12-01: abm_assist (ABM tracker writing help) makes the newest list this one
+    const sqlJobs = read('supabase/migrations/20261201000002_ai_models_abm_assist.sql');
     check('every job in the catalog is allowed by the newest job list (which replaces the earlier ones)', C.AI_JOBS.every(j => sqlJobs.includes(`'${j.key}'`)));
     const earlier = [...read('supabase/migrations/20261114000001_unified_brain_ai_model_job.sql').matchAll(/'([a-z_]+)'/g)].map(m => m[1]).filter(j => /^(wa_|voice_|import_|superuser_|learning_|duplicate_|candidate_|brain_)/.test(j));
     check('and every job that could be saved before can still be saved', earlier.length >= 16 && earlier.every(j => sqlJobs.includes(`'${j}'`)), earlier.filter(j => !sqlJobs.includes(`'${j}'`)));
@@ -253,6 +254,7 @@ async function run() {
         ['backend/lib/ticketing/sortRulesStore.ts', /chainFor\('ticket_rules_draft'\)[\s\S]*withModelFallback\(chain, async model => \{\s+const res = await llm\.complete\(\{ model,/],
         ['backend/lib/coaching/groqCoach.ts', /modelFor\('coaching_feedback', GROQ_MODEL\)[\s\S]*markFailed\('coaching_feedback'\);\s+return scoreWith\(GROQ_MODEL, input\)/],
         ['app/api/master-admin-chatbot/route.ts', /runWithModel\('admin_chatbot', MODEL,/],
+        ['app/api/crm/abm/assist/route.ts', /runWithModel\('abm_assist', TODAY_MODEL, model =>\s+anthropic\(\)\.messages\.create\(\{\s+model,/],
         ['backend/lib/documentBank/ocr.ts', /modelFor\('document_ocr', MODEL\)[\s\S]*callGroqWith\(MODEL, content\)/],
         ['backend/lib/electricity/billOcr.ts', /modelFor\('bill_ocr', MODEL\)[\s\S]*callGroqWith\(MODEL, content\)/],
         ['app/api/ocr/meter/route.ts', /runWithModel\('meter_ocr', MODEL, readMeter\)/],

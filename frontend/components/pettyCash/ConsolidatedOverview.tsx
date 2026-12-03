@@ -285,6 +285,7 @@ export default function ConsolidatedOverview({
     }, [contextProp, rows]);
 
     const baseFiltered = useMemo(() => {
+        const q = search.trim().toLowerCase();
         return rows.filter(
             r =>
                 (!property || property === r.property_id) &&
@@ -293,7 +294,7 @@ export default function ConsolidatedOverview({
                 (!actor || actor === r.assigned_allocator_id || actor === r.assigned_approver_id) &&
                 (!from || calendarDate(new Date(r.created_at)) >= from) &&
                 (!to || calendarDate(new Date(r.created_at)) <= to) &&
-                `${r.requester_name} ${r.request_no} ${r.property_name}`.toLowerCase().includes(search.toLowerCase())
+                (!q || `${r.requester_name || ''} ${(r as any).requester_email || ''} ${r.request_no || ''} ${r.property_name || ''} ${(r as any).property_code || ''} ${(r as any).purpose || ''} ${r.assigned_allocator_name || ''} ${r.assigned_approver_name || ''} ${r.status || ''}`.toLowerCase().includes(q))
         );
     }, [rows, property, requester, status, actor, from, to, search]);
 
