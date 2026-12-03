@@ -133,7 +133,7 @@ export async function POST(request: NextRequest) {
         let pages: Pick<RasterPage, 'buffer' | 'mime'>[] = [];
         if (isPdf) {
             const rasterized = await rasterizePdf(buffer, { maxPages: 2 });
-            pages = rasterized.map((p) => ({ buffer: p.buffer, mime: p.mime }));
+            pages = rasterized.pages.map((p) => ({ buffer: p.buffer, mime: p.mime }));
         } else {
             const imgBuf = await sharp(buffer)
                 .resize(1600, 1600, { fit: 'inside', withoutEnlargement: true })
