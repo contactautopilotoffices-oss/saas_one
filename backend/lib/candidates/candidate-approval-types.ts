@@ -59,7 +59,8 @@ export interface ApprovalPosition {
   raiser: string | null;
   packet: ApprovalPacket | null;
   responses: { id: string; message: string; reason: string | null; byName: string | null; at: string }[];
-  testReviews?: { id: string; reviewer_name: string; state: 'pending' | ApprovalDecision; review_reason: string | null }[];
+  testReviews?: { id: string; reviewer_name: string; state: 'pending' | ApprovalDecision; review_reason: string | null;
+    revision?: { reviewerId: string; details: ApprovalDetails } }[];
   defaults: Partial<ApprovalDetails>;
   loi: { status: OfferStatus; reason: string | null } | null;
   offerLetter: { offerId: string; fileName: string | null; emailState: 'pending' | 'sent' | 'unknown' | null; emailedAt: string | null } | null;

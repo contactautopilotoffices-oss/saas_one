@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { reviewReturnPath } from '@/frontend/lib/auth/review-redirect'
 
 /**
  * Security headers for production hardening
@@ -252,7 +253,8 @@ export async function proxy(request: NextRequest) {
     if (user && (pathname === '/login' || pathname === '/signup')) {
         const mode = request.nextUrl.searchParams.get('mode')
         if (!mode) {
-            return withSessionCookies(response, NextResponse.redirect(new URL('/', request.url)))
+            const destination = reviewReturnPath(request.nextUrl.searchParams.get('redirect')) ?? '/'
+            return withSessionCookies(response, NextResponse.redirect(new URL(destination, request.url)))
         }
     }
 

@@ -8,7 +8,7 @@ export async function requireAssignedReviewer(request: NextRequest, token: { use
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) {
     const login = new URL("/login", request.url);
-    login.searchParams.set("redirect", request.nextUrl.pathname);
+    login.searchParams.set("redirect", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(login, { status: 303, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
   const roles = user.id === token.userId ? await candidateRoleFacts(user.id, token.organizationId) : null;

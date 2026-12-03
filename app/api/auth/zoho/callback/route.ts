@@ -3,6 +3,7 @@ import { recruitmentMailboxCallback } from '@/app/api/candidates/_lib/resume-mai
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { createClient } from '@/frontend/utils/supabase/server';
+import { reviewReturnPath } from '@/frontend/lib/auth/review-redirect';
 
 export async function GET(request: Request) {
     if (isResumeMailOAuthState(new URL(request.url).searchParams.get('state') ?? '')) return recruitmentMailboxCallback(request);
@@ -200,6 +201,8 @@ export async function GET(request: Request) {
         }
 
         // 8. Role-based routing
+        const reviewPath = reviewReturnPath(redirect);
+        if (reviewPath) return NextResponse.redirect(new URL(reviewPath, requestUrl.origin));
         if (dbUser?.is_master_admin || user.user_metadata?.is_master_admin) {
             return NextResponse.redirect(`${appOrigin}${redirect || '/master'}`);
         }

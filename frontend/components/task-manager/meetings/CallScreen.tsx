@@ -23,10 +23,11 @@ import {
 } from '@livekit/components-react';
 import { Track, type Participant } from 'livekit-client';
 import {
-    AlertTriangle, Check, Copy, Expand, Hand, Info, Loader2, Maximize, MessageSquare, Mic, MicOff, Minimize,
+    AlertTriangle, Check, ChevronUp, Copy, Expand, Hand, Info, Loader2, Maximize, MessageSquare, Mic, MicOff, Minimize,
     MonitorUp, MoreVertical, PanelRightClose, PanelRightOpen, PhoneOff, Pin, PinOff, RotateCcw, Send, SmilePlus, Users,
     Video, VideoOff, X,
 } from 'lucide-react';
+import AudioDevicePicker from './AudioDevicePicker';
 
 type Panel = 'details' | 'people' | 'chat' | null;
 type Reaction = { id: number; emoji: string; name: string };
@@ -55,6 +56,8 @@ export function CallScreen({ title, connecting, isHost, recordingProblem, onRetr
     const [stripHidden, setStripHidden] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
     const [reactOpen, setReactOpen] = useState(false);
+    const [audioOpen, setAudioOpen] = useState(false);
+    const audioButton = useRef<HTMLButtonElement>(null);
 
     // ── chat (kept here so messages arrive while the panel is closed) ──
     const { chatMessages, send: sendChat, isSending } = useChat();
@@ -212,9 +215,21 @@ export function CallScreen({ title, connecting, isHost, recordingProblem, onRetr
             <footer className="grid grid-cols-[1fr_auto] items-center gap-2 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:grid-cols-[1fr_auto_1fr] md:px-5">
                 <Clock title={title} />
                 <div className="relative flex items-center justify-center gap-2">
-                    <RoundButton active={isMicrophoneEnabled} onClick={() => void toggle('mic')} label={isMicrophoneEnabled ? 'Turn off microphone' : 'Turn on microphone'}>
-                        {isMicrophoneEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
-                    </RoundButton>
+                    <div className="flex items-center gap-px">
+                        <RoundButton active={isMicrophoneEnabled} onClick={() => void toggle('mic')} label={isMicrophoneEnabled ? 'Turn off microphone' : 'Turn on microphone'} className="rounded-r-none">
+                            {isMicrophoneEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
+                        </RoundButton>
+                        <button ref={audioButton} type="button" aria-label="Audio devices" title="Audio devices" aria-expanded={audioOpen} aria-haspopup="dialog"
+                            onClick={() => { setAudioOpen(v => !v); setMoreOpen(false); setReactOpen(false); }}
+                            className={`flex h-12 w-9 items-center justify-center rounded-r-full ${audioOpen ? 'bg-indigo-300 text-zinc-900 hover:bg-indigo-200' : 'bg-zinc-700 hover:bg-zinc-600'}`}>
+                            <ChevronUp className="h-4 w-4" />
+                        </button>
+                    </div>
+                    {audioOpen && (
+                        <Menu label="Audio devices" onClose={() => setAudioOpen(false)} returnFocus={audioButton}>
+                            <AudioDevicePicker room={room} />
+                        </Menu>
+                    )}
                     <RoundButton active={isCameraEnabled} onClick={() => void toggle('cam')} label={isCameraEnabled ? 'Turn off camera' : 'Turn on camera'}>
                         {isCameraEnabled ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
                     </RoundButton>
@@ -310,18 +325,30 @@ function PanelButton({ label, active, onClick, children, badge, dot, className =
     );
 }
 
-function Menu({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+function Menu({ onClose, children, label, returnFocus }: {
+    onClose: () => void; children: ReactNode; label?: string; returnFocus?: { current: HTMLButtonElement | null };
+}) {
     const ref = useRef<HTMLDivElement>(null);
+    useEffect(() => { if (label) ref.current?.focus(); }, [label]);
     useEffect(() => {
-        const away = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
-        const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        const away = (e: MouseEvent) => {
+            if (ref.current && !ref.current.contains(e.target as Node) && !returnFocus?.current?.contains(e.target as Node)) onClose();
+        };
+        const esc = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            onClose();
+            returnFocus?.current?.focus();
+        };
         // Wait a tick so the click that opened the menu does not close it
         const t = setTimeout(() => document.addEventListener('mousedown', away));
         document.addEventListener('keydown', esc);
         return () => { clearTimeout(t); document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
-    }, [onClose]);
+    }, [onClose, returnFocus]);
     return (
-        <div ref={ref} role="menu" className="absolute bottom-14 left-1/2 z-20 w-60 -translate-x-1/2 overflow-hidden rounded-xl bg-white py-1 text-zinc-900 shadow-2xl">
+        <div ref={ref} role={label ? 'dialog' : 'menu'} aria-label={label} tabIndex={label ? -1 : undefined}
+            className={`absolute bottom-14 z-20 rounded-xl bg-white py-1 text-zinc-900 shadow-2xl ${label
+                ? 'left-0 max-h-[60dvh] w-64 max-w-[calc(100vw-1.5rem)] overflow-auto'
+                : 'left-1/2 w-60 -translate-x-1/2 overflow-hidden'}`}>
             {children}
         </div>
     );
