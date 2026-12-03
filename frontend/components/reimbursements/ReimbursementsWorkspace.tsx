@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { useParams, useSearchParams } from 'next/navigation';
+import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import { Plus, Receipt, Settings2, CheckSquare, IndianRupee, RefreshCw, Layers } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import ClaimSheetEditor from './ClaimSheetEditor';
@@ -22,7 +22,8 @@ type Tab = 'mine' | 'approvals' | 'accounts' | 'all' | 'cost_mapping' | 'setting
 export default function ReimbursementsWorkspace() {
     const params = useParams();
     const searchParams = useSearchParams();
-    const { user, membership } = useAuth();
+    const router = useRouter();
+    const { user, membership, isLoading: authLoading } = useAuth();
     const orgId = (params?.orgId as string) || membership?.organization_id || membership?.org_id || '';
 
     const [tab, setTab] = useState<Tab>('mine');
@@ -31,6 +32,7 @@ export default function ReimbursementsWorkspace() {
     const [members, setMembers] = useState<OrgMember[]>([]);
     const [claims, setClaims] = useState<ReimbClaim[]>([]);
     const [loading, setLoading] = useState(true);
+    const [openingClaim, setOpeningClaim] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     // Editor / Detail state
@@ -79,21 +81,40 @@ export default function ReimbursementsWorkspace() {
         loadClaims(tab);
     }, [tab, loadClaims]);
 
-    // Deep-link ?claim=<id> from omnichannel notifications
+    // Preserve deep link across login if user opens WhatsApp/Email link while signed out
+    useEffect(() => {
+        if (!authLoading && !user && typeof window !== 'undefined') {
+            const target = `${window.location.pathname}${window.location.search}`;
+            router.replace(`/login?redirect=${encodeURIComponent(target)}`);
+        }
+    }, [authLoading, user, router]);
+
+    // Deep-link ?claim=<id> from omnichannel notifications (auto-switches to right tab)
     useEffect(() => {
         const claimId = searchParams?.get('claim');
         if (!orgId || !claimId || !user?.id) return;
+        let cancelled = false;
+        setOpeningClaim(true);
         fetch(`/api/reimbursements/claims/${encodeURIComponent(claimId)}?org_id=${encodeURIComponent(orgId)}`)
             .then((r) => r.json())
             .then((data) => {
-                if (!data?.claim) return;
-                if (data.claim.status === 'draft' && data.claim.employee_id === user.id) {
-                    setEditingDraft({ claim: data.claim, items: data.items || [] });
+                if (cancelled || !data?.claim) return;
+                const c = data.claim as ReimbClaim;
+                if (c.manager_id === user.id && c.status !== 'draft') setTab('approvals');
+                else if (c.employee_id === user.id) setTab('mine');
+                else setTab('accounts');
+
+                if (c.status === 'draft' && c.employee_id === user.id) {
+                    setEditingDraft({ claim: c, items: data.items || [] });
                 } else {
-                    setSelectedDetail({ claim: data.claim, items: data.items || [] });
+                    setSelectedDetail({ claim: c, items: data.items || [] });
                 }
             })
-            .catch(() => {});
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setOpeningClaim(false);
+            });
+        return () => { cancelled = true; };
     }, [orgId, searchParams, user?.id]);
 
     const openClaim = async (c: ReimbClaim) => {
@@ -289,8 +310,10 @@ export default function ReimbursementsWorkspace() {
             {/* Claims List */}
             {!editingNew && !editingDraft && !selectedDetail && tab !== 'settings' && tab !== 'cost_mapping' && (
                 <div className="bg-surface border border-border rounded-2xl overflow-hidden shadow-sm">
-                    {loading ? (
-                        <div className="p-8 text-center text-xs text-text-secondary">Loading claims...</div>
+                    {(loading || openingClaim) ? (
+                        <div className="p-8 text-center text-xs text-text-secondary">
+                            {openingClaim ? 'Opening reimbursement claim...' : 'Loading claims...'}
+                        </div>
                     ) : claims.length === 0 ? (
                         <div className="p-10 text-center space-y-2">
                             <p className="text-sm font-bold text-text-primary">No reimbursement claims here yet</p>
