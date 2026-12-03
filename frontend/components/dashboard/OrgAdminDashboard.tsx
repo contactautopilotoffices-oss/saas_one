@@ -11,7 +11,7 @@ import {
     Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
     Key, GitBranch, DoorOpen, MessageCircle, Send, Loader2, CalendarDays, Wrench, ShoppingCart, Sun, Moon, Droplets,
     TrendingUp, Smartphone, MessageSquarePlus, Bot, Gauge, Cpu, FolderLock, Layers, ShieldCheck, ClipboardList,
-    FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target
+    FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target, Receipt
 } from 'lucide-react';
 import SatejConsole from '@/frontend/components/satej/SatejConsole';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -1015,6 +1015,9 @@ const OrgAdminDashboard = () => {
                     { id: 'stock_reports', label: 'Stock Reports', group: 'ops', icon: Package, active: activeTab === 'stock_reports', onSelect: () => handleTabChange('stock_reports') },
                     { id: 'procurement', label: 'Procurement', group: 'fin', icon: ShoppingCart, active: activeTab === 'procurement', onSelect: () => handleTabChange('procurement') },
                     { id: 'payment-tracker', label: 'Payment Tracker', group: 'fin', icon: IndianRupee, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker') },
+                    ...(org ? [
+                        { id: 'reimbursements', label: 'Reimbursements', group: 'fin' as const, icon: Receipt, href: `/${org.id}/accounts/reimbursements` },
+                    ] : []),
                     { id: 'invoices', label: 'Invoice Control', group: 'fin', icon: FileCheck2, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'invoices') },
                     ...(isOrgSuperAdmin ? [
                         { id: 'po-approvals', label: 'PO Approvals', group: 'fin' as const, icon: FileCheck2, active: activeTab === 'po-approvals', onSelect: () => handleTabChange('po-approvals') },
