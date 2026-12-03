@@ -57,14 +57,20 @@ export async function GET(request: NextRequest) {
 
     let members: { id: string; full_name: string; email: string; role: string }[] | undefined;
     if (includeMembers) {
-        const { data: orgMem } = await supabaseAdmin
-            .from('organization_memberships')
-            .select('role, user:users!organization_memberships_user_id_fkey(id, full_name, email)')
-            .eq('organization_id', access.organizationId);
+        const [{ data: orgMem }, { data: propMem }] = await Promise.all([
+            supabaseAdmin
+                .from('organization_memberships')
+                .select('role, user:users!organization_memberships_user_id_fkey(id, full_name, email)')
+                .eq('organization_id', access.organizationId),
+            supabaseAdmin
+                .from('property_memberships')
+                .select('role, user:users!property_memberships_user_id_fkey(id, full_name, email)')
+                .eq('organization_id', access.organizationId),
+        ]);
 
         const seen = new Set<string>();
         members = [];
-        for (const m of orgMem || []) {
+        for (const m of [...(orgMem || []), ...(propMem || [])]) {
             const u = Array.isArray(m.user) ? m.user[0] : m.user;
             if (!u?.id || seen.has(u.id)) continue;
             seen.add(u.id);

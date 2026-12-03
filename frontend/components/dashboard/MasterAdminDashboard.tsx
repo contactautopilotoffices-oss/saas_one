@@ -2,6 +2,7 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import ReimbursementsNavLink from '@/frontend/components/reimbursements/ReimbursementsNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
 import AppHeader from '@/frontend/components/layout/shell/AppHeader';
@@ -517,6 +518,7 @@ const MasterAdminDashboard = () => {
                 items={[
                     ...navItems.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => handleTabChange(item.id) })),
                     { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'reimbursements', label: 'Reimbursements', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <ReimbursementsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     // Owner 2026-11-21: shown only to the people HR Configs picks
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                 ]}

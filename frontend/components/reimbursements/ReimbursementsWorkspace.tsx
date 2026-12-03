@@ -17,7 +17,7 @@ import {
     inr,
 } from './types';
 
-type Tab = 'mine' | 'approvals' | 'accounts' | 'cost_mapping' | 'settings';
+type Tab = 'mine' | 'approvals' | 'accounts' | 'all' | 'cost_mapping' | 'settings';
 
 export default function ReimbursementsWorkspace() {
     const params = useParams();
@@ -169,6 +169,17 @@ export default function ReimbursementsWorkspace() {
                         >
                             <IndianRupee className="w-3.5 h-3.5" />
                             Accounts Payout
+                        </button>
+                    )}
+                    {(perms.canPay || perms.isAdmin) && (
+                        <button
+                            type="button"
+                            onClick={() => setTab('all')}
+                            className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-bold border-b-2 transition-colors ${
+                                tab === 'all' ? 'border-primary text-primary' : 'border-transparent text-text-secondary hover:text-text-primary'
+                            }`}
+                        >
+                            All Claims
                         </button>
                     )}
                     {(perms.canPay || perms.isAdmin) && (

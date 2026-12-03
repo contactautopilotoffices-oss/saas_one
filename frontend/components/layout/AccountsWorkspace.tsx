@@ -82,7 +82,8 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
     // Nothing in the workspace is for a user with neither capability. Render a bare denial
     // instead of the chrome so the nav itself is not exposed. (The API layer enforces this
     // independently — see backend/lib/accounts/access.ts — this is the UI half.)
-    if (!caps.canSee && !canSeePettyCash && !canSeeAopTracker && !canEditEscalation) {
+    const isReimbursementsRoute = !!pathname?.includes('/accounts/reimbursements');
+    if (!isReimbursementsRoute && !caps.canSee && !canSeePettyCash && !canSeeAopTracker && !canEditEscalation) {
         return (
             <div className="min-h-screen bg-background flex flex-col items-center justify-center p-10 text-center">
                 <div className="w-14 h-14 rounded-2xl bg-red-50 text-red-500 flex items-center justify-center mb-4">

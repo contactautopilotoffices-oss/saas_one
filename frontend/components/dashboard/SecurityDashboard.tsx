@@ -1,6 +1,7 @@
 'use client';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import ReimbursementsNavLink from '@/frontend/components/reimbursements/ReimbursementsNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import HRTicketsContent from '@/frontend/components/hr/HRTicketsContent';
 
@@ -316,6 +317,7 @@ const SecurityDashboard = () => {
                     tab('meeting_rooms', 'Meeting Rooms', 'ops', CalendarDays),
                     tab('diesel', 'Diesel Logger', 'util', Fuel),
                     { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'reimbursements', label: 'Reimbursements', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <ReimbursementsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     tab('grievance', 'My Grievances', 'people', ShieldCheck),
                 ]}

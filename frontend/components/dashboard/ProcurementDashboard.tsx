@@ -2,6 +2,7 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import ReimbursementsNavLink from '@/frontend/components/reimbursements/ReimbursementsNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { createClient } from '@utils/supabase/client';
@@ -641,6 +642,7 @@ export default function ProcurementDashboard() {
         },
         // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
         { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        { id: 'reimbursements', label: 'Reimbursements', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <ReimbursementsNavLink shell rail={rail} onNavigate={onNavigate} /> },
         tabItem('grievance', 'My Grievances', 'people', ShieldCheck),
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
         tabItem('monthly-feedback', 'Monthly Feedback Reports', 'insights', MessageSquarePlus),

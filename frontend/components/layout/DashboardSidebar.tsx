@@ -11,6 +11,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import type { CapabilityDomain } from '@/frontend/types/rbac';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import ReimbursementsNavLink from '@/frontend/components/reimbursements/ReimbursementsNavLink';
 import CapabilityWrapper from '../auth/CapabilityWrapper';
 import { useAuth } from '@/frontend/context/AuthContext';
 import FeedbackModal from '../ui/FeedbackModal';
@@ -256,6 +257,7 @@ export default function DashboardSidebar({
     if (!isExternalRole) {
         // These two links decide on their own whether to show (capabilities / HR Configs).
         add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
+        add({ id: 'reimbursements', label: 'Reimbursements', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <ReimbursementsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
         add({ id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
 
