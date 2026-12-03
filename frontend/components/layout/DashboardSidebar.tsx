@@ -7,7 +7,7 @@ import {
     LayoutDashboard, Users, Ticket, Package, Settings, LogOut,
     Menu, X, ChevronLeft, GitMerge, Calendar, ShoppingCart, UsersRound, BarChart3,
     FileUp, Bot, Building2, Send, CalendarDays, Droplets, Coffee,
-    Sparkles, DollarSign, ClipboardList, Target, TrendingUp,
+    Sparkles, DollarSign, ClipboardList, ListTodo, Target, TrendingUp,
     BellRing, HelpCircle, Megaphone, Radio, BookOpen, Smartphone, MessageSquarePlus,
     ShieldCheck, Wallet, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch
 } from 'lucide-react';
@@ -171,6 +171,7 @@ export default function DashboardSidebar({
             { label: 'Follow Ups', href: '/crm/followups', icon: BellRing, domain: 'crm' as const },
             { label: 'Calendar', href: '/crm/calendar', icon: Calendar, domain: 'crm' as const },
             { label: 'Tasks', href: '/crm/tasks', icon: ClipboardList, domain: 'crm' as const },
+            { label: 'Task Manager', href: '/crm/task-manager', icon: ListTodo, domain: 'crm' as const },
             { label: 'Target', href: '/crm/target', icon: Target, domain: 'crm' as const },
             { label: 'AI Copilot', href: '/crm/ai', icon: Sparkles, domain: 'crm' as const },
             { label: 'Performance', href: '/crm/performance', icon: TrendingUp, domain: 'crm' as const },
@@ -201,6 +202,7 @@ export default function DashboardSidebar({
                 { label: 'AI Agent', href: '/crm/ai', icon: Bot },
                 { label: 'Calendar', href: '/crm/calendar', icon: Calendar },
                 { label: 'Tasks', href: '/crm/tasks', icon: ClipboardList },
+                { label: 'Task Manager', href: '/crm/task-manager', icon: ListTodo },
                 { label: 'Signals', href: '/crm/signals', icon: Radio },
                 { label: 'Playbooks', href: '/crm/playbooks', icon: BookOpen },
             ],
@@ -581,12 +583,12 @@ export default function DashboardSidebar({
                                 </Link>
                             )}
 
-                            {isOrgSuperAdmin && (
+                            {isOrgSuperAdmin && !isCrmRoute && (
                                 <Link
-                                    href={isCrmRoute ? `/${orgId}/crm/tasks` : `/${orgId}/dashboard?tab=tasks`}
+                                    href={`/${orgId}/dashboard?tab=tasks`}
                                     onClick={handleLinkClick}
                                     className={`flex items-center gap-3 px-3.5 py-2 rounded-xl transition-all font-semibold text-xs sm:text-sm group ${
-                                        (isCrmRoute ? pathname?.startsWith(`/${orgId}/crm/tasks`) : pathname?.includes('tab=tasks'))
+                                        pathname?.includes('tab=tasks')
                                             ? 'bg-[#587e85] text-white shadow-xs font-bold'
                                             : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900'
                                     }`}
