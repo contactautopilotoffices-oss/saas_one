@@ -82,6 +82,9 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
    let hireRemoved=false;
    let exitOnly=false;
+   let activityCleared=false;
+   const resetPositions=[{id:position.id,title:position.title,location:position.location},{id:'position-2',title:'Design Manager',location:'Pune'}];
+   let resetAttempts=0;
    let archivedIds=['archived-1','archived-2'];
    const erasureBatches=[];
    const interviews=[
@@ -124,7 +127,22 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
     else if(url.includes('/approval-workflow?')) body={positions:[]};
-    else if(url.includes('/actions?')) body={actions:[
+    else if(new URL(url).pathname==='/api/candidates/candidate-1/actions' && route.request().method()==='POST') {
+     const request=route.request().postDataJSON();
+     if(request.action==='preview_reset') {
+      assert.deepEqual(request,{orgId:'test-org',action:'preview_reset'});
+      body={positions:resetPositions};
+     } else {
+      assert.deepEqual(request,{orgId:'test-org',action:'reset',positionIds:resetPositions.map(position=>position.id)});
+      if(++resetAttempts===1) {
+       resetPositions.push({id:'position-3',title:'Design Lead',location:null});
+       return route.fulfill({status:409,json:{error:'The candidate’s positions changed. Review the updated list before confirming.'}});
+      }
+      activityCleared=true;
+      body={cleared:2};
+     }
+    }
+    else if(url.includes('/actions?')) body={actions:activityCleared?[]:[
      {id:'sheet-note',action:'remark',remark:'Imported salary notes',meta:{source:'sheet'},at:'2026-11-30'},
      {id:'manual-note',action:'remark',remark:'Recruiter feedback',meta:{bullets:[{label:'Feedback',value:'Good candidate'}]},at:'2026-11-30',byName:'Aditi Rao'},
     ]};
@@ -192,7 +210,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       body={results};
      }
     }
-    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:candidate,canRemoveData:true};
+    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:activityCleared?{...candidate,status:'new'}:candidate,canRemoveData:true};
     else if(url.includes('/sheets?')) body={sheets:[]};
     else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
@@ -455,6 +473,27 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await send.waitFor();
      await page.keyboard.press('Escape');
      await send.waitFor({state:'hidden'});
+     await moreActions.click();
+     await profile.getByRole('button',{name:'Clear activity…',exact:true}).click();
+     const clear=page.getByRole('dialog',{name:'Clear Asha Rao’s activity?',exact:true});
+     const positionsToRemove=clear.getByRole('list',{name:'Positions to remove'});
+     await positionsToRemove.getByText('Senior Facility Manager · Mumbai',{exact:true}).waitFor();
+     await positionsToRemove.getByText('Design Manager · Pune',{exact:true}).waitFor();
+     await clear.getByRole('button',{name:'Cancel',exact:true}).click();
+     assert.equal(activityCleared,false);
+     assert.equal(resetAttempts,0);
+     await moreActions.click();
+     await profile.getByRole('button',{name:'Clear activity…',exact:true}).click();
+     const confirmClear=clear.getByRole('button',{name:'Clear activity and remove from positions',exact:true});
+     await confirmClear.click();
+     await clear.getByRole('alert').getByText(/positions changed/).waitFor();
+     await positionsToRemove.getByText('Design Lead',{exact:true}).waitFor();
+     assert.equal(activityCleared,false);
+     await confirmClear.click();
+     await clear.waitFor({state:'hidden'});
+     await profile.getByRole('button',{name:'Status: New. Change status',exact:true}).waitFor();
+     await profile.getByRole('tab',{name:/^Activity/}).click();
+     await profile.getByText(/No history yet/).waitFor();
      await profile.getByRole('button',{name:'Close',exact:true}).click();
      await profile.waitFor({state:'detached'});
     }

@@ -188,7 +188,7 @@ checks as (
       c.keys @> array['recruitment_offers.onboarding_removed_at', 'recruitment_onboarding_cases.onboarding_removed_at']
       and f.keys @> array['recruitment_remove_onboarding']),
     ('20261204000006_recruitment_candidate_reset.sql',
-      to_regprocedure('public.recruitment_reset_candidate(uuid,uuid,uuid,text)') is not null),
+      to_regprocedure('public.recruitment_reset_candidate(uuid,uuid,uuid,text,uuid[])') is not null),
     ('20261204000007_recruitment_archive_erasure.sql',
       to_regprocedure('public.recruitment_begin_archived_erasure(uuid,uuid,uuid,text)') is not null
       and t.keys @> array['candidates.recruitment_release_manual_identity', 'candidate_applications.recruitment_guard_candidate_restore']
