@@ -82,6 +82,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
    let hireRemoved=false;
    let exitOnly=false;
+   let archivedIds=['archived-1','archived-2'];
+   const erasureBatches=[];
    const interviews=[
     {id:'interview-1',candidateName:'Asha Rao',round:'First round',at:`${today}T10:00:00+05:30`},
     {id:'interview-2',candidateName:'Priya Shah',round:'Final round',at:`${today}T12:00:00+05:30`},
@@ -172,8 +174,25 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       body={row:hire};
      } else body={rows:hireRemoved?[]:[hire],canActivate:true,today};
     }
-    else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
-    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:candidate};
+    else if(new URL(url).pathname==='/api/candidates') {
+     const records=new URL(url).searchParams.get('deleted')==='1'
+      ? archivedIds.map(id=>({...candidate,id,candidateId:`person-${id}`,fullName:`Archived ${id.at(-1)}`,deletedAt:'2026-12-01'}))
+      : [candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}];
+     body={records,total:records.length,page:1,pageSize:50,canRemoveData:true};
+    }
+    else if(new URL(url).pathname==='/api/candidates/remove-data') {
+     if(route.request().method()==='GET') body={recordIds:archivedIds};
+     else {
+      const {recordIds,reason}=route.request().postDataJSON();
+      assert.equal(reason,'Clear archived test profiles');
+      erasureBatches.push(recordIds);
+      const results=recordIds.map(recordId=>recordId==='archived-2'&&erasureBatches.length===1
+       ? {recordId,error:'Some files could not be removed.'} : {recordId});
+      archivedIds=archivedIds.filter(id=>!results.some(result=>result.recordId===id&&!result.error));
+      body={results};
+     }
+    }
+    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:candidate,canRemoveData:true};
     else if(url.includes('/sheets?')) body={sheets:[]};
     else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
@@ -336,6 +355,25 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      assert.equal(await page.locator('#recruitment-nav-candidates').innerText(),'Candidates');
      assert.equal(await page.locator('#recruitment-nav-privacy').count(),0);
      assert.equal(await screen.getByRole('button',{name:'Review pending profiles'}).count(),0);
+     if(width===1440) {
+      await screen.getByLabel('Show archived').focus();
+      await page.keyboard.press('Space');
+      await screen.getByRole('button',{name:'Archived 1',exact:true}).filter({visible:true}).waitFor();
+      await screen.getByRole('checkbox',{name:'Select every record on this page'}).click();
+      await screen.getByRole('button',{name:'Permanently erase candidate data',exact:true}).click();
+      const erase=page.getByRole('dialog',{name:'Permanently erase 2 archived profiles?'});
+      await erase.getByRole('button',{name:'Cancel',exact:true}).click();
+      await screen.getByRole('button',{name:'Select all 2 archived profiles'}).click();
+      await erase.getByRole('textbox',{name:'Reason for erasure'}).fill('Clear archived test profiles');
+      await erase.getByRole('button',{name:'Permanently erase candidate data',exact:true}).click();
+      const retry=page.getByRole('dialog',{name:'Permanently erase 1 archived profile?'});
+      await retry.getByRole('alert').getByText(/Some files could not be removed/).waitFor();
+      await retry.getByRole('button',{name:'Finish removal',exact:true}).click();
+      await screen.getByText('No archived records',{exact:true}).waitFor();
+      assert.deepEqual(erasureBatches,[['archived-1','archived-2'],['archived-2']]);
+      await screen.getByLabel('Show archived').focus();
+      await page.keyboard.press('Space');
+     }
      await screen.getByRole('button',{name:'Cards',exact:true}).click();
      const submitted={id:'submitted-card',panelName:'Aditi Rao',submittedAt:'2026-11-30T10:30:00+05:30',
       overall:4,recommendation:'proceed',ratings:{Communication:5},comments:'Clear interview feedback'};

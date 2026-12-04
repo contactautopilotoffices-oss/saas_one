@@ -2,6 +2,7 @@
 -- completed=true: checked database changes are present; pending=true: at least one check failed.
 -- Checks current schema, not migration history, backfilled data, API credentials or deployments.
 -- The old privacy migration stays completed after consent review is removed: its retained columns/history still exist.
+-- The temporary 20261203000002 testing rules are superseded by the live stage gate check below.
 with
 columns_present as (
   select coalesce(array_agg(table_name || '.' || column_name), '{}'::text[]) as keys
@@ -138,7 +139,61 @@ checks as (
       and t.keys @> array['candidate_applications.candidate_enrich_application']
       and (select count(*)=3 and bool_and(r.relrowsecurity) from pg_class r join pg_namespace n on n.oid=r.relnamespace where n.nspname='public' and r.relname in ('candidate_profile_values','candidate_source_resumes','candidate_ingestion_cleanups'))
       and exists(select 1 from pg_constraint where conrelid=to_regclass('public.recruitment_provider_connections') and conname='recruitment_provider_connections_provider_check' and pg_get_constraintdef(oid) like '%google_drive%')
-      and exists(select 1 from pg_views where schemaname='public' and viewname='candidate_filter_records' and definition like '%enrichment_candidate%'))
+      and exists(select 1 from pg_views where schemaname='public' and viewname='candidate_filter_records' and definition like '%enrichment_candidate%')),
+    ('20261201000001_recruitment_application_responses.sql',
+      c.keys @> array['recruitment_applications.response_key', 'recruitment_applications.question_labels']
+      and f.keys @> array['recruitment_save_application']),
+    ('20261201000002_recruitment_candidate_approval.sql',
+      o.keys @> array['recruitment_candidate_approvals'] and c.keys @> array['recruitment_offers.candidate_approval_id']
+      and f.keys @> array['recruitment_candidate_step']
+      and t.keys @> array['candidate_position_members.recruitment_guard_candidate_stage', 'recruitment_offers.recruitment_guard_loi_release']),
+    ('20261201000003_recruitment_offer_letter_stage.sql',
+      c.keys @> array['recruitment_offers.final_offer_file_name', 'recruitment_offers.final_offer_pdf_base64']
+      and t.keys @> array['recruitment_offers.recruitment_advance_after_loi', 'recruitment_offers.recruitment_guard_final_offer_pdf']),
+    ('20261201000004_recruitment_requisition_jd_skills.sql',
+      c.keys @> array['recruitment_requisitions.good_to_have_skills']),
+    ('20261201000005_recruitment_offer_letter_email.sql',
+      c.keys @> array['recruitment_offers.final_offer_email_state', 'recruitment_offers.final_offer_emailed_at']
+      and f.keys @> array['recruitment_claim_final_offer_email']),
+    ('20261201000006_recruitment_application_resumes.sql',
+      f.keys @> array['recruitment_save_application_with_resume']),
+    ('20261201000007_recruitment_salary_meetings.sql',
+      c.keys @> array['recruitment_candidate_approvals.salary_meeting_id', 'recruitment_candidate_approvals.salary_meeting_at']
+      and f.keys @> array['recruitment_share_salary_meeting']),
+    ('20261202000001_recruitment_approval_test_reviews.sql',
+      o.keys @> array['recruitment_approval_test_reviews']
+      and exists (select 1 from functions_present where name = 'recruitment_candidate_step' and body like '%review_test%')),
+    ('20261203000001_recruitment_salary_drafts.sql',
+      f.keys @> array['recruitment_salary_draft_step']
+      and exists (select 1 from functions_present where name = 'recruitment_guard_loi_release' and body like '%_salaryDraft%')),
+    ('20261203000003_recruitment_restore_live_stage_gates.sql',
+      exists (select 1 from functions_present where name = 'recruitment_candidate_step' and body like '%review_test%'
+        and regexp_replace(lower(body), '[[:space:]]+', '', 'g') like '%packet.salary_response=''agreed''thentarget:=''salary_pending''%')
+      and exists (select 1 from functions_present where name = 'recruitment_guard_candidate_stage' and body like '%must accept the LOI%')
+      and exists (select 1 from functions_present where name = 'recruitment_guard_loi_release'
+        and regexp_replace(lower(body), '[[:space:]]+', '', 'g') like '%packet.salary_responseisdistinctfrom''agreed''%')),
+    ('20261204000001_recruitment_hr_onboarding.sql',
+      c.keys @> array['recruitment_onboarding_cases.manual_hire', 'recruitment_onboarding_cases.checklist', 'recruitment_onboarding_cases.employee_profile_id']
+      and o.keys @> array['recruitment_onboarding_queue'] and f.keys @> array['recruitment_write_onboarding']),
+    ('20261204000002_hr_exit_management.sql',
+      o.keys @> array['hr_exit_settings', 'hr_exit_cases', 'hr_exit_tasks'] and f.keys @> array['hr_exit_write', 'hr_exit_run_due']),
+    ('20261204000003_recruitment_removal_enrichment.sql',
+      t.keys @> array['candidates.candidate_scrub_enrichment']
+      and exists (select 1 from functions_present where name = 'candidate_scrub_enrichment'
+        and regexp_replace(lower(body), '[[:space:]]+', '', 'g') like '%setlegacy_notes=null%')),
+    ('20261204000004_recruitment_removal_pending_documents.sql',
+      exists (select 1 from functions_present where name = 'recruitment_remove_candidate'
+        and regexp_replace(lower(body), '[[:space:]]+', '', 'g') ~ 'file_path(<>|!=)''pending''')),
+    ('20261204000005_recruitment_onboarding_removal.sql',
+      c.keys @> array['recruitment_offers.onboarding_removed_at', 'recruitment_onboarding_cases.onboarding_removed_at']
+      and f.keys @> array['recruitment_remove_onboarding']),
+    ('20261204000006_recruitment_candidate_reset.sql',
+      to_regprocedure('public.recruitment_reset_candidate(uuid,uuid,uuid,text)') is not null),
+    ('20261204000007_recruitment_archive_erasure.sql',
+      to_regprocedure('public.recruitment_begin_archived_erasure(uuid,uuid,uuid,text)') is not null
+      and t.keys @> array['candidates.recruitment_release_manual_identity', 'candidate_applications.recruitment_guard_candidate_restore']
+      and (select count(*) = 2 from pg_views where schemaname = 'public'
+        and viewname in ('candidate_records', 'candidate_filter_records') and definition like '%removal_completed_at%'))
   ) as test(script, ok)
 )
 select script, completed, not completed as pending

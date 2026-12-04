@@ -404,7 +404,12 @@ export interface CandidateListResponse {
   total: number;
   page: number;
   pageSize: number;
+  canRemoveData?: boolean;
+  pendingRemovalIds?: string[];
 }
+
+export const ARCHIVE_ERASURE_BATCH = 10;
+export type ArchiveErasureResult = { recordId: string; error?: string };
 
 export type SheetStatus = "importing" | "ready" | "failed";
 

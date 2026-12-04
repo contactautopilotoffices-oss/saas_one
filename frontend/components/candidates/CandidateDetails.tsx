@@ -344,7 +344,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 {/* Owner 2026-11-24: on the person's request, their details are wiped and nothing is sent to them again. */}
                                 {r.fullName !== 'Removed on request' && (
                                     <div className="[&>button]:w-full [&>button]:justify-start [&>button]:rounded-lg" onClickCapture={close}>
-                                        {removalAccess?.orgId === orgId && removalAccess.recordId === r.id && <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { setFull(null); setHistoryNonce(n => n + 1); onChanged?.(); }} />}
+                                        {removalAccess?.orgId === orgId && removalAccess.recordId === r.id && <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { onClose(); onChanged?.(); }} />}
                                     </div>
                                 )}
                             </>

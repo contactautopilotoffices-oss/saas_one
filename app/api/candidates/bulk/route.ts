@@ -53,8 +53,9 @@ export async function POST(request: Request) {
       const f = filter as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
       const sheetId = str(f.sheetId);
-      if (sheetId && sheetId !== "manual" && !UUID.test(sheetId)) return NextResponse.json({ error: "Invalid sheetId" }, { status: 400 });
-      target = await matchingRecordIds(auth.admin, auth.orgId, { q: str(f.q), status: str(f.status), sheetId }, MAX_BULK_RECORDS);
+      if (sheetId && sheetId !== "manual" && sheetId !== "resume" && !UUID.test(sheetId)) return NextResponse.json({ error: "Invalid sheetId" }, { status: 400 });
+      const blacklisted = f.blacklisted === "only" || f.blacklisted === "hide" ? f.blacklisted : "all";
+      target = await matchingRecordIds(auth.admin, auth.orgId, { q: str(f.q), status: str(f.status), sheetId, blacklisted }, MAX_BULK_RECORDS);
     }
     const records = target?.length ? await deleteRecords(auth.admin, auth.orgId, auth.user.id, target) : 0;
     const result: BulkResponse = { records, people: 0 };

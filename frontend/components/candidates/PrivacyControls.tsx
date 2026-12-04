@@ -6,7 +6,7 @@ import type { AuditEntry } from '@/backend/lib/candidates/audit';
 import type { MessageEntry } from '@/backend/lib/candidates/messages';
 import type { SearchFilters } from '@/backend/lib/candidates/filters';
 import type { SavedSearch } from '@/backend/lib/candidates/privacy';
-import type { CandidateRecord } from '@/backend/lib/candidates/types';
+import { ARCHIVE_ERASURE_BATCH, type ArchiveErasureResult, type CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { formatDate } from './format';
 import { BTN_DANGER_FILLED } from './Remarks';
@@ -62,31 +62,78 @@ export function SavedSearches({ orgId, filters, onLoad }: { orgId: string; filte
     );
 }
 
-/** "Remove this person's data", on their request. */
+export const ERASE_CANDIDATE_LABEL = 'Permanently erase candidate data';
+
 export function RemoveDataButton({ orgId, record, onRemoved }: { orgId: string; record: CandidateRecord; onRemoved: () => void }) {
-    const { notify } = useUi();
     const [open, setOpen] = useState(false);
+    return <>
+        <button type="button" onClick={() => setOpen(true)} className="inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-text-secondary hover:bg-error/[.08] hover:text-error">{ERASE_CANDIDATE_LABEL}</button>
+        {open && <EraseCandidateDialog orgId={orgId} candidate={record} onClose={() => setOpen(false)} onErased={onRemoved} />}
+    </>;
+}
+
+type ErasureTarget = { candidate: CandidateRecord; recordIds?: never } | { candidate?: never; recordIds: string[] };
+
+export function EraseCandidateDialog({ orgId, candidate, recordIds, onClose, onErased }: ErasureTarget & { orgId: string; onClose: () => void; onErased: () => void }) {
+    const { notify } = useUi();
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(false);
+    const [remaining, setRemaining] = useState(recordIds);
+    const [error, setError] = useState('');
+    const [progress, setProgress] = useState(0);
     const remove = async () => {
         setBusy(true);
-        const res = await api<{ records: number }>('/api/candidates/remove-data', { json: { orgId, candidateId: record.candidateId, reason } });
+        setError('');
+        setProgress(0);
+        if (candidate) {
+            const res = await api('/api/candidates/remove-data', { json: { orgId, candidateId: candidate.candidateId, reason } });
+            setBusy(false);
+            if (!res.ok) { setError(res.error); return; }
+            notify('Candidate data erased', 'success');
+            onClose();
+            onErased();
+            return;
+        }
+        const ids = remaining ?? [];
+        const retry: string[] = [];
+        let firstError = '';
+        for (let offset = 0; offset < ids.length; offset += ARCHIVE_ERASURE_BATCH) {
+            const res = await api<{ results: ArchiveErasureResult[] }>('/api/candidates/remove-data', {
+                json: { orgId, recordIds: ids.slice(offset, offset + ARCHIVE_ERASURE_BATCH), reason },
+            });
+            if (!res.ok) {
+                retry.push(...ids.slice(offset));
+                firstError ||= res.error;
+                break;
+            }
+            for (const result of res.data.results) {
+                if (!result.error) continue;
+                retry.push(result.recordId);
+                firstError ||= result.error;
+            }
+            setProgress(Math.min(offset + ARCHIVE_ERASURE_BATCH, ids.length));
+        }
+        const erased = ids.length - retry.length;
         setBusy(false);
-        if (!res.ok) { notify(res.error, 'error'); return; }
-        notify('Candidate removal completed', 'success');
-        setOpen(false);
-        onRemoved();
+        setRemaining(retry);
+        if (erased) {
+            notify(`${erased} ${erased === 1 ? 'profile' : 'profiles'} erased`, 'success');
+            onErased();
+        }
+        if (!retry.length) { onClose(); return; }
+        setError(`${retry.length} ${retry.length === 1 ? 'profile still needs' : 'profiles still need'} attention. ${firstError}`);
     };
+    const subject = candidate ? candidate.fullName : `${remaining?.length ?? 0} archived ${remaining?.length === 1 ? 'profile' : 'profiles'}`;
     return (
-        <>
-            <button type="button" onClick={() => { setReason(''); setOpen(true); }} className="inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-text-secondary hover:bg-error/[.08] hover:text-error">Remove data…</button>
-            <Dialog open={open} onClose={() => setOpen(false)} title={`Remove ${record.fullName}'s data`} labelId={`remove-${record.id}`} size="sm"
-                description="For a person who asked us to delete their details. This closes their recruitment links and permanently removes their linked files, interviews, offers and handover from Recruitment."
-                footer={<button type="button" onClick={() => void remove()} disabled={busy || !reason.trim()} className={BTN_DANGER_FILLED}>{busy && <Spinner />}Remove their data</button>}>
-                <label className={LABEL} htmlFor={`remove-reason-${record.id}`}>How the request came in</label>
-                <input id={`remove-reason-${record.id}`} value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="e.g. Email from the person, 24 Nov" className={`${INPUT} mt-1`} />
-            </Dialog>
-        </>
+        <Dialog open onClose={() => { if (!busy) onClose(); }} title={`Permanently erase ${subject}?`} labelId="candidate-erasure" size="sm"
+            description="Permanently removes the candidate profiles, résumés and recruitment activity, including interviews, approvals and offers. Old recruitment links stop working."
+            footer={<><button type="button" onClick={onClose} disabled={busy} className={BTN_GHOST}>Cancel</button>
+                <button type="button" onClick={() => void remove()} disabled={busy || !reason.trim()} className={BTN_DANGER_FILLED}>{busy && <Spinner />}{error ? 'Finish removal' : ERASE_CANDIDATE_LABEL}</button></>}>
+            <label className={LABEL} htmlFor="candidate-erasure-reason">Reason for erasure</label>
+            <input id="candidate-erasure-reason" value={reason} onChange={e => setReason(e.target.value)} disabled={busy} maxLength={500} className={`${INPUT} mt-1`} />
+            {busy && remaining && <p role="status" className="mt-2 text-sm">Processed {progress} of {remaining.length}</p>}
+            {error && <p role="alert" className="mt-2 text-sm text-error">{error}</p>}
+        </Dialog>
     );
 }
 

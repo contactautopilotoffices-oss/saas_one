@@ -4,8 +4,9 @@ import { test } from "node:test";
 import { resolveCandidateAccess } from "../../backend/lib/candidates/access";
 import { personalLink, publicForm } from "../../backend/lib/candidates/applications";
 import { createPosition } from "../../backend/lib/candidates/positions";
-import { removePersonData } from "../../backend/lib/candidates/privacy";
-import { createRecord } from "../../backend/lib/candidates/records";
+import { removeArchivedPersonData, removePersonData } from "../../backend/lib/candidates/privacy";
+import { createRecord, deleteRecord, matchingArchivedRecordIds, restoreRecord } from "../../backend/lib/candidates/records";
+import { prepareResumeUploads, type ResumeStorage } from "../../backend/lib/candidates/resumes";
 import { freshDb } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
@@ -47,7 +48,9 @@ test("candidate removal closes links, retries failed storage, and erases only th
     await db.query("insert into auth.users (id) values ($1)", [ACTOR]);
     const client = pgliteSupabase(db);
     const by = { id: ACTOR, name: "HR Head" };
-    const { record } = await createRecord(client, ORG, ACTOR, { fullName: "Remove Me", email: "remove@example.test", currentInhand: 1000, alternatePhone:"9876543210",state:"Goa",dateOfBirth:"1990-01-01",currentAnnualCtc:1200000,legacyNotes:"Private certification",certifications:["Safety"] });
+    const profile = { fullName: "Remove Me", email: "remove@example.test", currentInhand: 1000, alternatePhone: "9876543210", state: "Goa",
+      dateOfBirth: "1990-01-01", currentAnnualCtc: 1200000, legacyNotes: "Private certification", certifications: ["Safety"] };
+    const { record } = await createRecord(client, ORG, ACTOR, profile);
     const { record: other } = await createRecord(client, OTHER, ACTOR, { fullName: "Keep Me", email: "keep@example.test" });
     const position = await createPosition(client, ORG, by, { title: "Test role" });
     await db.query(`insert into public.recruitment_interviews (id, organization_id, candidate_id, position_id, at, at_local, status)
@@ -78,6 +81,19 @@ test("candidate removal closes links, retries failed storage, and erases only th
       deleted.push(...paths);
       return { error: null };
     } }) } });
+    const removalDefinition = "select pg_get_functiondef('public.recruitment_remove_candidate(uuid,uuid,uuid,text,jsonb)'::regprocedure) as definition";
+    const { rows: [{ definition }] } = await db.query<{ definition: string }>(removalDefinition);
+    const reformatted = definition.replace(/\bbegin\s+select \* into person/i, "BEGIN\n\tSELECT * INTO person");
+    assert.notEqual(reformatted, definition);
+    await db.exec(reformatted);
+    const archiveMigration = readFileSync("supabase/migrations/20261204000007_recruitment_archive_erasure.sql", "utf8");
+    await db.exec(archiveMigration);
+    await db.exec(archiveMigration);
+    assert.deepEqual((await db.query(removalDefinition)).rows, [{ definition: reformatted }]);
+    await assert.rejects(removeArchivedPersonData(client, OTHER, by, record.id, "Request received"), { status: 404 });
+    await assert.rejects(removeArchivedPersonData(client, ORG, by, record.id, "Request received"), { status: 409 });
+    await deleteRecord(client, ORG, ACTOR, record.id);
+    assert.deepEqual(await matchingArchivedRecordIds(client, ORG, { blacklisted: "all" }), [record.id]);
     await assert.rejects(removePersonData(client, OTHER, by, record.candidateId, "Request received"), /Candidate not found/);
     await assert.rejects(removePersonData(client, ORG, by, record.candidateId, "Request received"), /unexpected location/);
     const fix = readFileSync("supabase/migrations/20261204000004_recruitment_removal_pending_documents.sql", "utf8");
@@ -88,13 +104,15 @@ test("candidate removal closes links, retries failed storage, and erases only th
     assert.deepEqual(deleted, []);
     await db.query("update public.recruitment_documents set file_path = $1 where candidate_id = $2 and item = 'Uploaded document'", [documentPath, record.candidateId]);
     await assert.rejects(removePersonData(client, ORG, by, record.candidateId, "Request received"), /Retry to finish/);
+    await assert.rejects(restoreRecord(client, ORG, ACTOR, record.id), /Erasure has started/);
     assert.equal(await publicForm(client, link.token), null);
     await assert.rejects(db.query("update public.candidates set blacklisted_at = null where id = $1", [record.candidateId]), /candidate_removal_blocks_contact/);
     assert.deepEqual((await db.query("select payload, consumed_at is not null as revoked from public.email_action_tokens")).rows, [{ payload: {}, revoked: true }]);
     assert.equal((await db.query("select id from public.candidate_resume_files where candidate_id = $1", [record.candidateId])).rows.length, 1);
     failStorage = false;
-    assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 1 });
-    assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 0 });
+    assert.deepEqual(await removeArchivedPersonData(client, ORG, by, record.id, "Request received"), { records: 1 });
+    assert.deepEqual(await removeArchivedPersonData(client, ORG, by, record.id, "Request received"), { records: 0 });
+    assert.deepEqual(await matchingArchivedRecordIds(client, ORG, { blacklisted: "all" }), []);
     assert.deepEqual(deleted.sort(), [`${ORG}/resume.pdf`, documentPath].sort());
     assert.equal((await db.query("select id from candidate_actions where candidate_id = $1", [record.candidateId])).rows.length, 0);
     assert.deepEqual((await db.query("select full_name, email from public.candidates where id = $1", [record.candidateId])).rows, [{ full_name: "Removed on request", email: null }]);
@@ -105,6 +123,15 @@ test("candidate removal closes links, retries failed storage, and erases only th
     assert.equal((await db.query("select id from public.recruitment_handovers where offer_id = $1", [offer.id])).rows.length, 0);
     assert.equal((await db.query("select id from public.candidate_resume_files where candidate_id = $1", [other.candidateId])).rows.length, 1);
     assert.equal((await db.query("select id from public.recruitment_audit_log where action = 'removal'")).rows.length, 1);
+    const fresh = await createRecord(client, ORG, ACTOR, profile);
+    assert.equal(fresh.matchedExisting, false);
+    assert.notEqual(fresh.record.candidateId, record.candidateId);
+    assert.equal(fresh.record.status, "new");
+    const storage = { createSignedUploadUrl: async (path: string) => ({ data: { path, token: "test", signedUrl: "https://example.test/resume" }, error: null }) } as ResumeStorage;
+    const upload = await prepareResumeUploads(client, storage, ORG, { id: ACTOR, email: null }, {
+      device: "HR", files: [{ index: 0, name: "resume.pdf", size: 1, sha256: "a".repeat(64) }],
+    });
+    assert.equal(upload.files[0].outcome, "upload");
   } finally {
     await db.close();
   }
