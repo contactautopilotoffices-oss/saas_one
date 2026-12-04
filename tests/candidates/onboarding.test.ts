@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { listOnboarding, onboardingInput, writeOnboarding } from "../../backend/lib/candidates/onboarding";
+import { createPosition } from "../../backend/lib/candidates/positions";
+import { createRecord } from "../../backend/lib/candidates/records";
+import { freshDb } from "./db-stub";
+import { pgliteSupabase } from "./pglite-supabase";
+
+const sql = (file: string) => readFileSync(`supabase/migrations/${file}`, "utf8");
+const employeeSchema = sql("20260910000001_hr_ticketing_module.sql");
+const employeeProfiles = employeeSchema.slice(employeeSchema.indexOf("CREATE TABLE IF NOT EXISTS public.employee_profiles"), employeeSchema.indexOf("-- 2. HR Ticket Categories Master"));
+
+test("onboards accepted and manual hires with tenant, checklist, and employee activation safeguards", async () => {
+  const db = await freshDb();
+  try {
+    await db.exec("create role service_role");
+    await db.exec(employeeProfiles);
+    await db.exec(sql("20261129000005_recruitment_joining.sql"));
+    await db.exec(sql("20261204000001_recruitment_hr_onboarding.sql"));
+    const org = randomUUID();
+    const otherOrg = randomUUID();
+    const actor = { id: randomUUID(), name: "HR" };
+    await db.query("insert into organizations(id) values ($1), ($2)", [org, otherOrg]);
+    await db.query("insert into auth.users(id) values ($1)", [actor.id]);
+    await db.query("insert into users(id, full_name) values ($1, 'HR')", [actor.id]);
+    const [privileges] = (await db.query(`select
+      has_table_privilege('authenticated', 'recruitment_onboarding_queue', 'select') as queue,
+      has_function_privilege('anon', 'recruitment_write_onboarding(uuid, uuid, text, jsonb)', 'execute') as write`)).rows;
+    assert.deepEqual(privileges, { queue: false, write: false });
+
+    const client = pgliteSupabase(db);
+    const write = (body: unknown, orgId = org) => writeOnboarding(client, orgId, actor, onboardingInput.parse(body));
+    const role = await createPosition(client, org, actor, { title: "Engineer", department: "Operations" });
+    const { record } = await createRecord(client, org, actor.id, { fullName: "Mira Sharma", email: "mira@example.test" });
+    await db.query(`insert into recruitment_interviews(id, organization_id, candidate_id, position_id, status, at, at_local)
+      values (gen_random_uuid(), $1, $2, $3, 'done', '2025-01-01T05:30:00Z', '2025-01-01T11:00')`, [org, record.candidateId, role.id]);
+    const offer = randomUUID();
+    await db.query(`insert into recruitment_offers(id, organization_id, candidate_id, position_id, proposed_ctc, status, joining_date)
+      values ($1, $2, $3, $4, 600000, 'accepted', '2099-02-22')`, [offer, org, record.candidateId, role.id]);
+    assert.equal((await listOnboarding(client, org))[0].person.name, "Mira Sharma");
+    assert.deepEqual(await listOnboarding(client, otherOrg), []);
+    await assert.rejects(write({ action: "start", offerId: offer }, otherOrg), { status: 404 });
+
+    const started = await write({ action: "start", offerId: offer });
+    assert.ok(started.started_at);
+    assert.equal((await write({ action: "start", offerId: offer })).id, started.id);
+    assert.equal((await listOnboarding(client, org)).length, 1);
+    const itemId = randomUUID();
+    const expected = { id: started.id, revision: started.revision };
+    const item = { id: itemId, kind: "document", label: "ID proof", required: true };
+    const setup = {
+      action: "setup", ...expected, joiningDate: "2025-01-02", previousJoiningDate: "2099-02-22",
+      items: [item], reason: "Confirmed earlier joining date", finalize: true,
+    };
+    await assert.rejects(write({ ...setup, previousJoiningDate: "2099-02-21" }), /joining date changed/);
+    await assert.rejects(write(setup, otherOrg), { status: 404 });
+    const finalized = await write(setup);
+    assert.ok(finalized.finalized_at);
+    assert.equal(finalized.checklist[0].status, "pending");
+    assert.equal((await db.query<{ joining_date: string }>("select joining_date::text from recruitment_offers where id=$1", [offer])).rows[0].joining_date, "2025-01-02");
+    const review = (revision: number, status: string, note?: string) =>
+      write({ action: "review", id: started.id, revision, itemId, status, note });
+    await assert.rejects(review(expected.revision, "received"), /case changed/);
+    await assert.rejects(review(finalized.revision, "verified"), /available action/);
+    const received = await review(finalized.revision, "received");
+    await assert.rejects(review(received.revision, "rejected"), /available action/);
+    const rejected = await review(received.revision, "rejected", "Send a readable copy");
+    assert.equal(rejected.checklist[0].note, "Send a readable copy");
+    const replacement = await review(rejected.revision, "received");
+
+    const activate = (revision: number) => write({ action: "activate", id: started.id, revision });
+    await assert.rejects(activate(replacement.revision), /joined in Offers/);
+    await db.query("update recruitment_offers set status='joined', joined_at=now() where id=$1", [offer]);
+    await assert.rejects(activate(replacement.revision), /required item/);
+    const verified = await review(replacement.revision, "verified");
+    const [one, two] = await Promise.all([activate(verified.revision), activate(verified.revision)]);
+    assert.ok(one.activated_at);
+    assert.ok(one.employee_profile_id);
+    assert.equal(one.employee_profile_id, two.employee_profile_id);
+    assert.deepEqual((await db.query(`select employee_code, first_name, last_name, email, designation, is_active, user_id
+      from employee_profiles where organization_id=$1`, [org])).rows, [{
+      employee_code: "E001", first_name: "Mira", last_name: "Sharma", email: "mira@example.test",
+      designation: "Engineer", is_active: true, user_id: null,
+    }]);
+
+    const addManual = { action: "add", person: { name: "Sam", email: "SAM@example.test", role: "Coordinator" }, joiningDate: null };
+    const manual = await write(addManual);
+    await assert.rejects(write(addManual), /already has a manual onboarding case/);
+    assert.equal((await write(addManual, otherOrg)).person.email, "sam@example.test");
+    const manualStarted = await write({ action: "start", id: manual.id });
+    await assert.rejects(write({ ...setup, id: manual.id, revision: manualStarted.revision, joiningDate: null, previousJoiningDate: null }), /Set a joining date/);
+    const manualFinal = await write({
+      action: "setup", id: manual.id, revision: manualStarted.revision, joiningDate: "2025-01-02",
+      previousJoiningDate: null, items: [], finalize: true,
+    });
+    const manualActive = await write({ action: "activate", id: manual.id, revision: manualFinal.revision });
+    assert.ok(manualActive.activated_at);
+    assert.notEqual(manualActive.employee_profile_id, one.employee_profile_id);
+  } finally {
+    await db.close();
+  }
+});

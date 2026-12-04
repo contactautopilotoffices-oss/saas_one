@@ -77,6 +77,9 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    const offer={id:'offer-1',candidateName:'Asha Rao',candidateId:'person-1',positionTitle:position.title,positionId:position.id,status:'pending',proposedCtc:780000,bandMin:600000,bandMax:900000,variancePct:null,breakup:{},joiningDate:'2026-12-15',canDecide:true,currentLevel:'hr_head',letterGaps:[],events:[],createdAt:'2026-11-25'};
    const member={id:'member-1',positionId:position.id,candidateId:candidate.candidateId,applicationId:candidate.id,record:candidate,stage:'screening',stageChangedAt:'2026-11-10',addedAt:'2026-11-10',remark:null};
    const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+   const hire={id:'offer-onboarding',case_id:null,offer_id:'offer-onboarding',candidate_id:candidate.candidateId,
+    person:{name:'Dev Joshi',email:'dev@example.test',role:position.title,department:position.department},
+    offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
    const interviews=[
     {id:'interview-1',candidateName:'Asha Rao',round:'First round',at:`${today}T10:00:00+05:30`},
     {id:'interview-2',candidateName:'Priya Shah',round:'Final round',at:`${today}T12:00:00+05:30`},
@@ -145,6 +148,17 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
     }
     else if(url.includes('/offers?')) body=url.includes('handovers=')?{handovers:[]}:{offers:[offer,{...offer,id:'offer-2',candidateName:'Priya Shah',canDecide:false}]};
+    else if(new URL(url).pathname==='/api/candidates/onboarding') {
+     if(route.request().method()==='POST') {
+      const action=route.request().postDataJSON();
+      if(action.action==='start') Object.assign(hire,{id:'onboarding-case',case_id:'onboarding-case',started_at:today});
+      if(action.action==='setup') Object.assign(hire,{joining_date:action.joiningDate,checklist:action.items.map(i=>({...i,status:'pending'})),finalized_at:action.finalize?today:null});
+      if(action.action==='review') hire.checklist.find(i=>i.id===action.itemId).status=action.status;
+      if(action.action==='activate') hire.activated_at=today;
+      hire.revision++;
+      body={row:hire};
+     } else body=url.includes('caseId=')?{documents:[]}:{rows:[hire],canActivate:true,today};
+    }
     else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
     else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:candidate};
     else if(url.includes('/sheets?')) body={sheets:[]};
@@ -251,7 +265,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:'Raise a request',exact:true}).click();
    await page.getByRole('dialog',{name:'Raise a hiring request',exact:true}).waitFor();
    await page.getByRole('dialog',{name:'Raise a hiring request',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
-   for(const id of ['search','requisitions','pipeline','offers','candidates','resumes','email','outreach','sheets','dashboard','settings']) {
+   for(const id of ['search','requisitions','pipeline','offers','onboarding','candidates','resumes','email','outreach','sheets','dashboard','settings']) {
     await page.locator(`#recruitment-nav-${id}`).click();
     await page.locator(`[data-recruitment-screen="${id}"]`).waitFor();
     assert.deepEqual(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>({color:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage})),{color:'rgb(241, 244, 248)',image:'none'},`${id} uses a neutral light grey canvas`);
@@ -272,6 +286,28 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await screen.getByRole('textbox',{name:'What to revise'}).fill('Confirm the joining date');
      await page.locator('#recruitment-nav-home').click(); await page.locator('#recruitment-nav-offers').click();
      assert.equal(await screen.getByRole('textbox',{name:'What to revise'}).inputValue(),'Confirm the joining date');
+    }
+    if(id==='onboarding') {
+     assert.equal(await page.locator('#recruitment-nav-offers + button').getAttribute('id'),'recruitment-nav-onboarding');
+     const steps=screen.getByRole('list',{name:'Onboarding stages'});
+     assert.equal(await steps.getByRole('button',{name:'Offered',exact:true}).getAttribute('aria-current'),'step');
+     await screen.getByRole('button',{name:'Start onboarding',exact:true}).click();
+     await screen.getByRole('button',{name:'Add item',exact:true}).click();
+     assert.equal(await steps.getByRole('button',{name:'Onboarding Tasks',exact:true}).getAttribute('aria-current'),'step');
+     await screen.getByRole('textbox',{name:'Item 1 name',exact:true}).fill('Identity proof');
+     if(screenshots) await page.screenshot({path:`${screenshots}/onboarding-tasks-${width}.png`,fullPage:true});
+     await screen.getByRole('button',{name:'Finalize setup',exact:true}).click();
+     await screen.getByText('Still required: Identity proof.',{exact:true}).waitFor();
+     assert.equal(await steps.getByRole('button',{name:'Onboarding Status',exact:true}).getAttribute('aria-current'),'step');
+     assert.ok(await screen.getByRole('button',{name:'Activate employee',exact:true}).isDisabled());
+     await screen.getByRole('button',{name:'Mark received',exact:true}).click();
+     await screen.getByRole('button',{name:'Verify',exact:true}).click();
+     await screen.getByText('1 of 1 documents verified',{exact:true}).filter({visible:true}).waitFor();
+     if(screenshots) await page.screenshot({path:`${screenshots}/onboarding-status-${width}.png`,fullPage:true});
+     await screen.getByRole('button',{name:'Activate employee',exact:true}).click();
+     await page.getByRole('dialog',{name:'Activate employee?',exact:true}).getByRole('button',{name:'Confirm activation',exact:true}).click();
+     await screen.getByText('Activated',{exact:true}).filter({visible:true}).first().waitFor();
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`onboarding status fits ${width}px`);
     }
     if(id==='candidates') {
      await page.getByRole('heading',{name:'Candidates',exact:true}).waitFor();

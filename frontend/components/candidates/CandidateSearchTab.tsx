@@ -20,6 +20,7 @@ import { BTN_SECONDARY, CARD, EASE_PATIENT, EmptyState, Spinner, UiProvider } fr
 
 const HiringRequestsPage = lazy(() => import('@/frontend/components/recruitment/HiringRequestsPage'));
 const OffersView = lazy(() => import('./OffersView'));
+const OnboardingView = lazy(() => import('./OnboardingView'));
 const RecruitmentDashboardView = lazy(() => import('./RecruitmentDashboardView'));
 const PipelineView = lazy(() => import('./PipelineView'));
 const PositionsView = lazy(() => import('./PositionsView'));
@@ -48,10 +49,10 @@ const STATUS_POLL_MS = 10_000;
 interface Counts { candidates: number | null; sheets: number | null; resumes: number | null; positions: number | null; reading: number; attention: number }
 const NO_COUNTS: Counts = { candidates: null, sheets: null, resumes: null, positions: null, reading: 0, attention: 0 };
 
-type View = 'dashboard' | 'search' | 'requisitions' | 'positions' | 'pipeline' | 'offers' | 'candidates' | 'resumes' | 'email' | 'outreach' | 'sheets' | 'settings';
+type View = 'dashboard' | 'search' | 'requisitions' | 'positions' | 'pipeline' | 'offers' | 'onboarding' | 'candidates' | 'resumes' | 'email' | 'outreach' | 'sheets' | 'settings';
 /** Owner 2026-11-25: the Recruitment workspace (/recruitment) drives these views from its own rail. */
 export type RecruitmentView = View;
-export const RECRUITMENT_VIEW_IDS: readonly View[] = ['dashboard', 'search', 'requisitions', 'positions', 'pipeline', 'offers', 'candidates', 'resumes', 'email', 'outreach', 'sheets', 'settings'];
+export const RECRUITMENT_VIEW_IDS: readonly View[] = ['dashboard', 'search', 'requisitions', 'positions', 'pipeline', 'offers', 'onboarding', 'candidates', 'resumes', 'email', 'outreach', 'sheets', 'settings'];
 const VIEWS: Array<{ id: View; label: string; icon: React.ComponentType<{ className?: string }> }> = [
     { id: 'search', label: 'Search', icon: Search },
     // Owner 2026-11-21: the spec's dashboard views (Today, Roles, Funnel).
@@ -63,6 +64,7 @@ const VIEWS: Array<{ id: View; label: string; icon: React.ComponentType<{ classN
     { id: 'pipeline', label: 'Pipeline', icon: Layers },
     // Owner 2026-11-21: selection to joining (spec Stages 7-9).
     { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
+    { id: 'onboarding', label: 'Onboarding', icon: ClipboardList },
     { id: 'candidates', label: 'Candidates', icon: Users },
     { id: 'resumes', label: 'Resumes', icon: FileText },
     { id: 'email', label: 'Email', icon: Mail },
@@ -94,7 +96,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
     const controlled = viewProp !== undefined;
     const [ownView, setOwnView] = useState<View>('search');
     const view: View | null = controlled ? viewProp : ownView;
-    const [visited, setVisited] = useState<Record<View, boolean>>({ dashboard: false, search: !controlled || viewProp === 'search', requisitions: false, positions: false, pipeline: false, offers: false, candidates: false, sheets: false, resumes: false, email: false, outreach: false, settings: false });
+    const [visited, setVisited] = useState<Partial<Record<View, boolean>>>({ search: !controlled || viewProp === 'search' });
     // A view the host opened is mounted from then on (React allows this state update during render).
     if (view && !visited[view]) setVisited(s => ({ ...s, [view]: true }));
     const [requisitionVersion, setRequisitionVersion] = useState(0);
@@ -167,7 +169,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
         const t = setInterval(() => setTick(n => n + 1), STATUS_POLL_MS);
         return () => clearInterval(t);
     }, [reading]);
-    const countOf: Record<View, number | null> = { dashboard: null, offers: null, search: null, requisitions: null, positions: counts.positions, pipeline: null, candidates: counts.candidates, sheets: counts.sheets, resumes: counts.resumes, email: null, outreach: null, settings: null };
+    const countOf: Record<View, number | null> = { dashboard: null, offers: null, onboarding: null, search: null, requisitions: null, positions: counts.positions, pipeline: null, candidates: counts.candidates, sheets: counts.sheets, resumes: counts.resumes, email: null, outreach: null, settings: null };
 
     const open = (v: View) => {
         if (controlled) { onViewChange?.(v); return; }
@@ -192,7 +194,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
             {/* One width for every view (owner 2026-11-11), so the tab bar does not shift when the view changes: the
                 whole width of the page, so nothing is left empty beside it when the sidebar is collapsed. */}
             <div className="w-full min-w-0 space-y-5">
-                {view !== null && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {view !== null && (view !== 'onboarding' || !hideTabs) && <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                     {/* The module's name: this row replaces the HR page header on the Recruitment tab. */}
                     {!hideTabs && <>
                     <div className="flex items-center gap-2">
@@ -258,6 +260,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                         {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
                         {id === 'requisitions' && <HiringRequestsPage key={requisitionVersion} orgId={orgId} embedded mode="hr" />}
                         {id === 'offers' && <OffersView orgId={orgId} />}
+                        {id === 'onboarding' && <OnboardingView orgId={orgId} />}
                         {id === 'positions' && <PositionsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} onSearch={openSearch} onPipeline={openPipeline} />}
                         {id === 'pipeline' && <PipelineView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} selectPosition={pipelineRequest} onSearch={openSearch} />}
                         {id === 'candidates' && <RecordsView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} />}

@@ -1303,8 +1303,8 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
     const ids = [...new Set([...hrHeads(config), ...roles.filter((x) => HR_ROLES.includes(x.role.toLowerCase())).map((x) => x.userId)])];
     const people = await emailsOf(client, ids);
     await send(deps, [...people.values()].map((x) => x.email), `Offer accepted, ready for onboarding: ${p.full_name ?? "a candidate"}`, mail(
-      `${p.full_name ?? "The candidate"} accepted the offer for ${q.title ?? "the role"}. Their details are ready for onboarding under Recruitment → Offers → Handovers.`,
-      [["Joining", snapshot.joiningDate ?? "—"], ["Department", q.department ?? "—"], ["Documents", `${snapshot.documents.filter((d) => d.status === "verified").length} verified of ${snapshot.documents.length}`]], { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment → Offers" }, null));
+      `${p.full_name ?? "The candidate"} accepted the offer for ${q.title ?? "the role"}. Their details are ready under Recruitment → Onboarding.`,
+      [["Joining", snapshot.joiningDate ?? "—"], ["Department", q.department ?? "—"], ["Documents", `${snapshot.documents.filter((d) => d.status === "verified").length} verified of ${snapshot.documents.length}`]], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
     try {
       await deps.notifyInApp?.(ids, { organizationId: orgId, title: `Ready for onboarding: ${p.full_name ?? "a candidate"}`, message: `Accepted the offer for ${q.title ?? "the role"}; joining ${snapshot.joiningDate ?? "date to confirm"}.` });
     } catch (e) {
@@ -1331,7 +1331,7 @@ async function openOnboardingCase(client: SupabaseClient, orgId: string, offerId
   if (deps) {
     const { roles } = await activeRoles(client, orgId);
     const people = await emailsOf(client, roles.filter(r => ["hr_ops", "hr_head", "hr_manager"].includes(r.role.toLowerCase())).map(r => r.userId));
-    await send(deps, [...people.values()].map(p => p.email), "Joining date reached: onboarding case opened", mail("The candidate record is ready for HR Operations.", [], { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment → Offers → Handovers" }, null));
+    await send(deps, [...people.values()].map(p => p.email), "Joining date reached: onboarding case opened", mail("The candidate record is ready for HR Operations.", [], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
   }
   return true;
 }

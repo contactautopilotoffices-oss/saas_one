@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
-    ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
+    ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardCheck, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
     Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Users, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -53,6 +53,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
         { id: 'positions', label: 'Positions', icon: FolderKanban },
         { id: 'pipeline', label: 'Pipeline', icon: Layers },
         { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
+        { id: 'onboarding', label: 'Onboarding', icon: ClipboardCheck },
     ] },
     { title: 'Reach', items: [
         { id: 'email', label: 'Email', icon: Mail },
@@ -67,7 +68,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
 
 const TITLES: Record<WorkspaceView, string> = {
     home: 'Recruitment', search: 'Search', requisitions: 'Hiring requests', positions: 'Positions', pipeline: 'Pipeline',
-    offers: 'Offers', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
+    offers: 'Offers', onboarding: 'Onboarding', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
     dashboard: 'Reports', settings: 'Settings',
 };
 
@@ -78,6 +79,7 @@ const DESCRIPTIONS: Record<WorkspaceView, string> = {
     positions: 'Every open role. One clear next step.',
     pipeline: 'Keep candidates moving, from application to offer.',
     offers: 'Manage approvals, offers and the journey to joining.',
+    onboarding: 'Prepare new hires, track their checklist and activate employees.',
     candidates: 'Your talent pool, with every detail in reach.',
     resumes: 'Collect, review and organise your resume library.',
     email: 'Candidate conversations, with the context you need.',
@@ -334,7 +336,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
             <main id="recruitment-main" className="relative z-0 flex min-w-0 flex-1 flex-col gap-4 px-3 pb-7 pt-3 md:min-h-0 md:overflow-y-auto md:px-6 md:py-5 md:[--panel-sticky-top:1rem]">
                 <header className="recruitment-header flex flex-wrap items-center gap-2">
-                    <div className="mr-1 shrink-0">
+                    <div className={shown === 'onboarding' ? 'mr-1 min-w-0' : 'mr-1 shrink-0'}>
                         <h1 className="m-0 font-display text-2xl font-extrabold tracking-[-0.03em]">{title}</h1>
                         <p className="m-0 mt-1 text-sm text-text-secondary">{description}</p>
                     </div>
@@ -346,7 +348,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary hover:text-text-primary'}`}><Sun className="h-[18px] w-[18px]" aria-hidden /></button>
                         <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary'}`}><Moon className="h-[18px] w-[18px]" aria-hidden /></button>
                     </div>
-                    {canRaise && shown !== 'requisitions' && (
+                    {canRaise && shown !== 'requisitions' && shown !== 'onboarding' && (
                         <button type="button"
                             onClick={() => go('requisitions')}
                             className="recruitment-primary inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-white"

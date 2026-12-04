@@ -13,7 +13,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { CandidateActionError } from "./records";
 import type { Actor } from "./actions";
 
-export type AuditAction = "export" | "search" | "resume_download" | "privacy_review" | "stage_change" | "approval" | "offer_event" | "permission_change" | "ctc_edit" | "offer_edit" | "breakup_edit" | "merge" | "removal" | "delete" | "hard_delete" | "document_view" | "assignment_view" | "handover_taken";
+export type AuditAction = "export" | "search" | "resume_download" | "privacy_review" | "stage_change" | "approval" | "offer_event" | "permission_change" | "ctc_edit" | "offer_edit" | "breakup_edit" | "merge" | "removal" | "delete" | "hard_delete" | "document_view" | "assignment_view" | "handover_taken" | "onboarding";
 
 export async function audit(
   client: SupabaseClient, orgId: string, by: Actor | null,

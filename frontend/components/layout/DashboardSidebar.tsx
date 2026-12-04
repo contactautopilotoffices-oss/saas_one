@@ -258,6 +258,10 @@ export default function DashboardSidebar({
         add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
         // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
         add({ id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
+        if (orgId && (isHrRole || isOrgSuperAdmin || ['hr_admin', 'org_admin', 'ops_super_admin', 'admin', 'owner', 'property_admin', 'manager_executive'].includes(userRole))) {
+            add({ id: 'exit-management', label: 'Exit Management', group: 'people', icon: DoorOpen,
+                href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
+        }
 
         // HR and CRM teams book meeting rooms here, without credits
         if (isCreditFreeBookingRole(userRole) || isCreditFreeBookingRole(membership?.org_role)) {
