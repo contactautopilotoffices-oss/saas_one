@@ -10,8 +10,10 @@ import {
 } from '@/backend/lib/candidates/ctc-calculator';
 import { INPUT } from './ui';
 
-type SalaryDraft = Omit<CtcInputs, 'state' | 'basicFloor' | 'vda'> & {
+type DeductionKey = 'employeePfOverride' | 'employeeEsiOverride' | 'ptOverride' | 'otherDeductions';
+type SalaryDraft = Omit<CtcInputs, 'state' | 'basicFloor' | 'vda' | DeductionKey> & Partial<Record<DeductionKey, string>> & {
     state: CtcState | ''; skill: CtcSkill | ''; basicFloor: string; vda: string; scenario: CtcScenario;
+    otherDeductions: string;
 };
 
 export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | null): SalaryDraft {
@@ -23,10 +25,14 @@ export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | 
     const wage = state && skill ? CTC_WAGES[state][skill] : undefined;
     const old = saved?.scenario;
     return {
-        pf: true, esi: 'auto', maharashtraExemption: false, statutoryBonus: false, mediclaim: 408, otherDeductions: 0,
+        pf: true, esi: 'auto', maharashtraExemption: false, statutoryBonus: false, mediclaim: 408,
         payrollMonth: Number(details.joiningDate.slice(5, 7)) || Number(new Intl.DateTimeFormat('en', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())),
         ...saved?.inputs,
         gender: saved?.inputs.gender ?? (saved?.inputs.maharashtraExemption ? 'Female' : 'Other'),
+        employeePfOverride: String(saved?.inputs.employeePfOverride ?? ''),
+        employeeEsiOverride: String(saved?.inputs.employeeEsiOverride ?? ''),
+        ptOverride: saved?.inputs.ptOverride === undefined ? undefined : String(saved.inputs.ptOverride),
+        otherDeductions: String(saved?.inputs.otherDeductions || ''),
         state, skill, basicFloor: String(saved?.inputs.basicFloor ?? prior?.[basicRow] ?? wage?.[0] ?? ''),
         vda: String(saved?.inputs.vda ?? prior?.[vdaRow] ?? wage?.[1] ?? ''),
         scenario: old ? {
@@ -37,11 +43,14 @@ export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | 
 }
 
 export function salaryCalculation(draft: SalaryDraft) {
-    const { skill, scenario, state, basicFloor, vda, ...options } = draft;
+    const { skill, scenario, state, basicFloor, vda, employeePfOverride, employeeEsiOverride, ptOverride, otherDeductions, ...options } = draft;
     if (!state || !skill || !(Number(basicFloor) > 0) || vda === '') return null;
     if ((scenario.mode === 'grossHike' || scenario.mode === 'ctcHike') && scenario.hikePercent === undefined ||
         scenario.mode === 'ctcIncrease' && scenario.ctcIncrease === undefined) return null;
-    const inputs = { ...options, state, basicFloor: Number(basicFloor), vda: Number(vda) };
+    const inputs = { ...options, state, basicFloor: Number(basicFloor), vda: Number(vda), otherDeductions: Number(otherDeductions),
+        employeePfOverride: employeePfOverride ? Number(employeePfOverride) : undefined,
+        employeeEsiOverride: employeeEsiOverride ? Number(employeeEsiOverride) : undefined,
+        ptOverride: ptOverride ? Number(ptOverride) : undefined };
     const calculation = calculateCompensation(scenario, inputs);
     return calculation ? { ...calculation, compensation: { inputs, skill, scenario: { ...scenario, target: Number.isFinite(scenario.target) ? scenario.target : 0 } } } : null;
 }
@@ -63,19 +72,19 @@ const earnings = [
     ['LTA', CTC_ROWS.earnings[3], '10% Basic if gross ≥ ₹50,000 and residual permits'],
     ['Conveyance / Personal Allowance', CTC_ROWS.earnings[5], 'Balancing amount'],
     ['Statutory Bonus', CTC_ROWS.earnings[4], 'Optional 8.33% statutory basic at gross ≤ ₹21,000; review eligibility'],
-];
+] as const;
 const deductions = [
-    ['Provident Fund', CTC_ROWS.deductions[0], 'PF at 12% of PF wages up to ₹25,000 ceiling; company setting'],
-    ['ESIC', CTC_ROWS.deductions[1], '0.75% eligible gross; review continuity exceptions'],
-    ['Professional Tax', CTC_ROWS.deductions[6], 'State slab; can manually override'],
-    ['LWF / other fixed deduction', CTC_ROWS.deductions[5], 'User input; also use this for other deductions'],
-];
+    ['Provident Fund', CTC_ROWS.deductions[0], 'Auto: 12% of PF wages up to ₹25,000 ceiling; company setting', 'employeePfOverride'],
+    ['ESIC', CTC_ROWS.deductions[1], 'Auto: 0.75% of eligible gross; review continuity exceptions', 'employeeEsiOverride'],
+    ['Professional Tax', CTC_ROWS.deductions[6], 'State slab; can manually override', 'ptOverride'],
+    ['LWF / other fixed deduction', CTC_ROWS.deductions[5], 'User input; also use this for other deductions', 'otherDeductions'],
+] as const;
 const employer = [
     ['Employer Provident Fund', CTC_ROWS.benefits[0], '12% PF wages up to ₹25,000 ceiling'],
     ['PF Admin + EDLI', CTC_ROWS.benefits[2], '1% PF wages, based on recent annexure'],
     ['ESIC Employer', CTC_ROWS.benefits[1], '3.25% gross if eligible'],
     ['Medical Insurance', CTC_ROWS.benefits[3], 'Monthly company cost'],
-];
+] as const;
 const rowClass = '[&>*]:px-2.5 [&>*]:py-1!';
 const headerClass = 'bg-indigo-50/70 text-text-primary dark:bg-indigo-400/10';
 const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
@@ -102,12 +111,19 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
         const wage = nextState && nextSkill ? CTC_WAGES[nextState][nextSkill] : undefined;
         change({ state: nextState, skill: nextSkill, basicFloor: String(wage?.[0] ?? ''), vda: String(wage?.[1] ?? '') });
     };
+    const deductionInput = (key: DeductionKey, placeholder: string, { id, label, required }: { id?: string; label?: string; required?: boolean }) =>
+        <input id={id} aria-label={label} className={label ? `${INPUT} min-w-20 text-right tabular-nums sm:h-6 sm:px-2 sm:text-xs` : editClass}
+            type="number" step="0.01" min={0} max={1_000_000} required={required} placeholder={placeholder} value={draft[key] ?? ''}
+            onChange={e => {
+                const value = e.target.value.replace(/^0+(?=\d)/, '');
+                change(key === 'ptOverride' ? { ptOverride: value || undefined } : { [key]: value });
+            }} />;
     function input(field: CtcField) {
         const { key, required } = field;
         const id = `${inputId}-${key}`;
-        const number = (value: number | string | undefined, set: (value: string) => void, options: { min?: number; required?: boolean; disabled?: boolean } = {}) =>
+        const number = (value: number | string | undefined, set: (value: string) => void, options: { min?: number; required?: boolean } = {}) =>
             <input id={id} className={editClass} type="number" step="0.01" min={options.min} required={options.required ?? required}
-                disabled={options.disabled} value={typeof value === 'number' && !Number.isFinite(value) ? '' : value ?? ''} onChange={e => set(e.target.value)} />;
+                value={typeof value === 'number' && !Number.isFinite(value) ? '' : value ?? ''} onChange={e => set(e.target.value)} />;
         const choice = (value: string, options: readonly string[], set: (value: string) => void, empty?: string) =>
             <select id={id} className={editClass} value={value} required={required} onChange={e => set(e.target.value)}>
                 {empty && <option value="">{empty}</option>}{options.map(option => <option key={option}>{option}</option>)}
@@ -134,20 +150,20 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
             case 'esi': return yesNo(draft.esi === 'auto', covered => change({ esi: covered ? 'auto' : 'off' }));
             case 'statutoryBonus': return yesNo(draft.statutoryBonus, statutoryBonus => change({ statutoryBonus }));
             case 'payrollMonth': return choice(String(draft.payrollMonth), Array.from({ length: 12 }, (_, i) => String(i + 1)), value => change({ payrollMonth: Number(value) }));
-            case 'ptSetting': return choice(draft.ptOverride === undefined ? 'Auto' : 'Override', ['Auto', 'Override'], value => change({ ptOverride: value === 'Override' ? 0 : undefined }));
-            case 'ptOverride': return number(draft.ptOverride ?? 0, value => change({ ptOverride: Number(value) }), { min: 0, disabled: draft.ptOverride === undefined });
-            case 'mediclaim': case 'otherDeductions':
-                return number(draft[key], value => change({ [key]: Number(value) }), { min: 0 });
+            case 'ptSetting': return choice(draft.ptOverride === undefined ? 'Auto' : 'Override', ['Auto', 'Override'], value => change({ ptOverride: value === 'Override' ? '' : undefined }));
+            case 'ptOverride': return deductionInput(key, '0', { id, required: required && draft.ptOverride !== undefined });
+            case 'otherDeductions': return deductionInput(key, '0', { id, required });
+            case 'mediclaim': return number(draft.mediclaim, value => change({ mediclaim: Number(value) }), { min: 0 });
             case 'basicFloor': case 'vda': return number(draft[key], value => change({ [key]: value }), { min: 0 });
         }
     }
-    const tableRow = (label: string, amount: number | undefined, annualOnly: boolean, total = false) =>
-        <tr key={label} className={`${rowClass} ${total ? `${headerClass} font-semibold` : ''}`}>
+    const tableRow = (label: string, amount: number | undefined, annualOnly: boolean, total = false, monthlyInput?: ReactNode) =>
+        <tr key={label} className={`${monthlyInput ? '[&>*]:px-2.5 [&>*]:py-0.5!' : rowClass} ${total ? `${headerClass} font-semibold` : ''}`}>
             <th scope="row" className={`text-left ${total ? 'font-semibold' : 'font-medium'}`}>{label}</th>
-            <td className="whitespace-nowrap text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount / 12 : amount)}</td>
+            <td className="whitespace-nowrap text-right tabular-nums">{monthlyInput ?? (amount === undefined ? '—' : salaryMoney(annualOnly ? amount / 12 : amount))}</td>
             <td className="whitespace-nowrap text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount : amount * 12)}</td>
         </tr>;
-    const breakdown = (title: string, rows: string[][], summaryRows: [string, number | undefined][], annual = false) =>
+    const breakdown = (title: string, rows: ReadonlyArray<readonly [string, string, string, DeductionKey?]>, summaryRows: [string, number | undefined][], annual = false) =>
         <div className="min-w-0 overflow-x-auto rounded-xl border border-border">
             <table className="w-full text-xs">
                 <caption className={`${headerClass} px-3 py-2 text-left text-sm font-semibold`}>{title}</caption>
@@ -157,7 +173,8 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                     <th scope="col" className="text-right font-medium">Annual</th>
                 </tr></thead>
                 <tbody className="divide-y divide-border-subtle border-y border-border-subtle">
-                    {rows.map(([label, key]) => tableRow(label, lines?.[key], annual))}
+                    {rows.map(([label, key, , edit]) => tableRow(label, lines?.[key], annual, false, edit &&
+                        deductionInput(edit, String(lines?.[key] ?? '—'), { label: `${label} / month` })))}
                 </tbody>
                 <tfoot className="divide-y divide-border-subtle">
                     {summaryRows.map(([label, value]) => tableRow(label, value, annual, true))}
@@ -222,9 +239,12 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
             </aside>
         </div>
         <section aria-label="Salary breakdown" className="rounded-2xl border border-border bg-surface p-3.5 xl:p-4">
-            <h4 className="mb-3 flex items-center gap-2 text-base font-semibold">
-                <span className={iconClass}><ChartColumnIncreasing className="size-4" aria-hidden /></span>Salary breakdown
-            </h4>
+            <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <h4 className="flex items-center gap-2 text-base font-semibold">
+                    <span className={iconClass}><ChartColumnIncreasing className="size-4" aria-hidden /></span>Salary breakdown
+                </h4>
+                <p className="text-xs text-text-secondary">Edit monthly deductions below. Clear PF, ESIC or professional tax to restore the calculated amount. Enter 0 to set a deduction to zero.</p>
+            </div>
             <div className="grid items-start gap-3 lg:grid-cols-3">
                 {breakdown('Earnings', earnings, [['GROSS TOTAL (A)', totals?.gross]])}
                 {breakdown('Employee deductions', deductions, [['TOTAL DEDUCTION (B)', totals?.deductions], ['SALARY IN-HAND (A-B)', totals?.net]])}

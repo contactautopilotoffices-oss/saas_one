@@ -191,6 +191,7 @@ const compensationSchema = z.object({
   inputs: z.object({ state: z.enum(CTC_STATES), basicFloor: payrollAmount.positive(), vda: payrollAmount, pf: z.boolean(), esi: z.enum(['auto', 'off']),
     gender: z.enum(['Male', 'Female', 'Other']).optional(),
     maharashtraExemption: z.boolean(), statutoryBonus: z.boolean(), mediclaim: payrollAmount, payrollMonth: z.number().int().min(1).max(12),
+    employeePfOverride: payrollAmount.optional(), employeeEsiOverride: payrollAmount.optional(),
     ptOverride: payrollAmount.optional(), otherDeductions: payrollAmount }),
 });
 const actions = z.discriminatedUnion('action', [

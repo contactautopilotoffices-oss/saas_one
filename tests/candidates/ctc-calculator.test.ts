@@ -61,6 +61,16 @@ test('reserves bonus before HRA, applies ESI rounding and honors payroll month a
     assert.equal(ctcStateFor('Gurgaon, Delhi NCR'), '');
 });
 
+test('employee deduction overrides affect both gross and in-hand scenarios', () => {
+    const gross = { mode: 'gross', target: 20000 } as const;
+    const manual = { ...mp, employeePfOverride: 0, employeeEsiOverride: 75, ptOverride: 40, otherDeductions: 25 };
+    const baseline = ctcTotals(calculateCompensation(gross, mp)!.lines);
+    const { lines } = calculateCompensation(gross, manual)!;
+    assert.deepEqual(ctcTotals(lines), { ...baseline, deductions: 140, net: 19860 });
+    assert.deepEqual(calculateCompensation({ mode: 'net', target: 19860 }, manual)?.lines, lines);
+    assert.deepEqual(calculateCompensation({ mode: 'annualCtc', target: baseline.annual }, manual)?.lines, lines);
+});
+
 test('balances an editable legacy annexure back to its approved amount, including paise', () => {
     const lines = calculateCtc(579996, mp)!;
     const updated = balancePersonalAllowance({ ...lines, Gratuity: 1000.03 }, 579996)!;
