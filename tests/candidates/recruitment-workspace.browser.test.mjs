@@ -82,6 +82,11 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
    let hireRemoved=false;
    let exitOnly=false;
+   let activityCleared=false;
+   const resetPositions=[{id:position.id,title:position.title,location:position.location},{id:'position-2',title:'Design Manager',location:'Pune'}];
+   let resetAttempts=0;
+   let archivedIds=['archived-1','archived-2'];
+   const erasureBatches=[];
    const interviews=[
     {id:'interview-1',candidateName:'Asha Rao',round:'First round',at:`${today}T10:00:00+05:30`},
     {id:'interview-2',candidateName:'Priya Shah',round:'Final round',at:`${today}T12:00:00+05:30`},
@@ -122,7 +127,22 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
     else if(url.includes('/approval-workflow?')) body={positions:[]};
-    else if(url.includes('/actions?')) body={actions:[
+    else if(new URL(url).pathname==='/api/candidates/candidate-1/actions' && route.request().method()==='POST') {
+     const request=route.request().postDataJSON();
+     if(request.action==='preview_reset') {
+      assert.deepEqual(request,{orgId:'test-org',action:'preview_reset'});
+      body={positions:resetPositions};
+     } else {
+      assert.deepEqual(request,{orgId:'test-org',action:'reset',positionIds:resetPositions.map(position=>position.id)});
+      if(++resetAttempts===1) {
+       resetPositions.push({id:'position-3',title:'Design Lead',location:null});
+       return route.fulfill({status:409,json:{error:'The candidate’s positions changed. Review the updated list before confirming.'}});
+      }
+      activityCleared=true;
+      body={cleared:2};
+     }
+    }
+    else if(url.includes('/actions?')) body={actions:activityCleared?[]:[
      {id:'sheet-note',action:'remark',remark:'Imported salary notes',meta:{source:'sheet'},at:'2026-11-30'},
      {id:'manual-note',action:'remark',remark:'Recruiter feedback',meta:{bullets:[{label:'Feedback',value:'Good candidate'}]},at:'2026-11-30',byName:'Aditi Rao'},
     ]};
@@ -172,8 +192,25 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       body={row:hire};
      } else body={rows:hireRemoved?[]:[hire],canActivate:true,today};
     }
-    else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
-    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:candidate};
+    else if(new URL(url).pathname==='/api/candidates') {
+     const records=new URL(url).searchParams.get('deleted')==='1'
+      ? archivedIds.map(id=>({...candidate,id,candidateId:`person-${id}`,fullName:`Archived ${id.at(-1)}`,deletedAt:'2026-12-01'}))
+      : [candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}];
+     body={records,total:records.length,page:1,pageSize:50,canRemoveData:true};
+    }
+    else if(new URL(url).pathname==='/api/candidates/remove-data') {
+     if(route.request().method()==='GET') body={recordIds:archivedIds};
+     else {
+      const {recordIds,reason}=route.request().postDataJSON();
+      assert.equal(reason,'Clear archived test profiles');
+      erasureBatches.push(recordIds);
+      const results=recordIds.map(recordId=>recordId==='archived-2'&&erasureBatches.length===1
+       ? {recordId,error:'Some files could not be removed.'} : {recordId});
+      archivedIds=archivedIds.filter(id=>!results.some(result=>result.recordId===id&&!result.error));
+      body={results};
+     }
+    }
+    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:activityCleared?{...candidate,status:'new'}:candidate,canRemoveData:true};
     else if(url.includes('/sheets?')) body={sheets:[]};
     else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
@@ -336,6 +373,25 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      assert.equal(await page.locator('#recruitment-nav-candidates').innerText(),'Candidates');
      assert.equal(await page.locator('#recruitment-nav-privacy').count(),0);
      assert.equal(await screen.getByRole('button',{name:'Review pending profiles'}).count(),0);
+     if(width===1440) {
+      await screen.getByLabel('Show archived').focus();
+      await page.keyboard.press('Space');
+      await screen.getByRole('button',{name:'Archived 1',exact:true}).filter({visible:true}).waitFor();
+      await screen.getByRole('checkbox',{name:'Select every record on this page'}).click();
+      await screen.getByRole('button',{name:'Permanently erase candidate data',exact:true}).click();
+      const erase=page.getByRole('dialog',{name:'Permanently erase 2 archived profiles?'});
+      await erase.getByRole('button',{name:'Cancel',exact:true}).click();
+      await screen.getByRole('button',{name:'Select all 2 archived profiles'}).click();
+      await erase.getByRole('textbox',{name:'Reason for erasure'}).fill('Clear archived test profiles');
+      await erase.getByRole('button',{name:'Permanently erase candidate data',exact:true}).click();
+      const retry=page.getByRole('dialog',{name:'Permanently erase 1 archived profile?'});
+      await retry.getByRole('alert').getByText(/Some files could not be removed/).waitFor();
+      await retry.getByRole('button',{name:'Finish removal',exact:true}).click();
+      await screen.getByText('No archived records',{exact:true}).waitFor();
+      assert.deepEqual(erasureBatches,[['archived-1','archived-2'],['archived-2']]);
+      await screen.getByLabel('Show archived').focus();
+      await page.keyboard.press('Space');
+     }
      await screen.getByRole('button',{name:'Cards',exact:true}).click();
      const submitted={id:'submitted-card',panelName:'Aditi Rao',submittedAt:'2026-11-30T10:30:00+05:30',
       overall:4,recommendation:'proceed',ratings:{Communication:5},comments:'Clear interview feedback'};
@@ -417,6 +473,27 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await send.waitFor();
      await page.keyboard.press('Escape');
      await send.waitFor({state:'hidden'});
+     await moreActions.click();
+     await profile.getByRole('button',{name:'Clear activity…',exact:true}).click();
+     const clear=page.getByRole('dialog',{name:'Clear Asha Rao’s activity?',exact:true});
+     const positionsToRemove=clear.getByRole('list',{name:'Positions to remove'});
+     await positionsToRemove.getByText('Senior Facility Manager · Mumbai',{exact:true}).waitFor();
+     await positionsToRemove.getByText('Design Manager · Pune',{exact:true}).waitFor();
+     await clear.getByRole('button',{name:'Cancel',exact:true}).click();
+     assert.equal(activityCleared,false);
+     assert.equal(resetAttempts,0);
+     await moreActions.click();
+     await profile.getByRole('button',{name:'Clear activity…',exact:true}).click();
+     const confirmClear=clear.getByRole('button',{name:'Clear activity and remove from positions',exact:true});
+     await confirmClear.click();
+     await clear.getByRole('alert').getByText(/positions changed/).waitFor();
+     await positionsToRemove.getByText('Design Lead',{exact:true}).waitFor();
+     assert.equal(activityCleared,false);
+     await confirmClear.click();
+     await clear.waitFor({state:'hidden'});
+     await profile.getByRole('button',{name:'Status: New. Change status',exact:true}).waitFor();
+     await profile.getByRole('tab',{name:/^Activity/}).click();
+     await profile.getByText(/No history yet/).waitFor();
      await profile.getByRole('button',{name:'Close',exact:true}).click();
      await profile.waitFor({state:'detached'});
     }

@@ -10,7 +10,7 @@ import {
 import { api, qs } from './api';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
-import { MessageLog, RemoveDataButton } from './PrivacyControls';
+import { ClearActivityButton, MessageLog, RemoveDataButton } from './PrivacyControls';
 import AssessmentSender from './AssessmentSender';
 import { formatDate, formatMonths, STATUS_DOT } from './format';
 import { InterviewsList } from './InterviewScheduler';
@@ -234,6 +234,13 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const position = positionDetails?.orgId === orgId && positionDetails.position.id === activeRoleId
         && positionDetails.position.status === 'open' ? positionDetails.position : null;
     const refreshMemberships = () => { setMembershipNonce(n => n + 1); onChanged?.(); };
+    const refreshProfile = () => {
+        setRefreshNonce(n => n + 1);
+        setNonce(n => n + 1);
+        setHistoryNonce(n => n + 1);
+        setCallsNonce(n => n + 1);
+        refreshMemberships();
+    };
     const pipeline: PipelineContext | null = boardPipeline ?? (activeRole && position ? {
         position, member: { ...activeRole.member, record: r }, index: 1, total: 1, scopeLabel: position.title,
         onPrev: null, onNext: null, onMoved: refreshMemberships,
@@ -322,7 +329,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             /* Small grey labels over bold values, each on a light tile, side by side. */
             tiles={facts.map(([label, value]) => <DetailTile key={label} label={label} value={value} />)}
             actions={<>
-                    <button type="button" onClick={() => { setRefreshNonce(n => n + 1); setNonce(n => n + 1); setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); setMembershipNonce(n => n + 1); onChanged?.(); }}
+                    <button type="button" onClick={refreshProfile}
                         disabled={refreshed !== refreshNonce} aria-label="Refresh profile" title="Refresh profile" className={BTN_OUTLINE}>
                         <RefreshCw className={`h-4 w-4 ${refreshed !== refreshNonce ? 'animate-spin' : ''}`} aria-hidden />
                     </button>
@@ -344,7 +351,16 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                                 {/* Owner 2026-11-24: on the person's request, their details are wiped and nothing is sent to them again. */}
                                 {r.fullName !== 'Removed on request' && (
                                     <div className="[&>button]:w-full [&>button]:justify-start [&>button]:rounded-lg" onClickCapture={close}>
-                                        {removalAccess?.orgId === orgId && removalAccess.recordId === r.id && <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { setFull(null); setHistoryNonce(n => n + 1); onChanged?.(); }} />}
+                                        {removalAccess?.orgId === orgId && removalAccess.recordId === r.id && <>
+                                            {!r.blacklisted && r.status !== 'joined' && <ClearActivityButton key={r.id} orgId={orgId} record={r} onCleared={() => {
+                                                setMemberships({ key: membershipKey, rows: [], error: '' });
+                                                setSelection(null);
+                                                goTo('overview');
+                                                refreshProfile();
+                                                if (boardPipeline) onClose();
+                                            }} />}
+                                            <RemoveDataButton orgId={orgId} record={r} onRemoved={() => { onClose(); onChanged?.(); }} />
+                                        </>}
                                     </div>
                                 )}
                             </>

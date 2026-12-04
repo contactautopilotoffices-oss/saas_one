@@ -19,7 +19,7 @@ import { addMembers, createPosition, getPosition, listMembers } from "../../back
 import { interviewsBetween, recruitmentDashboard } from "../../backend/lib/candidates/recruitment-dashboard";
 import { createRecord } from "../../backend/lib/candidates/records";
 import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings";
-import { saveDepartmentHeads, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
+import { loadRecruitmentConfig, saveDepartmentHeads, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { addWorkingDays, DAY, indiaWeekday } from "../../backend/lib/candidates/workdays";
 
 import { freshDb } from "./db-stub";
@@ -296,14 +296,23 @@ describe("the hiring flow after booking", () => {
       messages.push([phone, campaignName, ...templateParams]);
       return { success: true };
     } };
+    const templateId = 'wa_interview_scorecard';
+    await saveOutreachSettings(client, ORG, {
+      ...DEFAULT_OUTREACH,
+      templates: DEFAULT_OUTREACH.templates.filter(template => template.id !== templateId),
+    });
+    const { outreach } = await loadRecruitmentConfig(client, ORG);
+    assert.ok(outreach.templates.some(template => template.id === templateId));
+    assert.equal(outreach.interview.scorecardTemplateId, '');
+
     const status = { status: 'done', scorecardChannel: 'whatsapp' };
     await assert.rejects(setInterviewStatus(client, ORG, ME, id, status, whatsapp), /scorecard WhatsApp template/);
-    const template = { id: 'wa_scorecard', name: 'Scorecard', channel: 'whatsapp' as const, campaign: 'scorecard_v1',
-      params: ['first_name', 'scorecard_link'] as ('first_name' | 'scorecard_link')[], body: 'Hello {{first_name}}, fill in your scorecard: {{scorecard_link}}' };
-    await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, templates: [...DEFAULT_OUTREACH.templates, template],
-      interview: { ...DEFAULT_OUTREACH.interview, scorecardTemplateId: template.id } });
+    await saveOutreachSettings(client, ORG, {
+      ...outreach,
+      interview: { ...outreach.interview, scorecardTemplateId: templateId },
+    });
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, status, whatsapp), { status: 'done', told: 1 });
-    assert.deepEqual(messages, [['919876500024', 'scorecard_v1', 'Priya', `https://app.test/score/${cards.get(PANEL)}`]]);
+    assert.deepEqual(messages, [['919876500024', 'hr_interview_scorecard_v1', 'Priya', 'L1', 'Accounts Executive', `https://app.test/score/${cards.get(PANEL)}`]]);
     assert.equal(sent.length, 0);
   });
 });

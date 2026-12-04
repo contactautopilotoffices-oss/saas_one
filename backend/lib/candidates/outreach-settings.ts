@@ -245,6 +245,23 @@ export const EVENT_TEMPLATES:OutreachTemplate[]=[
  {id:'wa_prejoining',name:'Pre-joining contact (manual)',channel:'whatsapp',campaign:'hr_candidate_prejoining_v1',params:['first_name','role','joining_date','recruiter_name','recruiter_contact'],body:'Hello {{first_name}}, checking in before you join as {{role}} on {{joining_date}}. Please contact {{recruiter_name}} at {{recruiter_contact}} if you need help.'},
  {id:'email_joining_instructions',name:'Joining instructions (manual)',channel:'email',subject:'Joining instructions for {{role}}',body:'Hello {{first_name}}, please join on {{joining_date}} at {{joining_venue}}. Your contact is {{recruiter_name}}: {{recruiter_contact}}.'},
  {id:'email_screening',name:'Screening questions',channel:'email',subject:'Screening questions for {{role}}',body:'Hello {{first_name}}, please complete the screening questions for {{role}}: {{screening_link}}'},
+ {
+   id: 'wa_interview_scorecard',
+   name: 'Interview scorecard',
+   channel: 'whatsapp',
+   campaign: 'hr_interview_scorecard_v1',
+   params: ['first_name', 'round', 'role', 'scorecard_link'],
+   body: `Hello {{first_name}},
+
+Thank you for conducting the {{round}} interview for the {{role}} role. Please complete and submit your evaluation using the scorecard link below.
+
+{{scorecard_link}}
+
+Please sign in with the FMS account assigned to this interview.
+
+Thank you,
+Recruitment Team`,
+ },
  ...(['interview_invite','interview_reminder','interview_rescheduled','interview_cancelled','offer_reminder'] as const).flatMap(event=>{
  const body=event==='offer_reminder'?'Hello {{first_name}}, please respond to your offer for {{role}} at {{company}}: {{loi_link}}':event==='interview_cancelled'?'Hello {{first_name}}, your {{round}} interview for {{role}} has been cancelled. Our recruiter will contact you.':'Hello {{first_name}}, '+(event==='interview_rescheduled'?'your interview has been rescheduled. ':'')+'Your {{round}} interview for {{role}} is on {{interview_time}}. Details: {{interview_page}}';
  return [{id:`email_${event}`,name:event.replaceAll('_',' '),channel:'email' as const,subject:event==='offer_reminder'?'Your offer for {{role}}':'Interview update: {{role}}',body},

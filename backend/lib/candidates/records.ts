@@ -662,10 +662,10 @@ export async function matchingRecordIds(client: SupabaseClient, orgId: string, o
   // Typed as string (like RECORD_COLUMNS) so supabase-js does not parse the column list into a deep type.
   const columns: string = "id";
   for (let from = 0; from < max; from += page) {
-    const { data, error } = await applyFilters(client.from("candidate_records").select(columns).eq("organization_id", orgId), {
-      ...options,
-      deleted: false,
-    })
+    const restrictBlacklist = options.blacklisted === "hide" || options.blacklisted === "only";
+    let query = client.from(restrictBlacklist ? "candidate_filter_records" : "candidate_records").select(columns).eq("organization_id", orgId);
+    if (restrictBlacklist) query = query.eq("blacklisted", options.blacklisted === "only");
+    const { data, error } = await applyFilters(query, { ...options, deleted: false })
       .order("id")
       .range(from, Math.min(from + page, max) - 1);
     if (error) fail("find the matching records", error);
@@ -674,6 +674,14 @@ export async function matchingRecordIds(client: SupabaseClient, orgId: string, o
     if (rows.length < page) break;
   }
   return ids;
+}
+
+export async function matchingArchivedRecordIds(client: SupabaseClient, orgId: string, options: ListOptions): Promise<string[]> {
+  return distinctCandidateIds(async (from, to) => {
+    let query = client.from("candidate_filter_records").select("id,candidate_id").eq("organization_id", orgId);
+    if (options.blacklisted && options.blacklisted !== "all") query = query.eq("blacklisted", options.blacklisted === "only");
+    return applyFilters(query, { ...options, deleted: true }).order("id").range(from, to);
+  });
 }
 
 /** Old clients receive a refusal; ordinary recruitment records are only archived. */
@@ -693,6 +701,7 @@ export async function restoreRecord(client: SupabaseClient, orgId: string, userI
     .update({ deleted_at: null, deleted_by: null, updated_by: userId, updated_at: new Date().toISOString() })
     .eq("id", id)
     .eq("organization_id", orgId);
+  if (error?.code === "P4090") throw new CandidateActionError(409, error.message);
   if (error) fail("restore the record", error);
   return getRecord(client, orgId, id);
 }

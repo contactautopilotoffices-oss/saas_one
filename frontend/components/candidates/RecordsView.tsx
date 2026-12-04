@@ -16,6 +16,7 @@ import { downloadCsv, recordsToCsv } from './export-csv';
 import { formatCount, formatDate, formatDateShort, formatInr, formatMonths, formatNotice } from './format';
 import RecordForm from './RecordForm';
 import IdentityReview from './IdentityReview';
+import { ERASE_CANDIDATE_LABEL, EraseCandidateDialog } from './PrivacyControls';
 import { BlacklistedTag, RemarkDialog, statusNeedsRemark } from './Remarks';
 import { JobApplicationTag } from './ResultCard';
 import { EmptyState, initials, LABEL, NUM_SM, Spinner, Toggle, useUi } from './ui';
@@ -111,11 +112,13 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
     const [editorOpen, setEditorOpen] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState<CandidateRecord | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
-    // Ticked rows belong to one view (filters + page): a different view starts with nothing ticked.
+    // Archive selections follow the filters across pages.
     const [selection, setSelection] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
     // Records are archived and can be restored; privacy removal is a separate workflow.
     const [bulk, setBulk] = useState<{ kind: 'selected' | 'matching'; ids: string[]; count: number; open: boolean; key: number } | null>(null);
     const [bulkBusy, setBulkBusy] = useState(false);
+    const [erasureIds, setErasureIds] = useState<string[] | null>(null);
+    const [loadingArchiveSelection, setLoadingArchiveSelection] = useState(false);
     // Redesign (owner 2026-11-11): a name opens the candidate's workspace (resume beside the details), as in Search.
     const [details, setDetails] = useState<{ record: CandidateRecord; open: boolean } | null>(null);
     const [statusBusy, setStatusBusy] = useState(false);
@@ -155,18 +158,23 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
     const pages = Math.max(1, Math.ceil(total / (data?.pageSize || PAGE_SIZE)));
     const from = total === 0 ? 0 : (page - 1) * (data?.pageSize || PAGE_SIZE) + 1;
     const to = Math.min(total, page * (data?.pageSize || PAGE_SIZE));
-    const filtering = !!(q || status || sheetId);
+    const filtering = !!(q || status || sheetId || blacklisted === 'only');
+    const canErase = deleted && !loading && data?.canRemoveData;
 
     const reload = () => setNonce(n => n + 1);
 
-    const selectionKey = JSON.stringify([orgId, q, status, sheetId, deleted, blacklisted, page]);
+    const selectionKey = JSON.stringify([orgId, q, status, sheetId, deleted, blacklisted, deleted ? null : page]);
     const selected = selection.key === selectionKey ? selection.ids : [];
     const allOnPage = records.length > 0 && records.every(r => selected.includes(r.id));
     const toggleRow = (id: string) => setSelection(sel => {
         const ids = sel.key === selectionKey ? sel.ids : [];
         return { key: selectionKey, ids: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] };
     });
-    const togglePage = () => setSelection({ key: selectionKey, ids: allOnPage ? [] : records.map(r => r.id) });
+    const togglePage = () => {
+        const pageIds = new Set(records.map(r => r.id));
+        const ids = allOnPage ? selected.filter(id => !pageIds.has(id)) : [...new Set([...selected, ...pageIds])];
+        setSelection({ key: selectionKey, ids });
+    };
     const openBulk = (kind: 'selected' | 'matching', ids: string[], count: number) =>
         setBulk(b => ({ kind, ids, count, open: true, key: (b?.key ?? 0) + 1 }));
 
@@ -174,7 +182,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         if (!bulk) return;
         setBulkBusy(true);
         const json = bulk.kind === 'matching'
-            ? { orgId, action: 'delete', filter: { q: q.trim(), status, sheetId } }
+            ? { orgId, action: 'delete', filter: { q: q.trim(), status, sheetId, blacklisted } }
             : { orgId, action: 'delete', ids: bulk.ids };
         const res = await api<BulkResponse>('/api/candidates/bulk', { json });
         setBulkBusy(false);
@@ -182,9 +190,17 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         setBulk(b => (b ? { ...b, open: false } : b));
         setSelection({ key: '', ids: [] });
         const n = res.data.records;
-        notify(`${formatCount(n)} ${n === 1 ? 'record' : 'records'} moved to deleted`, 'success');
+        notify(`${formatCount(n)} ${n === 1 ? 'record' : 'records'} archived`, 'success');
         setPage(1);
         reload(); onDataChanged();
+    };
+    const selectAllArchived = async () => {
+        setLoadingArchiveSelection(true);
+        const res = await api<{ recordIds: string[] }>(`/api/candidates/remove-data${qs({ orgId, q: q.trim(), status, sheetId, blacklisted })}`);
+        setLoadingArchiveSelection(false);
+        if (!res.ok) { reportError(res); return; }
+        if (!res.data.recordIds.length) { notify('There are no matching archived profiles.', 'info'); return; }
+        setErasureIds(res.data.recordIds);
     };
     const openEditor = (record: CandidateRecord | null) => { setEditor(e => ({ record, key: (e?.key ?? 0) + 1 })); setEditorOpen(true); };
 
@@ -232,7 +248,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         setBusyId(null);
         setConfirmDelete(null);
         if (!res.ok) { reportError(res); return; }
-        notify(`${r.fullName} deleted`, 'success');
+        notify(`${r.fullName} archived`, 'success');
         reload(); onDataChanged();
     };
 
@@ -247,6 +263,9 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
 
     const rowActions = (r: CandidateRecord, compact = false) => deleted ? (
         <>
+            {canErase && data?.pendingRemovalIds?.includes(r.candidateId) && <button type="button" onClick={() => setErasureIds([r.id])} className={BTN_DANGER_GHOST}>
+                Finish removal
+            </button>}
             <button type="button" onClick={() => void doRestore(r)} disabled={busyId === r.id} className={BTN_GHOST}>
                 <RotateCcw className="h-4 w-4" />Restore
             </button>
@@ -259,8 +278,8 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
             <button type="button" onClick={() => openEditor(r)} className={BTN_GHOST} aria-label={`Edit ${r.fullName}`} title="Edit">
                 <PencilLine className="h-4 w-4" />{compact ? 'Edit' : <span className="sr-only">Edit</span>}
             </button>
-            <button type="button" onClick={() => setConfirmDelete(r)} disabled={busyId === r.id} className={BTN_DANGER_GHOST} aria-label={`Delete ${r.fullName}`}>
-                <Trash2 className="h-4 w-4" />{compact ? 'Delete' : <span className="sr-only">Delete</span>}
+            <button type="button" onClick={() => setConfirmDelete(r)} disabled={busyId === r.id} className={BTN_DANGER_GHOST} aria-label={`Archive ${r.fullName}`}>
+                <Trash2 className="h-4 w-4" />{compact ? 'Archive' : <span className="sr-only">Archive</span>}
             </button>
         </>
     );
@@ -279,7 +298,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                 <div className="flex flex-wrap items-center gap-2">
                     <IdentityReview orgId={orgId} onChanged={()=>{reload();onDataChanged();}} />
                     <Segmented label="Candidate layout" value={layout} onChange={setLayout} options={[{value:'table',label:'Table'}, {value:'cards',label:'Cards'}]} />
-                    <Toggle checked={deleted} onChange={v => { setDeleted(v); setPage(1); }} label="Show deleted" />
+                    <Toggle checked={deleted} onChange={v => { setDeleted(v); setBlacklisted(v ? 'all' : 'hide'); setPage(1); }} label="Show archived" />
                     <button type="button" onClick={() => openEditor(null)} className={BTN_PRIMARY}>
                         <Plus className="h-4 w-4" aria-hidden />Add candidate
                     </button>
@@ -322,7 +341,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                 </div>
             </div>
 
-            {deleted && <p className="text-sm text-text-secondary">Showing deleted records. Restore a record to bring it back into search. Records are retained for recruitment history.</p>}
+            {deleted && <p className="text-sm text-text-secondary">Restore an archived record to bring it back into search.</p>}
 
             {selected.length > 0 && (
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-2 rounded-xl border border-primary/30 bg-primary/[.05] px-3 py-2" aria-live="polite">
@@ -347,9 +366,12 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                     )}
                     {!deleted && (
                         <button type="button" onClick={() => openBulk('selected', selected, selected.length)} className={BTN_DANGER_GHOST}>
-                            <Trash2 className="h-4 w-4" />Delete selected
+                            <Trash2 className="h-4 w-4" />Archive selected
                         </button>
                     )}
+                    {canErase && <button type="button" onClick={() => setErasureIds(selected)} className={BTN_DANGER_GHOST}>
+                        <Trash2 className="h-4 w-4" />{ERASE_CANDIDATE_LABEL}
+                    </button>}
                 </div>
             )}
 
@@ -363,8 +385,8 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                 ) : !data && loading ? (
                     <div className="space-y-3 p-4">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-10 w-full rounded-lg" />)}</div>
                 ) : records.length === 0 ? (
-                    <EmptyState icon={Users} title={deleted ? 'No deleted records' : filtering ? 'No matching candidates' : 'No candidates yet'}>
-                        {deleted ? 'Deleted records show up here so you can restore them.'
+                    <EmptyState icon={Users} title={deleted ? 'No archived records' : filtering ? 'No matching candidates' : 'No candidates yet'}>
+                        {deleted ? 'Archived records show up here so you can restore them.'
                             : filtering ? 'Try a different search or clear the filters.'
                             : 'Upload a sourcing sheet from the Sheets view, upload resumes from the Resumes view, or add a candidate here.'}
                     </EmptyState>
@@ -473,9 +495,12 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                             </p>
                             {!deleted && (
                                 <button type="button" onClick={() => openBulk('matching', [], total)} disabled={loading} className={`${BTN_DANGER_GHOST} -ml-2.5 h-8 text-xs`}>
-                                    <Trash2 className="h-3.5 w-3.5" />Delete all {formatCount(total)}{filtering ? ' matching' : ''}
+                                    <Trash2 className="h-3.5 w-3.5" />Archive all {formatCount(total)}{filtering ? ' matching' : ''}
                                 </button>
                             )}
+                            {canErase && <button type="button" onClick={() => void selectAllArchived()} disabled={loadingArchiveSelection} className={BTN_GHOST}>
+                                {loadingArchiveSelection && <Spinner />}Select all {formatCount(total)}{filtering ? ' matching' : ''} archived profiles
+                            </button>}
                         </div>
                         <div className="flex items-center gap-x-1 gap-y-1">
                             <button type="button" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1 || loading} className={`${BTN_SECONDARY} h-8 px-2.5`} aria-label="Previous page">
@@ -520,9 +545,9 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                     onClose={() => { if (!busyId) setConfirmDelete(null); }}
                     onConfirm={() => void doDelete()}
                     isLoading={!!busyId}
-                    title={confirmDelete ? `Delete ${confirmDelete.fullName}?` : 'Delete record?'}
-                    message="This record is hidden from search and the table. You can restore it from Show deleted."
-                    confirmText="Delete"
+                    title={confirmDelete ? `Archive ${confirmDelete.fullName}?` : 'Archive record?'}
+                    message="This record is hidden from search and the table. You can restore it from Show archived."
+                    confirmText="Archive"
                 />
                 <ConfirmModal
                     isOpen={!!bulk?.open}
@@ -530,12 +555,18 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                     onConfirm={() => void doBulk()}
                     isLoading={bulkBusy}
                     title={bulk?.kind === 'matching'
-                        ? `Delete all ${formatCount(bulk.count)}${filtering ? ' matching' : ''} records?`
-                        : `Delete ${formatCount(bulk?.count ?? 0)} selected ${bulk?.count === 1 ? 'record' : 'records'}?`}
-                    message="They are hidden from search and the table. You can restore them from Show deleted."
-                    confirmText="Move to deleted"
+                        ? `Archive all ${formatCount(bulk.count)}${filtering ? ' matching' : ''} records?`
+                        : `Archive ${formatCount(bulk?.count ?? 0)} selected ${bulk?.count === 1 ? 'record' : 'records'}?`}
+                    message="They are hidden from search and the table. You can restore them from Show archived."
+                    confirmText="Archive"
                 />
             </ModalPortal>
+            {erasureIds && <EraseCandidateDialog orgId={orgId} recordIds={erasureIds} onClose={() => setErasureIds(null)} onErased={() => {
+                setSelection({ key: '', ids: [] });
+                setPage(1);
+                reload();
+                onDataChanged();
+            }} />}
 
             <RemarkDialog
                 open={bulkRemark !== null}
