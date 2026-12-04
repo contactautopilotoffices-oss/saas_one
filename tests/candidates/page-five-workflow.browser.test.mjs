@@ -79,7 +79,8 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     if (req.searchParams.get('view') === 'teams') return route.fulfill({ json: { hr: [], tech: [{ id: 'tech', name: 'Tech Reviewer' }] } });
                     if (req.searchParams.get('view') === 'letter') return route.fulfill({ json: { letter: 'Dear Candidate, your start date is {{joining_date}}.', joiningDate: '2026-12-15',
                         approvalId: 'request', draftId: approval.packet.salaryDraft.id, annexure: { earnings: [['Basic pay', 11632]], deductions: [['Employee PF', 1892]],
-                            benefits: [['Employer PF', 22704]], gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 29496 } } });
+                            benefits: [['Employer PF', 22704]], bonuses: [['Performance bonus', 30000], ['Joining bonus (one-time)', 10000]],
+                            gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 29496, annualCtc: 429496 } } });
                     if (route.request().method() === 'GET') return route.fulfill({ json: workflow });
                     saved = route.request().postDataJSON();
                     if (saved.action === 'request' && saved.target === 'tech') approval.testReviews = [{ id: 'test-request', reviewer_name: 'Tech Reviewer',
@@ -210,6 +211,8 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await requestPopup.getByRole('button', { name: 'Test approval', exact: true }).waitFor();
             await requestPopup.getByRole('button', { name: 'Cancel', exact: true }).click();
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
+            await requestPopup.getByLabel('Performance bonus (₹/year)', { exact: true }).fill('30000');
+            await requestPopup.getByLabel('Joining bonus (one-time) (₹)', { exact: true }).fill('10000');
             await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).click();
             await summary.getByText('Awaiting approval', { exact: true }).waitFor();
             assert.equal(saved.target, 'raiser');
@@ -228,6 +231,8 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await summary.getByRole('button', { name: 'Open CTC calculator' }).click();
             const calculator = page.getByRole('dialog', { name: 'Salary Discussion · CTC calculator' });
             assert.equal(await calculator.getByLabel('Target amount (₹)', { exact: true }).inputValue(), '600000');
+            assert.equal(await calculator.getByLabel('Performance bonus (₹/year)', { exact: true }).inputValue(), '30000');
+            assert.equal(await calculator.getByLabel('Joining bonus (one-time) (₹)', { exact: true }).inputValue(), '10000');
             assert.equal(await calculator.getByLabel('State', { exact: true }).inputValue(), 'Maharashtra');
             await calculator.getByLabel('Calculation mode').selectOption('gross');
             await calculator.getByLabel('Target amount (₹)', { exact: true }).fill('30000');
@@ -238,7 +243,9 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await calculator.getByRole('row', { name: /SALARY IN-HAND \(A-B\).*27,908/ }).waitFor();
             await calculator.getByText(/Annual CTC is .* below the approved amount/).waitFor();
             const summaryBox = calculator.getByRole('complementary', { name: 'CTC summary' });
-            assert.equal(await summaryBox.getByText('₹3,89,496', { exact: true }).count(), 1);
+            assert.equal(await summaryBox.getByText('₹4,29,496', { exact: true }).count(), 1);
+            await calculator.getByRole('row', { name: /Performance bonus.*30,000/ }).waitFor();
+            await calculator.getByRole('row', { name: /Joining bonus \(one-time\).*10,000/ }).waitFor();
             if (width === 1440) {
                 const content = calculator.locator('form > fieldset');
                 await page.setViewportSize({ width: 1366, height: 768 });

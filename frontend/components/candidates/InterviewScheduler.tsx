@@ -480,6 +480,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
     const [adding, setAdding] = useState(false);
     const [people, setPeople] = useState<Person[] | null>(null);
     const [selected, setSelected] = useState('');
+    const [scorecardChannel, setScorecardChannel] = useState('email');
     if (!i.followUpId) return null;
     const status = i.status ?? 'scheduled';
     const share = async (scorecardId: string, action: 'copy' | 'email' | 'invite') => {
@@ -509,7 +510,8 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
         const res = await updateInterview(orgId, i.followUpId!, json);
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
-        notify(`${done}${res.data.told ? ` · ${res.data.told} told by email` : ''}`, 'success');
+        const delivery = res.data.told ? ` · ${res.data.told} sent by ${json.status === 'done' && json.scorecardChannel === 'whatsapp' ? 'WhatsApp' : 'email'}` : '';
+        notify(`${done}${delivery}${res.data.scorecardWarning ? ` · ${res.data.scorecardWarning}` : ''}`, res.data.scorecardWarning ? 'error' : 'success');
         setMoving(false); setReason('');
         onChanged(res.data.status ? { status: res.data.status, statusReason: typeof json.reason === 'string' ? json.reason : null } : {});
     };
@@ -547,7 +549,10 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                 {status === 'scheduled' && i.rsvp && <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${i.rsvp === 'yes' ? 'bg-green-50 text-green-800' : 'bg-rose-50 text-rose-800'}`} title={i.rsvpNote ?? undefined}>{i.rsvp === 'yes' ? 'Confirmed' : `Cannot attend${i.rsvpNote ? `: ${i.rsvpNote}` : ''}`}</span>}
                 {status === 'scheduled' && (
                     <span className="ml-auto flex flex-wrap gap-1">
-                        <button type="button" onClick={() => void patch({ status: 'done' }, 'Marked done')} disabled={busy} className={`${BTN_GHOST} h-8`}><Check className="h-4 w-4" />Done</button>
+                        <select aria-label="Scorecard delivery" value={scorecardChannel} disabled={busy} onChange={e => setScorecardChannel(e.target.value)} className={`${BTN_GHOST} h-8`}>
+                            <option value="email">Scorecard by email</option><option value="whatsapp">Scorecard by WhatsApp</option>
+                        </select>
+                        <button type="button" onClick={() => void patch({ status: 'done', scorecardChannel }, 'Marked done')} disabled={busy} className={`${BTN_GHOST} h-8`}><Check className="h-4 w-4" />Done</button>
                         <button type="button" onClick={() => void patch({ status: 'no_show' }, 'Marked no-show')} disabled={busy} className={`${BTN_GHOST} h-8`}>No-show</button>
                         <button type="button" onClick={() => { setAdding(false); setMoving(m => !m); }} disabled={busy} className={`${BTN_GHOST} h-8`}><CalendarClock className="h-4 w-4" />Reschedule</button>
                         <button type="button" onClick={() => adding ? setAdding(false) : void openAdd()} disabled={busy} aria-expanded={adding} className={`${BTN_GHOST} h-8`}>Add interviewer</button>

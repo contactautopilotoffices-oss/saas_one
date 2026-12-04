@@ -1,7 +1,7 @@
 import { fillTemplate } from "./outreach-settings";
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
-import { CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
+import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
 /**
  * The hiring flow after an interview is booked (owner 2026-11-21, "go on with all the steps"; migration
  * 20261121000003). The Recruitment Module spec, followed as written where the owner did not decide otherwise:
@@ -22,7 +22,7 @@ import { CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calcula
  *                          position when every opening is filled (A19); dropped reopens it and alerts the HR Head and
  *                          the Director (A20).
  *
- * Every message is an email (WhatsApp is parked by the owner). Nothing here decides who is hired: people do.
+ * Nothing here decides who is hired: people do.
  */
 import { randomBytes } from "node:crypto";
 
@@ -33,7 +33,7 @@ import { recordAction, type Actor } from "./actions";
 import { audit, logMessage, markContacted } from "./audit";
 import { parsePhone } from "./normalize";
 import { withinSendingHours } from "./outreach";
-import { guidelinesLine, whatsappParams, type OfferConfig } from "./outreach-settings";
+import { guidelinesLine, isScorecardWhatsAppTemplate, whatsappParams, type OfferConfig } from "./outreach-settings";
 import { CandidateActionError } from "./records";
 import { activeRoles, headOfDepartment, HR_ROLES, loadRecruitmentConfig } from "./requisitions";
 import { findStage } from "./stage-list";
@@ -261,16 +261,22 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
   };
 }
 
-const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional() });
+const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional(),
+  scorecardChannel: z.enum(["email", "whatsapp"]).default("email") });
 
 /** Marks an interview done, no-show or cancelled (a cancellation tells the candidate and the panel unless notify is false). */
-export async function setInterviewStatus(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ status: InterviewStatus; told: number }> {
+export async function setInterviewStatus(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{
+  status: InterviewStatus; told: number; scorecardWarning?: string;
+}> {
   const parsed = StatusInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Pick done, no-show or cancelled.");
   const row = await loadInterview(client, orgId, id);
-  const { status } = parsed.data;
+  const { status, scorecardChannel } = parsed.data;
   if (row.status === status) return { status, told: 0 };
   if (row.status !== "scheduled") throw new CandidateActionError(409, "This interview is already closed. Refresh to see its status.");
+  const outreach = status === "done" && scorecardChannel === "whatsapp" ? (await loadRecruitmentConfig(client, orgId)).outreach : undefined;
+  const template = outreach?.templates.filter(isScorecardWhatsAppTemplate).find(t => t.id === outreach.interview.scorecardTemplateId);
+  if (outreach && (!template || !deps.sendWhatsApp)) throw new CandidateActionError(409, "Set up the scorecard WhatsApp template in Outreach, or choose Email.");
   const reason = parsed.data.reason || null;
   const now = (deps.now?.() ?? new Date()).toISOString();
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id, status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now })
@@ -281,6 +287,30 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
     candidateId: row.candidate_id, applicationId: row.application_id, positionId: row.position_id, action: "remark",
     toValue: `Interview ${row.round ?? ""}: ${INTERVIEW_STATUS_LABELS[status]}`.replace(/\s+:/, ":"), remark: reason, meta: { kind: "interview_status", interviewId: row.id, status },
   });
+  if (status === "done") {
+    const { data: cards, error: cardsError } = await client.from(CARDS).select("id, panel_user_id, panel_name")
+      .eq("organization_id", orgId).eq("interview_id", id).is("submitted_at", null);
+    if (cardsError) {
+      console.error("[candidates] completed interview scorecards could not be loaded", { code: cardsError.code });
+      return { status, told: 0, scorecardWarning: "Scorecards could not be loaded for delivery. Reopen the interview to send them manually." };
+    }
+    const delivered = await Promise.allSettled((cards ?? []).map(async card => {
+      if (!template || !deps.sendWhatsApp) return shareScorecard(client, orgId, card.id, "email", deps);
+      const person = await client.from("users").select("phone").eq("id", card.panel_user_id).maybeSingle();
+      const phone = parsePhone(person.data?.phone).key;
+      if (!phone) throw new Error("Interviewer has no valid mobile number");
+      const { url } = await shareScorecard(client, orgId, card.id, "copy", deps);
+      const ctx = await interviewContext(client, orgId, row);
+      const { params, gaps } = whatsappParams(template, { first_name: firstName(card.panel_name), full_name: card.panel_name,
+        scorecard_link: url, candidate_name: ctx.candidate.name, role: ctx.role, round: row.round, interview_time: istText(new Date(row.at)), company: outreach?.companyName });
+      if (gaps.length) throw new Error("Missing scorecard WhatsApp template values");
+      const result = await deps.sendWhatsApp({ phone: `91${phone}`, campaignName: template.campaign, templateParams: params, userName: card.panel_name ?? undefined });
+      if (!result.success) throw new Error("Scorecard WhatsApp delivery failed");
+    }));
+    const told = delivered.filter(delivery => delivery.status === "fulfilled").length;
+    const failed = delivered.length - told;
+    return { status, told, ...(failed ? { scorecardWarning: `${failed} scorecard message${failed === 1 ? "" : "s"} could not be sent. Use Resend by email on the pending scorecards.` } : {}) };
+  }
   let told = 0;
   if (status === "cancelled" && parsed.data.notify !== false) {
     const ctx = await interviewContext(client, orgId, row);
@@ -662,27 +692,31 @@ export function breakupGroups(breakup: Record<string, number>, cfg: Pick<OfferCo
   const calculated = ctcSnapshot(breakup);
   if (calculated) cfg = CTC_ROWS;
   const pick = (labels: string[]) => labels.filter((l) => breakup[l] !== undefined && breakup[l] !== null && (!calculated || breakup[l] > 0)).map((l) => [l, Number(breakup[l])] as [string, number]);
-  const known = new Set([...cfg.earnings, ...cfg.deductions, ...cfg.benefits, ...(calculated ? CTC_REVIEW_ROWS : [])]);
+  const bonusLabels = calculated ? Object.values(CTC_BONUSES) : [];
+  const known = new Set([...cfg.earnings, ...cfg.deductions, ...cfg.benefits, ...bonusLabels, ...(calculated ? CTC_REVIEW_ROWS : [])]);
   const earnings = pick(cfg.earnings);
   const deductions = pick(cfg.deductions);
   const benefits = pick(cfg.benefits);
+  const bonuses = pick(bonusLabels);
   const other = Object.entries(breakup).filter(([k]) => !known.has(k)).map(([k, v]) => [k, Number(v)] as [string, number]);
   const sum = (rows: [string, number][]) => rows.reduce((t, [, v]) => t + (Number.isFinite(v) ? v : 0), 0);
   const totals = calculated ? ctcTotals(breakup) : null;
   const gross = totals?.gross ?? sum(earnings);
   const totalDeductions = totals?.deductions ?? sum(deductions);
-  return { earnings, deductions, benefits, other, gross, totalDeductions, net: totals?.net ?? gross - totalDeductions, benefitsTotal: totals?.benefits ?? sum(benefits),
+  const benefitsTotal = totals?.benefits ?? sum(benefits);
+  return { earnings, deductions, benefits, bonuses, other, gross, totalDeductions, net: totals?.net ?? gross - totalDeductions, benefitsTotal,
+    annualCtc: totals?.annual ?? gross * 12 + benefitsTotal,
     netLabel: calculated && !breakup['TDS (estimated)'] ? 'Estimated monthly take-home before TDS' : 'Estimated monthly take-home' };
 }
 const inr = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 function breakupHtml(breakup: Record<string, number>, cfg: Pick<OfferConfig, "earnings" | "deductions" | "benefits">): string {
   const g = breakupGroups(breakup, cfg);
-  if (!g.earnings.length && !g.deductions.length && !g.benefits.length && !g.other.length) return "";
+  if (!g.earnings.length && !g.deductions.length && !g.benefits.length && !g.bonuses.length && !g.other.length) return "";
   const rows = (title: string, list: [string, number][], total: [string, number] | null) => list.length
     ? `<tr><td colspan="2" style="padding:10px 0 4px;font-weight:bold">${esc(title)}</td></tr>${list.map(([k, v]) => `<tr><td style="padding:3px 16px 3px 0;color:#475569">${esc(k)}</td><td style="padding:3px 0;text-align:right">${inr(v)}</td></tr>`).join("")}${total ? `<tr><td style="padding:3px 16px 3px 0;font-weight:bold">${esc(total[0])}</td><td style="padding:3px 0;text-align:right;font-weight:bold">${inr(total[1])}</td></tr>` : ""}`
     : "";
   return `<table style="border-collapse:collapse;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;font-size:14px;margin:12px 0">
-    ${rows("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${rows("Deductions (per month)", g.deductions, [g.netLabel, g.net])}${rows("Benefits (per year)", g.benefits, null)}${rows("Other", g.other, null)}</table>`;
+    ${rows("Earnings (per month)", g.earnings, ["Gross per month", g.gross])}${rows("Deductions (per month)", g.deductions, [g.netLabel, g.net])}${rows("Benefits (per year)", g.benefits, null)}${rows("Annual bonuses", g.bonuses, null)}${rows("Other", g.other, null)}</table>`;
 }
 
 /** Blanks left in a letter: placeholders not filled, and "{{…}}" HR typed. */

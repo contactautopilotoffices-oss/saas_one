@@ -98,7 +98,12 @@ describe("the hiring flow after booking", () => {
     assert.equal(moved.told, 3, "the candidate and two interviewers");
     const [row] = await q<{ at_local: string; reminded_24_at: string | null }>("select at_local, reminded_24_at from public.recruitment_interviews where id = $1", [interviewId]);
     assert.deepEqual(row, { at_local: "2026-11-23T15:00", reminded_24_at: null });
+    sent.length = 0;
+    assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 2 });
+    assert.deepEqual(sent.map(mail => mail.to).sort(), ['kunal@example.com', 'priya@example.com']);
+    assert.ok(sent.every(mail => /Open your scorecard/.test(mail.html)));
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 0 });
+    assert.equal(sent.length, 2);
     await assert.rejects(setInterviewStatus(client, ORG, ME, interviewId, { status: "cancelled" }, deps), /already closed/);
   });
 
@@ -119,6 +124,8 @@ describe("the hiring flow after booking", () => {
     assert.equal(sent.length, beforeShare + 1);
     await db.exec("begin");
     try {
+      // A missing optional column would abort this transaction before the offer read could fall back.
+      await db.exec("alter table recruitment_offers add column candidate_approval_id uuid");
       const offer = await createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 400000 }, deps);
       assert.equal(offer.status, "pending", "a completed interview can proceed to approval without any panel feedback");
     } finally { await db.exec("rollback"); }
@@ -274,6 +281,30 @@ describe("the hiring flow after booking", () => {
     assert.deepEqual([...iv.panel].sort(), ["Kunal Rao", "Priya Shah"]);
     assert.equal((await interviewsBetween(client, ORG, new Date("2026-11-21T00:00:00Z"), new Date("2026-11-22T00:00:00Z"))).some((x) => x.id === interviewId), false, "not on its old day");
     await assert.rejects(interviewsBetween(client, ORG, new Date("2026-01-01"), new Date("2026-03-01")), /42 days/);
+  });
+
+  it('sends the personal scorecard by WhatsApp only to pending interviewers', async () => {
+    const id = '22222222-2222-4222-8222-222222222225';
+    const cards = await fileInterview(client, ORG, ME, {
+      id, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: 'L1', atLocal: '2026-11-23T16:00', mode: 'in_person', venue: null,
+      interviewers: [{ id: PANEL, name: 'Priya Shah' }, { id: PANEL2, name: 'Kunal Rao' }], joinPath: null,
+    });
+    await db.query('update recruitment_scorecards set submitted_at=now() where id=$1', [cards.get(PANEL2)]);
+    await db.query('update users set phone=$1 where id=$2', ['9876500024', PANEL]);
+    const messages: string[][] = [];
+    const whatsapp: FlowDeps = { ...deps, async sendWhatsApp({ phone, campaignName, templateParams }) {
+      messages.push([phone, campaignName, ...templateParams]);
+      return { success: true };
+    } };
+    const status = { status: 'done', scorecardChannel: 'whatsapp' };
+    await assert.rejects(setInterviewStatus(client, ORG, ME, id, status, whatsapp), /scorecard WhatsApp template/);
+    const template = { id: 'wa_scorecard', name: 'Scorecard', channel: 'whatsapp' as const, campaign: 'scorecard_v1',
+      params: ['first_name', 'scorecard_link'] as ('first_name' | 'scorecard_link')[], body: 'Hello {{first_name}}, fill in your scorecard: {{scorecard_link}}' };
+    await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, templates: [...DEFAULT_OUTREACH.templates, template],
+      interview: { ...DEFAULT_OUTREACH.interview, scorecardTemplateId: template.id } });
+    assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, status, whatsapp), { status: 'done', told: 1 });
+    assert.deepEqual(messages, [['919876500024', 'scorecard_v1', 'Priya', `https://app.test/score/${cards.get(PANEL)}`]]);
+    assert.equal(sent.length, 0);
   });
 });
 import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

@@ -79,3 +79,15 @@ test('balances an editable legacy annexure back to its approved amount, includin
     assert.equal(ctcReviewIssue(updated, 579996, mp.basicFloor, mp.vda), '');
     assert.equal(balancePersonalAllowance({ ...lines, Gratuity: 579996 }, 579996), null);
 });
+
+test('counts performance and one-time joining bonuses once in first-year CTC', () => {
+    const bonuses = { ...mp, performanceBonus: 100000, joiningBonus: 50000 };
+    const fixed = calculateCompensation({ mode: 'gross', target: 45000 }, mp)!;
+    const inclusive = calculateCompensation({ mode: 'annualCtc', target: 729996 }, bonuses)!;
+    assert.deepEqual(ctcTotals(inclusive.lines), { ...ctcTotals(fixed.lines), annual: 729996 });
+    assert.equal(inclusive.lines['Performance bonus'], 100000);
+    assert.equal(inclusive.lines['Joining bonus (one-time)'], 50000);
+    assert.equal(ctcTotals(calculateCompensation({ mode: 'annualCtc', target: 1200000 }, bonuses)!.lines).annual, 1200000);
+    assert.equal(ctcTotals(calculateCompensation({ mode: 'net', target: 42092 }, bonuses)!.lines).annual, 729996);
+    assert.match(calculateCompensation({ mode: 'annualCtc', target: 150000 }, bonuses)!.issue, /bonuses must be less/);
+});

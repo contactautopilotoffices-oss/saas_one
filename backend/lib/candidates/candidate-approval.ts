@@ -163,6 +163,7 @@ export async function approvalTeams(client: SupabaseClient, orgId: string, testR
 
 const dated = z.iso.date();
 const amount = z.string().regex(/^\d{0,10}(?:\.\d{1,2})?$/, 'Use rupees with at most two decimal places.');
+const bonusAmount = amount.refine(value => Number(value) <= 1_000_000_000, 'A bonus can be up to ₹1,00,00,00,000.');
 const text = z.string().trim().max(2000);
 const percentage = z.string().regex(/^-?\d{0,6}(?:\.\d{1,2})?$/, 'Use a percentage with up to two decimal places.');
 const detailsSchema = z.object({
@@ -170,6 +171,7 @@ const detailsSchema = z.object({
   previousSalary: amount, proposedSalary: amount, previousCtc: amount, proposedCtc: amount, budgetMin: amount, budgetMax: amount, vendorFee: amount,
   joiningDate: z.union([dated, z.literal('')]), hiringType: z.enum(['', 'Internal', 'External']), replacement: text, remarks: text,
   serialNumber: z.string().regex(/^\d{0,10}$/).optional(), joiningCtcMonthly: amount.optional(), joiningGrossMonthly: amount.optional(),
+  performanceBonus: bonusAmount.optional(), joiningBonus: bonusAmount.optional(),
   percentageHike: percentage.optional(), consultantFees: percentage.refine(value => Number(value) >= 0 && Number(value) <= 100, 'Enter consultant fees from 0% to 100%.').optional(),
   billingAmount: amount.optional(), reportingTo: text.optional(), status: text.optional(), reason: text.optional(),
   positionType: z.enum(['', 'New Position', 'Replacement']).optional(), replacedBy: text.optional(), replacementOf: text.optional(),
@@ -179,6 +181,8 @@ const detailsSchema = z.object({
     ? (Number(details.joiningCtcMonthly) * 12).toFixed(2) : details.proposedCtc,
 })).superRefine((details, ctx) => {
   if (!(Number(details.proposedCtc) > 0)) ctx.addIssue({ code: 'custom', message: 'Enter the Joining CTC Monthly.' });
+  const bonuses = Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0);
+  if (bonuses > 0 && bonuses >= Number(details.proposedCtc)) ctx.addIssue({ code: 'custom', message: 'The bonuses must be less than the first-year CTC.' });
   if (details.budgetMax && Number(details.budgetMin) > Number(details.budgetMax)) ctx.addIssue({ code: 'custom', message: 'The budget minimum is above the maximum.' });
 });
 const channelsSchema = z.object({ email: z.boolean(), whatsapp: z.boolean() }).refine(c => c.email || c.whatsapp, 'Select Email or WhatsApp.');
@@ -192,7 +196,8 @@ const compensationSchema = z.object({
     gender: z.enum(['Male', 'Female', 'Other']).optional(),
     maharashtraExemption: z.boolean(), statutoryBonus: z.boolean(), mediclaim: payrollAmount, payrollMonth: z.number().int().min(1).max(12),
     employeePfOverride: payrollAmount.optional(), employeeEsiOverride: payrollAmount.optional(),
-    ptOverride: payrollAmount.optional(), otherDeductions: payrollAmount }),
+    ptOverride: payrollAmount.optional(), otherDeductions: payrollAmount,
+    performanceBonus: z.number().min(0).max(1_000_000_000).optional(), joiningBonus: z.number().min(0).max(1_000_000_000).optional() }),
 });
 const actions = z.discriminatedUnion('action', [
   z.object({ action: z.literal('request'), target: z.enum(['raiser', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),

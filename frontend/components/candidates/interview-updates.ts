@@ -2,7 +2,7 @@ import type { InterviewSend, InterviewStatus } from '@/backend/lib/candidates/ty
 import { api } from './api';
 
 const eventType = 'recruitment-interview-updated';
-type InterviewUpdate = { status?: InterviewStatus; at?: string; told?: number; sent?: InterviewSend };
+type InterviewUpdate = { status?: InterviewStatus; at?: string; told?: number; sent?: InterviewSend; scorecardWarning?: string };
 
 export async function updateInterview(orgId: string, id: string, change: Record<string, unknown>) {
     const result = await api<InterviewUpdate>('/api/candidates/interviews/follow-up', { method: 'PATCH', json: { orgId, id, ...change } });

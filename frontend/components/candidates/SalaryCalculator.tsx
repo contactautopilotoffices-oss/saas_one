@@ -4,14 +4,15 @@ import { useId, type ReactNode } from 'react';
 import { Briefcase, Calculator, ChartColumnIncreasing, ChevronDown, MapPin } from 'lucide-react';
 import type { ApprovalDetails, ApprovalPacket } from '@/backend/lib/candidates/candidate-approval-types';
 import {
-    calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, CTC_WAGES,
+    calculateCompensation, CTC_BONUSES, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, CTC_WAGES,
     ctcRound, ctcStateFor, ctcTargetMonthly, ctcTotals, ctcWageSource, DEFAULT_CTC_FORM,
     type CtcBreakup, type CtcField, type CtcInputs, type CtcScenario, type CtcSkill, type CtcState,
 } from '@/backend/lib/candidates/ctc-calculator';
 import { INPUT } from './ui';
 
 type DeductionKey = 'employeePfOverride' | 'employeeEsiOverride' | 'ptOverride' | 'otherDeductions';
-type SalaryDraft = Omit<CtcInputs, 'state' | 'basicFloor' | 'vda' | DeductionKey> & Partial<Record<DeductionKey, string>> & {
+type BonusKey = keyof typeof CTC_BONUSES;
+type SalaryDraft = Omit<CtcInputs, 'state' | 'basicFloor' | 'vda' | DeductionKey | BonusKey> & Partial<Record<DeductionKey, string>> & Record<BonusKey, string> & {
     state: CtcState | ''; skill: CtcSkill | ''; basicFloor: string; vda: string; scenario: CtcScenario;
     otherDeductions: string;
 };
@@ -24,6 +25,7 @@ export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | 
     const skill = saved?.skill ?? CTC_SKILLS[prior?.[skillRow] ?? -1] ?? '';
     const wage = state && skill ? CTC_WAGES[state][skill] : undefined;
     const old = saved?.scenario;
+    const bonuses = saved?.inputs ?? details;
     return {
         pf: true, esi: 'auto', maharashtraExemption: false, statutoryBonus: false, mediclaim: 408,
         payrollMonth: Number(details.joiningDate.slice(5, 7)) || Number(new Intl.DateTimeFormat('en', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())),
@@ -33,6 +35,7 @@ export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | 
         employeeEsiOverride: String(saved?.inputs.employeeEsiOverride ?? ''),
         ptOverride: saved?.inputs.ptOverride === undefined ? undefined : String(saved.inputs.ptOverride),
         otherDeductions: String(saved?.inputs.otherDeductions || ''),
+        performanceBonus: String(bonuses.performanceBonus || ''), joiningBonus: String(bonuses.joiningBonus || ''),
         state, skill, basicFloor: String(saved?.inputs.basicFloor ?? prior?.[basicRow] ?? wage?.[0] ?? ''),
         vda: String(saved?.inputs.vda ?? prior?.[vdaRow] ?? wage?.[1] ?? ''),
         scenario: old ? {
@@ -43,11 +46,12 @@ export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | 
 }
 
 export function salaryCalculation(draft: SalaryDraft) {
-    const { skill, scenario, state, basicFloor, vda, employeePfOverride, employeeEsiOverride, ptOverride, otherDeductions, ...options } = draft;
+    const { skill, scenario, state, basicFloor, vda, employeePfOverride, employeeEsiOverride, ptOverride, otherDeductions, performanceBonus, joiningBonus, ...options } = draft;
     if (!state || !skill || !(Number(basicFloor) > 0) || vda === '') return null;
     if ((scenario.mode === 'grossHike' || scenario.mode === 'ctcHike') && scenario.hikePercent === undefined ||
         scenario.mode === 'ctcIncrease' && scenario.ctcIncrease === undefined) return null;
     const inputs = { ...options, state, basicFloor: Number(basicFloor), vda: Number(vda), otherDeductions: Number(otherDeductions),
+        performanceBonus: Number(performanceBonus), joiningBonus: Number(joiningBonus),
         employeePfOverride: employeePfOverride ? Number(employeePfOverride) : undefined,
         employeeEsiOverride: employeeEsiOverride ? Number(employeeEsiOverride) : undefined,
         ptOverride: ptOverride ? Number(ptOverride) : undefined };
@@ -59,8 +63,10 @@ export const salaryMoney = (amount: number) => `₹${ctcRound(amount).toLocaleSt
 
 export function SalaryTotals({ lines }: { lines: CtcBreakup }) {
     const t = ctcTotals(lines);
+    const hasBonuses = Object.values(CTC_BONUSES).some(label => lines[label] > 0);
     return <dl aria-live="polite" className="grid grid-cols-2 gap-2 rounded-xl bg-indigo-50/60 p-3 text-sm sm:grid-cols-4 dark:bg-indigo-500/10">
-        {([['Annual CTC', t.annual], ['Monthly CTC', t.annual / 12], ['Monthly gross', t.gross], ['Monthly in-hand', t.net]] as const)
+        {([[lines[CTC_BONUSES.joiningBonus] > 0 ? 'First-year annual CTC' : 'Annual CTC', t.annual],
+            [hasBonuses ? 'Monthly CTC (average)' : 'Monthly CTC', t.annual / 12], ['Monthly gross', t.gross], ['Monthly in-hand', t.net]] as const)
             .map(([label, value]) => <div key={label}><dt className="text-text-secondary">{label}</dt><dd className="font-semibold">{salaryMoney(value)}</dd></div>)}
     </dl>;
 }
@@ -85,7 +91,7 @@ const employer = [
     ['ESIC Employer', CTC_ROWS.benefits[1], '3.25% gross if eligible'],
     ['Medical Insurance', CTC_ROWS.benefits[3], 'Monthly company cost'],
 ] as const;
-const rowClass = '[&>*]:px-2.5 [&>*]:py-1!';
+const rowClass = '[&>*]:px-2.5 [&>*]:py-0.5!';
 const headerClass = 'bg-indigo-50/70 text-text-primary dark:bg-indigo-400/10';
 const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
 const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200';
@@ -98,6 +104,7 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
     const calculation = salaryCalculation(draft);
     const lines = calculation?.lines;
     const totals = lines && ctcTotals(lines);
+    const hasBonuses = Number(draft.performanceBonus) > 0 || Number(draft.joiningBonus) > 0;
     const issue = calculation?.issue;
     const paySource = state && skill ? ctcWageSource(state, skill) : 'Choose state and wage skill category';
     const warnings = totals ? ([['Annual CTC', totals.annual, approved.proposedCtc], ['Monthly gross', totals.gross, approved.joiningGrossMonthly],
@@ -157,10 +164,10 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
             case 'basicFloor': case 'vda': return number(draft[key], value => change({ [key]: value }), { min: 0 });
         }
     }
-    const tableRow = (label: string, amount: number | undefined, annualOnly: boolean, total = false, monthlyInput?: ReactNode) =>
+    const tableRow = (label: string, amount: number | undefined, annualOnly: boolean, total = false, monthlyInput?: ReactNode, hideMonthly = false) =>
         <tr key={label} className={`${monthlyInput ? '[&>*]:px-2.5 [&>*]:py-0.5!' : rowClass} ${total ? `${headerClass} font-semibold` : ''}`}>
             <th scope="row" className={`text-left ${total ? 'font-semibold' : 'font-medium'}`}>{label}</th>
-            <td className="whitespace-nowrap text-right tabular-nums">{monthlyInput ?? (amount === undefined ? '—' : salaryMoney(annualOnly ? amount / 12 : amount))}</td>
+            <td className="whitespace-nowrap text-right tabular-nums">{monthlyInput ?? (hideMonthly || amount === undefined ? '—' : salaryMoney(annualOnly ? amount / 12 : amount))}</td>
             <td className="whitespace-nowrap text-right tabular-nums">{amount === undefined ? '—' : salaryMoney(annualOnly ? amount : amount * 12)}</td>
         </tr>;
     const breakdown = (title: string, rows: ReadonlyArray<readonly [string, string, string, DeductionKey?]>, summaryRows: [string, number | undefined][], annual = false) =>
@@ -178,12 +185,13 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                 </tbody>
                 <tfoot className="divide-y divide-border-subtle">
                     {summaryRows.map(([label, value]) => tableRow(label, value, annual, true))}
+                    {rows === earnings && Object.values(CTC_BONUSES).map(label => tableRow(label, lines?.[label], true, false, undefined, true))}
                 </tfoot>
             </table>
         </div>;
     const summary = [
-        ['Annual CTC', totals?.annual],
-        ['Monthly CTC', totals && totals.annual / 12],
+        [Number(draft.joiningBonus) > 0 ? 'First-year annual CTC' : 'Annual CTC', totals?.annual],
+        [hasBonuses ? 'Monthly CTC (average)' : 'Monthly CTC', totals && totals.annual / 12],
         ['Monthly gross', totals?.gross],
         ['Monthly in-hand', totals?.net],
     ] as const;
@@ -198,8 +206,8 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
         ['Important', '₹0 gross or missing wage reference = do not issue offer'],
         ['Offer readiness', issue || !totals ? 'STOP / REVIEW' : 'PRELIMINARY ONLY'],
     ];
-    return <section aria-label="CTC negotiation calculator" className="space-y-3">
-        <div className="grid items-start gap-4 rounded-2xl border border-border bg-surface p-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(14rem,21%)] xl:p-4">
+    return <section aria-label="CTC negotiation calculator" className="space-y-2.5">
+        <div className="grid items-start gap-[12px] rounded-2xl border border-border bg-surface p-[12px] lg:grid-cols-[minmax(0,1fr)_minmax(14rem,21%)]">
             <div className="min-w-0">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <h4 className="flex items-center gap-2 text-base font-semibold">
@@ -208,50 +216,55 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                     </h4>
                     {approved.location && <p className="flex items-center gap-1 text-xs text-text-secondary"><MapPin className="size-3.5" aria-hidden />{approved.location}</p>}
                 </div>
-                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-3 xl:grid-cols-5">
+                <div className="grid grid-cols-2 gap-x-[12px] gap-y-[7px] sm:grid-cols-3 xl:grid-cols-6">
                     {fields.filter(field => field.visible).map(field => <div key={field.key} className="flex min-w-0 flex-col justify-end gap-1">
                         <label className="text-xs font-medium leading-tight text-text-secondary" htmlFor={`${inputId}-${field.key}`}>{field.label}</label>
                         {input(field)}
                     </div>)}
+                    {(Object.keys(CTC_BONUSES) as BonusKey[]).map(key => <label key={key} className="flex min-w-0 flex-col justify-end gap-1 text-xs font-medium text-text-secondary">
+                        {CTC_BONUSES[key]} {key === 'performanceBonus' ? '(₹/year)' : '(₹)'}
+                        <input className={editClass} type="number" step="0.01" min={0} max={1_000_000_000} placeholder="0" value={draft[key]}
+                            onChange={e => change({ [key]: e.target.value })} />
+                    </label>)}
                 </div>
             </div>
-            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50/75 p-3.5 dark:border-indigo-400/20 dark:bg-indigo-400/10">
+            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50/75 p-[12px] dark:border-indigo-400/20 dark:bg-indigo-400/10">
                 <h4 className="flex items-center gap-2 text-sm font-semibold">
                     <span className={iconClass}><Calculator className="size-4" aria-hidden /></span>CTC summary
                 </h4>
-                <dl aria-live="polite" className="mt-2 space-y-0.5 text-sm">
+                <dl aria-live="polite" className="mt-1.5 text-sm">
                     {summary.map(([label, value], index) => <div key={label}
-                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-1 ${index === 3 ? 'mt-1.5 border-t border-indigo-200/70 pt-2 dark:border-indigo-400/25' : ''}`}>
+                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-0.5 ${index === 3 ? 'mt-1 border-t border-indigo-200/70 pt-1.5 dark:border-indigo-400/25' : ''}`}>
                         <dt className="text-xs text-text-secondary">{label}</dt>
                         <dd className={`font-semibold tabular-nums ${index === 0 || index === 3 ? 'text-base' : ''}`}>{value === undefined ? '—' : salaryMoney(value)}</dd>
                     </div>)}
                 </dl>
-                <p className="mt-2 border-t border-indigo-200/70 pt-2 text-xs text-text-secondary dark:border-indigo-400/25">
+                <p className="mt-1.5 border-t border-indigo-200/70 pt-1.5 text-xs text-text-secondary dark:border-indigo-400/25">
                     Approved annual CTC <strong className="text-text-primary">{salaryMoney(Number(approved.proposedCtc))}</strong>
                     {Number(approved.joiningGrossMonthly) > 0 && <span className="mt-1 block">Monthly gross {salaryMoney(Number(approved.joiningGrossMonthly))}</span>}
                     {Number(approved.proposedSalary) > 0 && <span className="mt-1 block">Monthly in-hand {salaryMoney(Number(approved.proposedSalary))}</span>}
                 </p>
                 {issue ? <p role="alert" className="mt-2 text-xs font-medium text-error">{issue}</p>
                     : !totals && <p className="mt-2 text-xs text-text-secondary">Enter the pay target, work state, and wage category to calculate compensation.</p>}
-                {warnings.length > 0 && <ul role="status" className="mt-2 space-y-1 rounded-lg bg-amber-100/70 px-2.5 py-2 text-xs text-amber-950 dark:bg-amber-400/15 dark:text-amber-200">
+                {warnings.length > 0 && <ul role="status" className="mt-1.5 space-y-0.5 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-xs text-amber-950 dark:bg-amber-400/15 dark:text-amber-200">
                     {warnings.map(warning => <li key={warning}>{warning}</li>)}
                 </ul>}
             </aside>
         </div>
-        <section aria-label="Salary breakdown" className="rounded-2xl border border-border bg-surface p-3.5 xl:p-4">
+        <section aria-label="Salary breakdown" className="rounded-2xl border border-border bg-surface p-[12px]">
             <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1">
                 <h4 className="flex items-center gap-2 text-base font-semibold">
                     <span className={iconClass}><ChartColumnIncreasing className="size-4" aria-hidden /></span>Salary breakdown
                 </h4>
                 <p className="text-xs text-text-secondary">Edit monthly deductions below. Clear PF, ESIC or professional tax to restore the calculated amount. Enter 0 to set a deduction to zero.</p>
             </div>
-            <div className="grid items-start gap-3 lg:grid-cols-3">
+            <div className="grid items-start gap-[12px] lg:grid-cols-3">
                 {breakdown('Earnings', earnings, [['GROSS TOTAL (A)', totals?.gross]])}
                 {breakdown('Employee deductions', deductions, [['TOTAL DEDUCTION (B)', totals?.deductions], ['SALARY IN-HAND (A-B)', totals?.net]])}
-                {breakdown('Employer contributions', employer, [['Total employer contribution', totals?.benefits], ['TOTAL CTC (A+C)', totals?.annual]], true)}
+                {breakdown('Employer contributions', employer, [['Total employer contribution', totals?.benefits], ['TOTAL CTC', totals?.annual]], true)}
             </div>
         </section>
-        <details className="group rounded-xl border border-border bg-surface px-3.5 py-2 text-xs">
+        <details className="group rounded-xl border border-border bg-surface px-3.5 py-[6px] text-xs">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 py-0.5 text-sm font-medium [&::-webkit-details-marker]:hidden">
                 Calculation notes and wage checks
                 <ChevronDown className="size-4 text-text-secondary group-open:rotate-180" aria-hidden />
@@ -261,7 +274,7 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
             </dl>
             <ul className="mt-3 grid gap-x-4 gap-y-1 text-text-secondary sm:grid-cols-2">
                 {[...earnings, ...deductions, ...employer, ['Gross total', '', 'Gross amount is controllable or back-solved.'],
-                    ['Annual CTC', '', 'Annual CTC includes 12 months and excludes variable payout.']].map(([label, , rule]) =>
+                    ['Annual CTC', '', 'CTC targets include performance bonus and the first-year joining bonus. Monthly gross and take-home exclude both.']].map(([label, , rule]) =>
                     <li key={label}><strong className="text-text-primary">{label}</strong> · {rule}</li>)}
             </ul>
             <p className="mt-3 text-text-secondary">For negotiation use only. Check the latest state and zone wage rates, PF and ESIC coverage, professional tax, bonus eligibility, appointment terms, TDS, gratuity and site rules before issuing an official annexure.</p>

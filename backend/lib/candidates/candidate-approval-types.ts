@@ -1,5 +1,5 @@
 import type { OfferStatus } from './types';
-import type { CtcBreakup, CtcInputs, CtcScenario, CtcSkill } from './ctc-calculator';
+import { CTC_BONUSES, type CtcBreakup, type CtcInputs, type CtcScenario, type CtcSkill } from './ctc-calculator';
 
 export const APPROVAL_FIELDS = {
   candidateName: 'Candidate name', profile: 'Candidate profile', department: 'Department', location: 'Location',
@@ -23,9 +23,9 @@ export const DEFAULT_APPROVAL_FORM: ApprovalFormField[] = (Object.keys(APPROVAL_
   key, label: APPROVAL_FORM_LABELS[key], visible: true, required: ['candidateName', 'profile', 'joiningCtcMonthly'].includes(key),
 }));
 export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previousCtc', 'proposedCtc', 'budgetMin', 'budgetMax', 'vendorFee',
-  'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount'];
+  'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount', ...Object.keys(CTC_BONUSES)];
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
-export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey, string>>;
+export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
 export type ApprovalTarget = 'raiser' | 'hr' | 'tech';
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';

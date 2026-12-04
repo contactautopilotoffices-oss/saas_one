@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
-import { ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
+import { CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
 import type { approvalLetter } from '@/backend/lib/candidates/candidate-approval';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
@@ -356,6 +356,12 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                                         required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />}
                             </label>;
                         })}
+                        {(Object.keys(CTC_BONUSES) as (keyof typeof CTC_BONUSES)[]).map(key => <label key={key} className="block min-w-0 text-sm">
+                            <span className={LABEL}>{CTC_BONUSES[key]} {key === 'performanceBonus' ? '(₹/year)' : '(₹)'}</span>
+                            <input className={INPUT} type="number" min={0} max={1_000_000_000} step="0.01" placeholder="0" value={details[key] ?? ''}
+                                onChange={e => setDetails(d => ({ ...d, [key]: e.target.value }))} />
+                        </label>)}
+                        <p className="text-sm text-text-secondary sm:col-span-2 xl:col-span-3">First-year CTC <strong>{salaryMoney(Number(details.proposedCtc))}</strong> includes {salaryMoney(Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0))} in bonuses.</p>
                     </div>
                     <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={recipient} onChange={e => setReviewer(e.target.value)}>
                         {testReview ? <option value="" disabled>Select a test reviewer</option> : <option value="raiser">Requisition raiser · {p.raiser ?? 'No requester recorded'}</option>}
@@ -385,7 +391,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                         <h5 className="font-semibold">Salary annexure</h5>
                         <div className="grid gap-3 lg:grid-cols-3">
                             {([['Monthly earnings', preview.annexure.earnings], ['Monthly deductions', preview.annexure.deductions],
-                                ['Annual employer contributions', preview.annexure.benefits]] as const).map(([label, rows]) => <div key={label}>
+                                ['Annual employer contributions', preview.annexure.benefits], ['Annual bonuses', preview.annexure.bonuses]] as const)
+                                .filter(([label, rows]) => label !== 'Annual bonuses' || rows.length > 0).map(([label, rows]) => <div key={label}>
                                 <h6 className="font-medium">{label}</h6><dl>{rows.map(([name, value]) => <div key={name} className="flex justify-between gap-3 border-b border-border-subtle py-1">
                                     <dt>{name}</dt><dd className="shrink-0">{salaryMoney(value)}</dd>
                                 </div>)}</dl>
@@ -394,7 +401,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                         <dl className="grid gap-2 rounded-lg bg-surface-elevated p-3 sm:grid-cols-3">
                             <div><dt>Monthly gross</dt><dd className="font-semibold">{salaryMoney(preview.annexure.gross)}</dd></div>
                             <div><dt>{preview.annexure.netLabel}</dt><dd className="font-semibold">{salaryMoney(preview.annexure.net)}</dd></div>
-                            <div><dt>Annual CTC</dt><dd className="font-semibold">{salaryMoney(preview.annexure.gross * 12 + preview.annexure.benefitsTotal)}</dd></div>
+                            <div><dt>Annual CTC</dt><dd className="font-semibold">{salaryMoney(preview.annexure.annualCtc)}</dd></div>
                         </dl>
                     </section>
                 </> : !error && <p role="status">Loading the LOI and salary annexure…</p>)}

@@ -82,7 +82,8 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const overview = async () => (await candidateApprovalOverview(client, org, record.candidateId))[0];
     const details = { ...Object.fromEntries(Object.keys(APPROVAL_FIELDS).map(key => [key, ''])), candidateName: record.fullName,
       profile: position.title, location: 'Noida', previousSalary: '22000', proposedSalary: '29500', previousCtc: '480000', proposedCtc: '600000',
-      joiningCtcMonthly: '50000', joiningGrossMonthly: '31467', reason: 'Growth', budgetMax: '650000', joiningDate: '2026-12-15', remarks: 'Internal note' } as ApprovalDetails;
+      joiningCtcMonthly: '50000', joiningGrossMonthly: '31467', performanceBonus: '15000', joiningBonus: '5004',
+      reason: 'Growth', budgetMax: '650000', joiningDate: '2026-12-15', remarks: 'Internal note' } as ApprovalDetails;
     const request = { action: 'request', target: 'raiser', memberId: member.id, details, channels: { email: true, whatsapp: false } };
     assert.equal((await overview()).raiser, manager.name);
     await assert.rejects(approvalAction(client, org, hr, request, deps), /Pending Approval/);
@@ -97,6 +98,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const reviewToken = getToken(email.at(-1)!.html);
     assert.deepEqual(wa.shift(), ['Hiring', record.fullName, position.title, `https://app.test/api/recruitment/candidate-approval/${reviewToken}`]);
     const review = (await openApprovalLink(client, reviewToken, 'review'))!;
+    assert.deepEqual([review.row.details.performanceBonus, review.row.details.joiningBonus], ['15000', '5004']);
     assert.equal(review.row.details.percentageHike, '34');
     assert.deepEqual(review.row.details._form, fields);
     const countBeforeTest = email.length;
@@ -148,7 +150,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.ok((await overview()).responses.some(response => response.reason === 'Explain the joining date'));
     const meetingAt = instantToIst(new Date(Date.now() + 20 * 86_400_000));
     const inputs = { state: 'Uttar Pradesh', basicFloor: 15876, vda: 992, pf: true, esi: 'auto', mediclaim: 408,
-      maharashtraExemption: false, statutoryBonus: false, payrollMonth: 11, otherDeductions: 0 } as const;
+      maharashtraExemption: false, statutoryBonus: false, payrollMonth: 11, otherDeductions: 0, performanceBonus: 15000, joiningBonus: 5004 } as const;
     const save = (target: number, draftId?: string, overrides?: { employeePfOverride?: number; employeeEsiOverride?: number }) =>
       approvalAction(client, org, hr, { action: 'draft', memberId: member.id, latestId: second.row.id,
         draftId, compensation: { skill: 'Skilled', scenario: { mode: 'gross', target }, inputs: { ...inputs, ...overrides } } }, deps);
@@ -157,7 +159,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const overrides = { employeePfOverride: 0, employeeEsiOverride: 50 };
     const firstDraft = (await save(45000, undefined, overrides)).draft!;
     assert.equal((await overview()).packet?.details.proposedCtc, '600000');
-    assert.equal(ctcTotals(firstDraft.lines).annual, 579996);
+    assert.equal(ctcTotals(firstDraft.lines).annual, 600000);
     assert.equal(ctcTotals(firstDraft.lines).net, 44950);
     assert.deepEqual((await overview()).packet?.salaryDraft?.inputs, { ...inputs, ...overrides });
     assert.deepEqual((await overview()).packet?.salaryDraft?.lines, firstDraft.lines);
@@ -208,6 +210,8 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const publicLoi = (await publicOffer(client, loiToken))!;
     assert.match(publicLoi.letter, /2026-12-15/);
     assert.equal(publicLoi.breakup.gross, 48000);
+    assert.deepEqual(publicLoi.breakup.bonuses, [['Performance bonus', 15000], ['Joining bonus (one-time)', 5004]]);
+    assert.equal(publicLoi.breakup.annualCtc, ctcTotals(edited.lines).annual);
     assert.deepEqual(publicLoi.breakup.other, [], 'internal payroll details stay out of the public annexure');
     assert.equal((await overview()).stage, 'salary_completed');
     assert.equal((await overview()).loi?.status, 'released');

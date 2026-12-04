@@ -80,6 +80,7 @@ it("keeps explicit privacy removal available with retention and audit guards ins
       await db.exec(readFileSync(`supabase/migrations/${file}.sql`, "utf8"));
     }
     await db.exec(migration);
+    await db.exec(readFileSync('supabase/migrations/20261204000003_recruitment_removal_enrichment.sql', 'utf8'));
     await db.query("insert into organizations(id) values ($1)", [org]);
     await db.query("insert into auth.users(id) values ($1)", [user]);
     const client = pgliteSupabase(db);
