@@ -76,6 +76,8 @@ export type CtcInputs = {
     statutoryBonus: boolean;
     mediclaim: number;
     payrollMonth: number;
+    employeePfOverride?: number;
+    employeeEsiOverride?: number;
     ptOverride?: number;
     otherDeductions: number;
 };
@@ -116,11 +118,12 @@ export const ctcWageSource = (state: CtcState, skill: CtcSkill) => !CTC_WAGES[st
 function payrollCosts(gross: number, input: CtcInputs) {
     const basic = Math.max(input.basicFloor, Math.round(gross / 2) - input.vda);
     const pfWage = Math.min(basic + input.vda, 25_000);
-    const pf = input.pf ? Math.round(pfWage * 0.12) : 0;
+    const employerPf = input.pf ? Math.round(pfWage * 0.12) : 0;
     const esi = input.esi === 'auto' && gross <= 21_000;
     const [pt, ptFeb] = workbookProfessionalTax(input.state, gross, input.gender ? input.gender === 'Female' : input.maharashtraExemption);
     return {
-        basic, pf, employeeEsi: esi ? Math.ceil(gross * 0.0075) : 0,
+        basic, employerPf, employeePf: input.employeePfOverride ?? employerPf,
+        employeeEsi: input.employeeEsiOverride ?? (esi ? Math.ceil(gross * 0.0075) : 0),
         employerEsi: esi ? Math.round(gross * 0.0325) : 0,
         admin: input.pf ? Math.round(pfWage * 0.01) : 0,
         pt: input.ptOverride ?? (input.payrollMonth === 2 ? ptFeb : pt),
@@ -128,7 +131,7 @@ function payrollCosts(gross: number, input: CtcInputs) {
 }
 
 function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
-    const { basic, pf, employeeEsi, employerEsi, admin, pt } = payrollCosts(gross, input);
+    const { basic, employerPf, employeePf, employeeEsi, employerEsi, admin, pt } = payrollCosts(gross, input);
     const bonus = input.statutoryBonus && gross <= 21_000 ? Math.round(input.basicFloor * 0.0833) : 0;
     const left = gross - basic - input.vda - bonus;
     const hra = Math.min(Math.max(0, left), Math.round(basic * 0.5));
@@ -136,8 +139,8 @@ function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
     const personal = Math.max(0, left - hra - lta);
     return {
         [CTC_SNAPSHOT]: 1, [BASIC]: basic, [VDA]: input.vda, [HRA]: hra, [LTA]: lta, [BONUS]: bonus, [PERSONAL]: personal,
-        [PF]: pf, [ESI]: employeeEsi, [PT]: pt, [OTHER_DEDUCTION]: input.otherDeductions,
-        [ER_PF]: pf * 12, [ER_ESI]: employerEsi * 12, [ADMIN]: admin * 12, [MEDICAL]: input.mediclaim * 12,
+        [PF]: employeePf, [ESI]: employeeEsi, [PT]: pt, [OTHER_DEDUCTION]: input.otherDeductions,
+        [ER_PF]: employerPf * 12, [ER_ESI]: employerEsi * 12, [ADMIN]: admin * 12, [MEDICAL]: input.mediclaim * 12,
     };
 }
 
@@ -164,9 +167,9 @@ export function calculateCompensation({ mode, target, previousAnnual = 0, previo
     let gross = 0;
     for (let i = 0; i < 24; i++) {
         gross = (low + high) / 2;
-        const { pf, employeeEsi, employerEsi, admin, pt } = payrollCosts(gross, input);
-        const value = mode === 'net' ? gross - pf - employeeEsi - pt - input.otherDeductions
-            : gross + pf + admin + employerEsi + input.mediclaim;
+        const { employerPf, employeePf, employeeEsi, employerEsi, admin, pt } = payrollCosts(gross, input);
+        const value = mode === 'net' ? gross - employeePf - employeeEsi - pt - input.otherDeductions
+            : gross + employerPf + admin + employerEsi + input.mediclaim;
         if (value < metric) low = gross;
         else high = gross;
     }

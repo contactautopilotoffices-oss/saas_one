@@ -149,12 +149,17 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const meetingAt = instantToIst(new Date(Date.now() + 20 * 86_400_000));
     const inputs = { state: 'Uttar Pradesh', basicFloor: 15876, vda: 992, pf: true, esi: 'auto', mediclaim: 408,
       maharashtraExemption: false, statutoryBonus: false, payrollMonth: 11, otherDeductions: 0 } as const;
-    const save = (target: number, draftId?: string) => approvalAction(client, org, hr, { action: 'draft', memberId: member.id, latestId: second.row.id,
-      draftId, compensation: { skill: 'Skilled', scenario: { mode: 'gross', target }, inputs } }, deps);
+    const save = (target: number, draftId?: string, overrides?: { employeePfOverride?: number; employeeEsiOverride?: number }) =>
+      approvalAction(client, org, hr, { action: 'draft', memberId: member.id, latestId: second.row.id,
+        draftId, compensation: { skill: 'Skilled', scenario: { mode: 'gross', target }, inputs: { ...inputs, ...overrides } } }, deps);
     await assert.rejects(save(10000), /wage floor/);
-    const firstDraft = (await save(45000)).draft!;
+    await assert.rejects(save(45000, undefined, { employeePfOverride: -1 }), { status: 400 });
+    const overrides = { employeePfOverride: 0, employeeEsiOverride: 50 };
+    const firstDraft = (await save(45000, undefined, overrides)).draft!;
     assert.equal((await overview()).packet?.details.proposedCtc, '600000');
     assert.equal(ctcTotals(firstDraft.lines).annual, 579996);
+    assert.equal(ctcTotals(firstDraft.lines).net, 44950);
+    assert.deepEqual((await overview()).packet?.salaryDraft?.inputs, { ...inputs, ...overrides });
     assert.deepEqual((await overview()).packet?.salaryDraft?.lines, firstDraft.lines);
     const salary = { action: 'share', memberId: member.id, latestId: second.row.id, meetingAt, draftId: firstDraft.id, email: true, payrollConfirmed: true };
     await assert.rejects(approvalAction(client, org, hr, { ...salary, payrollConfirmed: undefined }, deps), /Confirm payroll/);
@@ -170,6 +175,8 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     const salaryToken = shared.url!.split('/').at(-1)!;
     const link = (await openApprovalLink(client, salaryToken, 'salary'))!;
     assert.equal(link.row.breakup?.['Basic pay'], firstDraft.lines['Basic pay']);
+    assert.equal(link.row.breakup?.['Employee PF'], 0);
+    assert.equal(link.row.breakup?.['Employee ESI'], 50);
     assert.equal(link.row.breakup?.['CTC wage category'], 2);
     assert.equal(link.row.meeting_url, `https://app.test/guest/${savedMeeting[0].id}`);
     assert.equal(instantToIst(new Date(link.row.salary_meeting_at!)), meetingAt);

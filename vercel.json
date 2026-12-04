@@ -4,6 +4,10 @@
   },
   "crons": [
     {
+      "path": "/api/cron/hr-exit-management",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/api/cron/check-sop-reminders",
       "schedule": "* * * * *"
     },

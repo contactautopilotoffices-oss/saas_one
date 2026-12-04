@@ -4,6 +4,7 @@ import {ProviderActions} from './ProviderConnections';
 import { useDraftState } from './useDraftState';
 import LastChanged from './LastChanged';
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { BadgeIndianRupee, Check, ClipboardCheck, Link2, Phone, Send, X } from 'lucide-react';
 import type { OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import { OFFER_STATUS_LABELS, RECOMMENDATION_LABELS, type CandidateRecord, type Interview, type Offer, type OfferHandover } from '@/backend/lib/candidates/types';
@@ -377,7 +378,10 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
     };
     return (
         <section className={`${K_CARD} space-y-2 px-4 py-4 sm:px-5`} aria-label="Handovers to onboarding">
-            <p className="flex items-center gap-1.5 text-[15px] font-semibold text-text-primary"><ClipboardCheck className="h-4 w-4 text-primary" aria-hidden />Preboarding and onboarding ({pending.length})</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-[15px] font-semibold text-text-primary"><ClipboardCheck className="h-4 w-4 text-primary" aria-hidden />Preboarding and onboarding ({pending.length})</p>
+                <Link className={K_BTN} href={`/${orgId}/recruitment?view=onboarding`}>Open Onboarding</Link>
+            </div>
             {handovers.map(h => {
                 const snap = h.snapshot as { candidate?: { email?: string | null; phone?: string | null }; department?: string | null; documents?: { item: string; status: string }[] };
                 const docs = snap.documents ?? [];
