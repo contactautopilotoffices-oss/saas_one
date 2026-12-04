@@ -49,7 +49,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   let consent = false;
   let revision: string | undefined;
   let resume: { name: string; type: string; bytes: Uint8Array } | null = null;
-  // Owner 2026-11-24: the assignment and documents pages send more than one file, as "file_<question id>".
+  // Assignment attachments use the field ID as their key.
   const files: Record<string, { name: string; type: string; bytes: Uint8Array }> = {};
   try {
     const form = await request.formData();

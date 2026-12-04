@@ -158,7 +158,7 @@ async function linkByToken(client: SupabaseClient, token: string): Promise<LinkR
   const { data, error } = await client.from(LINKS).select("*").eq("token", token).maybeSingle();
   if (error) fail("open the form", error);
   const row = data as LinkRow | null;
-  if (!row || row.disabled_at || (row.kind === "personal" && !row.candidate_id)) return null;
+  if (!row || row.disabled_at || row.kind === "documents" || (row.kind === "personal" && !row.candidate_id)) return null;
   if (row.posting_source && row.position_id) {
     const position = await client.from("candidate_positions").select("id").eq("organization_id", row.organization_id)
       .eq("id", row.position_id).eq("status", "open").is("deleted_at", null).maybeSingle();
@@ -180,19 +180,17 @@ export interface PublicForm {
   location: string | null;
   /** A personal link greets the person by first name; nothing else about them is shown. */
   firstName: string | null;
-  /** Owner 2026-11-24: "screening" for the screening questions (no resume, the person is known); "assignment"; "documents". */
-  kind?: "application" | "screening" | "assignment" | "documents";
+  kind?: "application" | "screening" | "assignment";
   submitted?: true;
   editResponse?: { revision: string; answers: Answers; resumeName: string | null };
   /** Owner 2026-11-24: the company profile link HR set, when any. */
   companyProfileUrl?: string | null;
   /** Owner 2026-11-24: the assignment's brief (kind "assignment"). */
-  documents?: Record<string, { status: "uploaded" | "verified" | "rejected"; fileName: string | null; reviewNote: string | null }>;
   assignment?: { title: string; brief: string; guidelines: string | null; driveLink: string | null; attachmentName?: string; downloadUrl?: string; due: string | null; submitted: boolean } | null;
 }
 
-/** Owner 2026-11-24: a link of another kind (assignment, documents) for a known person. */
-export async function kindLink(client: SupabaseClient, orgId: string, kind: "assignment" | "documents", a: { candidateId: string; applicationId: string | null; positionId: string | null; createdBy: string | null }): Promise<ApplicationLink> {
+/** Owner 2026-11-24: an assignment link for a known person. */
+export async function kindLink(client: SupabaseClient, orgId: string, kind: "assignment", a: { candidateId: string; applicationId: string | null; positionId: string | null; createdBy: string | null }): Promise<ApplicationLink> {
   const { data, error } = await client.from(LINKS).insert({
     organization_id: orgId, token: newToken(), kind, candidate_id: a.candidateId, application_id: a.applicationId, position_id: a.positionId, created_by: a.createdBy,
   }).select("id, token, kind, position_id").single();
@@ -201,24 +199,12 @@ export async function kindLink(client: SupabaseClient, orgId: string, kind: "ass
   return { id: row.id, token: row.token, kind: "personal", positionId: row.position_id, url: applicationUrl(row.token) };
 }
 
-export async function documentsLink(client: SupabaseClient, orgId: string, candidateId: string, positionId: string | null): Promise<ApplicationLink | null> {
-  let query = client.from(LINKS).select("id, token, position_id").eq("organization_id", orgId).eq("candidate_id", candidateId)
-    .eq("kind", "documents").is("disabled_at", null);
-  query = positionId ? query.eq("position_id", positionId) : query.is("position_id", null);
-  const { data, error } = await query.order("created_at", { ascending: false }).limit(1).maybeSingle();
-  if (error) fail("find the documents link", error);
-  return data ? toLink({ ...data, kind: "personal" }) : null;
-}
-
 /** The assignment page's form: a link to the work, notes, and a file (at least one of them). */
 export const ASSIGNMENT_FORM_FIELDS: ApplicationField[] = [
   { id: "submission_link", label: "Link to your work (Drive, Behance, GitHub…)", type: "text", required: false, target: null },
   { id: "notes", label: "Notes for the reviewer", type: "textarea", required: false, target: null },
   { id: "work_file", label: "Your file", type: "file", required: false, help: "PDF, Word, PowerPoint, Excel, image or ZIP, up to 4 MB", target: null },
 ];
-/** The documents page's form: one file per document HR asks for. */
-export const documentFields = (items: string[]): ApplicationField[] => items.map((label, i) => ({ id: `doc_${i + 1}`, label, type: "file" as const, required: false, help: "PDF, JPG, PNG or WebP, up to 4 MB", target: null }));
-
 /**
  * The screening questions as a form (the same page and checks as the application form). Owner 2026-11-25: with the
  * position's own questions (drafted from its JD and saved by HR) after the standard ones, when it has any.
@@ -244,7 +230,7 @@ export async function publicForm(client: SupabaseClient, token: string, download
   if (p?.deleted_at) return null;
   await client.from(LINKS).update({ opened_at: new Date().toISOString() }).eq("id", link.id).is("opened_at", null);
   const name = (person.data as { full_name?: string | null } | null)?.full_name ?? "";
-  if (link.kind === "assignment" || link.kind === "documents") return kindForm(client, link, config.outreach, downloadBrief, { role: p?.title ?? null, location: p?.location ?? null, firstName: name.trim().split(/\s+/)[0] || null });
+  if (link.kind === "assignment") return assignmentForm(client, link, config.outreach, downloadBrief, { role: p?.title ?? null, location: p?.location ?? null, firstName: name.trim().split(/\s+/)[0] || null });
   const screening = link.kind === "screening";
   if (screening) {
     // Answered once: the link does not take a second set.
@@ -377,7 +363,6 @@ export async function submitApplication(
   if (!input.consent) throw new FormError("consent", "Please agree to the consent statement to apply.");
   if (link.kind === "screening") return submitScreening(client, link, config.outreach, input.answers);
   if (link.kind === "assignment") return submitAssignment(client, link, input.answers, input.files ?? {}, storage ?? defaultStorage(client));
-  if (link.kind === "documents") return submitDocuments(client, link, config.outreach, input.files ?? {}, storage ?? defaultStorage(client));
   const form = config.outreach.applicationForm;
   const previous = await previousResponse(client, link, input.responseKey);
   if (previous && (!form.allowEdits || input.revision !== previous.id)) {
@@ -446,49 +431,15 @@ export async function submitApplication(
   };
 }
 
-// Assignments and documents (owner 2026-11-24) -------------------------------------------------------------------------
+// Assignments ----------------------------------------------------------------------------------------------------------
 
 const ASSIGNMENTS = "recruitment_assignments";
-const DOCUMENTS = "recruitment_documents";
 const WORK_TYPES: Record<string, string> = {
   ...RESUME_TYPES,
   "application/vnd.ms-powerpoint": "ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
   "application/vnd.ms-excel": "xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
   "image/png": "png", "image/jpeg": "jpg", "application/zip": "zip", "application/x-zip-compressed": "zip",
 };
-const DOC_TYPES: Record<string, string> = { "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
-
-function documentContentType(bytes: Uint8Array): string | null {
-  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (data.subarray(0, 5).toString() === "%PDF-") return "application/pdf";
-  if (data.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
-  if (data.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
-  if (data.subarray(0, 4).toString() === "RIFF" && data.subarray(8, 12).toString() === "WEBP") return "image/webp";
-  return null;
-}
-
-type DocumentRow = {
-  id: string; item: string; position_id: string | null; offer_id: string | null; file_name: string | null; file_path: string;
-  status: "uploaded" | "verified" | "rejected"; review_note: string | null; reviewed_by_name: string | null; uploaded_at: string | Date;
-};
-
-export async function currentDocumentRows(client: SupabaseClient, orgId: string, candidateId: string, positionId?: string | null): Promise<DocumentRow[]> {
-  let query = client.from(DOCUMENTS).select("id, item, position_id, offer_id, file_name, file_path, status, review_note, reviewed_by_name, uploaded_at")
-    .eq("organization_id", orgId).eq("candidate_id", candidateId).neq("file_path", "pending");
-  if (positionId !== undefined) query = positionId ? query.eq("position_id", positionId) : query.is("position_id", null);
-  const { data, error } = await query.order("uploaded_at", { ascending: false }).order("id").limit(200);
-  if (error) {
-    if (missing(error)) return [];
-    fail("load the documents", error);
-  }
-  const seen = new Set<string>();
-  return ((data ?? []) as DocumentRow[]).filter(row => {
-    const key = JSON.stringify([row.position_id, row.item]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-}
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "Mon, 1 Dec 2026 at 6:00 pm (IST)". */
@@ -498,32 +449,19 @@ export function istDue(at: Date): string {
   return `${DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} at ${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"} (IST)`;
 }
 
-async function kindForm(client: SupabaseClient, link: LinkRow, s: OutreachSettings, downloadBrief: boolean, ctx: { role: string | null; location: string | null; firstName: string | null }): Promise<PublicForm | null> {
+async function assignmentForm(client: SupabaseClient, link: LinkRow, s: OutreachSettings, downloadBrief: boolean, ctx: { role: string | null; location: string | null; firstName: string | null }): Promise<PublicForm | null> {
   const base = { companyName: s.companyName, role: ctx.role, location: ctx.location, firstName: ctx.firstName, companyProfileUrl: s.companyProfileUrl || null };
-  if (link.kind === "assignment") {
-    const { data } = await client.from(ASSIGNMENTS).select("*").eq("organization_id", link.organization_id).eq("link_id", link.id).maybeSingle();
-    const a = data as { title: string; brief: string; guidelines: string | null; drive_link: string | null; brief_attachment?: unknown; due_at: string | null; status: string } | null;
-    if (!a || a.status === "cancelled") return null;
-    const attachment = BriefAttachmentSchema.safeParse(a.brief_attachment);
-    return {
-      ...base, kind: "assignment",
-      form: { title: "Assignment", intro: "Read the brief, do the work, then submit it here: a link, a file, or both.", fields: ASSIGNMENT_FORM_FIELDS, consentText: s.applicationForm.consentText, thanks: "Thank you. Your assignment has reached our recruitment team; we will be in touch." },
-      assignment: { title: a.title, brief: a.brief, guidelines: a.guidelines, driveLink: a.drive_link,
-        ...(attachment.success ? { attachmentName: attachment.data.name } : {}),
-        ...(downloadBrief && attachment.success ? { downloadUrl: await briefDownloadUrl(client, link.organization_id, attachment.data) } : {}),
-        due: a.due_at ? istDue(new Date(a.due_at)) : null, submitted: a.status === "submitted" },
-    };
-  }
-  if (!link.candidate_id) return null;
-  const fields = documentFields(s.documents.items);
-  const current = await currentDocumentRows(client, link.organization_id, link.candidate_id, link.position_id);
-  const documents = Object.fromEntries(fields.flatMap(field => {
-    const row = current.find(d => d.item === field.label);
-    return row ? [[field.id, { status: row.status, fileName: row.file_name, reviewNote: row.status === "rejected" ? row.review_note : null }]] : [];
-  }));
+  const { data } = await client.from(ASSIGNMENTS).select("*").eq("organization_id", link.organization_id).eq("link_id", link.id).maybeSingle();
+  const a = data as { title: string; brief: string; guidelines: string | null; drive_link: string | null; brief_attachment?: unknown; due_at: string | null; status: string } | null;
+  if (!a || a.status === "cancelled") return null;
+  const attachment = BriefAttachmentSchema.safeParse(a.brief_attachment);
   return {
-    ...base, kind: "documents", documents,
-    form: { title: "Your documents", intro: "Use this link to add files, check HR’s review, or replace a document. Verified documents can be replaced once HR asks for changes.", fields, consentText: s.applicationForm.consentText, thanks: "Thank you. Your documents have reached our recruitment team." },
+    ...base, kind: "assignment",
+    form: { title: "Assignment", intro: "Read the brief, do the work, then submit it here: a link, a file, or both.", fields: ASSIGNMENT_FORM_FIELDS, consentText: s.applicationForm.consentText, thanks: "Thank you. Your assignment has reached our recruitment team; we will be in touch." },
+    assignment: { title: a.title, brief: a.brief, guidelines: a.guidelines, driveLink: a.drive_link,
+      ...(attachment.success ? { attachmentName: attachment.data.name } : {}),
+      ...(downloadBrief && attachment.success ? { downloadUrl: await briefDownloadUrl(client, link.organization_id, attachment.data) } : {}),
+      due: a.due_at ? istDue(new Date(a.due_at)) : null, submitted: a.status === "submitted" },
   };
 }
 
@@ -563,62 +501,6 @@ async function submitAssignment(client: SupabaseClient, link: LinkRow, raw: Reco
     candidateId: a.candidate_id, applicationId: a.application_id, positionId: a.position_id, action: "remark", toValue: "Submitted the assignment", meta: { kind: "assignment_submitted", assignmentId: a.id },
   });
   return { thanks: "Thank you. Your assignment has reached our recruitment team; we will be in touch.", applicationId: a.id, assignmentId: a.id, organizationId: orgId };
-}
-
-/** A replacement becomes current only after its upload succeeds. */
-async function submitDocuments(client: SupabaseClient, link: LinkRow, settings: OutreachSettings, files: Record<string, ResumeUpload>, storage: ApplicationStorage): Promise<{ thanks: string; applicationId: string }> {
-  const orgId = link.organization_id;
-  if (!link.candidate_id) throw new CandidateActionError(404, "This link is no longer open.");
-  const candidateId = link.candidate_id;
-  const fields = documentFields(settings.documents.items);
-  const given = fields.filter((f) => files[f.id]);
-  if (!given.length) throw new FormError(fields[0]?.id ?? null, "Attach at least one document.");
-  const current = await currentDocumentRows(client, orgId, candidateId, link.position_id);
-  const uploads = given.map(field => {
-    const file = files[field.id];
-    const type = documentContentType(file.bytes);
-    if (!type) throw new FormError(field.id, `"${field.label}": attach a PDF, JPG, PNG or WebP file.`);
-    if (file.bytes.byteLength > MAX_RESUME_BYTES) throw new FormError(field.id, `"${field.label}" is over 4 MB.`);
-    const previous = current.find(row => row.item === field.label);
-    if (previous?.status === "verified") throw new FormError(field.id, `"${field.label}" is verified. Ask HR to reopen it first.`);
-    return { field, previous, file: { ...file, type } };
-  });
-  let offerQuery = client.from("recruitment_offers").select("id").eq("organization_id", orgId).eq("candidate_id", candidateId).in("status", ["pending", "approved", "released"]);
-  offerQuery = link.position_id ? offerQuery.eq("position_id", link.position_id) : offerQuery.is("position_id", null);
-  const { data: offers } = await offerQuery.order("created_at", { ascending: false }).limit(1);
-  const offerId = offers?.[0]?.id ?? null;
-  const saved: string[] = [];
-  const failed: string[] = [];
-  const remove = async (path: string) => { await storage.remove?.(path).catch(e => console.error("[candidates] document cleanup failed", e)); };
-  for (const { field, file, previous } of uploads) {
-    const path = `documents/${orgId}/${randomUUID()}.${DOC_TYPES[file.type]}`;
-    if (!await upload(storage, path, file)) { failed.push(field.label); continue; }
-    const payload = { file_path: path, file_name: file.name.slice(0, 200), status: "uploaded", review_note: null, reviewed_by_name: null,
-      reviewed_at: null, uploaded_at: new Date().toISOString(), offer_id: previous?.offer_id ?? offerId, link_id: link.id };
-    const key = createHash("sha256").update(JSON.stringify([orgId, candidateId, link.position_id, field.label])).digest("hex");
-    const id = `${key.slice(0, 8)}-${key.slice(8, 12)}-4${key.slice(13, 16)}-8${key.slice(17, 20)}-${key.slice(20, 32)}`;
-    const result = previous
-      ? await client.from(DOCUMENTS).update(payload).eq("organization_id", orgId).eq("id", previous.id).eq("file_path", previous.file_path)
-        .eq("status", previous.status).select("id").maybeSingle()
-      : await client.from(DOCUMENTS).insert({ ...payload, id, organization_id: orgId, candidate_id: candidateId, position_id: link.position_id, item: field.label })
-        .select("id").single();
-    if (result.error || !result.data) {
-      if (result.error && result.error.code !== "23505") console.error("[candidates] document save failed", result.error);
-      await remove(path);
-      failed.push(field.label);
-      continue;
-    }
-    if (previous) await remove(previous.file_path);
-    saved.push(field.label);
-  }
-  if (!saved.length) throw new CandidateActionError(409, "The files could not be saved. Refresh this page to check for changes and try again.");
-  await client.from(LINKS).update({ submitted_at: new Date().toISOString() }).eq("id", link.id);
-  await recordAction(client, orgId, systemActor("Documents page"), {
-    candidateId, applicationId: link.application_id, positionId: link.position_id, action: "remark",
-    toValue: `Uploaded or replaced ${saved.length} document${saved.length === 1 ? "" : "s"}`, meta: { kind: "documents_uploaded", items: saved },
-  });
-  const thanks = failed.length ? `Saved: ${saved.join(", ")}. Please try again for ${failed.join(", ")}.` : "Thank you. Your documents have reached our recruitment team.";
-  return { thanks, applicationId: link.id };
 }
 
 /**

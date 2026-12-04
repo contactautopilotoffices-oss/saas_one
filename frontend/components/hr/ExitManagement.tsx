@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useState } from 'react';
-import { DoorOpen, Plus, RefreshCw, X } from 'lucide-react';
+import { DoorOpen, Plus, X } from 'lucide-react';
 import type { ExitConfig, ExitDetail, ExitInput, ExitPerson, ExitStatus, ExitTask, ExitTaskKind, ExitWorkspace } from '@/backend/lib/hr-exit/workflow';
 import { api, qs } from '@/frontend/components/candidates/api';
 import { formatDate } from '@/frontend/components/candidates/format';
@@ -113,9 +113,6 @@ export default function ExitManagement({ orgId, initialTab, initialCase }: { org
     const ui = workspace ? { orgId, workspace, busy, save } : null;
     const openDetail = selected && detail?.row.id === selected ? detail : null;
     return <div className="mx-auto w-full min-w-0 max-w-[1500px] space-y-4 pb-8">
-        <PageHeader as="h1" title="Exit Management" sub="Review resignations, clearances and exit letters." actions={
-            <button type="button" className={K_BTN} disabled={busy} onClick={() => setReload(n => n + 1)}><RefreshCw className="h-4 w-4" aria-hidden />Refresh</button>
-        } />
         {loadError && <p role="alert" className={`${K_CARD} px-4 py-3 text-sm text-error`}>{loadError}</p>}
         {notice && <p role={notice.error ? 'alert' : 'status'} className={`${K_CARD} px-4 py-3 text-sm ${notice.error ? 'text-error' : 'text-success'}`}>{notice.text}</p>}
         {ui ? <>

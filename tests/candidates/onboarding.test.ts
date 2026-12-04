@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { listOnboarding, onboardingInput, writeOnboarding } from "../../backend/lib/candidates/onboarding";
+import { runOfferJobs } from "../../backend/lib/candidates/hiring";
+import { listOnboarding, onboardingInput, removeOnboarding, writeOnboarding } from "../../backend/lib/candidates/onboarding";
 import { createPosition } from "../../backend/lib/candidates/positions";
 import { createRecord } from "../../backend/lib/candidates/records";
 import { freshDb } from "./db-stub";
@@ -19,6 +20,7 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.exec(employeeProfiles);
     await db.exec(sql("20261129000005_recruitment_joining.sql"));
     await db.exec(sql("20261204000001_recruitment_hr_onboarding.sql"));
+    await db.exec(sql("20261204000005_recruitment_onboarding_removal.sql"));
     const org = randomUUID();
     const otherOrg = randomUUID();
     const actor = { id: randomUUID(), name: "HR" };
@@ -27,8 +29,9 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.query("insert into users(id, full_name) values ($1, 'HR')", [actor.id]);
     const [privileges] = (await db.query(`select
       has_table_privilege('authenticated', 'recruitment_onboarding_queue', 'select') as queue,
-      has_function_privilege('anon', 'recruitment_write_onboarding(uuid, uuid, text, jsonb)', 'execute') as write`)).rows;
-    assert.deepEqual(privileges, { queue: false, write: false });
+      has_function_privilege('anon', 'recruitment_write_onboarding(uuid, uuid, text, jsonb)', 'execute') as write,
+      has_function_privilege('authenticated', 'recruitment_remove_onboarding(uuid, uuid)', 'execute') as remove`)).rows;
+    assert.deepEqual(privileges, { queue: false, write: false, remove: false });
 
     const client = pgliteSupabase(db);
     const write = (body: unknown, orgId = org) => writeOnboarding(client, orgId, actor, onboardingInput.parse(body));
@@ -98,6 +101,31 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     const manualActive = await write({ action: "activate", id: manual.id, revision: manualFinal.revision });
     assert.ok(manualActive.activated_at);
     assert.notEqual(manualActive.employee_profile_id, one.employee_profile_id);
+
+    const remove = (id: string, orgId = org) => removeOnboarding(client, orgId, actor, id);
+    await assert.rejects(remove(one.id, otherOrg), { status: 404 });
+    assert.equal(await remove(one.id), 1);
+    assert.equal(await remove(manual.id), 1);
+    assert.deepEqual(await listOnboarding(client, org), []);
+    assert.equal((await listOnboarding(client, otherOrg)).length, 1);
+    await assert.rejects(write({ action: "start", offerId: offer }), { status: 404 });
+    assert.deepEqual((await db.query(`select o.status, p.full_name, e.is_active from recruitment_offers o
+      join candidates p on p.id=o.candidate_id join employee_profiles e on e.id=$2 where o.id=$1`, [offer, one.employee_profile_id])).rows,
+    [{ status: "joined", full_name: "Mira Sharma", is_active: true }]);
+    assert.ok((await write(addManual)).id !== manual.id);
+
+    const { record: second } = await createRecord(client, org, actor.id, { fullName: "Unstarted Hire", email: "unstarted@example.test" });
+    await db.query(`insert into recruitment_interviews(id, organization_id, candidate_id, position_id, status, at, at_local)
+      values (gen_random_uuid(), $1, $2, $3, 'done', '2025-01-01T05:30:00Z', '2025-01-01T11:00')`, [org, second.candidateId, role.id]);
+    const unstartedOffer = randomUUID();
+    await db.query(`insert into recruitment_offers(id, organization_id, candidate_id, position_id, proposed_ctc, status, joining_date)
+      values ($1, $2, $3, $4, 600000, 'accepted', '2025-01-02')`, [unstartedOffer, org, second.candidateId, role.id]);
+    assert.equal((await listOnboarding(client, org)).find(row => row.id === unstartedOffer)?.case_id, null);
+    assert.equal(await remove(unstartedOffer), 1);
+    assert.deepEqual(await client.rpc("recruitment_open_onboarding", { p_org: org, p_offer: unstartedOffer, p_now: "2025-01-03T00:00:00Z" }),
+      { data: null, error: null });
+    await runOfferJobs(client, org, { sendEmail: async () => {}, scorecardLink: async () => null, appUrl: "https://example.test" }, new Date("2025-01-01T00:00:00Z"));
+    assert.deepEqual((await db.query("select id from recruitment_handovers where offer_id=$1", [unstartedOffer])).rows, []);
   } finally {
     await db.close();
   }
