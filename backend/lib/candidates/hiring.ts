@@ -678,11 +678,18 @@ const OFFER_FILE_MIGRATION = "Apply the recruitment documents and offer letter m
 const canApproveOffer = (row: Record<string, unknown>, userId: string) => row.created_by !== userId && row.approval_submitted_by !== userId;
 const extrasMissing = (error: { message?: string } | null | undefined) => /public_token|responded_via/.test(error?.message ?? "");
 async function withExtras<T extends { error: { code?: string; message?: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
-  let result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING + OFFER_WORKFLOW);
-  if (/candidate_approval_id/.test(result.error?.message ?? "")) result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING);
-  if (joiningFieldsMissing(result.error)) result = await run(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES);
-  if (filesMissing(result.error)) result = await run(OFFER_COLUMNS + OFFER_EXTRA);
-  if (extrasMissing(result.error)) result = await run(OFFER_COLUMNS);
+  let removalColumn = ", onboarding_removed_at";
+  const read = async (columns: string) => {
+    const result = await run(columns + removalColumn);
+    if (!removalColumn || !/onboarding_removed_at/.test(result.error?.message ?? "")) return result;
+    removalColumn = "";
+    return await run(columns);
+  };
+  let result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING + OFFER_WORKFLOW);
+  if (/candidate_approval_id/.test(result.error?.message ?? "")) result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING);
+  if (joiningFieldsMissing(result.error)) result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES);
+  if (filesMissing(result.error)) result = await read(OFFER_COLUMNS + OFFER_EXTRA);
+  if (extrasMissing(result.error)) result = await read(OFFER_COLUMNS);
   return result;
 }
 export const offerPageUrl = (token: string, base = APP_URL) => `${base}/offer/${token}`;
@@ -1295,23 +1302,21 @@ export async function respondOnPage(client: SupabaseClient, token: string, body:
 
 /** Saves the handover once; acceptance remains valid if saving fails and HR or the hourly job retries. */
 async function handOver(client: SupabaseClient, orgId: string, row: Record<string, unknown>, deps?: FlowDeps): Promise<void> {
+  if (row.onboarding_removed_at) return;
   const existing = await client.from("recruitment_handovers").select("id").eq("organization_id", orgId).eq("offer_id", row.id as string).maybeSingle();
   if (existing.error) fail("check the onboarding handover", existing.error);
   if (existing.data) return;
   const candidateId = row.candidate_id as string;
-  const documents = client.from("recruitment_documents").select("id, item, status, file_name").eq("organization_id", orgId).eq("candidate_id", candidateId);
-  const [personResult, appResult, positionResult, documentsResult] = await Promise.all([
+  const [personResult, appResult, positionResult] = await Promise.all([
     client.from("candidates").select("full_name, email, phone").eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).maybeSingle(),
     row.application_id ? client.from("candidate_records").select("location, current_organization, current_designation").eq("organization_id", orgId).eq("id", row.application_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
     row.position_id ? client.from("candidate_positions").select("title, department, location").eq("organization_id", orgId).eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    row.position_id ? documents.or(`position_id.is.null,position_id.eq.${row.position_id}`) : documents.is("position_id", null),
   ]);
-  const readError = personResult.error ?? appResult.error ?? positionResult.error ?? documentsResult.error;
+  const readError = personResult.error ?? appResult.error ?? positionResult.error;
   if (readError) fail("load the onboarding handover", readError);
   const { data: person } = personResult;
   const { data: app } = appResult;
   const { data: pos } = positionResult;
-  const { data: docs } = documentsResult;
   if (!person) throw new CandidateActionError(409, "The candidate was removed. Their handover cannot be created.");
   const p = (person ?? {}) as { full_name?: string; email?: string | null; phone?: string | null };
   const a = (app ?? {}) as { location?: string | null; current_organization?: string | null; current_designation?: string | null };
@@ -1320,7 +1325,7 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
     candidate: { name: p.full_name ?? null, email: p.email ?? null, phone: p.phone ?? null, currentLocation: a.location ?? null, currentOrganization: a.current_organization ?? null, currentDesignation: a.current_designation ?? null },
     role: q.title ?? null, department: q.department ?? null, location: q.location ?? null,
     ctc: Number(row.proposed_ctc), breakup: (row.breakup as Record<string, number>) ?? {}, joiningDate: iso(row.joining_date)?.slice(0, 10) ?? null,
-    letter: (row.letter as string | null) ?? null, documents: ((docs ?? []) as { id: string; item: string; status: string; file_name: string | null }[]).map((d) => ({ id: d.id, item: d.item, status: d.status, fileName: d.file_name })),
+    letter: (row.letter as string | null) ?? null,
     letterFileName: (row.letter_file_name as string | null) ?? null, approvalRevision: row.approval_revision,
     acceptedAt: iso(row.response_at), acceptedVia: row.responded_via ?? null,
     applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null,
@@ -1338,7 +1343,7 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
     const people = await emailsOf(client, ids);
     await send(deps, [...people.values()].map((x) => x.email), `Offer accepted, ready for onboarding: ${p.full_name ?? "a candidate"}`, mail(
       `${p.full_name ?? "The candidate"} accepted the offer for ${q.title ?? "the role"}. Their details are ready under Recruitment → Onboarding.`,
-      [["Joining", snapshot.joiningDate ?? "—"], ["Department", q.department ?? "—"], ["Documents", `${snapshot.documents.filter((d) => d.status === "verified").length} verified of ${snapshot.documents.length}`]], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
+      [["Joining", snapshot.joiningDate ?? "—"], ["Department", q.department ?? "—"]], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
     try {
       await deps.notifyInApp?.(ids, { organizationId: orgId, title: `Ready for onboarding: ${p.full_name ?? "a candidate"}`, message: `Accepted the offer for ${q.title ?? "the role"}; joining ${snapshot.joiningDate ?? "date to confirm"}.` });
     } catch (e) {
@@ -1645,7 +1650,7 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
       }
       if (offer.joiningDate) {
         const days = (new Date(`${offer.joiningDate}T00:00:00+05:30`).getTime() - now.getTime()) / DAY;
-        if (days <= 7 && days > 0 && !notices.week_before) {
+        if (days <= 7 && days > 0 && !notices.week_before && !row.onboarding_removed_at) {
           const { roles } = await activeRoles(client, orgId).catch(() => ({ roles: [] as { userId: string; role: string }[] }));
           const people = await emailsOf(client, [...hrHeads(config), ...roles.filter((x) => HR_ROLES.includes(x.role.toLowerCase())).map((x) => x.userId)]);
           await send(deps, [...people.values()].map((p) => p.email), `Joining in a week: ${offer.candidateName} · ${offer.joiningDate}`, mail(`${offer.candidateName} joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate}. Please get the onboarding ready.`, [], null, null));

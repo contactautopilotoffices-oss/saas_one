@@ -61,8 +61,6 @@ export interface OnboardingRow {
   cancelled: boolean;
   contact_blocked: boolean;
 }
-export interface OnboardingDocument { id: string; item: string; file_name: string | null; status: string }
-
 const QUEUE = "recruitment_onboarding_queue";
 const CASES = "recruitment_onboarding_cases";
 const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked";
@@ -99,16 +97,13 @@ async function loadCase(client: SupabaseClient, orgId: string, id: string): Prom
   return data as OnboardingRow;
 }
 
-export async function onboardingDocuments(client: SupabaseClient, orgId: string, caseId: string): Promise<OnboardingDocument[]> {
-  const row = await loadCase(client, orgId, caseId);
-  if (!row.candidate_id) return [];
-  const query = client.from("recruitment_documents").select("id, item, file_name, status")
-    .eq("organization_id", orgId).eq("candidate_id", row.candidate_id).neq("file_path", "pending");
-  const { data, error } = await (row.position_id
-    ? query.or(`position_id.is.null,position_id.eq.${row.position_id}`)
-    : query.is("position_id", null)).order("uploaded_at", { ascending: false });
+export async function removeOnboarding(client: SupabaseClient, orgId: string, actor: Actor, entryId: string) {
+  const { data, error } = await client.rpc("recruitment_remove_onboarding", { p_org: orgId, p_entry: entryId });
   check(error);
-  return (data ?? []) as OnboardingDocument[];
+  const removed = Number(data);
+  if (removed) await audit(client, orgId, actor, { action: "onboarding", entityType: "onboarding", entityId: entryId,
+    detail: "removed from onboarding", after: { removed } });
+  return removed;
 }
 
 async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor, input: Extract<OnboardingAction, { action: "remind" }>) {
@@ -150,7 +145,12 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
 
 export async function writeOnboarding(client: SupabaseClient, orgId: string, actor: Actor, input: OnboardingAction): Promise<OnboardingRow> {
   if (input.action === "remind") return sendReminder(client, orgId, actor, input);
-  if (input.action === "start" && input.offerId) await retryHandover(client, orgId, input.offerId);
+  if (input.action === "start" && input.offerId) {
+    const { data, error } = await client.from(QUEUE).select("id").eq("organization_id", orgId).eq("offer_id", input.offerId).maybeSingle();
+    check(error);
+    if (!data) throw new CandidateActionError(404, "Onboarding entry not found. Refresh the list.");
+    await retryHandover(client, orgId, input.offerId);
+  }
   const { data, error } = await client.rpc("recruitment_write_onboarding", {
     p_org: orgId, p_actor: actor.id, p_name: actor.name, p_input: input,
   });

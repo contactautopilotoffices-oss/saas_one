@@ -1,12 +1,10 @@
 /**
- * The assignment stage and the documents request (owner 2026-11-24, from the 23 Nov HR meeting; migration
+ * The assignment stage (owner 2026-11-24, from the 23 Nov HR meeting; migration
  * 20261124000004):
  *   Assignment: HR sends the details, guidelines, a Drive link and a deadline (from a ready-made assignment of the
  *   department, or written fresh). The candidate gets a WhatsApp (hr_candidate_assignment_v1) with their own link, and
  *   submits a link, notes and/or a file there. The position's stakeholders are told it went out. On submit an AI score
  *   against the JD is made (assignment-score.ts): HR sees it, the hiring manager never does.
- *   Documents: after selection HR asks for the documents (salary slips and the like) through the candidate's own link
- *   (hr_candidate_documents_v1); the files go straight into the system and HR marks each verified or rejected.
  *
  * Blacklisted or removed people get nothing. The WhatsApp sender is injected, so no test sends a message.
  */
@@ -14,7 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { canContactCandidate } from "./candidate-consent";
 
 import { recordAction, type Actor } from "./actions";
-import { currentDocumentRows, documentsLink, istDue, kindLink } from "./applications";
+import { istDue, kindLink } from "./applications";
 import { logMessage } from "./audit";
 import { RESUME_BUCKET } from "./config";
 import { parsePhone } from "./normalize";
@@ -26,11 +24,10 @@ import { defaultScreeningSender, type ScreeningSender } from "./screening";
 import { alertPositionStakeholders } from "./stakeholders";
 
 const ASSIGNMENTS = "recruitment_assignments";
-const DOCUMENTS = "recruitment_documents";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const ASSIGNMENT_MIGRATION_MESSAGE = "Assignments and documents need a database update first: run 20261124000004_recruitment_assignment_loi_audit.sql in Supabase.";
+export const ASSIGNMENT_MIGRATION_MESSAGE = "Assignments need a database update first: run 20261124000004_recruitment_assignment_loi_audit.sql in Supabase.";
 const missing = (error: { code?: string; message?: string } | null | undefined) =>
-  Boolean(error) && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error?.code ?? "") || /recruitment_assignments|recruitment_documents|does not exist|schema cache/i.test(error?.message ?? "") || (error?.code === "23514" && /kind_check/.test(error?.message ?? "")));
+  Boolean(error) && (["42P01", "42703", "PGRST205", "PGRST204"].includes(error?.code ?? "") || /recruitment_assignments|does not exist|schema cache/i.test(error?.message ?? "") || (error?.code === "23514" && /kind_check/.test(error?.message ?? "")));
 
 export type Sender = ScreeningSender;
 export interface Deps { send?: Sender; alert?: typeof alertPositionStakeholders }
@@ -188,67 +185,6 @@ export async function assignmentFileUrl(client: SupabaseClient, orgId: string, i
   const { data } = await client.from(ASSIGNMENTS).select("file_path").eq("organization_id", orgId).eq("id", id).maybeSingle();
   const path = (data as { file_path?: string | null } | null)?.file_path;
   if (!path) throw new CandidateActionError(404, "No file was submitted.");
-  const { data: signed, error } = await client.storage.from(RESUME_BUCKET).createSignedUrl(path, 600);
-  if (error || !signed) throw new CandidateActionError(500, "Couldn't open the file.");
-  return signed.signedUrl;
-}
-
-// Documents -------------------------------------------------------------------------------------------------------------
-
-export interface DocumentView { id: string; item: string; fileName: string | null; status: "uploaded" | "verified" | "rejected"; reviewNote: string | null; reviewedBy: string | null; uploadedAt: string }
-
-/** Asks the candidate for their documents (one link; they can come back to add the rest). */
-export async function requestDocuments(client: SupabaseClient, orgId: string, by: Actor, a: { candidateId: string; applicationId: string | null; positionId: string | null }, deps: Deps = {}): Promise<{ sent: boolean; note: string | null; url: string }> {
-  const p = await person(client, orgId, a.candidateId, a.positionId);
-  if (p.blocked) throw new CandidateActionError(409, "Candidate contact is blocked. Check consent and contact restrictions.");
-  const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
-  if (!settings.documents.items.length) throw new CandidateActionError(400, "List the documents to ask for first (Recruitment → Outreach → Documents).");
-  let link;
-  try {
-    link = await documentsLink(client, orgId, a.candidateId, a.positionId)
-      ?? await kindLink(client, orgId, "documents", { candidateId: a.candidateId, applicationId: a.applicationId, positionId: a.positionId, createdBy: by.id ?? null });
-  } catch (e) {
-    if (e instanceof CandidateActionError && e.status === 503) throw new CandidateActionError(503, ASSIGNMENT_MIGRATION_MESSAGE);
-    throw e;
-  }
-  const sent = await whatsapp(settings, settings.documents.whatsappTemplateId, p, { documents_link: link.url }, deps.send ?? defaultScreeningSender);
-  await logMessage(client, orgId, { candidateId: a.candidateId, channel: "whatsapp", kind: "documents_request", ok: sent.ok, error: sent.note, by: by.name,senderId:by.id,templateId:sent.templateId,content:sent.content,recipient:sent.recipient });
-  await recordAction(client, orgId, by, {
-    candidateId: a.candidateId, applicationId: a.applicationId, positionId: a.positionId, action: sent.ok ? "outreach_sent" : "remark",
-    toValue: sent.ok ? "WhatsApp: documents request" : `Documents link made; the WhatsApp did not go (${sent.note})`, meta: { kind: "documents_requested" },
-  });
-  return { sent: sent.ok, note: sent.note, url: link.url };
-}
-
-export async function listDocuments(client: SupabaseClient, orgId: string, candidateId: string): Promise<DocumentView[]> {
-  if (!UUID.test(candidateId)) return [];
-  const documents = await currentDocumentRows(client, orgId, candidateId);
-  return documents.map(d => ({ id: d.id, item: d.item, fileName: d.file_name, status: d.status, reviewNote: d.review_note,
-    reviewedBy: d.reviewed_by_name, uploadedAt: new Date(d.uploaded_at).toISOString() }));
-}
-
-export async function reviewDocument(client: SupabaseClient, orgId: string, by: Actor, id: string, status: unknown, note: unknown, expectedUpload?: unknown): Promise<{ candidateId: string; positionId: string | null }> {
-  if (status !== "verified" && status !== "rejected") throw new CandidateActionError(400, "Mark it verified or rejected.");
-  const reviewNote = text(note, 500);
-  if (status === "rejected" && !reviewNote) throw new CandidateActionError(400, "Say why it is rejected, so the candidate can fix it.");
-  let update = client.from(DOCUMENTS).update({ status, review_note: reviewNote || null, reviewed_by_name: by.name, reviewed_at: new Date().toISOString() })
-    .eq("organization_id", orgId).eq("id", id).neq("file_path", "pending");
-  if (expectedUpload !== undefined) {
-    if (typeof expectedUpload !== "string" || !Number.isFinite(Date.parse(expectedUpload))) throw new CandidateActionError(400, "Reload the document before reviewing.");
-    update = update.eq("uploaded_at", expectedUpload);
-  }
-  const { data, error } = await update.select("id, candidate_id, position_id, item");
-  if (error) throw new CandidateActionError(500, "The document could not be updated.");
-  const row = ((data ?? []) as { id: string; candidate_id: string; position_id: string | null; item: string }[])[0];
-  if (!row) throw new CandidateActionError(expectedUpload ? 409 : 404, expectedUpload ? "This file changed. Refresh the profile and open the latest upload." : "Document not found.");
-  await recordAction(client, orgId, by, { candidateId: row.candidate_id, applicationId: null, positionId: row.position_id, action: "remark", toValue: `${status === "verified" ? "Verified" : "Requested changes to"} "${row.item}"${reviewNote ? `: ${reviewNote}` : ""}`, meta: { kind: "document_reviewed", documentId: row.id } });
-  return { candidateId: row.candidate_id, positionId: row.position_id };
-}
-
-export async function documentFileUrl(client: SupabaseClient, orgId: string, id: string): Promise<string> {
-  const { data } = await client.from(DOCUMENTS).select("file_path").eq("organization_id", orgId).eq("id", id).maybeSingle();
-  const path = (data as { file_path?: string | null } | null)?.file_path;
-  if (!path || path === "pending") throw new CandidateActionError(404, "No file.");
   const { data: signed, error } = await client.storage.from(RESUME_BUCKET).createSignedUrl(path, 600);
   if (error || !signed) throw new CandidateActionError(500, "Couldn't open the file.");
   return signed.signedUrl;

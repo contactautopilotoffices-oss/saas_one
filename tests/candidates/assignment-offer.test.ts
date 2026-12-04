@@ -2,7 +2,7 @@
  * Owner 2026-11-24 ("complete all the remaining phases"; 23 Nov HR meeting), against the real migrations in PGlite:
  *   - the assignment: sent with the candidate's own link (WhatsApp is a fake), stakeholders told, submitted once with a
  *     link and a file, scored by the AI against the JD (a fake model), the score shown to HR only;
- *   - documents after selection: asked for, uploaded through the link, verified or rejected;
+ *   - legacy document links are closed;
  *   - the offer: the hiring manager approves the annexure first; a breakup change starts the approval again (audited);
  *     the letter-of-intent page where the candidate accepts once; the acceptance handed to onboarding.
  * No message leaves: email, WhatsApp and storage are recorders (owner rule: no WhatsApp sends in tests).
@@ -16,7 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { publicForm, submitApplication, type ApplicationStorage } from "../../backend/lib/candidates/applications";
 import { uploadAssignmentBrief } from "../../backend/lib/candidates/assignment-brief-storage";
 import { scoreAssignment } from "../../backend/lib/candidates/assignment-score";
-import { cancelAssignment, listAssignments, listDocuments, requestDocuments, reviewDocument, sendAssignment } from "../../backend/lib/candidates/assignments";
+import { cancelAssignment, listAssignments, sendAssignment } from "../../backend/lib/candidates/assignments";
 import {
   attachOfferPdf, fileInterview, setInterviewStatus, submitScorecard, breakupGroups, createOffer, decideOffer, editBreakup, editLetter, listHandovers, markHandoverTaken, publicOffer, publicOfferPdf, releaseOffer, respondOnPage, retryHandover, runOfferJobs, staffOfferPdf, type FlowDeps,
 } from "../../backend/lib/candidates/hiring";
@@ -130,46 +130,18 @@ describe("assignment, documents and the letter of intent", () => {
     await assert.rejects(cancelAssignment(client, ORG, ME, assignmentId), /still waiting/);
   });
 
-  it("reuses the document link, accepts photos and replaces only the requested document", async () => {
-    const [bucket] = (await db.query<{ allowed_mime_types: string[] }>("select allowed_mime_types from storage.buckets where id = 'candidate-resumes'")).rows;
-    assert.ok(["application/pdf", "image/jpeg", "image/png", "image/webp"].every(type => bucket.allowed_mime_types.includes(type)));
-    const target = { candidateId: person.candidateId, applicationId: person.id, positionId };
-    const asked = await requestDocuments(client, ORG, ME, target, { send });
-    assert.equal(asked.sent, true);
-    assert.equal(whatsapp.at(-1)?.campaignName, "hr_candidate_documents_v1");
-    const token = tokenOf(asked.url, "/apply/");
-    const form = await publicForm(client, token);
-    assert.equal(form?.kind, "documents");
-    assert.equal(form?.form.fields.length, DEFAULT_OUTREACH.documents.items.length);
-    const pdf = { name: "slip.pdf", type: "application/pdf", bytes: Buffer.from("%PDF-") };
-    const jpg = { name: "pan.jpg", type: "", bytes: Buffer.from("ffd8ffe0", "hex") };
-    const png = { name: "replacement.png", type: "image/png", bytes: Buffer.from("89504e470d0a1a0a", "hex") };
-    const post = (files: NonNullable<Parameters<typeof submitApplication>[2]["files"]>, store = storage) =>
-      submitApplication(client, token, { answers: {}, consent: true, resume: null, ip: null, userAgent: null, files }, store);
-    await assert.rejects(post({ doc_1: { ...pdf, bytes: Buffer.from("PK") } }), /attach a PDF, JPG, PNG or WebP/);
-    await post({ doc_1: pdf, doc_4: jpg });
-    assert.match(uploads.at(-1) ?? "", /\.jpg$/);
-    const docs = await listDocuments(client, ORG, person.candidateId);
-    assert.deepEqual(docs.map(d => d.item).sort(), ["Last 3 months' salary slips", "PAN card"]);
-    const pan = docs.find(doc => doc.item === "PAN card")!;
-    await assert.rejects(reviewDocument(client, ORG, ME, pan.id, "rejected", ""), /Say why/);
-    await reviewDocument(client, ORG, ME, pan.id, "verified", null, pan.uploadedAt);
-    await assert.rejects(post({ doc_4: png }), /verified/);
-    await reviewDocument(client, ORG, ME, pan.id, "rejected", "Please upload a clearer photo.", pan.uploadedAt);
-    const resent = await requestDocuments(client, ORG, ME, target, { send });
-    assert.equal(resent.url, asked.url);
-    assert.deepEqual((await publicForm(client, token))?.documents?.doc_4, { fileName: "pan.jpg", status: "rejected", reviewNote: "Please upload a clearer photo." });
-    await assert.rejects(post({ doc_4: png }, { async upload() { return { error: { message: "test storage failed" } }; } }), /could not be saved/);
-    assert.equal((await publicForm(client, token))?.documents?.doc_4.fileName, "pan.jpg");
-
-    const removed: string[] = [];
-    await post({ doc_4: png }, { ...storage, async remove(path) { removed.push(path); } });
-    assert.match(removed[0] ?? "", /\.jpg$/);
-    const after = await listDocuments(client, ORG, person.candidateId);
-    assert.equal(after.length, 2);
-    assert.deepEqual(after.find(doc => doc.id === pan.id), { ...pan, fileName: "replacement.png", status: "uploaded", reviewedBy: null, reviewNote: null, uploadedAt: after.find(doc => doc.id === pan.id)?.uploadedAt });
-    assert.deepEqual((await publicForm(client, token))?.documents?.doc_4, { fileName: "replacement.png", status: "uploaded", reviewNote: null });
-    await assert.rejects(reviewDocument(client, ORG, ME, pan.id, "verified", null, pan.uploadedAt), /file changed/);
+  it("closes legacy document links for viewing and uploading", async () => {
+    const token = "x".repeat(32);
+    await db.query(`
+      insert into recruitment_application_links (organization_id, candidate_id, application_id, position_id, token, kind)
+      values ($1, $2, $3, $4, $5, 'documents')
+    `, [ORG, person.candidateId, person.id, positionId, token]);
+    assert.equal(await publicForm(client, token), null);
+    const before = uploads.length;
+    await assert.rejects(submitApplication(client, token, { answers: {}, consent: true, resume: null, ip: null,
+      userAgent: null, files: { doc_1: { name: "legacy.pdf", type: "application/pdf", bytes: Buffer.from("%PDF-") } } }, storage),
+    { status: 404 });
+    assert.equal(uploads.length, before);
   });
 
   it("puts the hiring manager first, restarts approval when the breakup changes, and the candidate accepts once on the letter page", async () => {
@@ -248,14 +220,12 @@ describe("assignment, documents and the letter of intent", () => {
 
     assert.equal((await listHandovers(client, ORG)).length, 0, "acceptance survives a handover outage");
     await db.exec("alter table public.recruitment_documents rename to documents_unavailable");
-    await assert.rejects(retryHandover(client, ORG, released.id, deps), /database update/);
-    await db.exec("alter table public.documents_unavailable rename to recruitment_documents");
-    assert.equal((await listHandovers(client, ORG)).length, 0, "a failed read must not create an incomplete snapshot");
     await runOfferJobs(client, ORG, deps);
+    await db.exec("alter table public.documents_unavailable rename to recruitment_documents");
 
     const [handover] = await listHandovers(client, ORG);
     assert.deepEqual([handover.candidateName, handover.joiningDate, handover.status], ["Neha Kulkarni", "2027-01-04", "pending"]);
-    assert.equal(((handover.snapshot as { documents: unknown[] }).documents).length, 2, "the documents go with it");
+    assert.equal(Object.hasOwn(handover.snapshot, "documents"), false);
     assert.equal(handover.snapshot.acceptedVia, "candidate");
     assert.equal(handover.snapshot.letterFileName, "Neha offer letter.pdf");
     assert.ok(emails.some((e) => e.to === "anita@example.com" && /ready for onboarding/.test(e.subject)), "the HR team is told");

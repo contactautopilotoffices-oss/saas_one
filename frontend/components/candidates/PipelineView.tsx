@@ -132,7 +132,7 @@ function CardMenu({ name, canOpen, busy, onOpen, onAssess, onNotify, onRemove }:
                     <button ref={firstItem} type="button" role="menuitem" disabled={!canOpen} onClick={() => { setOpen(false); onOpen(); }} className={`${item} text-text-primary hover:bg-muted`}>
                         <PanelRightOpen className="h-4 w-4 shrink-0 text-text-secondary" aria-hidden />Open details
                     </button>
-                    {/* Owner 2026-11-25: the reference's "Add assessment"; ours is sent per person, from their Assignment & documents tab. */}
+                    {/* Assessments are sent to each candidate from their Assignments tab. */}
                     <button type="button" role="menuitem" disabled={!canOpen} onClick={() => { setOpen(false); onAssess(); }} className={`${item} text-text-primary hover:bg-muted`}>
                         <ClipboardCheck className="h-4 w-4 shrink-0 text-text-secondary" aria-hidden />Send assessment
                     </button>
@@ -442,7 +442,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const openMember = (m: PositionMember, ids: string[], scopeLabel: string) => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids, scopeLabel, open: true }); };
     const cardProps = {
         busy, onRemove: (m: PositionMember) => void remove(m), onOpen: (m: PositionMember) => openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name),
-        // Opens the person's panel on Assignment & documents, where an assessment is sent.
+        // Opens the candidate's Assignments tab to send an assessment.
         onAssess: (m: PositionMember) => { openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name); setShowTab(t => ({ tab: 'work', nonce: (t?.nonce ?? 0) + 1 })); },
     };
     const card = (m: PositionMember) => {

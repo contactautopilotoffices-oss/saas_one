@@ -67,6 +67,10 @@ test("candidate removal closes links, retries failed storage, and erases only th
       ($4, $5, repeat('a',64), 'keep.pdf', 'application/pdf', 1, $6, 'ready', 'Other organisation')`,
       [ORG, record.candidateId, `${ORG}/resume.pdf`, OTHER, other.candidateId, `${OTHER}/keep.pdf`]);
     await db.query("insert into public.recruitment_applications (organization_id, candidate_id, answers) values ($1, $2, '{\"name\":\"Remove Me\"}')", [ORG, record.candidateId]);
+    const documentPath = `documents/${ORG}/uploaded.jpeg`;
+    await db.query(`insert into public.recruitment_documents (organization_id, candidate_id, item, file_path, file_name)
+      values ($1, $2, 'Pending document', 'pending', 'pending.jpeg'), ($1, $2, 'Uploaded document', $3, 'uploaded.jpeg')`,
+      [ORG, record.candidateId, documentPath]);
     const deleted: string[] = [];
     let failStorage = true;
     Object.assign(client, { storage: { from: () => ({ async remove(paths: string[]) {
@@ -75,6 +79,14 @@ test("candidate removal closes links, retries failed storage, and erases only th
       return { error: null };
     } }) } });
     await assert.rejects(removePersonData(client, OTHER, by, record.candidateId, "Request received"), /Candidate not found/);
+    await assert.rejects(removePersonData(client, ORG, by, record.candidateId, "Request received"), /unexpected location/);
+    const fix = readFileSync("supabase/migrations/20261204000004_recruitment_removal_pending_documents.sql", "utf8");
+    await db.exec(fix);
+    await db.exec(fix);
+    await db.query("update public.recruitment_documents set file_path = $1 where candidate_id = $2 and item = 'Uploaded document'", [`documents/${OTHER}/uploaded.jpeg`, record.candidateId]);
+    await assert.rejects(removePersonData(client, ORG, by, record.candidateId, "Request received"), /unexpected location/);
+    assert.deepEqual(deleted, []);
+    await db.query("update public.recruitment_documents set file_path = $1 where candidate_id = $2 and item = 'Uploaded document'", [documentPath, record.candidateId]);
     await assert.rejects(removePersonData(client, ORG, by, record.candidateId, "Request received"), /Retry to finish/);
     assert.equal(await publicForm(client, link.token), null);
     await assert.rejects(db.query("update public.candidates set blacklisted_at = null where id = $1", [record.candidateId]), /candidate_removal_blocks_contact/);
@@ -83,12 +95,13 @@ test("candidate removal closes links, retries failed storage, and erases only th
     failStorage = false;
     assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 1 });
     assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 0 });
-    assert.deepEqual(deleted, [`${ORG}/resume.pdf`]);
+    assert.deepEqual(deleted.sort(), [`${ORG}/resume.pdf`, documentPath].sort());
     assert.equal((await db.query("select id from candidate_actions where candidate_id = $1", [record.candidateId])).rows.length, 0);
     assert.deepEqual((await db.query("select full_name, email from public.candidates where id = $1", [record.candidateId])).rows, [{ full_name: "Removed on request", email: null }]);
     assert.deepEqual((await db.query("select alternate_phone,state,date_of_birth,current_ctc,certifications from candidates where id=$1",[record.candidateId])).rows,[{alternate_phone:null,state:null,date_of_birth:null,current_ctc:null,certifications:[]}]);
     assert.ok((await db.query<{legacy_notes:string|null}>("select legacy_notes from candidate_applications where candidate_id=$1",[record.candidateId])).rows.every(row=>row.legacy_notes===null));
     assert.equal((await db.query("select id from public.recruitment_applications where candidate_id = $1", [record.candidateId])).rows.length, 0);
+    assert.equal((await db.query("select id from public.recruitment_documents where candidate_id = $1", [record.candidateId])).rows.length, 0);
     assert.equal((await db.query("select id from public.recruitment_handovers where offer_id = $1", [offer.id])).rows.length, 0);
     assert.equal((await db.query("select id from public.candidate_resume_files where candidate_id = $1", [other.candidateId])).rows.length, 1);
     assert.equal((await db.query("select id from public.recruitment_audit_log where action = 'removal'")).rows.length, 1);

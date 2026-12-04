@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ClipboardCheck, Plus, X } from 'lucide-react';
-import type { OnboardingAction, OnboardingDocument, OnboardingItem, OnboardingRow } from '@/backend/lib/candidates/onboarding';
+import type { OnboardingAction, OnboardingItem, OnboardingRow } from '@/backend/lib/candidates/onboarding';
 import { api, qs } from './api';
 import { formatDate } from './format';
 import {
@@ -60,6 +60,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
     const [query, setQuery] = useState('');
     const [selected, setSelected] = useState<string | null>(null);
     const [showAdd, setShowAdd] = useState(false);
+    const [removal, setRemoval] = useState<OnboardingRow | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [reload, setReload] = useState(0);
@@ -109,6 +110,19 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         if (action.action === 'activate') notify('Employee activated in the directory.', 'success');
         return true;
     };
+
+    async function remove() {
+        if (!removal || busy) return;
+        setBusy(true);
+        const result = await api<{ removed: number }>(PATH, { json: { orgId, action: 'remove', id: removal.id } });
+        setBusy(false);
+        if (!result.ok) { notify(result.error, 'error'); return; }
+        setQueue(previous => previous && { ...previous, rows: previous.rows.filter(row => row.id !== removal.id) });
+        setSelected(null);
+        setRemoval(null);
+        setReload(n => n + 1);
+        notify('Removed from onboarding.', 'success');
+    }
 
     return <div className="space-y-4 pb-16 md:pb-0">
         <ol aria-label="Onboarding stages" className={`${K_CARD} flex items-start gap-x-2 px-3 py-3 sm:items-center sm:gap-x-4 sm:px-4`}>
@@ -163,12 +177,14 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                                         <StatusPill tone={state.tone}>{state.label}</StatusPill>
                                         {progress}
                                     </td>
-                                    <td className={K_TD}>{stage === 'offered'
+                                    <td className={K_TD}><div className="flex flex-wrap gap-1.5">{stage === 'offered'
                                         ? <button type="button" className={`${K_BTN_PRIMARY} whitespace-nowrap`} disabled={busy} onClick={() => void save(row.offer_id
                                             ? { action: 'start', offerId: row.offer_id } : { action: 'start', id: row.id })}>Start onboarding</button>
                                         : <button type="button" className={`${K_BTN} whitespace-nowrap`} disabled={busy} aria-pressed={row.id === selected}
                                             onClick={() => setSelected(row.id)}>{stage === 'tasks' ? 'Set up tasks' : 'Review status'}</button>}
-                                    </td>
+                                        {queue.canActivate && <button type="button" className={K_BTN_GHOST} disabled={busy} onClick={() => setRemoval(row)}
+                                            aria-label={`Remove ${row.person.name} from onboarding`}>Remove</button>}
+                                    </div></td>
                                 </tr>;
                             })}</tbody>
                         </table>
@@ -189,6 +205,13 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
             </div>
         </> : !error && <Loading>Loading onboarding</Loading>}
         {showAdd && <AddCandidate save={save} busy={busy} onClose={() => setShowAdd(false)} />}
+        {removal && <Dialog open onClose={() => { if (!busy) setRemoval(null); }} labelId="onboarding-removal-title" size="sm"
+            title={`Remove ${removal.person.name} from onboarding?`}
+            description="This archives their onboarding entry. Their candidate profile, offer, and employee record are kept."
+            footer={<><button type="button" className={K_BTN} disabled={busy} onClick={() => setRemoval(null)}>Cancel</button>
+                <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => void remove()}>
+                    {busy && <Spinner />}Remove from onboarding
+                </button></>} />}
     </div>;
 }
 
@@ -278,8 +301,6 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
     const [correction, setCorrection] = useState<OnboardingItem | null>(null);
     const [note, setNote] = useState('');
     const [confirm, setConfirm] = useState<'activate' | 'remind' | null>(null);
-    const [files, setFiles] = useState<{ documents: OnboardingDocument[]; error?: string } | null>(null);
-    const caseId = row.case_id;
     const status = rowStatus(row, today);
     const needs = blockers(row, today);
     const closed = row.cancelled || Boolean(row.activated_at);
@@ -287,15 +308,6 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
     const review = (itemId: string, next: OnboardingItem['status'], reviewNote?: string) =>
         save({ action: 'review', ...caseVersion, itemId, status: next, note: reviewNote });
     const owesItems = row.checklist.some(i => i.kind !== 'equipment' && ['pending', 'rejected'].includes(i.status));
-
-    useEffect(() => {
-        if (!caseId || !row.candidate_id) return;
-        const controller = new AbortController();
-        void api<{ documents: OnboardingDocument[] }>(PATH + qs({ orgId, caseId }), { signal: controller.signal }).then(result => {
-            if (!controller.signal.aborted) setFiles(result.ok ? result.data : { documents: [], error: result.error });
-        });
-        return () => controller.abort();
-    }, [caseId, orgId, row.candidate_id]);
 
     return <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -318,15 +330,6 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
                     </>}
             </div>}
         </li>)}</ul>}
-        {files?.error && <p role="alert" className="text-sm text-error">{files.error}</p>}
-        {!!files?.documents.length && <details className={`${K_WELL} px-3 py-2.5 text-sm`}>
-            <summary className="cursor-pointer font-semibold">Recruitment documents</summary>
-            <ul className="mt-2 space-y-2">{files.documents.map(file => <li key={file.id}>
-                <a href={PATH + qs({ orgId, caseId, fileId: file.id })} target="_blank" rel="noreferrer" className="break-words font-medium text-primary underline">
-                    {file.item}{file.file_name ? ` · ${file.file_name}` : ''}
-                </a>
-            </li>)}</ul>
-        </details>}
         {!closed && <>
             {!readyToActivate(row, today) && <ul className="space-y-1 text-sm text-text-secondary" aria-label="Activation requirements">
                 {needs.pending.length > 0 && <li>Still required: {needs.pending.map(i => i.label).join(', ')}.</li>}

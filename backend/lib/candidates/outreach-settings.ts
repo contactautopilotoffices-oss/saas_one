@@ -630,7 +630,6 @@ export function validateOutreachSettings(body: unknown): OutreachSettings {
   }
   if (!has(s.rejectionEmailTemplateId || null, "email")) throw new SettingsError("The rejection email points to an email template that is not in the list.");
   if (!has(s.assignment.whatsappTemplateId || null, "whatsapp")) throw new SettingsError("Assignments point to a WhatsApp template that is not in the list.");
-  if (!has(s.documents.whatsappTemplateId || null, "whatsapp")) throw new SettingsError("Documents point to a WhatsApp template that is not in the list.");
   if (!has(s.offer.loiTemplateId || null, "whatsapp")) throw new SettingsError("The letter of intent points to a WhatsApp template that is not in the list.");
   const aIds = s.assignment.library.map((a) => a.id);
   const aDupe = aIds.find((id, i) => aIds.indexOf(id) !== i);

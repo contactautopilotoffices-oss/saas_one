@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import ExitManagementPage from '../../app/(dashboard)/[orgId]/exit-management/page';
 import { exitInput, writeExit } from '../../backend/lib/hr-exit/workflow';
 import { pgliteSupabase } from '../candidates/pglite-supabase';
 
@@ -10,6 +11,14 @@ const sql = (name: string) => readFileSync(`supabase/migrations/${name}`, 'utf8'
 const hrSchema = sql('20260910000001_hr_ticketing_module.sql');
 const employeeProfiles = hrSchema.slice(hrSchema.indexOf('CREATE TABLE IF NOT EXISTS public.employee_profiles'), hrSchema.indexOf('-- 2. HR Ticket Categories Master'));
 const auditSchema = sql('20260707000000_user_management_audit.sql').split('-- Enable RLS')[0];
+
+test('old exit links forward the selected tab and case to Recruitment', async () => {
+    const orgId = randomUUID();
+    const exitId = randomUUID();
+    await assert.rejects(ExitManagementPage({ params: Promise.resolve({ orgId }), searchParams: Promise.resolve({ tab: 'tasks', case: exitId }) }), {
+        digest: `NEXT_REDIRECT;replace;/${orgId}/recruitment?view=exit-management&exitTab=tasks&exitCase=${exitId};307;`,
+    });
+});
 
 test('exit approvals, handovers and letter gates protect organization access and settlement records', async () => {
     const db = new PGlite();

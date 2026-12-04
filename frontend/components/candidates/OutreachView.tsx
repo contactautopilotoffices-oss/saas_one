@@ -590,13 +590,12 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
     );
 }
 
-/** Owner 2026-11-24: the ready-made assignments, the documents to ask for, and the offer's breakup rows and approvals. */
+/** Ready-made assignments, offer breakup rows, and approvals. */
 function OfferSettingsEditor({ value, onChange, files, setFile }: {
     value: OutreachSettings; onChange: (v: OutreachSettings) => void;
     files: Record<string, File | undefined>; setFile: (id: string, file: File | null) => void;
 }) {
     const a = value.assignment;
-    const docs = value.documents;
     const o = value.offer;
     const setA = (patch: Partial<OutreachSettings['assignment']>) => onChange({ ...value, assignment: { ...a, ...patch } });
     const setO = (patch: Partial<OutreachSettings['offer']>) => onChange({ ...value, offer: { ...o, ...patch } });
@@ -611,7 +610,7 @@ function OfferSettingsEditor({ value, onChange, files, setFile }: {
             <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Assignments">
                 <div>
                     <h2 className={H}>Assignments</h2>
-                    <p className="mt-0.5 text-sm text-text-secondary">Ready-made assignments per department: HR picks one when sending (Candidate → Assignment &amp; documents) and can still edit it. The candidate gets a WhatsApp with their own page: the brief, any attached file or Drive link, the deadline, and where to submit. The AI score against the JD shows to HR only.</p>
+                    <p className="mt-0.5 text-sm text-text-secondary">Ready-made assignments per department: HR picks one when sending (Candidate → Assignments) and can still edit it. The candidate gets a WhatsApp with their own page: the brief, any attached file or Drive link, the deadline, and where to submit. The AI score against the JD shows to HR only.</p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block"><span className={K_LABEL}>WhatsApp template</span>
@@ -636,17 +635,6 @@ function OfferSettingsEditor({ value, onChange, files, setFile }: {
                     ))}
                 </ol>
                 <button type="button" disabled={a.library.length >= 50} onClick={() => setA({ library: [...a.library, { id: slug('assignment', a.library.map(t => t.id)), name: 'New assignment', department: '', title: '', brief: '', guidelines: '', driveLink: '', dueDays: a.defaultDueDays }] })} className={K_BTN}><Plus className="h-4 w-4" />Add a ready-made assignment</button>
-            </section>
-            <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Documents">
-                <div>
-                    <h2 className={H}>Documents after selection</h2>
-                    <p className="mt-0.5 text-sm text-text-secondary">&quot;Ask for documents&quot; on a candidate sends a WhatsApp with their own upload page; each file comes straight into the system for HR to verify.</p>
-                </div>
-                <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block"><span className={K_LABEL}>WhatsApp template</span>
-                        <select value={docs.whatsappTemplateId} onChange={e => onChange({ ...value, documents: { ...docs, whatsappTemplateId: e.target.value } })} className={`${INPUT} mt-1`}>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-                    {rows('Documents to ask for', docs.items, items => onChange({ ...value, documents: { ...docs, items } }))}
-                </div>
             </section>
             <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Offer">
                 <div>
