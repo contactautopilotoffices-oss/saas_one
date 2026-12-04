@@ -13,6 +13,8 @@ import type { CapabilityDomain } from '@/frontend/types/rbac';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import CapabilityWrapper from '../auth/CapabilityWrapper';
 import { useAuth } from '@/frontend/context/AuthContext';
+import { LIFECYCLE_ROLES } from '@/backend/lib/hr/lifecycle';
+import { SETTLEMENT_READ_ROLES } from '@/backend/lib/hr/lifecycleAccess';
 import FeedbackModal from '../ui/FeedbackModal';
 import { isBdSuperAdmin as checkBdSuperAdmin } from '@/frontend/constants/bdSuperAdmins';
 import SignOutModal from '../ui/SignOutModal';
@@ -87,6 +89,9 @@ export default function DashboardSidebar({
         )
     );
     const isHrRole = HR_SIDEBAR_ROLES.includes(userRole);
+    const hasLifecycleRole = (role: string) => (LIFECYCLE_ROLES as readonly string[]).includes(role.toLowerCase());
+    const canUseLifecycle = !!user && (membership?.all_org_memberships?.some(member => member.org_id === orgId && (hasLifecycleRole(member.role) || (SETTLEMENT_READ_ROLES as readonly string[]).includes(member.role.toLowerCase()))) ||
+        membership?.properties?.some(property => property.organization_id === orgId && hasLifecycleRole(property.role)));
 
     // Finance (Petty Cash + Payment Tracker) now lives in its own Accounts
     // workspace chrome — it is no longer injected into this shared sidebar.
@@ -103,6 +108,7 @@ export default function DashboardSidebar({
                 { label: 'Notes Tracker', href: '/hr-tickets?tab=notes', icon: FileText, domain: 'tickets' as const, group: 'work' },
                 { label: 'Org Reporting Tree', href: '/hr-tickets?tab=tree', icon: GitMerge, domain: 'tickets' as const, group: 'people' },
                 { label: 'Employee Directory', href: '/hr-tickets?tab=directory', icon: Users, domain: 'tickets' as const, group: 'people' },
+                ...(canUseLifecycle ? [{ label: 'Onboarding & Offboarding', href: '/hr-tickets?tab=lifecycle', icon: UserCheck, domain: 'tickets' as const, group: 'people' as const }] : []),
                 { label: 'Identity Reconciliation', href: '/hr-tickets?tab=reconciliation', icon: UserCheck, domain: 'tickets' as const, group: 'people' },
                 { label: 'Admin Config', href: '/hr-tickets?tab=config', icon: Settings, domain: 'tickets' as const, group: 'admin' },
                 { label: 'Analytics', href: '/hr-tickets?tab=analytics', icon: BarChart3, domain: 'tickets' as const, group: 'insights' },
@@ -130,6 +136,10 @@ export default function DashboardSidebar({
             { label: 'HR & Grievances', href: `${dashPath}?tab=grievance`, icon: ShieldCheck, domain: 'tickets' as const, group: 'people' },
             { label: 'Staff', href: orgId ? `/${orgId}/users` : '/users', icon: Users, domain: 'users' as const, group: 'people' },
         ];
+
+        if (canUseLifecycle) {
+            items.push({ label: 'Onboarding & Offboarding', href: '/hr-tickets?tab=lifecycle', icon: UserCheck, domain: 'tickets', group: 'people' });
+        }
 
         if (isAdmin || userRole === 'org_super_admin') {
             items.push({ label: 'AI Automation', href: `${dashPath}?tab=ai_tickets`, icon: Bot, domain: 'dashboards' as const, group: 'insights' });
@@ -165,7 +175,7 @@ export default function DashboardSidebar({
         }
 
         return items;
-    }, [orgId, userRole, isBDRole, isOrgSuperAdmin, membership?.org_role]);
+    }, [orgId, userRole, isBDRole, isOrgSuperAdmin, membership?.org_role, canUseLifecycle]);
 
     // The CRM's own Settings link (CRM admins) is the pinned Settings row now: on CRM routes it opens /crm/settings.
     const CRM_NAV_ITEMS = React.useMemo(() => {

@@ -7,6 +7,8 @@ import { organisationsWithWaiting } from "@/backend/lib/candidates/requisitions"
 import { organisationsWithScreenings, runScreeningJobs } from "@/backend/lib/candidates/screening";
 import { defaultCampaignSenders, organisationsWithOpenCampaigns, processOpenCampaigns } from "@/backend/lib/candidates/outreach-campaigns";
 
+import { runLifecycleReminders } from "@/backend/lib/hr/lifecycleReminders";
+
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
@@ -26,6 +28,9 @@ export async function GET(request: NextRequest) {
   }
   const admin = getCandidatesAdmin();
   const started = Date.now();
+  let lifecycleNotices = 0;
+  try { lifecycleNotices = await runLifecycleReminders(admin, new Date(started), started + 8_000); }
+  catch (error) { console.error("[hr/lifecycle] reminder run failed", error); }
   const totals = { organisations: 0, reminders: 0, escalations: 0, holdChasers: 0, unassigned: 0, interviewReminders: 0, interviewNudges: 0, scorecardChasers: 0, offerNotices: 0 };
   for (const orgId of await organisationsWithWaiting(admin)) {
     if (Date.now() - started > 45_000) break;
@@ -74,5 +79,5 @@ export async function GET(request: NextRequest) {
       console.error(`[candidates] outreach batches failed for ${orgId}`, error);
     }
   }
-  return NextResponse.json({ ok: true, ...totals, screeningChased, screeningNoResponse, outreachSent, ms: Date.now() - started });
+  return NextResponse.json({ ok: true, ...totals, lifecycleNotices, screeningChased, screeningNoResponse, outreachSent, ms: Date.now() - started });
 }

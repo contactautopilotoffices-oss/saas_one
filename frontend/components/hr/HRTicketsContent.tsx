@@ -14,6 +14,9 @@ import TicketCreateModal from '@/frontend/components/hr/TicketCreateModal';
 import HRTicketDetailModal from '@/frontend/components/hr/HRTicketDetailModal';
 import HRKanbanBoard from '@/frontend/components/hr/HRKanbanBoard';
 import HREmployeeDirectory from '@/frontend/components/hr/HREmployeeDirectory';
+import HRLifecycle from '@/frontend/components/hr/HRLifecycle';
+import { LIFECYCLE_ROLES } from '@/backend/lib/hr/lifecycle';
+import { SETTLEMENT_READ_ROLES } from '@/backend/lib/hr/lifecycleAccess';
 import HRReconciliationDashboard from '@/frontend/components/hr/HRReconciliationDashboard';
 import HRAdminConfigPanel from '@/frontend/components/hr/HRAdminConfigPanel';
 import HRAnalyticsDashboard from '@/frontend/components/hr/HRAnalyticsDashboard';
@@ -44,7 +47,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         );
     }, [orgId, membership, user]);
 
-    const [activeTab, setActiveTab] = useState<'tickets' | 'notes' | 'tree' | 'directory' | 'reconciliation' | 'config' | 'analytics' | 'tasks' | 'meeting_assistant' | 'assessments'>(() => {
+    const [activeTab, setActiveTab] = useState<'tickets' | 'notes' | 'tree' | 'directory' | 'reconciliation' | 'config' | 'analytics' | 'tasks' | 'meeting_assistant' | 'assessments' | 'lifecycle'>(() => {
         const tabParam = searchParams?.get('subtab') || searchParams?.get('tab');
         const allowed = ['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments', 'meeting_assistant'];
         if (tabParam && allowed.includes(tabParam)) return tabParam as any;
@@ -118,6 +121,10 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
     // Only Org Super Admin & HR may inspect every assignee; everyone else (incl. Ops Super Admin) inspects only their reportee tree
     const canInspectAllAssignees = ['org_super_admin', 'master_admin', 'super_admin'].includes(userRole) || isHrRole;
     const isHrAdmin = canViewOrgWide;
+    const hasLifecycleRole = (role: string) => (LIFECYCLE_ROLES as readonly string[]).includes(role.toLowerCase());
+    const assignedLifecycleLink = !!searchParams.get('case') && !!membership?.all_org_memberships?.some(member => member.org_id === resolvedOrgId && !/tenant|vendor|client/i.test(member.role));
+    const canUseLifecycle = !!user && (assignedLifecycleLink || membership?.all_org_memberships?.some(member => member.org_id === resolvedOrgId && (hasLifecycleRole(member.role) || (SETTLEMENT_READ_ROLES as readonly string[]).includes(member.role.toLowerCase()))) ||
+        membership?.properties?.some(property => property.organization_id === resolvedOrgId && hasLifecycleRole(property.role)));
     // Owner 2026-10-29: the HR team's Meeting Assistant — the same roles the server accepts for the 'hr' space
     const canUseMeetingAssistant = ['hr', 'hr_head', 'hr_manager', 'hr_ops'].includes(userRole);
     const isManager = ['manager', 'reporting_manager', 'soft_service_manager', 'soft_service_supervisor', 'property_admin', 'building_admin', 'mst_manager', 'supervisor', 'ops_super_admin', 'org_admin'].includes(userRole);
@@ -343,8 +350,10 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         const filterParam = searchParams.get('filter');
         const ticketIdParam = searchParams.get('ticketId');
 
-        if (tabParam && (['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments'].includes(tabParam) || (tabParam === 'meeting_assistant' && canUseMeetingAssistant))) {
+        if (tabParam && (['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments'].includes(tabParam) || (tabParam === 'meeting_assistant' && canUseMeetingAssistant) || (tabParam === 'lifecycle' && canUseLifecycle))) {
             setActiveTab(tabParam as any);
+        } else if (!canUseLifecycle) {
+            setActiveTab(current => current === 'lifecycle' ? 'tickets' : current);
         }
         if (actionParam === 'create') {
             setIsCreateOpen(true);
@@ -364,14 +373,15 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
             }
         }
         setSelectedPropertyId(propertyParam || 'all');
-    }, [searchParams, canViewOrgWide, isManager, canUseMeetingAssistant]);
+    }, [searchParams, canViewOrgWide, isManager, canUseMeetingAssistant, canUseLifecycle]);
 
-    const handleNavigationTabSwitch = React.useCallback((newTab: 'tickets' | 'notes' | 'tree' | 'directory' | 'reconciliation' | 'config' | 'analytics' | 'tasks' | 'meeting_assistant') => {
+    const handleNavigationTabSwitch = React.useCallback((newTab: 'tickets' | 'notes' | 'tree' | 'directory' | 'reconciliation' | 'config' | 'analytics' | 'tasks' | 'meeting_assistant' | 'lifecycle') => {
         setActiveTab(newTab);
         if (typeof window !== 'undefined') {
             const currentPath = window.location.pathname;
             const params = new URLSearchParams(window.location.search);
             if (currentPath.includes('/hr-tickets')) {
+                params.delete('subtab');
                 params.set('tab', newTab);
                 window.history.replaceState(null, '', `${currentPath}?${params.toString()}`);
             } else {
@@ -1378,7 +1388,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                             <ShieldCheck className="w-5 h-5" />
                         </div>
                         <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight">
-                            {activeTab === 'assessments' ? 'Assessments' : activeTab === 'tasks' ? 'Task Manager' : activeTab === 'meeting_assistant' ? 'Meeting Assistant' : activeTab === 'notes' ? 'HR Notes & Remarks Ledger' : activeTab === 'tree' ? 'Organization Reporting Tree & Workload Inspector' : isHrAdmin ? 'HR Helpdesk & Grievances' : isManager ? 'Team Grievance Requests' : 'My Requests & Grievances'}
+                            {activeTab === 'lifecycle' && canUseLifecycle ? 'HR Lifecycle' : activeTab === 'assessments' ? 'Assessments' : activeTab === 'tasks' ? 'Task Manager' : activeTab === 'meeting_assistant' ? 'Meeting Assistant' : activeTab === 'notes' ? 'HR Notes & Remarks Ledger' : activeTab === 'tree' ? 'Organization Reporting Tree & Workload Inspector' : isHrAdmin ? 'HR Helpdesk & Grievances' : isManager ? 'Team Grievance Requests' : 'My Requests & Grievances'}
                         </h1>
                     </div>
                 </div>
@@ -1396,7 +1406,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
             </div>
 
             {/* HR Console Navigation Tabs (Visible for Org Super Admin and HR Team). */}
-            {canViewOrgWide && (
+            {(canViewOrgWide || canUseLifecycle) && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-b border-slate-200 dark:border-slate-800">
                     <button
                         type="button"
@@ -1411,6 +1421,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                         <span>Requests & Grievances</span>
                     </button>
 
+                    {canViewOrgWide && <>
                     <button
                         type="button"
                         onClick={() => handleNavigationTabSwitch('notes')}
@@ -1450,6 +1461,21 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                         <span>Employee Directory</span>
                     </button>
 
+                    </>}
+                    {canUseLifecycle && <button
+                        type="button"
+                        aria-pressed={activeTab === 'lifecycle'}
+                        onClick={() => handleNavigationTabSwitch('lifecycle')}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shrink-0 ${
+                            activeTab === 'lifecycle'
+                                ? 'bg-[#587e85] text-white shadow-xs'
+                                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                    >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Onboarding &amp; Offboarding</span>
+                    </button>}
+                    {canViewOrgWide && <>
                     <button
                         type="button"
                         onClick={() => handleNavigationTabSwitch('reconciliation')}
@@ -1488,6 +1514,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                         <Layers className="w-3.5 h-3.5" />
                         <span>Analytics</span>
                     </button>
+                    </>}
                 </div>
             )}
 
@@ -2660,6 +2687,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                     <HREmployeeDirectory orgId={orgId} cachedEmployees={employeesList} />
                 </div>
             )}
+            {canUseLifecycle && activeTab === 'lifecycle' && <HRLifecycle key={`${resolvedOrgId}:${user?.id}`} orgId={resolvedOrgId} initialCase={searchParams.get('case')} />}
             {visitedTabs.has('reconciliation') && (
                 <div className={activeTab === 'reconciliation' ? 'block' : 'hidden'}>
                     <HRReconciliationDashboard orgId={orgId} />
