@@ -24,7 +24,7 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
   const calculated = ctcSnapshot(row.breakup);
   const g = !review && row.breakup
     ? breakupGroups(row.breakup, calculated ? CTC_ROWS : (await loadRecruitmentConfig(client, row.organization_id)).outreach.offer) : null;
-  const d = g ? { ...row.details, proposedCtc: String(g.gross * 12 + g.benefitsTotal), proposedSalary: String(g.net) } : row.details;
+  const d = g ? { ...row.details, proposedCtc: String(g.annualCtc), proposedSalary: String(g.net) } : row.details;
   const hike = salaryHike(d.previousCtc, d.proposedCtc);
   const fields = review ? Object.keys(APPROVAL_FIELDS) : ['profile', 'previousSalary', ...(!calculated ? ['proposedSalary'] : []), 'previousCtc', 'proposedCtc', 'joiningDate'];
   const configured = review ? d._form?.filter(field => field.visible) : undefined;
@@ -34,6 +34,10 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
   };
   const values: [string, unknown][] = configured ? configured.map(({ key, label }) => [label, formatValue(key)])
     : (fields as (keyof typeof APPROVAL_FIELDS)[]).filter(key => d[key]).map(key => [APPROVAL_FIELDS[key], formatValue(key)]);
+  if (review && (d.performanceBonus || d.joiningBonus)) {
+    values.push(['Performance bonus (per year)', formatValue('performanceBonus')], ['Joining bonus (one-time)', formatValue('joiningBonus')]);
+    if (configured) values.push(['First-year CTC', formatValue('proposedCtc')]);
+  }
   if (!configured && hike !== null) values.push(['CTC hike', `${hike.toFixed(1)}%`]);
   const open = review ? row.state === 'pending' && (link.test || member.stage === 'pending_approval') : row.state === 'approved' && !row.salary_response && member.stage === 'approval_granted';
   const choices = review ? [['approved', 'Approve'], ['rejected', 'Reject'], ['changes', 'Send back for changes']] : [['agreed', 'I agree to the proposed salary'], ['changes', 'I’d like to discuss changes']];
@@ -46,8 +50,8 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
     const group = (label: string, rows: [string, number][]) => rows.length ? `<h3>${label}</h3>${table(rows.map(([k, v]) => [k, inr(v)]))}` : '';
     const when = row.salary_meeting_at ? `<p>${esc(istText(new Date(row.salary_meeting_at)))}</p>` : '';
     const meeting = row.meeting_url && row.meeting_url.startsWith('https://') ? `${when}<p><a class="rf-secondary" href="${esc(row.meeting_url)}" rel="noreferrer">Join salary discussion meeting</a></p>` : '';
-    salary = `<section class="rf-card"><h2>Salary annexure</h2>${group('Monthly earnings', g.earnings)}${group('Monthly deductions', g.deductions)}${group('Annual benefits', g.benefits)}
-      ${table([['Monthly gross', inr(g.gross)], [g.netLabel, inr(g.net)], ['Annual CTC', inr(g.gross * 12 + g.benefitsTotal)]])}${meeting}</section>`;
+    salary = `<section class="rf-card"><h2>Salary annexure</h2>${group('Monthly earnings', g.earnings)}${group('Monthly deductions', g.deductions)}${group('Annual benefits', g.benefits)}${group('Annual bonuses', g.bonuses)}
+      ${table([['Monthly gross', inr(g.gross)], [g.netLabel, inr(g.net)], ['Annual CTC', inr(g.annualCtc)]])}${meeting}</section>`;
   }
   const response = review ? row.state === 'pending' ? 'This request is closed.' : `Response recorded · ${row.state === 'changes' ? 'Sent back for changes' : row.state}`
     : row.salary_response === 'agreed' ? 'You agreed to the proposed salary.' : row.salary_response === 'changes' ? 'HR received your request to discuss changes.' : 'This discussion is closed.';

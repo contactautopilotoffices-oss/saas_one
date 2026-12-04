@@ -61,7 +61,10 @@ export async function removePersonData(client: SupabaseClient, orgId: string, by
   if (start.error?.code === "PGRST202" || start.error?.code === "42883") {
     throw new CandidateActionError(503, "Apply the recruitment candidate removal migration before removing data.");
   }
-  if (start.error) throw new CandidateActionError(500, "Couldn't start candidate removal. Please retry.");
+  if (start.error) {
+    console.error("[candidates] recruitment_remove_candidate start failed", { code: start.error.code });
+    throw new CandidateActionError(500, "Couldn't start candidate removal. Please retry.");
+  }
   if (!start.data) throw new CandidateActionError(404, "Candidate not found.");
   if (start.data.complete) return { records: mergedRecords };
   const files = start.data.files as { bucket: string; path: string }[];

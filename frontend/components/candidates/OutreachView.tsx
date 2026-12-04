@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, Copy, ExternalLink, FileText, Inbox, Link2, PanelRi
 import type { ApplicationEntry } from '@/backend/lib/candidates/applications';
 import type { CampaignSendEntry, CampaignSummary } from '@/backend/lib/candidates/outreach-campaigns';
 import {
-    APPLICATION_FIELD_TYPES, REQUIRED_TARGETS, hasApplicationChoices,
+    APPLICATION_FIELD_TYPES, REQUIRED_TARGETS, hasApplicationChoices, isScorecardWhatsAppTemplate,
     type ApplicationField, type ApplicationTarget, type OutreachSettings, type OutreachTemplate, type Placeholder,
 } from '@/backend/lib/candidates/outreach-settings';
 import type { Position } from '@/backend/lib/candidates/types';
@@ -569,6 +569,11 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
                     </label>
                     <label className="block"><span className={K_LABEL}>WhatsApp reminder (the day before)</span>
                         <select value={iv.reminderTemplateId} onChange={e => setI({ reminderTemplateId: e.target.value })} className={`${INPUT} mt-1`}><option value="">No WhatsApp reminder</option>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+                    </label>
+                    <label className="block"><span className={K_LABEL}>WhatsApp scorecard after completion</span>
+                        <select value={iv.scorecardTemplateId} onChange={e => setI({ scorecardTemplateId: e.target.value })} className={`${INPUT} mt-1`}>
+                            <option value="">Email only</option>{wa.filter(isScorecardWhatsAppTemplate).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
                     </label>
                     <label className="block"><span className={K_LABEL}>Guidelines for a video interview, one per line</span><textarea value={iv.guidelinesOnline.join('\n')} onChange={e => setI({ guidelinesOnline: lines(e.target.value) })} rows={5} className={`${K_AREA} mt-1`} /></label>
                     <label className="block"><span className={K_LABEL}>Guidelines for an in-person interview, one per line</span><textarea value={iv.guidelinesInPerson.join('\n')} onChange={e => setI({ guidelinesInPerson: lines(e.target.value) })} rows={5} className={`${K_AREA} mt-1`} /></label>

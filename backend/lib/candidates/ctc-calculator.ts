@@ -30,6 +30,7 @@ export const CTC_ROWS = {
     deductions: ['Employee PF', 'Employee ESI', 'Professional tax (monthly average)', 'Employee welfare fund (monthly average)', 'TDS (estimated)', 'Other deductions', 'Professional tax'],
     benefits: ['Employer PF', 'Employer ESI', 'PF administration and EDLI', 'Medical insurance', 'Employer welfare fund', 'Gratuity', 'Other benefits', 'Annual CTC rounding adjustment'],
 };
+export const CTC_BONUSES = { performanceBonus: 'Performance bonus', joiningBonus: 'Joining bonus (one-time)' } as const;
 const [BASIC, VDA, HRA, LTA, BONUS, PERSONAL] = CTC_ROWS.earnings;
 const [PF, ESI, , , , OTHER_DEDUCTION, PT] = CTC_ROWS.deductions;
 const [ER_PF, ER_ESI, ADMIN, MEDICAL, , , , ADJUSTMENT] = CTC_ROWS.benefits;
@@ -45,7 +46,7 @@ export function ctcTotals(lines: CtcBreakup) {
     const gross = total(CTC_ROWS.earnings, lines);
     const deductions = total(CTC_ROWS.deductions, lines);
     const benefits = total(CTC_ROWS.benefits, lines);
-    return { gross, deductions, benefits, net: ctcRound(gross - deductions), annual: ctcRound(gross * 12 + benefits) };
+    return { gross, deductions, benefits, net: ctcRound(gross - deductions), annual: ctcRound(gross * 12 + benefits + total(Object.values(CTC_BONUSES), lines)) };
 }
 
 export function balancePersonalAllowance(lines: CtcBreakup, annual: number): CtcBreakup | null {
@@ -80,6 +81,8 @@ export type CtcInputs = {
     employeeEsiOverride?: number;
     ptOverride?: number;
     otherDeductions: number;
+    performanceBonus?: number;
+    joiningBonus?: number;
 };
 
 export const CTC_MODES = {
@@ -141,6 +144,8 @@ function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
         [CTC_SNAPSHOT]: 1, [BASIC]: basic, [VDA]: input.vda, [HRA]: hra, [LTA]: lta, [BONUS]: bonus, [PERSONAL]: personal,
         [PF]: employeePf, [ESI]: employeeEsi, [PT]: pt, [OTHER_DEDUCTION]: input.otherDeductions,
         [ER_PF]: employerPf * 12, [ER_ESI]: employerEsi * 12, [ADMIN]: admin * 12, [MEDICAL]: input.mediclaim * 12,
+        ...(input.performanceBonus ? { [CTC_BONUSES.performanceBonus]: input.performanceBonus } : {}),
+        ...(input.joiningBonus ? { [CTC_BONUSES.joiningBonus]: input.joiningBonus } : {}),
     };
 }
 
@@ -158,8 +163,11 @@ export function calculateCompensation({ mode, target, previousAnnual = 0, previo
     if (mode === 'gross') return amount > 0 ? result(amount) : null;
     if (mode === 'grossHike') return previousGross > 0 && amount > -100 ? result(previousGross * (1 + amount / 100)) : null;
     if ((mode === 'ctcHike' || mode === 'ctcIncrease') && previousAnnual <= 0) return null;
-    const metric = ctcTargetMonthly({ mode, target, previousAnnual, hikePercent, ctcIncrease });
-    if (metric <= 0) return null;
+    const targetMonthly = ctcTargetMonthly({ mode, target, previousAnnual, hikePercent, ctcIncrease });
+    if (targetMonthly <= 0) return null;
+    const bonusMonthly = mode === 'net' ? 0 : ((input.performanceBonus ?? 0) + (input.joiningBonus ?? 0)) / 12;
+    const metric = targetMonthly - bonusMonthly;
+    if (metric <= 0) return { ...result(0), issue: 'The bonuses must be less than the first-year CTC target.' };
 
     // Excel rows 48–71 use 24 midpoints and then round the final gross to whole rupees.
     let low = 0;
@@ -173,7 +181,16 @@ export function calculateCompensation({ mode, target, previousAnnual = 0, previo
         if (value < metric) low = gross;
         else high = gross;
     }
-    return result(Math.round(gross));
+    const calculated = result(Math.round(gross));
+    const annual = ctcRound(targetMonthly * 12);
+    if (bonusMonthly && !calculated.issue && Math.abs(annual - ctcTotals(calculated.lines).annual) <= CTC_MAX_ROUNDING) {
+        const lines = balancePersonalAllowance(calculated.lines, annual);
+        if (lines) {
+            const totals = ctcTotals(lines);
+            if (totals.gross >= input.basicFloor + input.vda && totals.net >= 0) return { ...calculated, lines, targetGross: totals.gross };
+        }
+    }
+    return calculated;
 }
 
 export function ctcTargetMonthly({ mode, target, previousAnnual = 0, hikePercent, ctcIncrease }: CtcScenario) {

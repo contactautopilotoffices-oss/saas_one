@@ -94,6 +94,7 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                                         {group('Earnings (per month)', page.breakup.earnings, ['Gross per month', page.breakup.gross])}
                                         {group('Deductions (per month)', page.breakup.deductions, [page.breakup.netLabel, page.breakup.net])}
                                         {group('Benefits (per year)', page.breakup.benefits)}
+                                        {group('Annual bonuses', page.breakup.bonuses)}
                                         {group('Other', page.breakup.other)}
                                     </table>
                                 </section>

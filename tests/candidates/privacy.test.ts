@@ -37,6 +37,7 @@ test("candidate removal closes links, retries failed storage, and erases only th
       "20261122000005_candidate_assessments.sql",
       "20261126000004_interview_analysis_consent.sql",
       "20261128000003_recruitment_candidate_removal.sql",
+      "20261204000003_recruitment_removal_enrichment.sql",
     ]) await db.exec(readFileSync(`supabase/migrations/${migration}`, "utf8"));
     const { rows: privileges } = await db.query(`select
       has_function_privilege('authenticated', 'public.recruitment_remove_candidate(uuid,uuid,uuid,text,jsonb)', 'EXECUTE') as browser,
@@ -83,6 +84,7 @@ test("candidate removal closes links, retries failed storage, and erases only th
     assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 1 });
     assert.deepEqual(await removePersonData(client, ORG, by, record.candidateId, "Request received"), { records: 0 });
     assert.deepEqual(deleted, [`${ORG}/resume.pdf`]);
+    assert.equal((await db.query("select id from candidate_actions where candidate_id = $1", [record.candidateId])).rows.length, 0);
     assert.deepEqual((await db.query("select full_name, email from public.candidates where id = $1", [record.candidateId])).rows, [{ full_name: "Removed on request", email: null }]);
     assert.deepEqual((await db.query("select alternate_phone,state,date_of_birth,current_ctc,certifications from candidates where id=$1",[record.candidateId])).rows,[{alternate_phone:null,state:null,date_of_birth:null,current_ctc:null,certifications:[]}]);
     assert.ok((await db.query<{legacy_notes:string|null}>("select legacy_notes from candidate_applications where candidate_id=$1",[record.candidateId])).rows.every(row=>row.legacy_notes===null));

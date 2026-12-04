@@ -114,6 +114,7 @@ export const PLACEHOLDERS = {
   documents_link: "The candidate's own link to upload their documents",
   loi_link: "The candidate's own link to the letter of intent (the salary breakup, Accept / Decline)",
   approval_link: 'The assigned reviewer’s candidate approval link',
+  scorecard_link: 'The assigned interviewer’s personal scorecard link',
 } as const;
 export type Placeholder = keyof typeof PLACEHOLDERS;
 
@@ -129,6 +130,12 @@ export interface OutreachTemplate {
   subject?: string;
   /** Email: the text sent. WhatsApp: what the approved template says (the preview), with placeholders. */
   body: string;
+}
+
+const SCORECARD_PARAMETERS: readonly Placeholder[] = ['first_name', 'full_name', 'candidate_name', 'role', 'round', 'interview_time', 'company', 'scorecard_link'];
+export function isScorecardWhatsAppTemplate(template: OutreachTemplate): template is OutreachTemplate & { campaign: string } {
+  return template.channel === 'whatsapp' && !!template.campaign && !!template.params?.includes('scorecard_link')
+    && template.params.every(param => SCORECARD_PARAMETERS.includes(param));
 }
 
 const BASE_TEMPLATES: OutreachTemplate[] = [
@@ -334,12 +341,14 @@ export interface InterviewConfig {
   /** The WhatsApp invite and reminder ("" = none on WhatsApp). */
   inviteTemplateId: string;
   reminderTemplateId: string;
+  scorecardTemplateId: string;
   guidelinesOnline: string[];
   guidelinesInPerson: string[];
 }
 export const DEFAULT_INTERVIEW: InterviewConfig = {
   inviteTemplateId: "wa_interview_invite",
   reminderTemplateId: "wa_interview_reminder",
+  scorecardTemplateId: "",
   guidelinesOnline: [
     "Use earphones",
     "Sit in a quiet place with good light and a steady internet connection",
@@ -470,6 +479,7 @@ const ScreeningInput = z.object({
 const InterviewInput = z.object({
   inviteTemplateId: z.string().regex(KEY),
   reminderTemplateId: z.string().regex(KEY),
+  scorecardTemplateId: z.string().regex(KEY).default(""),
   guidelinesOnline: z.array(z.string().trim().min(1).max(200)).max(15),
   guidelinesInPerson: z.array(z.string().trim().min(1).max(200)).max(15),
 });
@@ -615,6 +625,9 @@ export function validateOutreachSettings(body: unknown): OutreachSettings {
 
   if (!has(s.interview.inviteTemplateId || null, "whatsapp")) throw new SettingsError("The interview invite points to a WhatsApp template that is not in the list.");
   if (!has(s.interview.reminderTemplateId || null, "whatsapp")) throw new SettingsError("The interview reminder points to a WhatsApp template that is not in the list.");
+  if (s.interview.scorecardTemplateId && !s.templates.filter(isScorecardWhatsAppTemplate).some(t => t.id === s.interview.scorecardTemplateId)) {
+    throw new SettingsError("Choose a WhatsApp campaign with the scorecard_link parameter and supported interview fields.");
+  }
   if (!has(s.rejectionEmailTemplateId || null, "email")) throw new SettingsError("The rejection email points to an email template that is not in the list.");
   if (!has(s.assignment.whatsappTemplateId || null, "whatsapp")) throw new SettingsError("Assignments point to a WhatsApp template that is not in the list.");
   if (!has(s.documents.whatsappTemplateId || null, "whatsapp")) throw new SettingsError("Documents point to a WhatsApp template that is not in the list.");
