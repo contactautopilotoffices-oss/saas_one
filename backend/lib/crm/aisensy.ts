@@ -26,6 +26,17 @@ export interface SendResult {
     ok: boolean;
     error?: string;
     detail?: string;
+    /**
+     * Exactly what AiSensy answered, kept on success as well as on failure.
+     *
+     * Accepting a request is not the same as Meta delivering it: a template
+     * that is not approved, or an API campaign that is not Live, can still
+     * come back 200. Without the body there is no way to tell afterwards
+     * whether a stamped send reached a phone, which is the question that
+     * matters when someone says nothing arrived.
+     */
+    response?: string;
+    status?: number;
 }
 
 /**
@@ -61,15 +72,16 @@ export async function sendWhatsapp(opts: {
         });
 
         const text = await res.text().catch(() => '');
+        const response = text.slice(0, 500);
         if (!res.ok) {
-            return { ok: false, error: `AiSensy returned ${res.status}`, detail: text.slice(0, 300) };
+            return { ok: false, error: `AiSensy returned ${res.status}`, detail: response, response, status: res.status };
         }
         // AiSensy answers 200 with a body that can still describe a failure,
         // so a success string is required rather than assumed.
         if (/error|failed|invalid/i.test(text) && !/success/i.test(text)) {
-            return { ok: false, error: 'AiSensy rejected the send', detail: text.slice(0, 300) };
+            return { ok: false, error: 'AiSensy rejected the send', detail: response, response, status: res.status };
         }
-        return { ok: true };
+        return { ok: true, response, status: res.status };
     } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : 'Could not reach AiSensy' };
     }
