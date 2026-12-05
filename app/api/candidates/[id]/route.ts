@@ -42,7 +42,7 @@ export async function GET(request: Request, { params }: Params) {
       record.phone = null;
     }
     record.trackerValues = await savedTrackerValues(auth.admin, auth.orgId, record.id, record.sheetId);
-    return NextResponse.json({ record, canRemoveData: resolveCandidateAccess(auth.roles, "remove_data") });
+    return NextResponse.json({ record, canRemoveData: resolveCandidateAccess(auth.roles, "candidate_data") });
   } catch (error) {
     return errorResponse(error, "Couldn't load the candidate");
   }

@@ -50,6 +50,7 @@ test('assessment buttons, meeting notes and hidden HR bot on desktop and phone',
               interviewStatus = body.status;
               return Response.json({ status: interviewStatus, told: 1 });
             }
+            if (body.action === 'whatsapp') return Response.json({ sentByWhatsApp: true });
             return Response.json(body.action === 'copy' ? { url: 'https://app.test/score/card' } : { email: 'alex@example.test' });
           }
           if (url.pathname.endsWith('/meeting/join')) return Response.json({ success: true, meeting: { id: 'meeting', title: 'Interview: Asha', status: 'ready', purpose: 'interview', scheduledFor: null, confidential: false, hostName: 'HR', isHost: true, open: false, startedAt: null, problem: null }, setup: [] });
@@ -93,10 +94,13 @@ test('assessment buttons, meeting notes and hidden HR bot on desktop and phone',
       await page.waitForFunction(() => window.copiedScorecard === 'https://app.test/score/card');
       await page.getByRole('button', { name: 'Resend by email' }).click();
       assert.deepEqual(await page.evaluate(() => window.sends.map(({ action, scorecardId }) => [action, scorecardId])), [['copy', 'card'], ['email', 'card']]);
+      assert.equal(await page.getByRole('button', { name: 'Resend by WhatsApp', exact: true }).count(), 0);
       await page.getByLabel('Scorecard delivery', { exact: true }).selectOption('whatsapp');
       await page.getByRole('button', { name: 'Done', exact: true }).click();
       await page.getByRole('button', { name: 'Done', exact: true }).waitFor({ state: 'detached' });
       assert.deepEqual(await page.evaluate(() => window.sends.at(-1)), { orgId: 'org', id: 'follow-up', status: 'done', scorecardChannel: 'whatsapp' });
+      await page.getByRole('button', { name: 'Resend by WhatsApp', exact: true }).click();
+      assert.deepEqual(await page.evaluate(() => window.sends.at(-1)), { orgId: 'org', scorecardId: 'card', action: 'whatsapp' });
       await page.getByText('Meeting notes', { exact: true }).click();
       await page.getByText('Proceed to L2.', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Read interview analysis' }).click();

@@ -483,10 +483,10 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
     const [scorecardChannel, setScorecardChannel] = useState('email');
     if (!i.followUpId) return null;
     const status = i.status ?? 'scheduled';
-    const share = async (scorecardId: string, action: 'copy' | 'email' | 'invite') => {
+    const share = async (scorecardId: string, action: 'copy' | 'email' | 'invite' | 'whatsapp') => {
         setBusy(true);
         try {
-            const res = await api<{ url?: string; email?: string; sent?: InterviewSend }>('/api/candidates/interviews/follow-up', { json: { orgId, scorecardId, action } });
+            const res = await api<{ url?: string; email?: string; sent?: InterviewSend; sentByWhatsApp?: boolean }>('/api/candidates/interviews/follow-up', { json: { orgId, scorecardId, action } });
             if (!res.ok) { notify(res.error, 'error'); return; }
             if (res.data.sent) {
                 const sent = res.data.sent;
@@ -503,6 +503,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                     notify('Select and copy the scorecard link below.', 'info');
                 }
             } else if (res.data.email) notify(`Scorecard link emailed to ${res.data.email}`, 'success');
+            else if (res.data.sentByWhatsApp) notify('Scorecard link sent by WhatsApp', 'success');
         } finally { setBusy(false); }
     };
     const patch = async (json: Record<string, unknown>, done: string) => {
@@ -590,6 +591,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                                     {(status === 'scheduled' || status === 'done') && <span className="ml-2 inline-flex flex-wrap gap-1">
                                         <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'copy')}>Copy scorecard link</button>
                                         <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'email')}>Resend by email</button>
+                                        {status === 'done' && <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'whatsapp')}>Resend by WhatsApp</button>}
                                         {status === 'scheduled' && <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'invite')}>Resend invite</button>}
                                     </span>}
                                     {manualCopy?.id === c.id && <input readOnly value={manualCopy.url} aria-label={`Scorecard link for ${c.panelName ?? 'interviewer'}`} onFocus={e => e.currentTarget.select()} className={`${INPUT} mt-1 w-full`} />}

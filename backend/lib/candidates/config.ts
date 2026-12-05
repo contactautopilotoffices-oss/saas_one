@@ -3,11 +3,8 @@ import { EMBEDDING_MODEL as GEMINI_EMBEDDING_MODEL } from "@/backend/lib/hr-assi
 
 import type { CriterionKey } from "./types";
 
-/**
- * Who may use Candidate Search: these active organization_memberships roles in THAT organisation, or a master admin.
- * Owner 2026-11-02: every HR login can search, add, edit and delete; the tab lives in the Tech console for now.
- */
-export const CANDIDATE_ACCESS_ROLES = ["hr", "hr_head", "hr_manager", "hr_ops", "recruiter"] as const;
+export const HR_ROLES: readonly string[] = ["hr", "hr_head", "hr_manager", "hr_ops"];
+export const CANDIDATE_ACCESS_ROLES = [...HR_ROLES, "recruiter"] as const;
 
 /**
  * Meaning-search embeddings: which provider is chosen by the environment variable EMBEDDING_PROVIDER (owner

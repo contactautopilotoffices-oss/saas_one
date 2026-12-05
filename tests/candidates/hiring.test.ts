@@ -283,7 +283,7 @@ describe("the hiring flow after booking", () => {
     await assert.rejects(interviewsBetween(client, ORG, new Date("2026-01-01"), new Date("2026-03-01")), /42 days/);
   });
 
-  it('sends the personal scorecard by WhatsApp only to pending interviewers', async () => {
+  it('sends and resends the personal scorecard by WhatsApp only to pending interviewers', async () => {
     const id = '22222222-2222-4222-8222-222222222225';
     const cards = await fileInterview(client, ORG, ME, {
       id, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: 'L1', atLocal: '2026-11-23T16:00', mode: 'in_person', venue: null,
@@ -311,8 +311,17 @@ describe("the hiring flow after booking", () => {
       ...outreach,
       interview: { ...outreach.interview, scorecardTemplateId: templateId },
     });
+    await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), /Mark the interview Done/);
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, status, whatsapp), { status: 'done', told: 1 });
-    assert.deepEqual(messages, [['919876500024', 'hr_interview_scorecard_v1', 'Priya', 'L1', 'Accounts Executive', `https://app.test/score/${cards.get(PANEL)}`]]);
+    const sentScorecard = ['919876500024', 'hr_interview_scorecard_v1', 'Priya', 'L1', 'Accounts Executive', `https://app.test/score/${cards.get(PANEL)}`];
+    assert.deepEqual(messages, [sentScorecard]);
+    await assert.rejects(shareScorecard(client, PANEL, cards.get(PANEL), 'whatsapp', whatsapp), /no longer there/);
+    await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL2), 'whatsapp', whatsapp), /already submitted/);
+    assert.deepEqual(await shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), { sentByWhatsApp: true });
+    assert.deepEqual(messages, [sentScorecard, sentScorecard]);
+    await db.query('update users set phone=null where id=$1', [PANEL]);
+    await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), /no valid mobile number/);
+    assert.equal(messages.length, 2);
     assert.equal(sent.length, 0);
   });
 });

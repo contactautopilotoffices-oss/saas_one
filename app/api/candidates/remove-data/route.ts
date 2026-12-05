@@ -13,7 +13,7 @@ export const maxDuration = 60;
 /** Snapshot the archived records matching the Candidates view before confirmation. */
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  const auth = await requireCandidateAccess(params.get("orgId"), "remove_data");
+  const auth = await requireCandidateAccess(params.get("orgId"), "candidate_data");
   if (auth.error) return auth.error;
   const sheetId = params.get("sheetId");
   if (sheetId && sheetId !== "manual" && sheetId !== "resume" && !UUID.test(sheetId)) {
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId, "remove_data");
+  const auth = await requireCandidateAccess(body.orgId, "candidate_data");
   if (auth.error) return auth.error;
   const limited = rateLimited(body.recordIds === undefined ? "write" : "archive-erasure", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
