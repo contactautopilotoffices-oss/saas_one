@@ -4,7 +4,7 @@ import React from 'react';
 import { usePathname, useParams, useSearchParams } from 'next/navigation';
 import {
     LayoutDashboard, Users, Ticket, Package, Settings, Menu, GitMerge, Calendar, ShoppingCart, UsersRound, BarChart3,
-    FileUp, Bot, CalendarDays, Droplets, Coffee, Sparkles, ClipboardList, Target, TrendingUp,
+    FileUp, Bot, CalendarDays, Droplets, Coffee, Sparkles, ClipboardList, ListTodo, Target, TrendingUp,
     BellRing, HelpCircle, Megaphone, Radio, BookOpen, Smartphone, MessageSquarePlus,
     ShieldCheck, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch, Wallet, Briefcase,
 } from 'lucide-react';
@@ -29,6 +29,7 @@ import type { ShellGroupId } from './shell/shellLook';
  * because other screens (Recruitment) still read it.
  */
 export const HR_SIDEBAR_ROLES = ['hr', 'hr_head', 'hr_manager', 'hr_ops'];
+export const EXIT_MANAGEMENT_SIDEBAR_ROLES = ['org_super_admin', 'director', 'super_admin', 'hr_admin', 'org_admin', 'ops_super_admin', 'admin', 'owner', 'property_admin', 'manager_executive'];
 
 interface DashboardSidebarProps {
     isOpen?: boolean;
@@ -175,6 +176,7 @@ export default function DashboardSidebar({
             { label: 'Follow Ups', href: '/crm/followups', icon: BellRing, group: 'work' },
             { label: 'Calendar', href: '/crm/calendar', icon: Calendar, group: 'work' },
             { label: 'Tasks', href: '/crm/tasks', icon: ClipboardList, group: 'work' },
+            { label: 'Task Manager', href: '/crm/task-manager', icon: ListTodo, group: 'work' },
             { label: 'Target', href: '/crm/target', icon: Target, group: 'insights' },
             { label: 'AI Copilot', href: '/crm/ai', icon: Sparkles, group: 'insights' },
             { label: 'Performance', href: '/crm/performance', icon: TrendingUp, group: 'insights' },
@@ -190,6 +192,7 @@ export default function DashboardSidebar({
         { label: 'ABM Tracker', href: '/crm/abm', icon: Target, group: 'work' },
         { label: 'Calendar', href: '/crm/calendar', icon: Calendar, group: 'work' },
         { label: 'Tasks', href: '/crm/tasks', icon: ClipboardList, group: 'work' },
+        { label: 'Task Manager', href: '/crm/task-manager', icon: ListTodo, group: 'work' },
         { label: 'Team Performance', href: '/crm/performance', icon: TrendingUp, group: 'insights' },
         { label: 'Reports', href: '/crm/reports', icon: BarChart3, group: 'insights' },
         { label: 'AI Agent', href: '/crm/ai', icon: Bot, group: 'insights' },
@@ -256,6 +259,10 @@ export default function DashboardSidebar({
         add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
         // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
         add({ id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
+        if (orgId && (isOrgSuperAdmin || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(userRole))) {
+            add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch,
+                href: `/${orgId}/recruitment?view=exit-management`, active: !!pathname?.endsWith('/recruitment') });
+        }
 
         // HR and CRM teams book meeting rooms here, without credits
         if (isCreditFreeBookingRole(userRole) || isCreditFreeBookingRole(membership?.org_role)) {
@@ -275,14 +282,14 @@ export default function DashboardSidebar({
             });
         }
 
-        if (isOrgSuperAdmin) {
+        if (isOrgSuperAdmin && !isCrmRoute) {
             add({
                 id: 'task-manager',
                 label: 'Task Manager',
                 group: 'work',
                 icon: ClipboardList,
-                href: isCrmRoute ? `/${orgId}/crm/tasks` : `/${orgId}/dashboard?tab=tasks`,
-                active: isCrmRoute ? !!pathname?.startsWith(`/${orgId}/crm/tasks`) : !!pathname?.includes('tab=tasks'),
+                href: `/${orgId}/dashboard?tab=tasks`,
+                active: !!pathname?.includes('tab=tasks'),
             });
         }
 

@@ -318,9 +318,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         }
         await page.setViewportSize({width:1150,height:850});
         await page.goto(`${base}/position-create`);
-        const gate = page.getByRole('dialog', {name:'An approved hiring request is required'});
-        assert.equal(await gate.getByRole('link', {name:'Open hiring requests'}).getAttribute('href'), '/org/hiring-requests');
-        assert.equal(await gate.getByRole('button', {name:/Save position|Create position/}).count(), 0);
+        const create = page.getByRole('dialog', {name:'New position'});
+        await create.getByRole('button', {name:'Save position'}).waitFor();
+        await create.locator('#pos-title').fill('Facilities coordinator');
+        assert.equal(await create.getByRole('button', {name:'Save position'}).isEnabled(), true);
         await page.goto(`${base}/documents`);
         await page.getByText('Please send a clearer photo.', { exact: true }).waitFor();
         assert.equal(await page.locator('#f-doc_2').count(), 0);

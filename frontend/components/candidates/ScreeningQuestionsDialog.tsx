@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, Sparkles, Trash2 } from 'lucide-react';
-import type { ApplicationField } from '@/backend/lib/candidates/outreach-settings';
+import { hasApplicationChoices, type ApplicationField } from '@/backend/lib/candidates/outreach-settings';
 import type { PositionScreening } from '@/backend/lib/candidates/screening-questions';
 import { api, qs } from './api';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
@@ -14,7 +14,8 @@ import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, T
  */
 
 const TYPES: { id: ApplicationField['type']; label: string }[] = [
-    { id: 'text', label: 'Short answer' }, { id: 'textarea', label: 'Paragraph' }, { id: 'number', label: 'Number' }, { id: 'select', label: 'Choice' }, { id: 'date', label: 'Date' },
+    { id: 'text', label: 'Short answer' }, { id: 'textarea', label: 'Paragraph' }, { id: 'number', label: 'Number' },
+    { id: 'select', label: 'Dropdown' }, { id: 'radio', label: 'Multiple choice' }, { id: 'checkbox', label: 'Checkboxes' }, { id: 'date', label: 'Date' },
 ];
 const newId = (taken: string[]) => { let n = taken.length + 1; while (taken.includes(`q_custom_${n}`)) n += 1; return `q_custom_${n}`; };
 
@@ -103,7 +104,7 @@ export default function ScreeningQuestionsDialog({ orgId, positionId, positionTi
                                     <button type="button" aria-label="Move down" disabled={i === own.length - 1} onClick={() => move(i, 1)} className={`${BTN_GHOST} h-8 w-8 px-0`}><ArrowDown className="h-4 w-4" /></button>
                                     <button type="button" aria-label={`Remove "${f.label}"`} onClick={() => change(own.filter((_, j) => j !== i))} className={`${BTN_GHOST} h-8 w-8 px-0 text-error`}><Trash2 className="h-4 w-4" /></button>
                                 </div>
-                                {f.type === 'select' && <label className="block md:col-span-2"><span className={LABEL}>Options, comma-separated</span><input value={(f.options ?? []).join(', ')} onChange={e => setField(i, { options: e.target.value.split(',').map(x => x.trim()).filter(Boolean) })} className={`${INPUT} mt-1 h-9`} /></label>}
+                                {hasApplicationChoices(f.type) && <label className="block md:col-span-2"><span className={LABEL}>Options, one per line</span><textarea rows={3} value={(f.options ?? []).join('\n')} onChange={e => setField(i, { options: e.target.value.split('\n') })} className={`${INPUT} mt-1`} /></label>}
                                 <label className="block md:col-span-2"><span className={LABEL}>Hint (optional)</span><input value={f.help ?? ''} onChange={e => setField(i, { help: e.target.value || undefined })} maxLength={200} className={`${INPUT} mt-1 h-9`} /></label>
                             </li>
                         ))}

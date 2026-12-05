@@ -73,11 +73,26 @@ function resolveBudgetForSite(
     );
 }
 
+export function buildCatalogCategoryMap(
+    catalogRows: Array<{ id?: string; name?: string | null; category?: string | null }>
+): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const row of catalogRows || []) {
+        const cat = (row.category || '').trim();
+        if (!cat) continue;
+        if (row.id) map.set(row.id, cat);
+        const key = (row.name || '').toLowerCase().trim();
+        if (key) map.set(key, cat);
+    }
+    return map;
+}
+
 export function buildCumulativeSummary(
     requisitions: any[],
     budgets: any[],
     targetMonth: number,
-    targetYear: number
+    targetYear: number,
+    catalogCategoryMap?: Map<string, string>
 ): { rows: CumulativeSummaryRow[]; totals: CumulativeSummaryTotals } {
     const rows: CumulativeSummaryRow[] = [];
 
@@ -93,7 +108,11 @@ export function buildCumulativeSummary(
             const qty = Number(item.requested_qty ?? item.qty ?? 0) || 0;
             const unitPrice = Number(item.unit_price ?? 0) || 0;
             const lineTotal = Number(item.total_price) || (qty * unitPrice);
-            if (isBeverageCategory(item.category)) {
+            const liveCategory =
+                (item.catalog_id && catalogCategoryMap?.get(item.catalog_id)) ||
+                catalogCategoryMap?.get((item.name || item.item_name || '').toLowerCase().trim()) ||
+                item.category;
+            if (isBeverageCategory(liveCategory)) {
                 bevPi += lineTotal;
             } else {
                 hkPi += lineTotal;

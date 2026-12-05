@@ -5,7 +5,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { createAdminClient } from "@/frontend/utils/supabase/admin";
-import { CANDIDATE_ACCESS_ROLES } from "./config";
+import { CANDIDATE_ACCESS_ROLES, HR_ROLES } from "./config";
 
 let admin: SupabaseClient | undefined;
 
@@ -20,13 +20,14 @@ export interface CandidateRoleFacts {
   orgRoles: string[];
 }
 
-export type CandidatePermission = "workspace" | "hr" | "remove_data" | "privacy_review" | "configure" | "reports" | "audit" | "integrations";
+export type CandidatePermission = "workspace" | "hr" | "candidate_data" | "remove_data" | "privacy_review" | "configure" | "reports" | "audit" | "integrations";
 
 /** Pure decision, unit-tested. */
 export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRoleFacts, permission: CandidatePermission = "workspace"): boolean {
   const roles = orgRoles.map(role => role.toLowerCase());
   const head = roles.some(role => ["hr_head", "hr_manager"].includes(role));
   const hr = roles.some(role => (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(role));
+  if (permission === "candidate_data") return roles.some(role => HR_ROLES.includes(role));
   if (permission === "remove_data" || permission === "privacy_review" || permission === "configure") return head;
   if (permission === "reports") return hr || roles.some(role => ["director", "org_super_admin"].includes(role));
   if (permission === "audit") return head || isMasterAdmin || roles.some(role => ["tech", "org_admin"].includes(role));

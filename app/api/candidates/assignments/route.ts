@@ -1,33 +1,30 @@
 import { after, NextResponse } from "next/server";
 
 import {
-  assignmentFileUrl, assignmentLinkUrl, cancelAssignment, documentFileUrl, listAssignments, listDocuments, requestDocuments, reviewDocument, sendAssignment,
+  assignmentFileUrl, assignmentLinkUrl, cancelAssignment, listAssignments, sendAssignment,
 } from "@/backend/lib/candidates/assignments";
 import { audit } from "@/backend/lib/candidates/audit";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { CandidateActionError, getRecord } from "@/backend/lib/candidates/records";
+import { getRecord } from "@/backend/lib/candidates/records";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, requirePositionResource, UUID } from "../_lib/auth";
 
 export const runtime = "nodejs";
 
 /*
- * Assignments and documents on a candidate (owner 2026-11-24). HR only (Candidate Search access): the AI score is part
+ * Assignments on a candidate (owner 2026-11-24). HR only (Candidate Search access): the AI score is part
  * of the answer here; the hiring manager's view (/api/recruitment/hiring-manager) never carries it.
  */
 
-/** Query: orgId, candidateId → { assignments, documents }. */
+/** Query: orgId, candidateId → { assignments }. */
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const auth = await requireCandidateAccess(params.get("orgId"));
   if (auth.error) return auth.error;
   const candidateId = params.get("candidateId") ?? "";
   try {
-    const [assignments, documents] = await Promise.all([
-      listAssignments(auth.admin, auth.orgId, candidateId, { withAi: true }),
-      listDocuments(auth.admin, auth.orgId, candidateId),
-    ]);
-    return NextResponse.json({ assignments, documents });
+    const assignments = await listAssignments(auth.admin, auth.orgId, candidateId, { withAi: true });
+    return NextResponse.json({ assignments });
   } catch (error) {
     return errorResponse(error, "Couldn't load the assignments");
   }
@@ -37,9 +34,6 @@ export async function GET(request: Request) {
  * { orgId, action, ... }:
  *   send            { applicationId, positionId, title, brief, guidelines?, driveLink?, dueAt? }
  *   cancel | link | file | rescore  { id }
- *   request_documents { applicationId, positionId? }
- *   review_document   { id, status: verified|rejected, note? }
- *   document_file     { id }
  */
 export async function POST(request: Request) {
   const body = await readJson(request);
@@ -88,30 +82,6 @@ export async function POST(request: Request) {
         });
         return NextResponse.json({ ok: true });
       }
-      case "request_documents": {
-        if (typeof body.applicationId !== "string" || !UUID.test(body.applicationId)) return NextResponse.json({ error: "Pick the candidate." }, { status: 400 });
-        const record = await getRecord(admin, orgId, body.applicationId);
-        const positionId = typeof body.positionId === "string" && UUID.test(body.positionId) ? body.positionId : null;
-        await requirePositionOwner(auth, positionId);
-        return NextResponse.json(await requestDocuments(admin, orgId, by, { candidateId: record.candidateId, applicationId: record.id, positionId }));
-      }
-      case "review_document": {
-        if (!id) break;
-        await requirePositionResource(auth, "recruitment_documents", id);
-        const review = await reviewDocument(admin, orgId, by, id, body.status, body.note, body.uploadedAt);
-        if (body.status === "rejected") {
-          try {
-            return NextResponse.json(await requestDocuments(admin, orgId, by, { ...review, applicationId: null }));
-          } catch (error) {
-            return NextResponse.json({ sent: false, note: error instanceof CandidateActionError ? error.message : "The change request was saved. Share the candidate’s document link to notify them." });
-          }
-        }
-        return NextResponse.json({ ok: true });
-      }
-      case "document_file":
-        if (!id) break;
-        await audit(admin, orgId, by, { action: "document_view", entityType: "document", entityId: id });
-        return NextResponse.json({ url: await documentFileUrl(admin, orgId, id) });
       default:
         return NextResponse.json({ error: "Unknown action." }, { status: 400 });
     }

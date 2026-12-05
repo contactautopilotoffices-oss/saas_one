@@ -6,8 +6,8 @@ import type { AuditEntry } from '@/backend/lib/candidates/audit';
 import type { MessageEntry } from '@/backend/lib/candidates/messages';
 import type { SearchFilters } from '@/backend/lib/candidates/filters';
 import type { SavedSearch } from '@/backend/lib/candidates/privacy';
-import type { CandidateRecord } from '@/backend/lib/candidates/types';
-import { api, qs } from './api';
+import { ARCHIVE_ERASURE_BATCH, type ArchiveErasureResult, type CandidateRecord, type Position } from '@/backend/lib/candidates/types';
+import { api, qs, type ApiResult } from './api';
 import { formatDate } from './format';
 import { BTN_DANGER_FILLED } from './Remarks';
 import { BTN_GHOST, CARD, Dialog, INPUT, LABEL, Spinner, useUi } from './ui';
@@ -62,37 +62,148 @@ export function SavedSearches({ orgId, filters, onLoad }: { orgId: string; filte
     );
 }
 
-/** "Remove this person's data", on their request. */
+export const ERASE_CANDIDATE_LABEL = 'Permanently erase candidate data';
+
 export function RemoveDataButton({ orgId, record, onRemoved }: { orgId: string; record: CandidateRecord; onRemoved: () => void }) {
-    const { notify } = useUi();
     const [open, setOpen] = useState(false);
+    return <>
+        <button type="button" onClick={() => setOpen(true)} className="inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-text-secondary hover:bg-error/[.08] hover:text-error">{ERASE_CANDIDATE_LABEL}</button>
+        {open && <EraseCandidateDialog orgId={orgId} candidate={record} onClose={() => setOpen(false)} onErased={onRemoved} />}
+    </>;
+}
+
+type ErasureTarget = { candidate: CandidateRecord; recordIds?: never } | { candidate?: never; recordIds: string[] };
+
+export function EraseCandidateDialog({ orgId, candidate, recordIds, onClose, onErased }: ErasureTarget & { orgId: string; onClose: () => void; onErased: () => void }) {
+    const { notify } = useUi();
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(false);
+    const [remaining, setRemaining] = useState(recordIds);
+    const [error, setError] = useState('');
+    const [progress, setProgress] = useState(0);
     const remove = async () => {
         setBusy(true);
-        const res = await api<{ records: number }>('/api/candidates/remove-data', { json: { orgId, candidateId: record.candidateId, reason } });
+        setError('');
+        setProgress(0);
+        if (candidate) {
+            const res = await api('/api/candidates/remove-data', { json: { orgId, candidateId: candidate.candidateId, reason } });
+            setBusy(false);
+            if (!res.ok) { setError(res.error); return; }
+            notify('Candidate data erased', 'success');
+            onClose();
+            onErased();
+            return;
+        }
+        const ids = remaining ?? [];
+        const retry: string[] = [];
+        let firstError = '';
+        for (let offset = 0; offset < ids.length; offset += ARCHIVE_ERASURE_BATCH) {
+            const res = await api<{ results: ArchiveErasureResult[] }>('/api/candidates/remove-data', {
+                json: { orgId, recordIds: ids.slice(offset, offset + ARCHIVE_ERASURE_BATCH), reason },
+            });
+            if (!res.ok) {
+                retry.push(...ids.slice(offset));
+                firstError ||= res.error;
+                break;
+            }
+            for (const result of res.data.results) {
+                if (!result.error) continue;
+                retry.push(result.recordId);
+                firstError ||= result.error;
+            }
+            setProgress(Math.min(offset + ARCHIVE_ERASURE_BATCH, ids.length));
+        }
+        const erased = ids.length - retry.length;
         setBusy(false);
-        if (!res.ok) { notify(res.error, 'error'); return; }
-        notify('Candidate removal completed', 'success');
-        setOpen(false);
-        onRemoved();
+        setRemaining(retry);
+        if (erased) {
+            notify(`${erased} ${erased === 1 ? 'profile' : 'profiles'} erased`, 'success');
+            onErased();
+        }
+        if (!retry.length) { onClose(); return; }
+        setError(`${retry.length} ${retry.length === 1 ? 'profile still needs' : 'profiles still need'} attention. ${firstError}`);
     };
+    const subject = candidate ? candidate.fullName : `${remaining?.length ?? 0} archived ${remaining?.length === 1 ? 'profile' : 'profiles'}`;
     return (
-        <>
-            <button type="button" onClick={() => { setReason(''); setOpen(true); }} className="inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-text-secondary hover:bg-error/[.08] hover:text-error">Remove data…</button>
-            <Dialog open={open} onClose={() => setOpen(false)} title={`Remove ${record.fullName}'s data`} labelId={`remove-${record.id}`} size="sm"
-                description="For a person who asked us to delete their details. This closes their recruitment links and permanently removes their linked files, interviews, offers and handover from Recruitment."
-                footer={<button type="button" onClick={() => void remove()} disabled={busy || !reason.trim()} className={BTN_DANGER_FILLED}>{busy && <Spinner />}Remove their data</button>}>
-                <label className={LABEL} htmlFor={`remove-reason-${record.id}`}>How the request came in</label>
-                <input id={`remove-reason-${record.id}`} value={reason} onChange={e => setReason(e.target.value)} maxLength={500} placeholder="e.g. Email from the person, 24 Nov" className={`${INPUT} mt-1`} />
-            </Dialog>
-        </>
+        <Dialog open onClose={() => { if (!busy) onClose(); }} title={`Permanently erase ${subject}?`} labelId="candidate-erasure" size="sm"
+            description="Permanently removes the candidate profiles, résumés and recruitment activity, including interviews, approvals and offers. Old recruitment links stop working."
+            footer={<><button type="button" onClick={onClose} disabled={busy} className={BTN_GHOST}>Cancel</button>
+                <button type="button" onClick={() => void remove()} disabled={busy || !reason.trim()} className={BTN_DANGER_FILLED}>{busy && <Spinner />}{error ? 'Finish removal' : ERASE_CANDIDATE_LABEL}</button></>}>
+            <label className={LABEL} htmlFor="candidate-erasure-reason">Reason for erasure</label>
+            <textarea rows={4} id="candidate-erasure-reason" value={reason} onChange={e => setReason(e.target.value)} disabled={busy} maxLength={500} className={`${INPUT} mt-1`} />
+            {busy && remaining && <p role="status" className="mt-2 text-sm">Processed {progress} of {remaining.length}</p>}
+            {error && <p role="alert" className="mt-2 text-sm text-error">{error}</p>}
+        </Dialog>
     );
+}
+
+export function ClearActivityButton({ orgId, record, onCleared }: { orgId: string; record: CandidateRecord; onCleared: () => void }) {
+    const { notify } = useUi();
+    const [open, setOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [preview, setPreview] = useState<ApiResult<{ positions: Pick<Position, 'id' | 'title' | 'location'>[] }> | null>(null);
+    const [previewVersion, setPreviewVersion] = useState(0);
+    const [error, setError] = useState('');
+    const endpoint = `/api/candidates/${encodeURIComponent(record.id)}/actions`;
+    const positions = preview?.ok ? preview.data.positions : null;
+
+    useEffect(() => {
+        if (!open) return;
+        const ctrl = new AbortController();
+        void api<{ positions: Pick<Position, 'id' | 'title' | 'location'>[] }>(endpoint, {
+            json: { orgId, action: 'preview_reset' }, signal: ctrl.signal,
+        }).then(res => { if (!ctrl.signal.aborted) setPreview(res); });
+        return () => ctrl.abort();
+    }, [endpoint, open, orgId, previewVersion]);
+
+    const reloadPositions = () => {
+        setPreview(null);
+        setPreviewVersion(version => version + 1);
+    };
+    const clear = async () => {
+        if (!positions) return;
+        setBusy(true);
+        setError('');
+        const res = await api<{ cleared: number }>(endpoint, {
+            json: { orgId, action: 'reset', positionIds: positions.map(position => position.id) },
+        });
+        setBusy(false);
+        if (!res.ok) {
+            setError(res.error);
+            if (res.status === 409) reloadPositions();
+            return;
+        }
+        setOpen(false);
+        notify('Activity cleared. Candidate is ready to start again.', 'success');
+        onCleared();
+    };
+    return <>
+        <button type="button" onClick={() => { setPreview(null); setError(''); setOpen(true); }} className="inline-flex h-9 items-center rounded-xl px-3 text-[13px] font-semibold text-text-secondary hover:bg-error/[.08] hover:text-error">Clear activity…</button>
+        <Dialog open={open} onClose={() => { if (!busy) setOpen(false); }} title={`Clear ${record.fullName}’s activity?`} labelId={`clear-${record.id}`} size="sm"
+            description="This permanently clears recruitment history, including interviews, assignments, approvals and offers. It closes old recruitment links and sets the candidate back to New. Their profile and attached résumés are kept."
+            footer={<><button type="button" className={BTN_GHOST} disabled={busy} onClick={() => setOpen(false)}>Cancel</button>
+                <button type="button" className={BTN_DANGER_FILLED} disabled={busy || !positions} onClick={() => void clear()}>
+                    {busy && <Spinner />}{positions?.length ? 'Clear activity and remove from positions' : 'Clear activity'}
+                </button></>}>
+            {error && <p role="alert" className="mb-2 text-sm text-error">{error}</p>}
+            {!preview && <p role="status" className="text-sm text-text-secondary">Loading positions…</p>}
+            {preview && !preview.ok && <>
+                <p role="alert" className="text-sm text-error">{preview.error}</p>
+                <button type="button" onClick={reloadPositions} className={`${BTN_GHOST} mt-2`}>Reload positions</button>
+            </>}
+            {positions && (positions.length ? <>
+                <p className="text-sm font-semibold text-text-primary">Positions to remove</p>
+                <ul aria-label="Positions to remove" className="mt-1 list-disc space-y-1 pl-5 text-sm text-text-secondary">
+                    {positions.map(position => <li key={position.id}>{position.title}{position.location && ` · ${position.location}`}</li>)}
+                </ul>
+            </> : <p className="text-sm text-text-secondary">This candidate is currently in no positions.</p>)}
+        </Dialog>
+    </>;
 }
 
 const ACTION_LABELS: Record<string, string> = {
     export: 'Export', ctc_edit: 'Salary changed', offer_edit: 'Offer CTC changed', breakup_edit: 'Breakup changed', merge: 'Merge', removal: 'Data removed',
-    delete: 'Record deleted', hard_delete: 'Deleted permanently', document_view: 'Document opened', assignment_view: 'Assignment file opened', handover_taken: 'Handover taken',
+    delete: 'Record deleted', hard_delete: 'Deleted permanently', activity_reset: 'Candidate activity cleared', document_view: 'Document opened', assignment_view: 'Assignment file opened', handover_taken: 'Handover taken',
     privacy_review: 'Privacy review', search: 'Candidate search', resume_download: 'Résumé download',
     stage_change: 'Stage changed', approval: 'Approval action', offer_event: 'Offer event', permission_change: 'Permission changed', record_change: 'Record changed',
 };

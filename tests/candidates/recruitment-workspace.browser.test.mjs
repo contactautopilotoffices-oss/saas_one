@@ -30,7 +30,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent)$/}, args=>({path:args.path,namespace:'host'}));
    b.onLoad({filter:/.*/,namespace:'host'}, args=>({loader:'jsx',resolveDir:root,contents:
     args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},membership:{},loading:false});` :
-    args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr'];` :
+    args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr']; export const EXIT_MANAGEMENT_SIDEBAR_ROLES=['manager_executive'];` :
     args.path.includes('HRTicketsContent') ? `import React from 'react'; export default function Tickets(){return <h1>HR Helpdesk</h1>;}` :
     args.path==='next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
     `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>useSyncExternalStore(sub,()=>location.pathname); export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
@@ -67,12 +67,28 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     institute:'Example University',preferredLocations:['Mumbai','Pune'],skills:['Budget control','Facility management','Procurement','Reporting','SAP','Excel','Team coordination','Security','Vendor management']};
    candidate.customFields={jobChangeReason:'Looking for a position with broader responsibilities across multiple locations. '.repeat(8)+'Available for a new role.'};
    const stages=[{key:'screening',name:'Screening',column:'Screening',kind:'progress',tone:'violet',whatsapp:false,message:null,needsRemark:false,hidden:false},{key:'interview',name:'Interview',column:'Interview',kind:'progress',tone:'teal',whatsapp:false,message:null,needsRemark:false,hidden:false}];
+   stages.push(
+    {...stages[0],key:'pending_approval',name:'Pending Approval',column:'Approval',tone:'amber'},
+    {...stages[0],key:'approval_granted',name:'Approval Granted',column:'Approval',tone:'green'},
+   );
    const position={id:'position-1',title:'Senior Facility Manager',status:'open',department:'Operations',location:'Mumbai',employmentType:'full_time',createdAt:'2026-11-20',daysOpen:6,targetDays:30,inPipeline:1,counts:{screening:1},filters:{},prefer:{},summary:'Lead workplace operations and a growing facilities team.',openings:2,recruiterId:null,budgetMin:null,budgetMax:null};
    Object.assign(position,{filters:{expMin:4,expMax:10,notice:['15'],keywords:[{text:'Facility management',required:true,alts:[]}]},
     budgetMinInhand:50000,budgetMaxInhand:60000,education:'Graduate',interviewRounds:['First round','Second round','Final round']});
    const offer={id:'offer-1',candidateName:'Asha Rao',candidateId:'person-1',positionTitle:position.title,positionId:position.id,status:'pending',proposedCtc:780000,bandMin:600000,bandMax:900000,variancePct:null,breakup:{},joiningDate:'2026-12-15',canDecide:true,currentLevel:'hr_head',letterGaps:[],events:[],createdAt:'2026-11-25'};
    const member={id:'member-1',positionId:position.id,candidateId:candidate.candidateId,applicationId:candidate.id,record:candidate,stage:'screening',stageChangedAt:'2026-11-10',addedAt:'2026-11-10',remark:null};
    const today=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Kolkata'});
+   const hire={id:'offer-onboarding',case_id:null,offer_id:'offer-onboarding',candidate_id:candidate.candidateId,
+    person:{name:'Dev Joshi',email:'dev@example.test',role:position.title,department:position.department},
+    offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
+   let hireRemoved=false;
+   const salaryHire={...hire,id:'salary-member',ready_member_id:'salary-member',salary_completed_at:today,offer_id:null,
+    person:{...hire.person,name:'Mira Shah'},offer_status:'awaiting_acceptance'};
+   let exitOnly=false;
+   let activityCleared=false;
+   const resetPositions=[{id:position.id,title:position.title,location:position.location},{id:'position-2',title:'Design Manager',location:'Pune'}];
+   let resetAttempts=0;
+   let archivedIds=['archived-1','archived-2'];
+   const erasureBatches=[];
    const interviews=[
     {id:'interview-1',candidateName:'Asha Rao',round:'First round',at:`${today}T10:00:00+05:30`},
     {id:'interview-2',candidateName:'Priya Shah',round:'Final round',at:`${today}T12:00:00+05:30`},
@@ -86,6 +102,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     let body;
     if(url.includes('/recruitment/access?')) {
      accessReads++;
+     if (exitOnly) return route.fulfill({status:403,json:{error:'Forbidden'}});
      if (accessReads<=2 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
      if (accessReads===1 && width===390) return; // Let the client's short first deadline expire.
      body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
@@ -106,13 +123,28 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/stages?')) body={stages,changes:[],counts:{}};
     else if(url.includes('/resumes/summary?')) { summaryReads++; body={total:0,totalBytes:0,devices:[],linked:0,unlinked:0,textPending:0,scanPending:0,extractPending:0,unreadable:0,rejected:0,other:0}; }
     else if(url.includes('/resumes?')) body={files:[{id:'resume-1',fileName:'asha.pdf',fileSize:1024,candidateId:candidate.candidateId,
-     candidateName:candidate.fullName,textStatus:'ready',sourceKind:'own',createdAt:'2026-11-30'}],total:1,page:1,pageSize:20};
+     candidateName:candidate.fullName,textStatus:'ready',sourceKind:'employee_referral',sourceName:'Dev Shah',createdAt:'2026-11-30'}],referralName:'Dev Shah',total:1,page:1,pageSize:20};
     else if(url.includes('/enrichment?')) body={fields:{'Original: Candidate Name':'unverified@example.com'},conflicts:[],resumes:[]};
     else if(url.includes('/screening?')) body={questions:[],views:[{positionId:position.id,positionTitle:position.title,review:null,
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
     else if(url.includes('/approval-workflow?')) body={positions:[]};
-    else if(url.includes('/actions?')) body={actions:[
+    else if(new URL(url).pathname==='/api/candidates/candidate-1/actions' && route.request().method()==='POST') {
+     const request=route.request().postDataJSON();
+     if(request.action==='preview_reset') {
+      assert.deepEqual(request,{orgId:'test-org',action:'preview_reset'});
+      body={positions:resetPositions};
+     } else {
+      assert.deepEqual(request,{orgId:'test-org',action:'reset',positionIds:resetPositions.map(position=>position.id)});
+      if(++resetAttempts===1) {
+       resetPositions.push({id:'position-3',title:'Design Lead',location:null});
+       return route.fulfill({status:409,json:{error:'The candidate’s positions changed. Review the updated list before confirming.'}});
+      }
+      activityCleared=true;
+      body={cleared:2};
+     }
+    }
+    else if(url.includes('/actions?')) body={actions:activityCleared?[]:[
      {id:'sheet-note',action:'remark',remark:'Imported salary notes',meta:{source:'sheet'},at:'2026-11-30'},
      {id:'manual-note',action:'remark',remark:'Recruiter feedback',meta:{bullets:[{label:'Feedback',value:'Good candidate'}]},at:'2026-11-30',byName:'Aditi Rao'},
     ]};
@@ -141,8 +173,51 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
     }
     else if(url.includes('/offers?')) body=url.includes('handovers=')?{handovers:[]}:{offers:[offer,{...offer,id:'offer-2',candidateName:'Priya Shah',canDecide:false}]};
-    else if(new URL(url).pathname==='/api/candidates') body={records:[candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}],total:2,page:1,pageSize:50};
-    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:candidate};
+    else if(new URL(url).pathname==='/api/hr/exit-management') {
+     body=new URL(url).searchParams.has('caseId')
+      ? {row:{id:'exit-1',employee_name:'Dev Joshi',employee_code:'E001',source:'administrative',status:'active',revision:0},tasks:[]}
+      : {userId:'user',canManage:!exitOnly,canManageAccess:!exitOnly,today,config:{reasons:[],questions:[],shortNoticeQuestions:[],feedbackQuestions:[]},cases:[],assigned:[],people:[]};
+    }
+    else if(new URL(url).pathname==='/api/candidates/onboarding') {
+     if(route.request().method()==='POST') {
+      const action=route.request().postDataJSON();
+      if(action.action==='addToOffered') {
+       assert.equal(action.memberId,'salary-member');
+       Object.assign(salaryHire,{id:'salary-case',case_id:'salary-case',ready_member_id:null});
+       return route.fulfill({json:{row:salaryHire}});
+      }
+      if(action.action==='remove') {
+       assert.equal(action.id,hire.id);
+       hireRemoved=true;
+       return route.fulfill({json:{removed:1}});
+      }
+      if(action.action==='start') Object.assign(hire,{id:'onboarding-case',case_id:'onboarding-case',started_at:today});
+      if(action.action==='setup') Object.assign(hire,{joining_date:action.joiningDate,checklist:action.items.map(i=>({...i,status:'pending'})),finalized_at:action.finalize?today:null});
+      if(action.action==='review') hire.checklist.find(i=>i.id===action.itemId).status=action.status;
+      if(action.action==='activate') hire.activated_at=today;
+      hire.revision++;
+      body={row:hire};
+     } else body={rows:hireRemoved?[salaryHire]:[hire,salaryHire],canActivate:true,today};
+    }
+    else if(new URL(url).pathname==='/api/candidates') {
+     const records=new URL(url).searchParams.get('deleted')==='1'
+      ? archivedIds.map(id=>({...candidate,id,candidateId:`person-${id}`,fullName:`Archived ${id.at(-1)}`,deletedAt:'2026-12-01'}))
+      : [candidate,{...candidate,id:'candidate-2',candidateId:'person-2',fullName:'Priya Shah'}];
+     body={records,total:records.length,page:1,pageSize:50,canRemoveData:true};
+    }
+    else if(new URL(url).pathname==='/api/candidates/remove-data') {
+     if(route.request().method()==='GET') body={recordIds:archivedIds};
+     else {
+      const {recordIds,reason}=route.request().postDataJSON();
+      assert.equal(reason,'Clear archived test profiles');
+      erasureBatches.push(recordIds);
+      const results=recordIds.map(recordId=>recordId==='archived-2'&&erasureBatches.length===1
+       ? {recordId,error:'Some files could not be removed.'} : {recordId});
+      archivedIds=archivedIds.filter(id=>!results.some(result=>result.recordId===id&&!result.error));
+      body={results};
+     }
+    }
+    else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:activityCleared?{...candidate,status:'new'}:candidate,canRemoveData:true};
     else if(url.includes('/sheets?')) body={sheets:[]};
     else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
@@ -247,7 +322,13 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:'Raise a request',exact:true}).click();
    await page.getByRole('dialog',{name:'Raise a hiring request',exact:true}).waitFor();
    await page.getByRole('dialog',{name:'Raise a hiring request',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
-   for(const id of ['search','requisitions','pipeline','offers','candidates','resumes','email','outreach','sheets','dashboard','settings']) {
+   assert.equal(await page.locator('#recruitment-nav-onboarding + button').getAttribute('id'),'recruitment-nav-exit-management');
+   await page.locator('#recruitment-nav-exit-management').click();
+   await page.getByRole('heading',{name:'Exit Management',exact:true,level:1}).waitFor();
+   await page.getByRole('button',{name:'Initiate exit',exact:true}).waitFor();
+   assert.equal(new URL(page.url()).searchParams.get('view'),'exit-management');
+   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`exit management fits ${width}px`);
+   for(const id of ['search','requisitions','pipeline','offers','onboarding','candidates','resumes','email','outreach','sheets','dashboard','settings']) {
     await page.locator(`#recruitment-nav-${id}`).click();
     await page.locator(`[data-recruitment-screen="${id}"]`).waitFor();
     assert.deepEqual(await page.locator('[data-recruitment-workspace]').first().evaluate(el=>({color:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage})),{color:'rgb(241, 244, 248)',image:'none'},`${id} uses a neutral light grey canvas`);
@@ -269,11 +350,60 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await page.locator('#recruitment-nav-home').click(); await page.locator('#recruitment-nav-offers').click();
      assert.equal(await screen.getByRole('textbox',{name:'What to revise'}).inputValue(),'Confirm the joining date');
     }
+    if(id==='onboarding') {
+     assert.equal(await page.locator('#recruitment-nav-offers + button').getAttribute('id'),'recruitment-nav-onboarding');
+     const steps=screen.getByRole('list',{name:'Onboarding stages'});
+     assert.equal(await steps.getByRole('button',{name:'Offered',exact:true}).getAttribute('aria-current'),'step');
+     const ready=screen.getByRole('region',{name:'Ready for offer'});
+     await ready.getByText('Mira Shah',{exact:true}).waitFor();
+     await ready.getByRole('button',{name:'Add to Offered'}).click();
+     await ready.waitFor({state:'hidden'});
+     await screen.getByRole('row').filter({hasText:'Mira Shah'}).getByRole('button',{name:'Start onboarding'}).waitFor();
+     await screen.getByRole('row').filter({hasText:'Dev Joshi'}).getByRole('button',{name:'Start onboarding',exact:true}).click();
+     await screen.getByRole('button',{name:'Add item',exact:true}).click();
+     assert.equal(await steps.getByRole('button',{name:'Onboarding Tasks',exact:true}).getAttribute('aria-current'),'step');
+     await screen.getByRole('textbox',{name:'Item 1 name',exact:true}).fill('Identity proof');
+     if(screenshots) await page.screenshot({path:`${screenshots}/onboarding-tasks-${width}.png`,fullPage:true});
+     await screen.getByRole('button',{name:'Finalize setup',exact:true}).click();
+     await screen.getByText('Still required: Identity proof.',{exact:true}).waitFor();
+     assert.equal(await steps.getByRole('button',{name:'Onboarding Status',exact:true}).getAttribute('aria-current'),'step');
+     assert.ok(await screen.getByRole('button',{name:'Activate employee',exact:true}).isDisabled());
+     await screen.getByRole('button',{name:'Mark received',exact:true}).click();
+     await screen.getByRole('button',{name:'Verify',exact:true}).click();
+     await screen.getByText('1 of 1 documents verified',{exact:true}).filter({visible:true}).waitFor();
+     if(screenshots) await page.screenshot({path:`${screenshots}/onboarding-status-${width}.png`,fullPage:true});
+     await screen.getByRole('button',{name:'Activate employee',exact:true}).click();
+     await page.getByRole('dialog',{name:'Activate employee?',exact:true}).getByRole('button',{name:'Confirm activation',exact:true}).click();
+     await screen.getByText('Activated',{exact:true}).filter({visible:true}).first().waitFor();
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`onboarding status fits ${width}px`);
+     await screen.getByRole('button',{name:'Remove Dev Joshi from onboarding',exact:true}).click();
+     await page.getByRole('dialog',{name:'Remove Dev Joshi from onboarding?',exact:true}).getByRole('button',{name:'Remove from onboarding',exact:true}).click();
+     await screen.getByText('No candidates in this stage',{exact:true}).waitFor();
+    }
     if(id==='candidates') {
      await page.getByRole('heading',{name:'Candidates',exact:true}).waitFor();
      assert.equal(await page.locator('#recruitment-nav-candidates').innerText(),'Candidates');
      assert.equal(await page.locator('#recruitment-nav-privacy').count(),0);
      assert.equal(await screen.getByRole('button',{name:'Review pending profiles'}).count(),0);
+     if(width===1440) {
+      await screen.getByLabel('Show archived').focus();
+      await page.keyboard.press('Space');
+      await screen.getByRole('button',{name:'Archived 1',exact:true}).filter({visible:true}).waitFor();
+      await screen.getByRole('checkbox',{name:'Select every record on this page'}).click();
+      await screen.getByRole('button',{name:'Permanently erase candidate data',exact:true}).click();
+      const erase=page.getByRole('dialog',{name:'Permanently erase 2 archived profiles?'});
+      await erase.getByRole('button',{name:'Cancel',exact:true}).click();
+      await screen.getByRole('button',{name:'Select all 2 archived profiles'}).click();
+      await erase.getByRole('textbox',{name:'Reason for erasure'}).fill('Clear archived test profiles');
+      await erase.getByRole('button',{name:'Permanently erase candidate data',exact:true}).click();
+      const retry=page.getByRole('dialog',{name:'Permanently erase 1 archived profile?'});
+      await retry.getByRole('alert').getByText(/Some files could not be removed/).waitFor();
+      await retry.getByRole('button',{name:'Finish removal',exact:true}).click();
+      await screen.getByText('No archived records',{exact:true}).waitFor();
+      assert.deepEqual(erasureBatches,[['archived-1','archived-2'],['archived-2']]);
+      await screen.getByLabel('Show archived').focus();
+      await page.keyboard.press('Space');
+     }
      await screen.getByRole('button',{name:'Cards',exact:true}).click();
      const submitted={id:'submitted-card',panelName:'Aditi Rao',submittedAt:'2026-11-30T10:30:00+05:30',
       overall:4,recommendation:'proceed',ratings:{Communication:5},comments:'Clear interview feedback'};
@@ -285,6 +415,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      ];
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
+     await profile.getByText('Referral · Referred by Dev Shah',{exact:true}).waitFor();
      await profile.getByText('Good candidate').waitFor();
      await profile.getByText('Job application',{exact:true}).waitFor();
      for(const unwanted of ['Imported salary notes','Information from all sources','Last contacted','Mumbai only','Job details']) {
@@ -330,10 +461,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await profile.getByRole('button',{name:'View application details'}).click();
      await profile.getByText('Notice period (days)',{exact:true}).waitFor();
      assert.equal(await profile.getByRole('region',{name:'Approval & Offer',exact:true}).count(),0);
-     const profileTabs=await profile.getByRole('tab').allTextContents();
-     const offersTab=profileTabs.findIndex(name=>name.trim()==='Approval & Offer');
-     assert.match(profileTabs[offersTab-1],/^Interviews/);
-     assert.match(profileTabs[offersTab+1],/^Calls/);
+     const profileTabs=await profile.getByRole('tablist',{name:'Candidate sections'}).getByRole('tab').allTextContents();
+     assert.deepEqual(profileTabs.slice(3),['Positions','Calls','Interviews','Assignments','Approval & Offer']);
      await profile.getByRole('tab',{name:'Approval & Offer',exact:true}).click();
      await profile.getByRole('region',{name:'Approval & Offer',exact:true}).getByText(/Add this candidate to a position/).waitFor();
      await profile.getByRole('tab',{name:'Calls',exact:true}).click();
@@ -357,6 +486,27 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await send.waitFor();
      await page.keyboard.press('Escape');
      await send.waitFor({state:'hidden'});
+     await moreActions.click();
+     await profile.getByRole('button',{name:'Clear activity…',exact:true}).click();
+     const clear=page.getByRole('dialog',{name:'Clear Asha Rao’s activity?',exact:true});
+     const positionsToRemove=clear.getByRole('list',{name:'Positions to remove'});
+     await positionsToRemove.getByText('Senior Facility Manager · Mumbai',{exact:true}).waitFor();
+     await positionsToRemove.getByText('Design Manager · Pune',{exact:true}).waitFor();
+     await clear.getByRole('button',{name:'Cancel',exact:true}).click();
+     assert.equal(activityCleared,false);
+     assert.equal(resetAttempts,0);
+     await moreActions.click();
+     await profile.getByRole('button',{name:'Clear activity…',exact:true}).click();
+     const confirmClear=clear.getByRole('button',{name:'Clear activity and remove from positions',exact:true});
+     await confirmClear.click();
+     await clear.getByRole('alert').getByText(/positions changed/).waitFor();
+     await positionsToRemove.getByText('Design Lead',{exact:true}).waitFor();
+     assert.equal(activityCleared,false);
+     await confirmClear.click();
+     await clear.waitFor({state:'hidden'});
+     await profile.getByRole('button',{name:'Status: New. Change status',exact:true}).waitFor();
+     await profile.getByRole('tab',{name:/^Activity/}).click();
+     await profile.getByText(/No history yet/).waitFor();
      await profile.getByRole('button',{name:'Close',exact:true}).click();
      await profile.waitFor({state:'detached'});
     }
@@ -386,16 +536,23 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
      await screen.getByText('1 candidate needs a follow-up').click();
      if (width===1440) {
+      await page.setViewportSize({width,height:1200});
       const source=screen.getByRole('group',{name:'Screening',exact:true});
       const target=screen.getByRole('group',{name:'Interview',exact:true});
       const card={name:'Move Asha Rao'};
-      const drop=async accepted=>{
-       const from=await source.getByRole('listitem',card).boundingBox();
-       const to=await target.boundingBox();
-       await page.mouse.move(from.x+from.width-22,from.y+12);
+      const dragFromName=async (origin,destination)=>{
+       const name=origin.getByRole('button',{name:'Asha Rao',exact:true});
+       await name.scrollIntoViewIfNeeded();
+       await destination.scrollIntoViewIfNeeded();
+       const from=await name.boundingBox();
+       const to=await destination.boundingBox();
+       await page.mouse.move(from.x+from.width/2,from.y+from.height/2);
        await page.mouse.down();
        await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:12});
        await page.mouse.up();
+      };
+      const drop=async accepted=>{
+       await dragFromName(source,target);
        try {
         await target.getByRole('listitem',card).waitFor({timeout:3000});
         assert.deepEqual(pendingDrop.move,{orgId:'test-org',stage:'interview',expectedStage:'screening'});
@@ -409,6 +566,19 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       await screen.getByLabel('Position',{exact:true}).locator('xpath=self::*[not(@disabled)]').waitFor();
       await target.getByRole('listitem',card).waitFor();
       assert.equal(pipelineReads,reads,'a successful move does not reload the board');
+      const lastDrop=pendingDrop;
+      await Promise.all([
+       page.waitForResponse(response=>response.url().includes('/members?') && response.ok()),
+       page.getByText('Approval Granted updates when a reviewer approves the request from Approval & Offer.',{exact:true}).waitFor(),
+       dragFromName(target,screen.getByRole('group',{name:'Approval Granted',exact:true})),
+      ]);
+      assert.equal(pendingDrop,lastDrop);
+      member.stage='pending_approval';
+      await page.getByRole('button',{name:'Refresh this tab'}).click();
+      await screen.getByRole('group',{name:'Pending Approval',exact:true}).getByRole('listitem',card).waitFor();
+      member.stage='approval_granted';
+      await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await screen.getByRole('group',{name:'Approval Granted',exact:true}).getByRole('listitem',card).waitFor();
       await screen.getByRole('button',{name:/^table$/i}).click();
       const refreshed=page.waitForResponse(response=>response.url().includes('/members?') && response.ok());
       await page.getByRole('button',{name:'Refresh this tab'}).click();
@@ -488,6 +658,13 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    assert.equal(Math.round((await echo.boundingBox()).x),20*zoom);
    assert.deepEqual(errors,[]);
    if(width===1440){await page.goto(`http://127.0.0.1:${server.address().port}/test-org/hiring-requests`);await page.waitForURL('**/test-org/recruitment?view=requisitions');}
+   if(width===390) {
+    exitOnly=true;
+    await page.goto(`http://127.0.0.1:${server.address().port}/test-org/recruitment?view=exit-management&exitTab=tasks&exitCase=exit-1`);
+    await page.getByRole('heading',{name:'Dev Joshi',exact:true}).waitFor();
+    assert.equal(await page.locator('#recruitment-nav-onboarding').count(),0);
+    assert.equal(await page.getByRole('button',{name:'Initiate exit',exact:true}).count(),0);
+   }
    await page.close();
   }
  } finally {await browser?.close(); await new Promise(done=>server.close(done));}

@@ -1,4 +1,5 @@
 import type { OfferStatus } from './types';
+import { CTC_BONUSES, type CtcBreakup, type CtcInputs, type CtcScenario, type CtcSkill } from './ctc-calculator';
 
 export const APPROVAL_FIELDS = {
   candidateName: 'Candidate name', profile: 'Candidate profile', department: 'Department', location: 'Location',
@@ -22,14 +23,15 @@ export const DEFAULT_APPROVAL_FORM: ApprovalFormField[] = (Object.keys(APPROVAL_
   key, label: APPROVAL_FORM_LABELS[key], visible: true, required: ['candidateName', 'profile', 'joiningCtcMonthly'].includes(key),
 }));
 export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previousCtc', 'proposedCtc', 'budgetMin', 'budgetMax', 'vendorFee',
-  'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount'];
+  'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount', ...Object.keys(CTC_BONUSES)];
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
-export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey, string>>;
-export type ApprovalTarget = 'raiser' | 'hr' | 'tech';
-export const APPROVAL_TARGETS: Record<ApprovalTarget, string> = { raiser: 'Requisition raiser', hr: 'Entire HR team (test)', tech: 'Entire Tech team (test)' };
+export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
+export type ApprovalTarget = 'raiser' | 'member' | 'hr' | 'tech';
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';
 export type DeliveryChannels = { email: boolean; whatsapp: boolean };
+export type ApprovalCompensation = { scenario: CtcScenario; inputs: CtcInputs; skill: CtcSkill; lines: CtcBreakup };
+export type SalaryCtcDraft = ApprovalCompensation & { id: string; savedAt: string };
 
 export interface ApprovalPacket {
   id: string;
@@ -38,6 +40,8 @@ export interface ApprovalPacket {
   reviewReason: string | null;
   reviewedAt: string | null;
   details: ApprovalDetails;
+  compensation?: ApprovalCompensation | null;
+  salaryDraft?: SalaryCtcDraft | null;
   meetingUrl: string | null;
   meetingAt: string | null;
   breakup: Record<string, number> | null;
@@ -53,9 +57,11 @@ export interface ApprovalPosition {
   stage: string;
   stageName: string;
   raiser: string | null;
+  raiserId?: string | null;
   packet: ApprovalPacket | null;
   responses: { id: string; message: string; reason: string | null; byName: string | null; at: string }[];
-  testReviews?: { id: string; reviewer_name: string; state: 'pending' | ApprovalDecision; review_reason: string | null }[];
+  testReviews?: { id: string; reviewer_name: string; state: 'pending' | ApprovalDecision; review_reason: string | null;
+    revision?: { reviewerId: string; details: ApprovalDetails } }[];
   defaults: Partial<ApprovalDetails>;
   loi: { status: OfferStatus; reason: string | null } | null;
   offerLetter: { offerId: string; fileName: string | null; emailState: 'pending' | 'sent' | 'unknown' | null; emailedAt: string | null } | null;

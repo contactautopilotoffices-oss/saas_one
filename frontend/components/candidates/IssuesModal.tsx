@@ -497,7 +497,7 @@ export default function IssuesModal({
             >
                 <p className="text-sm text-text-primary">
                     The {confirm && confirm.length === 1 ? 'candidate record this row became moves' : 'candidate records these rows became move'} to Deleted and {confirm && confirm.length === 1 ? 'leaves' : 'leave'} the search.
-                    {' '}You can restore {confirm && confirm.length === 1 ? 'it' : 'them'} from the Candidates tab with Show deleted.
+                    {' '}You can restore {confirm && confirm.length === 1 ? 'it' : 'them'} from the Candidates tab with Show archived.
                 </p>
                 <p className="mt-2 text-sm text-text-secondary">The {confirm && confirm.length === 1 ? 'row leaves' : 'rows leave'} &ldquo;Needs review&rdquo;. The Excel file is not changed.</p>
             </Dialog>

@@ -1,4 +1,5 @@
 import { after, NextResponse } from "next/server";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { addRemark } from "@/backend/lib/candidates/actions";
@@ -18,23 +19,33 @@ export async function GET(request: Request) {
   if (auth.error) return auth.error;
 
   const sheetId = params.get("sheetId");
-  if (sheetId && sheetId !== "manual" && !UUID.test(sheetId)) {
+  if (sheetId && sheetId !== "manual" && sheetId !== "resume" && !UUID.test(sheetId)) {
     return NextResponse.json({ error: "Invalid sheetId" }, { status: 400 });
   }
   try {
-    return NextResponse.json(
-      await listRecords(auth.admin, auth.orgId, {
-        distinctCandidates: true,
-        q: params.get("q"),
-        status: params.get("status"),
-        sheetId,
-        deleted: params.get("deleted") === "1",
-        // Owner 2026-11-15: blacklisted people are hidden unless asked for ("only" or "all").
-        blacklisted: params.get("blacklisted") === "only" ? "only" : params.get("blacklisted") === "all" ? "all" : "hide",
-        page: Number(params.get("page")) || 1,
-        pageSize: Number(params.get("pageSize")) || 50,
-      }),
-    );
+    const deleted = params.get("deleted") === "1";
+    const canRemoveData = resolveCandidateAccess(auth.roles, "candidate_data");
+    const list = await listRecords(auth.admin, auth.orgId, {
+      distinctCandidates: true,
+      q: params.get("q"),
+      status: params.get("status"),
+      sheetId,
+      deleted,
+      // Owner 2026-11-15: blacklisted people are hidden unless asked for ("only" or "all").
+      blacklisted: params.get("blacklisted") === "only" ? "only" : params.get("blacklisted") === "all" ? "all" : "hide",
+      page: Number(params.get("page")) || 1,
+      pageSize: Number(params.get("pageSize")) || 50,
+    });
+    if (deleted && canRemoveData && list.records.length) {
+      const { data } = await auth.admin.from("candidates").select("id").eq("organization_id", auth.orgId)
+        .in("id", list.records.map(record => record.candidateId))
+        .not("removed_at", "is", null).is("removal_completed_at", null);
+      return NextResponse.json({ ...list, canRemoveData, pendingRemovalIds: data?.map(candidate => candidate.id) });
+    }
+    return NextResponse.json({
+      ...list,
+      canRemoveData,
+    });
   } catch (error) {
     return errorResponse(error, "Couldn't load candidates");
   }

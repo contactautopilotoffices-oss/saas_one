@@ -1,18 +1,22 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, type LucideIcon } from 'lucide-react';
-import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, APPROVAL_TARGETS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition, type ApprovalTarget } from '@/backend/lib/candidates/candidate-approval-types';
-import { ctcSnapshot, ctcTotals } from '@/backend/lib/candidates/ctc-calculator';
+import { AlertTriangle, CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
+import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
+import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
+import { CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
+import type { approvalLetter } from '@/backend/lib/candidates/candidate-approval';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
+import { useReviewerAccess } from './useReviewerAccess';
 import { api, qs } from './api';
-import { formatDateTime, formatInr } from './format';
+import { formatDateTime } from './format';
 import { ReadMore } from './CandidateOverview';
-import { SalaryCalculator, SalaryTotals, draftLines, salaryDraft } from './SalaryCalculator';
+import { SalaryCalculator, SalaryTotals, salaryCalculation, salaryDraft, salaryMoney } from './SalaryCalculator';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, INPUT, LABEL, Tag, useUi } from './ui';
 
-type Workflow = { positions: ApprovalPosition[]; fields?: ApprovalFormField[] };
-type Step = 'request' | 'share' | 'loi';
+type Workflow = { positions: ApprovalPosition[]; offerEmail?: OutreachTemplate; company?: string; fields?: ApprovalFormField[]; ctcFields?: CtcField[] };
+type Step = 'request' | 'calculate' | 'share' | 'loi';
+type TestReview = NonNullable<ApprovalPosition['testReviews']>[number];
 const PATH = '/api/candidates/approval-workflow';
 const REVIEW = { pending: 'Awaiting approval', approved: 'Approved', rejected: 'Rejected', changes: 'Changes requested' };
 const meetingTime = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
@@ -26,7 +30,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
     const [error, setError] = useState('');
     const [version, setVersion] = useState(0);
     const [chosenPosition, setChosenPosition] = useState('');
-    const [open, setOpen] = useState<{ memberId: string; step: Step } | null>(null);
+    const [open, setOpen] = useState<{ memberId: string; step: Step; testReview?: TestReview } | null>(null);
     const [sharedLink, setSharedLink] = useState<{ memberId: string; url: string } | null>(null);
     const refreshBoard = useRef(onChanged);
     useEffect(() => { refreshBoard.current = onChanged; }, [onChanged]);
@@ -85,12 +89,24 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                 </select></label>}
         {data && position && [position].map(p => {
             const packet = p.packet;
+            const savedDraft = packet?.salaryDraft;
+            const canEdit = packet?.state === 'approved' && ['approval_granted', 'salary_pending', 'salary_completed'].includes(p.stage)
+                && (!p.loi || !['released', 'accepted', 'joined'].includes(p.loi.status));
             const upcomingMeetingAt = packet?.meetingAt && Date.parse(packet.meetingAt) > readAt ? packet.meetingAt : null;
             const action = p.stage === 'pending_approval' ? 'request' : p.stage === 'approval_granted' && packet?.state === 'approved' ? 'share'
                 : p.stage === 'salary_completed' && packet?.salaryResponse === 'agreed' && (!p.loi || ['approved', 'pending', 'rejected', 'withdrawn'].includes(p.loi.status)) ? 'loi' : null;
             const actionLabel = action === 'request' ? packet?.state === 'changes' || packet?.state === 'rejected' ? 'Revise and resend approval' : packet?.state === 'pending' ? 'Resend approval request' : 'Request approval'
-                : action === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule salary discussion' : 'Send LOI';
+                : action === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule salary discussion' : 'Preview LOI and annexure';
+            const needsChanges = packet?.state === 'changes';
             return <article key={p.memberId} className="space-y-4 p-4 @lg:p-6">
+                {needsChanges && <section aria-label="Approval changes requested" className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">
+                    <AlertTriangle className="size-5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                        <p className="font-semibold">Approval changes requested</p>
+                        {packet.reviewReason && <ReadMore label="the reviewer’s response" text={packet.reviewReason} />}
+                    </div>
+                    {action === 'request' && <button type="button" className={BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: 'request' })}>{actionLabel}</button>}
+                </section>}
                 <dl className="grid gap-3 @lg:grid-cols-2">
                     <ApprovalTile icon={ClipboardList} color="bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200" label="Requisition raised by">
                         <span>{p.raiser ?? 'No requisition requester recorded'}</span>
@@ -98,7 +114,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                     <ApprovalTile icon={ShieldCheck} color="bg-emerald-100 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-200" label="Candidate approval">
                         <span>{packet ? REVIEW[packet.state] : 'Awaiting request'}</span>
                         {packet?.reviewer && <small>{packet.reviewer}{packet.reviewedAt && ` · ${formatDateTime(packet.reviewedAt)}`}</small>}
-                        {packet?.reviewReason && <ReadMore label="the reviewer’s response" text={packet.reviewReason} />}
+                        {!needsChanges && packet?.reviewReason && <ReadMore label="the reviewer’s response" text={packet.reviewReason} />}
                     </ApprovalTile>
                     <ApprovalTile icon={MessageSquareText} color="bg-orange-100 text-orange-700 dark:bg-orange-400/20 dark:text-orange-200" label="Candidate’s salary response">
                         <span>{packet?.salaryResponse === 'agreed' ? 'Agreed' : packet?.salaryResponse === 'changes' ? 'Requested changes'
@@ -114,10 +130,12 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                 {packet?.meetingUrl && <p className="flex flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">
                     <CalendarClock className="size-4 text-primary" aria-hidden />
                     {packet.meetingAt && <span>{meetingTime(packet.meetingAt)} IST</span>}
-                    <a href={packet.meetingUrl} className="text-primary underline" target="_blank" rel="noreferrer">Join salary discussion</a>
+                    <a href={packet.meetingUrl} className={BTN_PRIMARY} target="_blank" rel="noreferrer">Join salary discussion</a>
                 </p>}
-                {packet?.breakup && ctcSnapshot(packet.breakup) && <SalaryTotals lines={packet.breakup} />}
-                {p.offerLetter && (p.stage === 'offer' || p.offerLetter.fileName) && <OfferLetterUpload orgId={orgId} letter={p.offerLetter} record={record} role={p.title}
+                {savedDraft ? <div className="space-y-2">
+                    <p className="text-sm font-medium">Salary draft saved · {formatDateTime(savedDraft.savedAt)}</p><SalaryTotals lines={savedDraft.lines} />
+                </div> : packet?.breakup && ctcSnapshot(packet.breakup) && <SalaryTotals lines={packet.breakup} />}
+                {p.offerLetter && (p.stage === 'offer' || p.offerLetter.fileName) && <OfferLetterUpload orgId={orgId} letter={p.offerLetter} record={record} role={p.title} template={data?.offerEmail} company={data?.company}
                     canUpload={p.stage === 'offer' && p.loi?.status === 'accepted'} onUploaded={() => setVersion(n => n + 1)} />}
                 {!!p.responses?.length && <details className="rounded-xl border border-border-subtle px-3 py-2.5 text-sm"><summary className="cursor-pointer font-semibold"><History className="mr-2 inline size-4 align-text-bottom text-primary" aria-hidden />Response history</summary>
                     <ul className="ml-2 mt-3 space-y-3 border-l border-indigo-200 pl-3 dark:border-indigo-400/30">{p.responses.map(reply => <li key={reply.id}>
@@ -127,16 +145,23 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                 {!!p.testReviews?.length && <details className="rounded-xl border border-border-subtle px-3 py-2.5 text-sm"><summary className="cursor-pointer font-semibold">Test reviews</summary>
                     <ul className="mt-2 space-y-1">{p.testReviews.map(review => <li key={review.id}>
                         {review.reviewer_name} · {REVIEW[review.state]}{review.review_reason && <ReadMore label={`Test response from ${review.reviewer_name}`} text={review.review_reason} />}
+                        {action === 'request' && review.revision && <button type="button" className={`${BTN_GHOST} ml-2`}
+                            onClick={() => setOpen({ memberId: p.memberId, step: 'request', testReview: review })}>Revise test approval</button>}
                     </li>)}</ul>
                 </details>}
                 {sharedLink?.memberId === p.memberId && p.stage === 'approval_granted' && <p className="flex flex-wrap items-center gap-2 break-all text-sm"><a href={sharedLink.url} className="text-primary underline" target="_blank" rel="noreferrer">Open the salary discussion link</a><CopyButton value={sharedLink.url} label="Copy salary discussion link" /></p>}
-                {action && open?.memberId !== p.memberId && <button type="button" className={BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: action })}>{actionLabel}</button>}
-                {p.stage === 'salary_pending' && packet?.salaryResponse === 'agreed' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
-                {open?.memberId === p.memberId && open.step === action && <WorkflowForm key={`${p.memberId}:${action}:${packet?.id}`} orgId={orgId} record={record}
-                    position={p} fields={data.fields ?? DEFAULT_APPROVAL_FORM} step={open.step} upcomingMeetingAt={upcomingMeetingAt} onClose={() => setOpen(null)} onSaved={(url, warnings, test) => {
+                <div className="flex flex-wrap gap-2">
+                    {canEdit && <button type="button" className={action ? BTN_SECONDARY : BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: 'calculate' })}>{savedDraft ? 'Edit salary draft' : 'Open CTC calculator'}</button>}
+                    {action && !(action === 'request' && needsChanges) && <button type="button" className={BTN_PRIMARY} disabled={action === 'share' && !savedDraft || action === 'loi' && !savedDraft && !packet?.breakup}
+                        onClick={() => setOpen({ memberId: p.memberId, step: action })}>{actionLabel}</button>}
+                    {p.stage === 'salary_pending' && packet?.salaryResponse === 'agreed' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
+                </div>
+                {open?.memberId === p.memberId && (open.step === action || open.step === 'calculate' && canEdit) && <WorkflowForm key={`${p.memberId}:${open.step}:${open.testReview?.id ?? packet?.id}`} orgId={orgId} record={record}
+                    position={p} fields={data.fields ?? DEFAULT_APPROVAL_FORM} ctcFields={data.ctcFields ?? DEFAULT_CTC_FORM} step={open.step} testReview={open.testReview}
+                    upcomingMeetingAt={upcomingMeetingAt} onClose={() => setOpen(null)} onSaved={(url, warnings, test) => {
                         if (url) setSharedLink({ memberId: p.memberId, url });
                         if (warnings.length) notify(warnings.join(' '), 'error');
-                        else notify(test ? 'Team test links sent.' : open.step === 'request' ? 'Approval request sent.' : open.step === 'share' ? 'Salary discussion scheduled. The annexure link is ready.' : 'LOI sent.', 'success');
+                        else notify(test ? 'Test approval sent.' : open.step === 'request' ? 'Approval request sent.' : open.step === 'calculate' ? 'Salary draft saved.' : open.step === 'share' ? 'Salary discussion scheduled. The annexure link is ready.' : 'LOI and annexure sent.', 'success');
                         setOpen(null); setVersion(n => n + 1); if (!test) onChanged();
                     }} />}
             </article>;
@@ -155,8 +180,8 @@ function ApprovalTile({ icon: Icon, color, label, children }: { icon: LucideIcon
     </div>;
 }
 
-function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded }: {
-    orgId: string; letter: NonNullable<ApprovalPosition['offerLetter']>; record: CandidateRecord; role: string; canUpload: boolean; onUploaded: () => void;
+function OfferLetterUpload({ orgId, letter, record, role, template, company, canUpload, onUploaded }: {
+    orgId: string; letter: NonNullable<ApprovalPosition['offerLetter']>; record: CandidateRecord; role: string; template?: OutreachTemplate; company?: string; canUpload: boolean; onUploaded: () => void;
 }) {
     const { notify } = useUi();
     const [busy, setBusy] = useState(false);
@@ -177,8 +202,12 @@ function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded 
     }
     function openEmail() {
         setError('');
-        setSubject(`Offer letter for ${role}`);
-        setMessage(`Hi ${record.fullName.split(/\s+/)[0]},\n\nPlease find your offer letter for the ${role} position attached. Please let us know if you have any questions.\n\nRegards,\nHR team`);
+        if (!template) { setError('Refresh the candidate profile to load the offer email template.'); return; }
+        const values = { candidate_name: record.fullName, full_name: record.fullName, first_name: record.fullName.split(/\s+/)[0], role, company };
+        const subject = fillTemplate(template.subject ?? '', values), body = fillTemplate(template.body, values);
+        if (subject.gaps.length || body.gaps.length) { setError('The offer email template needs details that are unavailable for this candidate.'); return; }
+        setSubject(subject.text);
+        setMessage(body.text);
         setCompose(true);
     }
     async function emailOffer(event: FormEvent<HTMLFormElement>) {
@@ -215,124 +244,200 @@ function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded 
     </section>;
 }
 
-function WorkflowForm({ orgId, record, position: p, fields, step, upcomingMeetingAt, onClose, onSaved }: {
-    orgId: string; record: CandidateRecord; position: ApprovalPosition; fields: ApprovalFormField[]; step: Step;
+type LetterPreview = Awaited<ReturnType<typeof approvalLetter>>;
+type Teams = Record<'hr' | 'tech', { id: string; name: string }[]>;
+
+function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, testReview, upcomingMeetingAt, onClose, onSaved }: {
+    orgId: string; record: CandidateRecord; position: ApprovalPosition; fields: ApprovalFormField[]; ctcFields: CtcField[]; step: Step;
+    testReview?: TestReview;
     upcomingMeetingAt: string | null;
     onClose: () => void; onSaved: (url: string | undefined, warnings: string[], test: boolean) => void;
 }) {
     const id = useId();
+    const dialog = useRef<HTMLDialogElement>(null);
+    const [packet] = useState(p.packet);
     const [details, setDetails] = useState<ApprovalDetails>(() => {
-        const proposedCtc = p.packet?.details.proposedCtc ?? (p.defaults.proposedCtc || String(record.expectedAnnualCtc ?? ''));
+        const saved = testReview?.revision?.details ?? packet?.details;
+        const proposedCtc = saved?.proposedCtc ?? (p.defaults.proposedCtc || String(record.expectedAnnualCtc ?? ''));
         return {
             ...Object.fromEntries(Object.keys(APPROVAL_FIELDS).map(key => [key, ''])), ...p.defaults,
             candidateName: record.fullName, previousSalary: String(record.currentInhand ?? ''), previousCtc: String(record.currentAnnualCtc ?? ''),
-            ...p.packet?.details, proposedCtc, joiningCtcMonthly: p.packet?.details.joiningCtcMonthly ?? monthlyCtc(proposedCtc),
+            ...saved, proposedCtc, joiningCtcMonthly: saved?.joiningCtcMonthly ?? monthlyCtc(proposedCtc),
         } as ApprovalDetails;
     });
-    const [target, setTarget] = useState<ApprovalTarget>('raiser');
-    type Teams = Record<'hr' | 'tech', { id: string; name: string }[]>;
+    const [reviewer, setReviewer] = useState<string | null>(null);
     const [teams, setTeams] = useState<Teams | null>(null);
+    const { people, setPeople: setMembers, choose, activating } = useReviewerAccess(orgId);
+    const members = people ?? [];
+    const [teamError, setTeamError] = useState('');
     const [email, setEmail] = useState(true);
     const [whatsapp, setWhatsapp] = useState(false);
     const [meetingAt, setMeetingAt] = useState('');
-    const [salary, setSalary] = useState(() => salaryDraft(details.location, p.packet?.breakup));
-    const [letter, setLetter] = useState<string | null>(null);
-    const [joiningDate, setJoiningDate] = useState(p.packet?.details.joiningDate ?? '');
+    const [payrollConfirmed, setPayrollConfirmed] = useState(false);
+    const [salary, setSalary] = useState(() => salaryDraft(details, packet));
+    const [preview, setPreview] = useState<LetterPreview | null>(null);
+    const [letter, setLetter] = useState('');
+    const [joiningDate, setJoiningDate] = useState('');
     const [error, setError] = useState('');
-    const [busy, setBusy] = useState(false);
+    const [saving, setBusy] = useState(false);
+    const busy = saving || activating;
 
     useEffect(() => {
-        if (step !== 'loi' && target === 'raiser') return;
-        const controller = new AbortController();
-        if (step === 'loi') void api<{ letter: string; joiningDate: string }>(`${PATH}${qs({ orgId, view: 'letter', memberId: p.memberId })}`, { signal: controller.signal })
-            .then(res => { if (!controller.signal.aborted) { if (res.ok) { setLetter(res.data.letter); setJoiningDate(res.data.joiningDate); } else setError(res.error); } });
-        else void api<Teams>(`${PATH}${qs({ orgId, view: 'teams' })}`, { signal: controller.signal })
-            .then(res => { if (!controller.signal.aborted) { if (res.ok) setTeams(res.data); else setError(res.error); } });
-        return () => controller.abort();
-    }, [orgId, p.memberId, step, target]);
+        const popup = dialog.current;
+        popup?.showModal();
+        return () => popup?.close();
+    }, []);
 
-    const hike = salaryHike(details.previousCtc, details.proposedCtc);
+    useEffect(() => {
+        const controller = new AbortController();
+        const signal = controller.signal;
+        if (step === 'loi') void api<LetterPreview>(`${PATH}${qs({ orgId, view: 'letter', memberId: p.memberId })}`, { signal })
+            .then(res => {
+                if (signal.aborted) return;
+                if (!res.ok) { setError(res.error); return; }
+                setPreview(res.data);
+                setLetter(res.data.letter);
+                setJoiningDate(res.data.joiningDate);
+            });
+        if (step === 'request' && !testReview) void api<{people: typeof members}>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1' })}`, { signal })
+            .then(res => { if (!signal.aborted) { if (res.ok) setMembers(res.data.people); else setTeamError(res.error); } });
+        if (step === 'request') void api<Teams>(`${PATH}${qs({ orgId, view: 'teams' })}`, { signal })
+            .then(res => { if (!signal.aborted) { if (res.ok) setTeams(res.data); else setTeamError(res.error); } });
+        return () => controller.abort();
+    }, [orgId, p.memberId, step, testReview]);
+
+    const calculation = step === 'calculate' ? salaryCalculation(salary) : null;
     const netHike = salaryHike(details.previousSalary, details.proposedSalary);
-    const annual = Number(details.proposedCtc);
-    const previewLines = step === 'request' ? draftLines(salary, annual) : null;
-    const teamTest = step === 'request' && target !== 'raiser';
-    const submit = async (event: FormEvent) => {
+    const previousReviewerId = testReview?.revision?.reviewerId;
+    const previousTeam = previousReviewerId && (['hr', 'tech'] as const).find(team => teams?.[team].some(person => person.id === previousReviewerId));
+    const recipient = reviewer ?? (testReview ? previousTeam ? `${previousTeam}:${previousReviewerId}` : '' : members.some(person => person.id === p.raiserId && person.hasOrgRole !== false && !person.inactiveRole) ? `member:${p.raiserId}` : '');
+    const [group, reviewerId] = recipient.split(':');
+    const teamTest = step === 'request' && (group === 'hr' || group === 'tech');
+    const reviewReason = testReview?.review_reason ?? (packet?.state === 'changes' || packet?.state === 'rejected' ? packet.reviewReason : null);
+    const heading = { request: 'Candidate approval details', calculate: 'Salary Discussion · CTC calculator',
+        share: 'Schedule salary discussion', loi: 'LOI and salary annexure' }[step];
+
+    async function submit(event: FormEvent) {
         event.preventDefault();
-        const breakup = step === 'share' ? draftLines(salary, annual) : null;
-        if (step === 'share' && (!breakup || !salary.reviewed)) return;
-        setBusy(true); setError('');
+        if (busy || step === 'request' && !recipient || step === 'calculate' && (!calculation || calculation.issue) || step === 'loi' && !preview) return;
         const channels = { email, whatsapp };
-        const input = step === 'request' ? { details, target, channels }
-            : step === 'share' ? { ...(upcomingMeetingAt ? {} : { meetingAt }), breakup, email, payrollReview: {
-                state: salary.state, skill: salary.skill, basicFloor: Number(salary.basicFloor), vdaFloor: Number(salary.vda), confirmed: salary.reviewed,
-            } } : { letter, joiningDate, channels };
-        const res = await api<{ url?: string; warnings: string[] }>(PATH, { json: { orgId, memberId: p.memberId, latestId: p.packet?.id ?? null, action: step, ...input } });
+        const draftId = packet?.salaryDraft?.id ?? null;
+        const input = step === 'request' ? { details, target: group, reviewerId, channels }
+            : step === 'calculate' ? { draftId, compensation: calculation?.compensation }
+            : step === 'share' ? { draftId, ...(upcomingMeetingAt ? {} : { meetingAt }), email, payrollConfirmed }
+            : { draftId: preview!.draftId, letter, joiningDate, channels };
+        setBusy(true); setError('');
+        const res = await api<{ url?: string; warnings: string[] }>(PATH, {
+            json: { orgId, memberId: p.memberId, latestId: preview?.approvalId ?? packet?.id ?? null, action: step === 'calculate' ? 'draft' : step, ...input },
+        });
         setBusy(false);
         if (res.ok) onSaved(res.data.url, res.data.warnings, teamTest);
         else setError(res.error);
-    };
-    const heading = step === 'request' ? 'Candidate approval details' : step === 'share' ? 'Salary discussion and CTC calculator' : 'Edit and send letter of intent';
-    return <form onSubmit={submit} aria-labelledby={id} className={`${CARD} space-y-4 p-3`}>
-        <h5 id={id} className="font-semibold">{heading}</h5>
-        <fieldset disabled={busy} className="space-y-3">
-            {step === 'request' && <>
-                <div className="grid gap-3 sm:grid-cols-2">
-                    {fields.filter(field => field.visible).map(({ key, label, required }) => {
-                        const change = (value: string) => {
-                            if (key === 'location') setSalary(salaryDraft(value));
-                            if (key === 'joiningCtcMonthly') setSalary(s => ({ ...s, lines: null, reviewed: false }));
-                            setDetails(d => ({ ...d, [key]: value, ...(key === 'joiningCtcMonthly' ? { proposedCtc: value ? (Number(value) * 12).toFixed(2) : '' } : {}) }));
-                        };
-                        const options = key === 'hiringType' ? ['Internal', 'External'] : key === 'positionType' ? ['New Position', 'Replacement'] : null;
-                        const amount = APPROVAL_MONEY_FIELDS.includes(key) || APPROVAL_PERCENT_FIELDS.includes(key) || key === 'serialNumber';
-                        return <label key={key} className="block min-w-0 text-sm"><span className={LABEL}>{label}{key === 'consultantFees' && <span aria-hidden="true"> (%)</span>}</span>
-                            {key === 'percentageHike' ? <input className={INPUT} readOnly value={netHike === null ? '' : `${Math.round(netHike)}%`} />
-                                : options ? <select className={INPUT} value={details[key] ?? ''} required={required} onChange={e => change(e.target.value)}><option value="">Select</option>{options.map(option => <option key={option}>{option}</option>)}</select>
-                                : key === 'reason' ? <textarea className={INPUT} maxLength={2000} required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />
-                                : <input className={INPUT} type={amount ? 'number' : key === 'joiningDate' ? 'date' : 'text'} min={amount ? 0 : undefined}
-                                    max={key === 'consultantFees' ? 100 : undefined} step={amount ? key === 'serialNumber' ? '1' : '0.01' : undefined}
-                                    required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />}
-                        </label>;
-                    })}
-                </div>
-                <details className="rounded-xl border border-border p-3">
-                    <summary className="cursor-pointer text-sm font-medium">Preview the salary breakdown</summary>
-                    <div className="mt-3"><SalaryCalculator draft={salary} onChange={setSalary} annual={annual} location={details.location} preview /></div>
-                    <button type="button" className={`${BTN_GHOST} mt-2`} disabled={!previewLines} onClick={() => {
-                        if (!previewLines) return;
-                        const totals = ctcTotals(previewLines);
-                        setDetails(d => ({ ...d, joiningGrossMonthly: String(totals.gross), proposedSalary: String(totals.net) }));
-                    }}>Use calculated gross and net</button>
-                </details>
-                <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={target} onChange={e => setTarget(e.target.value as ApprovalTarget)}>
-                    {Object.entries(APPROVAL_TARGETS).map(([key, name]) => <option key={key} value={key}>{key === 'raiser' ? `${name} · ${p.raiser ?? 'No requester recorded'}` : name}</option>)}</select></label>
-                {target !== 'raiser' && <p role="status" className="text-sm text-text-secondary">
-                    {!teams ? 'Loading team…' : teams[target].length ? `${teams[target].length} active team members. Each gets a personal test link.` : 'No active team members.'}
-                </p>}
-            </>}
-            {step === 'share' && <>
-                {upcomingMeetingAt ? <p className="text-sm">Meeting scheduled for <strong>{meetingTime(upcomingMeetingAt)} IST</strong></p>
-                    : <label className="block text-sm"><span className={LABEL}>Meeting date and time (IST)</span>
-                        <input className={INPUT} required type="datetime-local" value={meetingAt} onChange={e => setMeetingAt(e.target.value)} />
-                    </label>}
-                <p className="text-sm">{details.previousCtc && <>Previous annual CTC <strong>{formatInr(Number(details.previousCtc))}</strong> · </>}
-                    Approved annual CTC <strong>{formatInr(Number(details.proposedCtc))}</strong>{hike !== null && ` · ${hike.toFixed(1)}% hike`}</p>
-                <SalaryCalculator draft={salary} onChange={setSalary} annual={annual} location={details.location} />
-            </>}
-            {step === 'loi' && (letter === null ? !error && <p role="status">Loading LOI template…</p> : <>
-                <label className="block text-sm"><span className={LABEL}>Joining date</span><input type="date" className={INPUT} required value={joiningDate} onChange={e => setJoiningDate(e.target.value)} /></label>
-                <label className="block text-sm"><span className={LABEL}>Letter of intent</span><textarea rows={12} required minLength={20} maxLength={20000} className={INPUT} value={letter} onChange={e => setLetter(e.target.value)} /></label>
-            </>)}
-            <div className="flex flex-wrap gap-4 text-sm" role="group" aria-label="Delivery channels">
-                <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email{step === 'share' && ' the calendar invite and salary annexure to the candidate'}</label>
-                {step !== 'share' && <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>}
+    }
+
+    return <dialog ref={dialog} aria-labelledby={id} aria-modal="true"
+        className={`m-auto w-[calc(100%-1rem)] overflow-hidden rounded-2xl border border-indigo-200/60 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] dark:border-indigo-400/20 ${step === 'calculate'
+            ? 'h-[min(calc(94dvh/var(--app-zoom,1)),60rem)] max-w-[90rem]' : 'h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] max-w-[78rem]'}`}
+        onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
+        onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
+        <form onSubmit={submit} aria-labelledby={id} className="flex h-full min-h-0 flex-col">
+            <header className="flex items-start justify-between gap-3 border-b border-border-subtle bg-indigo-50/70 px-4 py-3 sm:px-6 dark:bg-indigo-400/10">
+                <div><h3 id={id} className="font-display text-lg font-semibold">{heading}</h3><p className="text-sm text-text-secondary">{record.fullName} · {p.title}</p></div>
+                <button type="button" className={BTN_GHOST} aria-label="Close" onClick={onClose} disabled={busy}><X aria-hidden className="size-5" /></button>
+            </header>
+            <fieldset disabled={busy} className={`min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-6 ${step === 'calculate' ? 'bg-slate-50/75 dark:bg-slate-950/20' : ''}`}>
+                {step === 'request' && <>
+                    {reviewReason && <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">
+                        <p className="font-semibold">Reviewer’s notes</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words text-text-secondary">{reviewReason}</p>
+                    </div>}
+                    <div className="grid gap-3 rounded-2xl border border-border-subtle p-4 sm:grid-cols-2 xl:grid-cols-3">
+                        {fields.filter(field => field.visible).map(({ key, label, required }) => {
+                            const change = (value: string) => setDetails(d => ({
+                                ...d, [key]: value, ...(key === 'joiningCtcMonthly' ? { proposedCtc: value ? (Number(value) * 12).toFixed(2) : '' } : {}),
+                            }));
+                            const options = key === 'hiringType' ? ['Internal', 'External'] : key === 'positionType' ? ['New Position', 'Replacement'] : null;
+                            const amount = APPROVAL_MONEY_FIELDS.includes(key) || APPROVAL_PERCENT_FIELDS.includes(key) || key === 'serialNumber';
+                            return <label key={key} className="block min-w-0 text-sm"><span className={LABEL}>{label}{key === 'consultantFees' && <span aria-hidden="true"> (%)</span>}</span>
+                                {key === 'percentageHike' ? <input className={INPUT} readOnly value={netHike === null ? '' : `${Math.round(netHike)}%`} />
+                                    : options ? <select className={INPUT} value={details[key] ?? ''} required={required} onChange={e => change(e.target.value)}><option value="">Select</option>{options.map(option => <option key={option}>{option}</option>)}</select>
+                                    : key === 'reason' ? <textarea aria-label={label} className={INPUT} maxLength={2000} required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />
+                                    : <input className={INPUT} type={amount ? 'number' : key === 'joiningDate' ? 'date' : 'text'} min={amount ? 0 : undefined}
+                                        max={key === 'consultantFees' ? 100 : undefined} step={amount ? key === 'serialNumber' ? '1' : '0.01' : undefined}
+                                        required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />}
+                            </label>;
+                        })}
+                        {(Object.keys(CTC_BONUSES) as (keyof typeof CTC_BONUSES)[]).map(key => <label key={key} className="block min-w-0 text-sm">
+                            <span className={LABEL}>{CTC_BONUSES[key]} {key === 'performanceBonus' ? '(₹/year)' : '(₹)'}</span>
+                            <input className={INPUT} type="number" min={0} max={1_000_000_000} step="0.01" placeholder="0" value={details[key] ?? ''}
+                                onChange={e => setDetails(d => ({ ...d, [key]: e.target.value }))} />
+                        </label>)}
+                        <p className="text-sm text-text-secondary sm:col-span-2 xl:col-span-3">First-year CTC <strong>{salaryMoney(Number(details.proposedCtc))}</strong> includes {salaryMoney(Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0))} in bonuses.</p>
+                    </div>
+                    <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={recipient} onChange={e => {
+                        const value = e.target.value;
+                        const person = members.find(m => value === `member:${m.id}`);
+                        if (person) void choose(person, () => setReviewer(value)); else setReviewer(value);
+                    }}>
+                        <option value="" disabled>Select a reviewer</option>
+                        {!testReview && members.map(person => <option key={person.id} value={`member:${person.id}`} disabled={person.hasOrgRole === false}>
+                            {person.name}{person.hasOrgRole === false ? ' · Organization login required' : person.inactiveRole && ' · Inactive'}{person.id === p.raiserId ? ' · Requisition raiser' : person.department ? ` · ${person.department}` : ''}
+                        </option>)}
+                        {teams && (['hr', 'tech'] as const).map(team => <optgroup key={team} label={team === 'hr' ? 'HR team (test)' : 'Tech team (test)'}>
+                            {teams[team].map(person => <option key={person.id} value={`${team}:${person.id}`}>{person.name}</option>)}
+                        </optgroup>)}
+                    </select></label>
+                    {(teamError || !teams) && <p role="status" className="text-sm text-text-secondary">{teamError || 'Loading HR and Tech members…'}</p>}
+                    {teamTest && <p className="text-sm text-text-secondary">The selected reviewer receives a personal link. If they approve, the candidate moves to Approval Granted.</p>}
+                </>}
+                {step === 'calculate' && <SalaryCalculator draft={salary} onChange={setSalary} approved={details} fields={ctcFields} />}
+                {step === 'share' && <>
+                    {upcomingMeetingAt ? <p className="text-sm">Meeting scheduled for <strong>{meetingTime(upcomingMeetingAt)} IST</strong></p>
+                        : <label className="block text-sm"><span className={LABEL}>Meeting date and time (IST)</span>
+                            <input className={INPUT} required type="datetime-local" value={meetingAt} onChange={e => setMeetingAt(e.target.value)} />
+                        </label>}
+                    {packet?.salaryDraft && <SalaryTotals lines={packet.salaryDraft.lines} />}
+                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={payrollConfirmed} onChange={e => setPayrollConfirmed(e.target.checked)} />
+                        I checked the work site, wage category and payroll deductions for this breakdown.</label>
+                </>}
+                {step === 'loi' && (preview ? <>
+                    <label className="block text-sm"><span className={LABEL}>Joining date</span><input type="date" className={INPUT} required value={joiningDate} onChange={e => setJoiningDate(e.target.value)} /></label>
+                    <label className="block text-sm"><span className={LABEL}>Edit letter of intent</span><textarea rows={8} required minLength={20} maxLength={20000} className={INPUT} value={letter} onChange={e => setLetter(e.target.value)} /></label>
+                    <section aria-label="LOI and annexure preview" className={`${CARD} space-y-4 p-4 text-sm`}>
+                        <h4 className="text-base font-semibold">Preview for the candidate</h4>
+                        <p className="whitespace-pre-wrap break-words">{letter.replace(/\{\{\s*joining_date\s*\}\}/g, joiningDate || '[Joining date]')}</p>
+                        <h5 className="font-semibold">Salary annexure</h5>
+                        <div className="grid gap-3 lg:grid-cols-3">
+                            {([['Monthly earnings', preview.annexure.earnings], ['Monthly deductions', preview.annexure.deductions],
+                                ['Annual employer contributions', preview.annexure.benefits], ['Annual bonuses', preview.annexure.bonuses]] as const)
+                                .filter(([label, rows]) => label !== 'Annual bonuses' || rows.length > 0).map(([label, rows]) => <div key={label}>
+                                <h6 className="font-medium">{label}</h6><dl>{rows.map(([name, value]) => <div key={name} className="flex justify-between gap-3 border-b border-border-subtle py-1">
+                                    <dt>{name}</dt><dd className="shrink-0">{salaryMoney(value)}</dd>
+                                </div>)}</dl>
+                            </div>)}
+                        </div>
+                        <dl className="grid gap-2 rounded-lg bg-surface-elevated p-3 sm:grid-cols-3">
+                            <div><dt>Monthly gross</dt><dd className="font-semibold">{salaryMoney(preview.annexure.gross)}</dd></div>
+                            <div><dt>{preview.annexure.netLabel}</dt><dd className="font-semibold">{salaryMoney(preview.annexure.net)}</dd></div>
+                            <div><dt>Annual CTC</dt><dd className="font-semibold">{salaryMoney(preview.annexure.annualCtc)}</dd></div>
+                        </dl>
+                    </section>
+                </> : !error && <p role="status">Loading the LOI and salary annexure…</p>)}
+                {step !== 'calculate' && <div className="flex flex-wrap gap-4 text-sm" role="group" aria-label="Delivery channels">
+                    <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email{step === 'share' && ' the calendar invite and salary annexure to the candidate'}</label>
+                    {step !== 'share' && <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>}
+                </div>}
+                {error && <p role="alert" className="text-sm text-error">{error}</p>}
+            </fieldset>
+            <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface px-4 py-3 sm:px-6">
+                <button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
+                <button type="submit" className={BTN_PRIMARY} disabled={busy || step === 'calculate' && (!calculation || !!calculation.issue)
+                    || (step === 'loi' || step === 'request') && !email && !whatsapp || step === 'loi' && !preview
+                    || step === 'request' && !recipient || step === 'share' && (!packet?.salaryDraft || !payrollConfirmed)}>
+                    {busy ? 'Saving…' : step === 'request' ? teamTest ? 'Test approval' : 'Send approval request'
+                        : step === 'calculate' ? 'Save salary draft' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : 'Send LOI and annexure'}
+                </button>
             </div>
-        </fieldset>
-        {error && <p role="alert" className="text-sm text-error">{error}</p>}
-        <div className="flex flex-wrap justify-end gap-2"><button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
-            <button type="submit" className={BTN_PRIMARY} disabled={busy || step === 'share' && !salary.reviewed || step !== 'share' && !email && !whatsapp || step === 'loi' && letter === null
-                || step === 'request' && (target === 'raiser' ? !p.raiser : !teams?.[target].length)}>
-                {busy ? 'Saving…' : step === 'request' ? teamTest ? 'Send team test' : 'Send approval request' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : 'Send LOI'}
-            </button></div>
-    </form>;
+        </form>
+    </dialog>;
 }

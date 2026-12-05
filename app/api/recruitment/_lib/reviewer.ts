@@ -6,12 +6,14 @@ import { createClient } from "@/frontend/utils/supabase/server";
 export async function requireAssignedReviewer(request: NextRequest, token: { userId: string; organizationId: string }, level?: string, eligibleRole = canActAtApprovalLevel): Promise<NextResponse | null> {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
+  if (!user || user.id !== token.userId) {
     const login = new URL("/login", request.url);
-    login.searchParams.set("redirect", request.nextUrl.pathname);
+    if (user) login.searchParams.set("mode", "switch-account");
+    login.searchParams.set("redirect", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(login, { status: 303, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
-  const roles = user.id === token.userId ? await candidateRoleFacts(user.id, token.organizationId) : null;
+  const roles = await candidateRoleFacts(user.id, token.organizationId);
+  if (!roles) return new NextResponse("We couldn't check your access. Please try again.", { status: 503, headers: { "Cache-Control": "no-store" } });
   return roles?.orgRoles.length && (!level || eligibleRole(roles, level)) ? null
-    : new NextResponse("This review requires the assigned account and an active reviewer role.", { status: 403, headers: { "Cache-Control": "no-store" } });
+    : new NextResponse("Your account does not currently have access to this review. Contact HR to restore access or reassign the review.", { status: 403, headers: { "Cache-Control": "no-store" } });
 }

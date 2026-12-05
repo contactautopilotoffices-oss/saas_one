@@ -13,6 +13,7 @@ import type { SearchFilters } from "./filters";
 import type { InferableField } from "./infer";
 import type { OutreachSettings } from "./outreach-settings";
 import type { ApprovalFormField } from "./candidate-approval-types";
+import type { CtcField } from "./ctc-calculator";
 import type { Preferences } from "./query-spec";
 import type { SnippetPart } from "./snippet";
 import type { Stage } from "./stage-list";
@@ -403,7 +404,12 @@ export interface CandidateListResponse {
   total: number;
   page: number;
   pageSize: number;
+  canRemoveData?: boolean;
+  pendingRemovalIds?: string[];
 }
+
+export const ARCHIVE_ERASURE_BATCH = 10;
+export type ArchiveErasureResult = { recordId: string; error?: string };
 
 export type SheetStatus = "importing" | "ready" | "failed";
 
@@ -698,6 +704,7 @@ export interface ResumeFile {
   /** Where the upload said it came from (owner 2026-11-16); null when it did not say. */
   sourceKind: SourceKind | null;
   sourceName: string | null;
+  referrerId?: string | null;
   /** HR-assigned role for this resume, separate from the current job title. */
   sourcedRole?: string | null;
   /** 'pending': a second CV for this person, waiting for HR (Update the CV or delete it); 'updated': HR made it the CV. */
@@ -708,6 +715,7 @@ export interface ResumeFile {
 
 export interface ResumeFilesResponse {
   files: ResumeFile[];
+  referralName?: string | null;
   total: number;
   page: number;
   pageSize: number;
@@ -1011,8 +1019,8 @@ export interface ResumeRepeat {
 /** Optional on every upload: who sent these resumes or this sheet. */
 export interface UploadSource {
   kind: SourceKind | null;
-  /** The vendor's or portal's name. */
   name: string | null;
+  referrerId?: string | null;
 }
 
 /**
@@ -1075,6 +1083,7 @@ export interface InterviewAnalysis {
 }
 
 export interface Interview {
+  kind?: "salary";
   /** The history entry's id. */
   id: string;
   positionId: string | null;
@@ -1184,6 +1193,7 @@ export interface RecruitmentConfig {
   /** Owner 2026-11-21: the offer letter template ({{candidate_name}}, {{role}}, {{ctc}}, {{joining_date}}, …). Empty: the default. */
   offerLetter: string;
   candidateApprovalForm?: ApprovalFormField[];
+  ctcForm?: CtcField[];
   /**
    * Owner 2026-11-24: the company hierarchy for the request form's dropdowns: each department and its designations, kept
    * in the Tech dashboard → HR Configs. Empty: the form uses the employee master (departments and designations of the

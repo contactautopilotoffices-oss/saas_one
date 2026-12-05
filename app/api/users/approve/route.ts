@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
-import { isOrganizationUserApprover, isOrganizationWideUserRole } from '@/backend/lib/users/managementRoles';
+import { canApproveOrganizationAccess, isOrganizationUserApprover, isOrganizationWideUserRole } from '@/backend/lib/users/managementRoles';
 import { ensureEmployeeProfile, type EnsureEmployeeProfileResult } from '@/backend/lib/users/employeeProfile';
 
 export async function POST(request: NextRequest) {
@@ -36,6 +36,36 @@ export async function POST(request: NextRequest) {
             .single();
 
         const isMasterAdmin = !!callerProfile?.is_master_admin;
+
+        const callerMembership = organizationId ? await adminClient.from('organization_memberships').select('role')
+            .eq('user_id', actorId).eq('organization_id', organizationId).eq('is_active', true).maybeSingle() : null;
+        if (callerMembership?.error) throw callerMembership.error;
+        const callerRole = callerMembership?.data?.role;
+        const hrApproval = canApproveOrganizationAccess(callerRole) && !isOrganizationUserApprover(callerRole);
+        if (body.organizationAccessOnly === true || (!isMasterAdmin && hrApproval && !propertyId && action === 'approve')) {
+            if (!organizationId || action !== 'approve' || propertyId || role) {
+                return NextResponse.json({ error: 'Choose an existing organization membership to approve.' }, { status: 400 });
+            }
+            if (!isMasterAdmin && !canApproveOrganizationAccess(callerRole)) {
+                return NextResponse.json({ error: 'You cannot approve access in this organization.' }, { status: 403 });
+            }
+            const membership = await adminClient.from('organization_memberships').select('role,is_active')
+                .eq('organization_id', organizationId).eq('user_id', userId).maybeSingle();
+            if (membership.error) throw membership.error;
+            if (!membership.data?.role) return NextResponse.json({ error: 'This person has no assigned role in this organization.' }, { status: 404 });
+            if (body.expectedRole !== undefined && body.expectedRole !== membership.data.role) {
+                return NextResponse.json({ error: 'The assigned role changed. Refresh before approving access.' }, { status: 409 });
+            }
+            if (!membership.data.is_active) {
+                const updated = await adminClient.from('organization_memberships')
+                    .update({ is_active: true, approval_status: 'approved', updated_by: actorId, updated_at: new Date().toISOString() })
+                    .eq('organization_id', organizationId).eq('user_id', userId).eq('role', membership.data.role)
+                    .select('user_id').maybeSingle();
+                if (updated.error) throw updated.error;
+                if (!updated.data) return NextResponse.json({ error: 'The membership changed. Refresh and select the person again.' }, { status: 409 });
+            }
+            return NextResponse.json({ success: true, message: 'Organization access approved.' });
+        }
 
         // Resolve arrays: one profile may have memberships in several workspaces.
         const { data: targetPropMembs, error: targetPropError } = await adminClient
@@ -80,7 +110,7 @@ export async function POST(request: NextRequest) {
         const isAccountsApplication = targetOrgMemb?.role === 'accounts' || scopedPropertyMemberships.some(m => m.role === 'accounts');
 
         if (!isMasterAdmin) {
-            const { data: callerOrgMemb, error: callerOrgError } = await adminClient
+            const { data: callerOrgMemb, error: callerOrgError } = callerMembership ?? await adminClient
                 .from('organization_memberships').select('role')
                 .eq('user_id', actorId).eq('organization_id', targetOrgId)
                 .eq('is_active', true).maybeSingle();

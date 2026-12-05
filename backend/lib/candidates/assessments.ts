@@ -1,3 +1,5 @@
+import { workflowCopy } from './workflow-email';
+import { loadRecruitmentConfig } from './requisitions';
 import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
@@ -33,7 +35,7 @@ export async function assessmentReceipts(db: SupabaseClient, orgId: string, appl
 }
 export interface AssessmentSendDeps {
   whatsapp: (input: AiSensyTemplateOptions) => Promise<AiSensySendResult>;
-  email: (input: { id: string; connectionId: string; candidateId: string; subject: string; body: string }) => Promise<{ status: string; error?: string | null }>;
+  email: (input: { id: string; connectionId: string; candidateId: string; subject: string; body: string; action: {url: string; label: string} }) => Promise<{ status: string; error?: string | null }>;
 }
 const Send = z.object({ applicationId: z.string().uuid(), testId: z.string().uuid(), channel: z.enum(['email', 'whatsapp']), connectionId: z.string().uuid().optional() });
 
@@ -65,7 +67,7 @@ export async function sendAssessment(db: SupabaseClient, orgId: string, by: Acto
     whatsapp: o => AiSensyService.sendTemplate(o),
     email: async d => {
       const draft = await saveEmailDraft(db, orgId, by.id, d);
-      const sent = await sendEmail(db, orgId, by.id, draft.message.id, draft.message.updated_at);
+      const sent = await sendEmail(db, orgId, by.id, draft.message.id, draft.message.updated_at, undefined, d.action);
       return { status: sent.message.status, error: sent.message.last_error };
     },
   };
@@ -73,7 +75,11 @@ export async function sendAssessment(db: SupabaseClient, orgId: string, by: Acto
   let error: string | null = null;
   try {
     if (s.channel === 'email') {
-      const result = await senders.email({ id: mailId!, connectionId: s.connectionId!, candidateId: record.candidateId, subject: `Assessment: ${test.title}`.replace(/[\r\n]+/g, ' ').slice(0, 250), body: assessmentMessage(record.fullName, test) });
+      const { outreach } = await loadRecruitmentConfig(db, orgId);
+      const copy = workflowCopy(outreach, 'email_assessment', { event_subject: `Assessment: ${test.title}`,
+        event_details: assessmentMessage(record.fullName, test), candidate_name: record.fullName, role: record.role, action_link: test.url });
+      const result = await senders.email({ id: mailId!, connectionId: s.connectionId!, candidateId: record.candidateId,
+        subject: copy.subject, body: copy.body, action: { url: test.url, label: copy.buttonLabel || 'Start assessment' } });
       status = result.status === 'sent' ? 'sent' : result.status === 'failed' ? 'failed' : 'unknown';
       error = result.error ?? null;
     } else {

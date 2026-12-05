@@ -31,12 +31,13 @@ test('My work defaults correctly, team names stay separate, live refresh works, 
       const teammate={...own,id:'team',candidateName:'Other Candidate',panel:['Harsh']};
       const ownCard={id:'card-one',canOpen:true,interviewId:'done',candidateName:'My Completed',panelName:'Sanil',round:'Technical',at:completed.at};
       const otherCard={...ownCard,id:'card-two',canOpen:false,candidateName:'Other Candidate',panelName:'Harsh'};
+      const extraCards=Array.from({length:9},(_,i)=>({...otherCard,id:`team-card-${i}`,candidateName:`Pending candidate ${i+1}`}));
       const emails=Array.from({length:9},(_,i)=>({id:`mail-${i+1}`,subject:`Email ${i+1}`,summary:'Review the details in this email before replying.',priority:'important',ownerName:i===0?'Sanil':'Harsh',profiles:0}));
       await page.route('**/api/**',async route=>{
         const path=new URL(route.request().url()).pathname;
         if(path==='/api/candidates/dashboard'){
           reads++;const work={interviews:[{...own,status},completed],scorecardsPending:[ownCard],waiting:[],offersAwaiting:[],emails:emails.slice(0,1)};
-          return route.fulfill({json:{activeCandidates:3,interviewWeek:[],today:{...work,interviews:[...work.interviews,teammate],scorecardsPending:[ownCard,otherCard],emails},myWork:work,myRoleIds:[],myInterviewWeek:[],roles:[],funnel:[],sources:[]}});
+          return route.fulfill({json:{activeCandidates:3,interviewWeek:[],today:{...work,interviews:[...work.interviews,teammate],scorecardsPending:[ownCard,otherCard,...extraCards],emails},myWork:work,myRoleIds:[],myInterviewWeek:[],roles:[],funnel:[],sources:[]}});
         }
         if(path==='/api/candidates/dashboard/briefing'){briefingCalls++;return route.fulfill({status:404,json:{error:'The Hub no longer asks for a briefing'}});}
         if(path==='/api/candidates/scorecards/open'){opened=route.request().postDataJSON();return route.fulfill({json:{url:'/scorecard-test'}});}
@@ -65,6 +66,14 @@ test('My work defaults correctly, team names stay separate, live refresh works, 
       await page.keyboard.press('End');
       await page.waitForFunction(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-1,await emailList.elementHandle());
       assert.equal(await emailList.getByRole('link',{name:/Email 9/}).getAttribute('href'),'?view=email&mailId=mail-9');
+      const justIn=page.getByRole('region',{name:'Just in',exact:true});
+      await justIn.getByRole('heading',{name:'11 scorecards pending'}).waitFor();
+      const scorecardList=justIn.getByRole('region',{name:'Pending scorecards and offers'});
+      assert.ok(await scorecardList.evaluate(el=>el.scrollHeight>el.clientHeight));
+      await scorecardList.focus();
+      await page.keyboard.press('End');
+      await page.waitForFunction(el=>el.scrollTop+el.clientHeight>=el.scrollHeight-1,await scorecardList.elementHandle());
+      assert.equal(await justIn.getByRole('heading',{name:'Just in',exact:true}).isVisible(),true);
       await lineup.getByText('Other Candidate',{exact:true}).waitFor();await lineup.getByText(/Interviewer: Harsh/).waitFor();
       assert.equal(await page.getByRole('button',{name:'Open scorecard for Other Candidate'}).count(),0);
       await page.getByRole('button',{name:'My work',exact:true}).click();

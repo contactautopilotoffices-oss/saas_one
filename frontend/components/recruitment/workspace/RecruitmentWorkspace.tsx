@@ -5,11 +5,11 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
-    ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardList, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
-    Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Sparkles, Users, Sun, Moon,
+    ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardCheck, ClipboardList, DoorOpen, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
+    Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Users, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
-import { HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
+import { EXIT_MANAGEMENT_SIDEBAR_ROLES, HR_SIDEBAR_ROLES } from '@/frontend/components/layout/DashboardSidebar';
 import CandidateSearchTab, { RECRUITMENT_VIEW_IDS, type RecruitmentView } from '@/frontend/components/candidates/CandidateSearchTab';
 import type { HubTab } from './RecruitmentHub';
 import EchoAssistant, { echoLoginId } from './EchoAssistant';
@@ -25,6 +25,7 @@ const OffersView = lazy(() => import('@/frontend/components/candidates/OffersVie
 const AuditLog = lazy(() => import('@/frontend/components/candidates/PrivacyControls').then(m => ({ default: m.AuditLog })));
 const HiringManagerCandidates = lazy(() => import('../HiringManagerCandidates'));
 const RequisitionsView = lazy(() => import('../RequisitionsView'));
+const ExitManagement = lazy(() => import('@/frontend/components/hr/ExitManagement'));
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
@@ -37,10 +38,12 @@ const RequisitionsView = lazy(() => import('../RequisitionsView'));
  * button (remembered in this browser). "Search people or roles" lives at its top, with Ctrl+K as a shortcut.
  */
 
-type WorkspaceView = 'home' | RecruitmentView;
+type WorkspaceView = 'home' | 'exit-management' | RecruitmentView;
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean };
+const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
 
 interface RailItem { id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }
+const EXIT_NAV: RailItem = { id: 'exit-management', label: 'Exit Management', icon: DoorOpen };
 const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
     { title: null, items: [{ id: 'home', label: 'Home', icon: LayoutDashboard }] },
     { title: 'Find', items: [
@@ -53,6 +56,8 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
         { id: 'positions', label: 'Positions', icon: FolderKanban },
         { id: 'pipeline', label: 'Pipeline', icon: Layers },
         { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
+        { id: 'onboarding', label: 'Onboarding', icon: ClipboardCheck },
+        EXIT_NAV,
     ] },
     { title: 'Reach', items: [
         { id: 'email', label: 'Email', icon: Mail },
@@ -67,7 +72,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
 
 const TITLES: Record<WorkspaceView, string> = {
     home: 'Recruitment', search: 'Search', requisitions: 'Hiring requests', positions: 'Positions', pipeline: 'Pipeline',
-    offers: 'Offers', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
+    offers: 'Offers', onboarding: 'Onboarding', 'exit-management': 'Exit Management', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
     dashboard: 'Reports', settings: 'Settings',
 };
 
@@ -78,6 +83,8 @@ const DESCRIPTIONS: Record<WorkspaceView, string> = {
     positions: 'Every open role. One clear next step.',
     pipeline: 'Keep candidates moving, from application to offer.',
     offers: 'Manage approvals, offers and the journey to joining.',
+    onboarding: 'Prepare new hires, track their checklist and activate employees.',
+    'exit-management': 'Review resignations, clearances and exit letters.',
     candidates: 'Your talent pool, with every detail in reach.',
     resumes: 'Collect, review and organise your resume library.',
     email: 'Candidate conversations, with the context you need.',
@@ -117,7 +124,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const [accessAttempt, setAccessAttempt] = useState(0);
     const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
     const [importRefreshes, setImportRefreshes] = useState({ resumes: 0, sheets: 0 });
-    const [accessState, setAccessState] = useState<{ orgId: string; userId: string; access: Access | null; error: string } | null>(null);
+    const [accessState, setAccessState] = useState<{ orgId: string; userId: string; access: Access | null; error: string; status: number } | null>(null);
     const collapsed = useSyncExternalStore(subscribeRail, readCollapsed, () => false);
     const toggleRail = () => writeCollapsed(!collapsed);
     useEffect(() => {
@@ -134,7 +141,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                 return;
             }
             recoverOnReconnect = temporary;
-            setAccessState({ orgId, userId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error });
+            setAccessState({ orgId, userId, access: res.ok ? res.data : null, error: res.ok ? '' : res.error, status: res.status });
         };
         const reconnect = () => {
             if (!recoverOnReconnect) return;
@@ -153,8 +160,11 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     const viewParam = searchParams?.get('view') ?? null;
     const currentAccess = accessState?.orgId === orgId && accessState.userId === userId ? accessState : null;
-    const access = currentAccess?.access;
-    const view: WorkspaceView = isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
+    const exitView = viewParam === 'exit-management';
+    // Property-only assignees can open exit links under the exit API's own access checks.
+    const access = currentAccess?.access ?? (exitView && currentAccess?.status === 403 ? EXIT_ONLY : null);
+    const view: WorkspaceView = exitView ? 'exit-management'
+        : isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
     useEffect(() => {
         if (!refreshingView) return;
         const frame = requestAnimationFrame(() => setRefreshingView(null));
@@ -168,6 +178,10 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     const go = useCallback((next: WorkspaceView) => {
         const url = new URL(window.location.href);
+        if (next !== 'exit-management') {
+            url.searchParams.delete('exitTab');
+            url.searchParams.delete('exitCase');
+        }
         if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
         if (url.href !== window.location.href) window.history.replaceState(null, '', url);
     }, []);
@@ -208,19 +222,24 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     // sidebar and header as HR, with only the screens their access allows: the hiring requests, and for the people
     // who see reports, the reports and offer approvals. The screens themselves are the ones they had before.
     const restricted = !access.hr;
-    const section: WorkspaceView | 'audit' = !restricted ? view
+    const section: WorkspaceView | 'audit' = !restricted || exitView ? view
         : view === 'offers' && access.reports ? 'offers' : view === 'requisitions' && (access.requests || access.reports)
             ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
     const shown: WorkspaceView = section === 'audit' ? 'home' : section;
+    const hireItems: RailItem[] = [];
+    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring requests', icon: ClipboardList });
+    if (exitView || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(role) || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(membership?.org_role ?? '')) hireItems.push(EXIT_NAV);
     const railGroups: typeof RAIL_GROUPS = restricted
         ? [
-            ...((access.requests || access.reports) ? [{ title: 'Hire', items: [{ id: 'requisitions' as const, label: 'Hiring requests', icon: ClipboardList }] }] : []),
+            ...(hireItems.length ? [{ title: 'Hire', items: hireItems }] : []),
             ...(access.reports ? [{ title: 'Insight', items: [{ id: 'dashboard' as const, label: 'Reports', icon: BarChart3 }, { id: 'offers' as const, label: 'Offer approvals', icon: BadgeIndianRupee }] }] : []),
         ]
         : RAIL_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
     const title = section === 'audit' ? 'Recruitment' : TITLES[shown];
     const description = section === 'audit' ? 'Your recruitment activity.' : shown === 'home' ? today : DESCRIPTIONS[shown];
     const canRaise = !restricted || access.requests || access.reports;
+    const exitTab = searchParams?.get('exitTab') ?? undefined;
+    const exitCase = searchParams?.get('exitCase') ?? undefined;
 
     /** A label in the sidebar: hidden (and out of the way) once the rail is collapsed, on md and up. */
     const label = (text: React.ReactNode, extra = '') => (
@@ -244,7 +263,11 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             >
                 {/* Brand and the collapse button */}
                 <div className="relative mb-4 hidden h-10 items-center gap-2.5 pl-1 md:flex">
-                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-primary text-white shadow-[0_4px_12px_rgba(8,127,156,.3)] transition-opacity duration-200 ${collapsed ? 'opacity-0' : ''}`} aria-hidden><Sparkles className="h-[18px] w-[18px]" /></span>
+                    <span
+                        aria-hidden
+                        className={`h-9 w-9 shrink-0 bg-black transition-opacity duration-200 dark:bg-white ${collapsed ? 'opacity-0' : ''}`}
+                        style={{ mask: "url('/autopilot-recruitment-mark.png') center / contain no-repeat" }}
+                    />
                     <span className={`flex min-w-0 flex-col leading-tight transition-opacity duration-200 ${collapsed ? 'pointer-events-none opacity-0' : ''}`}>
                         <span className="truncate text-[15px] font-bold tracking-[-0.01em]">Autopilot</span>
                         <span className="truncate text-xs text-text-secondary">Recruitment</span>
@@ -330,7 +353,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
             <main id="recruitment-main" className="relative z-0 flex min-w-0 flex-1 flex-col gap-4 px-3 pb-7 pt-3 md:min-h-0 md:overflow-y-auto md:px-6 md:py-5 md:[--panel-sticky-top:1rem]">
                 <header className="recruitment-header flex flex-wrap items-center gap-2">
-                    <div className="mr-1 shrink-0">
+                    <div className={shown === 'onboarding' || exitView ? 'mr-1 min-w-0' : 'mr-1 shrink-0'}>
                         <h1 className="m-0 font-display text-2xl font-extrabold tracking-[-0.03em]">{title}</h1>
                         <p className="m-0 mt-1 text-sm text-text-secondary">{description}</p>
                     </div>
@@ -342,7 +365,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary hover:text-text-primary'}`}><Sun className="h-[18px] w-[18px]" aria-hidden /></button>
                         <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary'}`}><Moon className="h-[18px] w-[18px]" aria-hidden /></button>
                     </div>
-                    {canRaise && shown !== 'requisitions' && (
+                    {canRaise && shown !== 'requisitions' && shown !== 'onboarding' && !exitView && (
                         <button type="button"
                             onClick={() => go('requisitions')}
                             className="recruitment-primary inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-white"
@@ -352,6 +375,11 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                     )}
                 </header>
 
+                {exitView && <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
+                    <Suspense fallback={<Spinner />}>
+                        <ExitManagement key={`${orgId}:${exitTab ?? ''}:${exitCase ?? ''}`} orgId={orgId} initialTab={exitTab} initialCase={exitCase} />
+                    </Suspense>
+                </Activity>}
                 {restricted ? (
                     // The screens a manager, department head or approver had before, in the same shell as HR's.
                     <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
@@ -374,7 +402,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         key={orgId}
                         orgId={orgId}
                         collapseStyle="chevron"
-                        view={view === 'home' ? null : view}
+                        view={isView(view) ? view : null}
                         onViewChange={go}
                         initialPositionId={echoPosition ?? searchParams?.get('position') ?? undefined}
                         refreshingView={isView(refreshingView) ? refreshingView : null}

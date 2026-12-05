@@ -18,7 +18,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { jobCaller, type JsonCaller } from "./models";
-import { FieldInput, type ApplicationField, type OutreachSettings } from "./outreach-settings";
+import { FieldInput, hasApplicationChoices, type ApplicationField, type OutreachSettings } from "./outreach-settings";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
 
@@ -79,7 +79,7 @@ export async function savePositionQuestions(client: SupabaseClient, orgId: strin
   const fields = parsed.data.map((f) => ({ ...f, target: null })) as ApplicationField[];
   for (const f of fields) {
     if (!(OWN_TYPES as readonly string[]).includes(f.type)) throw new CandidateActionError(400, `"${f.label}": use a short answer, paragraph, number, choice or date.`);
-    if (f.type === "select" && (f.options ?? []).length < 2) throw new CandidateActionError(400, `"${f.label}": a choice needs at least two options.`);
+    if (hasApplicationChoices(f.type) && new Set(f.options ?? []).size < 2) throw new CandidateActionError(400, `"${f.label}": add at least two options with different values.`);
   }
   const ids = [...standard.map((f) => f.id), ...fields.map((f) => f.id)];
   const dupe = ids.find((id, i) => ids.indexOf(id) !== i);

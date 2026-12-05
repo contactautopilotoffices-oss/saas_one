@@ -1,3 +1,4 @@
+import { workflowEmail, textHtml } from './workflow-email';
 /**
  * A position's stakeholders (owner 2026-11-24, from the 23 Nov HR meeting: "the hiring manager, HOD, director and
  * other stakeholders should be updated when an assignment is sent or an interview is scheduled"):
@@ -24,8 +25,6 @@ export async function positionStakeholders(client: SupabaseClient, orgId: string
   return [...new Set([raiser, headOfDepartment(config, department), config.director.userId].filter((id): id is string => Boolean(id) && !skip.has(id as string)))];
 }
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
-
 /** Tells them by email and in the app. */
 export async function alertPositionStakeholders(orgId: string, positionId: string, alert: { title: string; message: string; exceptUserIds: string[] }): Promise<void> {
   const client = getCandidatesAdmin();
@@ -36,7 +35,10 @@ export async function alertPositionStakeholders(orgId: string, positionId: strin
   for (const u of (data ?? []) as { id: string; email: string | null }[]) {
     if (!u.email) continue;
     try {
-      await companyEmail(client,orgId,u.email,alert.title, `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p>${esc(alert.message)}</p><p style="color:#64748b;font-size:12px">For your information. Open Recruitment in the app for the details.</p></div>`);
+      const { outreach } = await loadRecruitmentConfig(client, orgId);
+      const mail = workflowEmail(outreach, 'stakeholder_update', alert.title, textHtml(alert.message),
+        { url: `${process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL}/${orgId}/recruitment?view=pipeline&position=${positionId}`, label: 'Open position' });
+      await companyEmail(client, orgId, u.email, mail.subject, mail.html);
     } catch (e) {
       console.error("[candidates] stakeholder email failed", e);
     }

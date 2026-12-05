@@ -4063,6 +4063,32 @@ body:has([data-recruitment-workspace]) {
 [data-recruitment-workspace] .recruitment-secondary:not(:disabled):hover { transform: translateY(-1px); }
 [data-recruitment-workspace] .recruitment-field { background: var(--surface); border-radius: 12px; }
 
+.recruitment-dialog-actions > :is(button, a) {
+  max-width: 100%;
+  height: auto;
+  min-height: 2.5rem;
+  padding-block: .5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+textarea.recruitment-field,
+[data-recruitment-workspace] textarea,
+body:has([data-recruitment-workspace]) :is(dialog, [role="dialog"]) textarea {
+  --writing-lines: 4;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: min(calc(var(--writing-lines) * 1lh + 1.25rem), 55dvh);
+  max-height: max(7rem, 55dvh);
+  field-sizing: content;
+  padding-block: .5rem;
+  line-height: 1.5;
+  border-radius: .75rem;
+  resize: vertical;
+  &:is([rows="5"], [rows="6"]) { --writing-lines: 6; }
+  &:is([rows="8"], [rows="12"], [rows="14"]) { --writing-lines: 8; }
+}
+
 /* The search screen's pieces (owner 2026-11-30 revamp). */
 [data-recruitment-workspace] .recruitment-shimmer {
   border-radius: 8px;

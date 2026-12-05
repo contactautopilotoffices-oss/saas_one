@@ -1,6 +1,7 @@
 import { createClient } from '@/frontend/utils/supabase/server';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { NextResponse } from 'next/server';
+import { reviewReturnPath } from '@/frontend/lib/auth/review-redirect';
 
 export async function GET(request: Request) {
     const requestUrl = new URL(request.url);
@@ -9,6 +10,7 @@ export async function GET(request: Request) {
     const next = requestUrl.searchParams.get('next'); // For password reset redirect
     const decodedNext = next ? decodeURIComponent(next) : null;
     const redirect = requestUrl.searchParams.get('redirect');
+    const reviewPath = reviewReturnPath(redirect);
 
     // Handle Supabase error responses (e.g., expired OTP, invalid link)
     const errorParam = requestUrl.searchParams.get('error');
@@ -46,6 +48,7 @@ export async function GET(request: Request) {
                 if (decodedNext) {
                     return NextResponse.redirect(`${requestUrl.origin}${decodedNext}`);
                 }
+                if (reviewPath) return NextResponse.redirect(new URL(reviewPath, requestUrl.origin));
                 // If not a password reset, we can redirect to the main app, but we don't have the user object from the exchange.
                 // We can just redirect to dashboard/home and let the client handle it.
                 return NextResponse.redirect(`${requestUrl.origin}/`);
@@ -124,6 +127,7 @@ export async function GET(request: Request) {
             }
 
             // --- ROLE-BASED ROUTING ---
+            if (reviewPath) return NextResponse.redirect(new URL(reviewPath, requestUrl.origin));
 
             // STEP 1: Check if Master Admin
             if (dbUser?.is_master_admin || user.user_metadata?.is_master_admin) {

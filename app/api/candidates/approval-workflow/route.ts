@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { approvalAction, approvalLetter, approvalTeams, candidateApprovalOverview } from '@/backend/lib/candidates/candidate-approval';
 import { DEFAULT_APPROVAL_FORM } from '@/backend/lib/candidates/candidate-approval-types';
+import { DEFAULT_CTC_FORM } from '@/backend/lib/candidates/ctc-calculator';
 import { WRITE_RATE_LIMIT } from '@/backend/lib/candidates/config';
 import { defaultFlowDeps } from '@/backend/lib/candidates/hiring';
 import { defaultInterviewDeps } from '@/backend/lib/candidates/interviews';
@@ -27,7 +28,8 @@ export async function GET(request: Request) {
     const [positions, config] = await Promise.all([
       candidateApprovalOverview(auth.admin, auth.orgId, candidateId), loadRecruitmentConfig(auth.admin, auth.orgId),
     ]);
-    return NextResponse.json({ positions, fields: config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM }, { headers });
+    const offerEmail = config.outreach.templates.find(t => t.id === 'email_final_offer');
+    return NextResponse.json({ positions, offerEmail, company: config.outreach.companyName, fields: config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM, ctcFields: config.ctcForm ?? DEFAULT_CTC_FORM }, { headers });
   } catch (error) { return errorResponse(error, 'Could not load candidate approvals.'); }
 }
 

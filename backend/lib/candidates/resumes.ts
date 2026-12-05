@@ -26,6 +26,7 @@ import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
 import { fileExtension } from "./resume-pick";
 import { resumeSourceLabel, sourceFromResumeName } from "./resume-source";
+import { resolveResumeReferrals } from "./resume-referrals";
 import {
   MATCH_REASON_LABELS, SOURCE_KINDS, TEXT_STATUS_LABELS,
   type PreparedUpload, type ResumeConfirmResponse, type ResumeFile, type ResumeFilesResponse, type ResumeLinksResponse,
@@ -81,6 +82,7 @@ interface ResumeRow {
   // Migration 20261116000004 (owner 2026-11-16): where the upload came from, and a second CV of the same person.
   source_kind?: SourceKind | null;
   source_name?: string | null;
+  referrer_id?: string | null;
   sourced_role?: string | null;
   duplicate_state?: "pending" | "updated" | null;
 }
@@ -119,6 +121,7 @@ function toFile(row: ResumeRow, names: Map<string, string> = new Map()): ResumeF
     matchReason: row.match_reason ?? null,
     sourceKind: row.source_kind ?? null,
     sourceName: row.source_name ?? null,
+    referrerId: row.referrer_id ?? null,
     sourcedRole: row.sourced_role ?? null,
     duplicateState: row.duplicate_state ?? null,
     alreadyKnown: null,
@@ -201,6 +204,9 @@ function migrationMissing(error: { code?: string; message?: string } | null | un
 }
 
 function fail(context: string, error: unknown): never {
+  if (/referrer_id/.test((error as { message?: string } | null)?.message ?? "")) {
+    throw new CandidateActionError(503, "Apply the recruitment résumé referrals migration before saving a referral.");
+  }
   if (/sourced_role/.test((error as { message?: string } | null)?.message ?? "")) {
     throw new CandidateActionError(503, "Resume designations need a database update first: run 20261122000001_resume_sourcing.sql in Supabase.");
   }
@@ -273,7 +279,10 @@ function parseIds(value: unknown, max: number): string[] {
 
 // Upload ---------------------------------------------------------------------------------------------------------------
 
-const ResumeSourceInput = z.object({ kind: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).nullable(), name: z.string().trim().max(120).nullable() });
+const ResumeSourceInput = z.object({
+  kind: z.string().regex(/^[a-z][a-z0-9_]{0,39}$/).nullable(), name: z.string().trim().nullable(),
+  referrerId: z.string().uuid().transform(id => id.toLowerCase()).nullish(),
+}).refine(s => s.kind === 'employee_referral' || (s.name?.length ?? 0) <= 120);
 const SourcedRoleInput = z.string().trim().max(200).nullable();
 
 const PrepareInput = z.object({
@@ -314,12 +323,15 @@ export async function prepareResumeUploads(
   orgId: string,
   user: { id: string; email: string | null },
   input: unknown,
+  { keepAsResume = false } = {},
 ): Promise<{ files: PreparedUpload[] }> {
   const parsed = PrepareInput.safeParse(input);
   if (!parsed.success) {
     throw new CandidateActionError(400, `Send files (1 to ${RESUME_BATCH}: index, name, size, sha256, modifiedAt, folder) and the device.`);
   }
-  const custom = [parsed.data.source, ...parsed.data.files.map(f => f.source)].filter(source => source?.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind));
+  const sources = [parsed.data.source, ...parsed.data.files.map(f => f.source)];
+  await resolveResumeReferrals(client, orgId, sources);
+  const custom = sources.filter(source => source?.kind && source.kind !== 'employee_referral' && !(SOURCE_KINDS as readonly string[]).includes(source.kind));
   if (custom.length) {
     const { sources } = (await loadRecruitmentConfig(client, orgId)).outreach;
     for (const source of custom) {
@@ -362,7 +374,10 @@ export async function prepareResumeUploads(
     type ExistingRow = { id: string; sha256: string; status: string; keep_as_resume?: boolean | null; file_name?: string; candidate_id?: string | null; created_at?: unknown; device_label?: string | null; uploaded_by?: string | null };
     const existingQuery = (columns: string) => client.from(TABLE).select(columns).eq("organization_id", orgId).in("sha256", wanted.map((f) => f.sha256));
     let { data: existingRows, error } = await existingQuery("id, sha256, status, keep_as_resume, file_name, candidate_id, created_at, device_label, uploaded_by");
-    if (error && /keep_as_resume/.test(error.message ?? "")) ({ data: existingRows, error } = await existingQuery("id, sha256, status, file_name, candidate_id, created_at, device_label, uploaded_by"));
+    if (error && /keep_as_resume/.test(error.message ?? "")) {
+      if (keepAsResume) throw new CandidateActionError(503, "Apply recruitment migration 20261115000002 before uploading resumes.");
+      ({ data: existingRows, error } = await existingQuery("id, sha256, status, file_name, candidate_id, created_at, device_label, uploaded_by"));
+    }
     if (error) fail("prepare the upload", error);
     const existing = new Map(((existingRows ?? []) as unknown as ExistingRow[]).map((r) => [r.sha256, r]));
     // Whose copy it is, so the upload summary can say "already there: Prakash Menon" rather than only a count.
@@ -408,17 +423,22 @@ export async function prepareResumeUploads(
         uploaded_by: user.id,
         uploaded_by_email: user.email,
         updated_at: now,
+        ...(keepAsResume ? { keep_as_resume: true } : {}),
         // An older caller retrying an unfinished upload must not erase an already chosen source.
         ...(!row || f.source !== undefined || parsed.data.source
           ? { source_kind: source.kind, source_name: source.kind ? source.name || null : null } : {}),
+        ...(source.kind === 'employee_referral' ? { referrer_id: source.referrerId } : {}),
         ...(f.sourcedRole !== undefined || parsed.data.sourcedRole !== undefined
           ? { sourced_role: (f.sourcedRole !== undefined ? f.sourcedRole : parsed.data.sourcedRole) || null } : {}),
       };
       if (row) {
         // A removed file coming back is read again from the start (its old verdict and text are gone).
         const reset = comingBack ? { text_status: "pending", text_error: null, text_attempts: 0, resume_text: null, extract_status: "pending", extract_error: null, candidate_id: null, match_reason: null, matched_at: null } : {};
-        let { error: upErr } = await client.from(TABLE).update({ ...values, ...reset }).eq("id", id).eq("organization_id", orgId);
-        if (upErr && !/sourced_role/.test(upErr.message ?? "") && sourceColumnsMissing(upErr)) ({ error: upErr } = await client.from(TABLE).update({ ...withoutSource(values), ...reset }).eq("id", id).eq("organization_id", orgId));
+        const update = (patch: Record<string, unknown>) => client.from(TABLE).update({ ...patch, ...reset }).eq("id", id).eq("organization_id", orgId);
+        const clearReferrer = values.source_kind !== undefined && source.kind !== 'employee_referral';
+        let { error: upErr } = await update(clearReferrer ? { ...values, referrer_id: null } : values);
+        if (upErr && clearReferrer && /referrer_id/.test(upErr.message ?? '')) ({ error: upErr } = await update(values));
+        if (upErr && source.kind !== 'employee_referral' && !/sourced_role/.test(upErr.message ?? "") && sourceColumnsMissing(upErr)) ({ error: upErr } = await client.from(TABLE).update({ ...withoutSource(values), ...reset }).eq("id", id).eq("organization_id", orgId));
         if (upErr) fail("prepare the upload", upErr);
       } else {
         inserts.push({ id, organization_id: orgId, sha256: f.sha256, created_at: now, ...values });
@@ -429,7 +449,7 @@ export async function prepareResumeUploads(
       // One statement: either every row is in, or none is, so going round again starts clean.
       let { error: insErr } = await client.from(TABLE).insert(inserts);
       // Before migration 20261116000004 the source columns do not exist: the rows go in without them.
-      if (insErr && !/sourced_role/.test(insErr.message ?? "") && sourceColumnsMissing(insErr)) ({ error: insErr } = await client.from(TABLE).insert(inserts.map(withoutSource)));
+      if (insErr && !inserts.some(row => row.referrer_id) && !/sourced_role/.test(insErr.message ?? "") && sourceColumnsMissing(insErr)) ({ error: insErr } = await client.from(TABLE).insert(inserts.map(withoutSource)));
       if (insErr && (insErr as { code?: string }).code === UNIQUE_VIOLATION && round < PREPARE_ROUNDS) continue;
       if (insErr) fail("prepare the upload", insErr);
     }
@@ -692,11 +712,12 @@ export async function listResumeFiles(client: SupabaseClient, orgId: string, q: 
   const run = (columns: string) => {
     const base = applyQuery(client.from(TABLE).select(columns, { count: "exact" }).eq("organization_id", orgId).eq("status", statusFor(q)), q);
     const ordered = q.candidateId
-      ? base.order("created_at", { ascending: false })
+      ? base.order("created_at", { ascending: false }).order("id")
       : base.order("downloaded_at", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
     return ordered.range(from, from + q.pageSize - 1);
   };
-  let { data, error, count } = await run(COLUMNS + SOURCE_COLUMNS + ", sourced_role");
+  let { data, error, count } = await run(COLUMNS + SOURCE_COLUMNS + ", sourced_role, referrer_id");
+  if (error && /referrer_id/.test(error.message ?? "")) ({ data, error, count } = await run(COLUMNS + SOURCE_COLUMNS + ", sourced_role"));
   if (error && /sourced_role/.test(error.message ?? "") && !q.sourcedRole) ({ data, error, count } = await run(COLUMNS + SOURCE_COLUMNS));
   if (error && sourceColumnsMissing(error) && !q.source && !q.sourcedRole) ({ data, error, count } = await run(COLUMNS));
   if (error) fail("load the resumes", error);
@@ -704,7 +725,17 @@ export async function listResumeFiles(client: SupabaseClient, orgId: string, q: 
   const names = await candidateNames(client, orgId, rows.map((r) => r.candidate_id));
   const files = rows.map((row) => toFile(row, names));
   await attachAlreadyKnown(client, orgId, files);
-  return { files, total: count ?? 0, page: q.page, pageSize: q.pageSize };
+  const result: ResumeFilesResponse = { files, total: count ?? 0, page: q.page, pageSize: q.pageSize };
+  if (q.candidateId && q.page === 1) {
+    result.referralName = files.find(file => file.sourceKind === 'employee_referral')?.sourceName ?? null;
+    if (!result.referralName && (count ?? 0) > files.length) {
+      const referral = await client.from(TABLE).select('source_name').eq('organization_id', orgId).eq('candidate_id', q.candidateId)
+        .eq('status', 'ready').eq('source_kind', 'employee_referral').order('created_at', { ascending: false }).order('id').limit(1).maybeSingle();
+      if (referral.error && !sourceColumnsMissing(referral.error)) fail("load the referring employee", referral.error);
+      result.referralName = referral.data?.source_name ?? null;
+    }
+  }
+  return result;
 }
 
 /** Changes the resume's labels without overwriting the candidate's current job title or original source. */
@@ -713,7 +744,12 @@ export async function updateResumeMetadata(client: SupabaseClient, orgId: string
   const parsed = z.object({ source: ResumeSourceInput, sourcedRole: SourcedRoleInput }).safeParse(input);
   if (!parsed.success) throw new CandidateActionError(400, "Check the source and designation (up to 200 characters).");
   const { source, sourcedRole } = parsed.data;
-  if (source.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind)) {
+  if (source.kind === 'employee_referral') {
+    const previous = await client.from(TABLE).select('source_kind,source_name,referrer_id').eq('organization_id', orgId).eq('id', id).maybeSingle();
+    if (previous.error) fail("check the referring employee", previous.error);
+    if (previous.data?.source_kind === source.kind && previous.data.referrer_id === (source.referrerId ?? null)) source.name = previous.data.source_name;
+    else await resolveResumeReferrals(client, orgId, [source]);
+  } else if (source.kind && !(SOURCE_KINDS as readonly string[]).includes(source.kind)) {
     const { sources } = (await loadRecruitmentConfig(client, orgId)).outreach;
     if (!Object.hasOwn(sources, source.kind)) {
       const previous = await client.from(TABLE).select("source_kind, source_name").eq("organization_id", orgId).eq("id", id).maybeSingle();
@@ -722,10 +758,13 @@ export async function updateResumeMetadata(client: SupabaseClient, orgId: string
       source.name ||= previous.data.source_name;
     } else source.name ||= sources[source.kind];
   }
-  const { data, error } = await client.from(TABLE).update({
+  const values = {
     source_kind: source.kind, source_name: source.kind ? source.name || null : null,
     sourced_role: sourcedRole || null, updated_at: new Date().toISOString(),
-  }).eq("organization_id", orgId).eq("id", id).eq("status", "ready").select("id").maybeSingle();
+  };
+  const save = (patch: Record<string, unknown>) => client.from(TABLE).update(patch).eq("organization_id", orgId).eq("id", id).eq("status", "ready").select("id").maybeSingle();
+  let { data, error } = await save({ ...values, referrer_id: source.kind === 'employee_referral' ? source.referrerId ?? null : null });
+  if (error && source.kind !== 'employee_referral' && /referrer_id/.test(error.message ?? '')) ({ data, error } = await save(values));
   if (error) fail("save the resume details", error);
   if (!data) throw new CandidateActionError(404, "That resume is no longer here.");
 }

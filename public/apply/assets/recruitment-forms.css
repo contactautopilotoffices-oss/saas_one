@@ -196,3 +196,12 @@
   .rf-invite-facts .rf-invite-icon { inset: 8px auto auto 7px; width: 26px; height: 26px; }
   .rf-invite-facts .rf-invite-icon svg { width: 15px; }
 }
+
+.rf textarea, .rf-review textarea {
+  box-sizing: border-box;
+  height: auto;
+  min-height: min(calc(4lh + 1.5rem), 55dvh);
+  max-height: max(7rem, 55dvh);
+  field-sizing: content;
+  resize: vertical;
+}

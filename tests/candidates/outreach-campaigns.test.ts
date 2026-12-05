@@ -173,7 +173,10 @@ describe("job application form and outreach", () => {
     const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
     t.after(() => saveOutreachSettings(client, ORG, settings, ME));
     const enableEdits = (allowEdits: boolean) => saveOutreachSettings(client, ORG, {
-      ...settings, applicationForm: { ...settings.applicationForm, allowEdits },
+      ...settings, applicationForm: { ...settings.applicationForm, allowEdits, fields: [...settings.applicationForm.fields,
+        { id: "work_modes", label: "Work arrangements", type: "checkbox", options: ["On-site, weekdays", "Hybrid"], target: null, required: true },
+        { id: "shift", label: "Shift", type: "radio", options: ["Day", "Night"], target: null, required: true },
+      ] },
     }, ME);
     const record = await add({ fullName: "Rina Shah", location: "Old city", noticePeriodDays: 60, candidateSource: "Referral" });
     await saveOutreachSettings(client, ORG, {
@@ -186,11 +189,17 @@ describe("job application form and outreach", () => {
     const storage = { async upload() { return { error: null }; } };
     const input = {
       answers: { full_name: "Rina Shah", email: "rina@example.com", phone: "9876522345", city: "Pune", total_exp: "5",
-        notice: "45", expected_salary: "85000", preferred_locations: "Pune" },
+        notice: "45", expected_salary: "85000", preferred_locations: "Pune", work_modes: ["On-site, weekdays", "Hybrid"], shift: "Day" },
       consent: true, ip: null, userAgent: null,
       resume: { name: "rina.pdf", type: "application/pdf", bytes: new Uint8Array([37, 80, 68, 70]) },
     };
     await enableEdits(false);
+    await assert.rejects(submitApplication(client, link.token, { ...input, answers: { ...input.answers, work_modes: [] } }, storage),
+      error => error instanceof FormError && error.fieldId === "work_modes");
+    await assert.rejects(submitApplication(client, link.token, { ...input, answers: { ...input.answers, work_modes: ["Invalid"] } }, storage),
+      error => error instanceof FormError && error.fieldId === "work_modes");
+    await assert.rejects(submitApplication(client, link.token, { ...input, answers: { ...input.answers, shift: "Invalid" } }, storage),
+      error => error instanceof FormError && error.fieldId === "shift");
     const first = await submitApplication(client, link.token, input, storage);
     assert.deepEqual((await getFullRecord(client, ORG, record.id)).extras?.preferredLocations, ["Pune"]);
     assert.equal((await publicForm(client, link.token))?.submitted, true);
@@ -199,8 +208,9 @@ describe("job application form and outreach", () => {
 
     await enableEdits(true);
     assert.equal((await publicForm(client, link.token))?.editResponse?.answers.city, "Pune");
+    assert.deepEqual((await publicForm(client, link.token))?.editResponse?.answers.work_modes, input.answers.work_modes);
     const edit = { ...input, resume: null, revision: first.applicationId,
-      answers: { ...input.answers, city: "Mumbai", notice: "30", preferred_locations: "" } };
+      answers: { ...input.answers, city: "Mumbai", notice: "30", preferred_locations: "", work_modes: ["Hybrid"], shift: "Night" } };
     const attempts = await Promise.allSettled([
       submitApplication(client, link.token, edit, storage),
       submitApplication(client, link.token, edit, storage),
@@ -212,6 +222,8 @@ describe("job application form and outreach", () => {
     const { applications } = await listApplications(client, ORG, { candidateId: record.candidateId });
     assert.deepEqual(applications.map(r => [r.applicationId, r.answers.city, r.resumeName]), [[record.id, "Mumbai", "rina.pdf"], [record.id, "Pune", "rina.pdf"]]);
     assert.equal(applications[0].questionLabels.city, "Current city");
+    assert.deepEqual(applications[0].answers.work_modes, ["Hybrid"]);
+    assert.equal(applications[0].answers.shift, "Night");
     assert.deepEqual((await listActions(client, ORG, record.candidateId)).filter(a => String(a.meta.kind).startsWith("application_form"))
       .map(a => a.meta.kind), ["application_form_resubmitted", "application_form"]);
 

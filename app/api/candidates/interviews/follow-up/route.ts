@@ -26,7 +26,8 @@ export async function POST(request: Request) {
         { scorecardId: body.scorecardId }, defaultInterviewDeps(new URL(request.url).origin, auth.orgId));
       return NextResponse.json({ sent });
     }
-    return NextResponse.json(await shareScorecard(auth.admin, auth.orgId, body.scorecardId, body.action, defaultFlowDeps(auth.orgId)), { headers: { "Cache-Control": "no-store" } });
+    const deps = defaultFlowDeps(auth.orgId, new URL(request.url).origin);
+    return NextResponse.json(await shareScorecard(auth.admin, auth.orgId, body.scorecardId, body.action, deps), { headers: { "Cache-Control": "no-store" } });
   } catch (error) { return errorResponse(error, "Could not share this scorecard."); }
 }
 
@@ -52,9 +53,9 @@ export async function PATCH(request: Request) {
         defaultInterviewDeps(new URL(request.url).origin, auth.orgId));
       return NextResponse.json({ sent });
     }
-    const deps = defaultFlowDeps(auth.orgId);
+    const deps = defaultFlowDeps(auth.orgId, new URL(request.url).origin);
     if (typeof body.reschedule === "string") return NextResponse.json(await rescheduleInterview(auth.admin, auth.orgId, by, id, { at: body.reschedule, reason: body.reason, notify: body.notify }, deps));
-    return NextResponse.json(await setInterviewStatus(auth.admin, auth.orgId, by, id, { status: body.status, reason: body.reason, notify: body.notify }, deps));
+    return NextResponse.json(await setInterviewStatus(auth.admin, auth.orgId, by, id, { status: body.status, reason: body.reason, notify: body.notify, scorecardChannel: body.scorecardChannel }, deps));
   } catch (error) {
     return errorResponse(error, "Couldn't update the interview");
   }

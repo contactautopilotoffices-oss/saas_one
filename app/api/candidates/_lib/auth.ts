@@ -51,7 +51,7 @@ export async function requirePositionOwner(auth: Extract<AuthResult, { orgId: st
 
 export async function requirePositionResource(
   auth: Extract<AuthResult, { orgId: string }>,
-  table: "recruitment_interviews" | "recruitment_offers" | "recruitment_assignments" | "recruitment_documents",
+  table: "recruitment_interviews" | "recruitment_offers" | "recruitment_assignments",
   id: unknown,
 ) {
   if (resolveCandidateAccess(auth.roles, "configure")) return;

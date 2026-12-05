@@ -6,6 +6,7 @@ import { ArrowDownLeft, ArrowUpRight, Check, ChevronLeft, ClipboardList, Clipboa
 import EmailBody from './EmailBody';
 import EmailWorkPanel from './EmailWorkPanel';
 import type {EmailProfile,EmailWork} from '@/backend/lib/candidates/email-work';
+import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
 import type { RecruitmentEmail } from '@/backend/lib/candidates/email';
 import type { CandidateRecord } from '@/backend/lib/candidates/types';
 import CandidatePicker from './CandidatePicker';
@@ -133,6 +134,7 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   const [userId,setUserId]=useState('');
   const [query,setQuery]=useState(''),[scope,setScope]=useState('team'),[workState,setWorkState]=useState('');
   const [from,setFrom]=useState(''),[to,setTo]=useState(''),[pageSize,setPageSize]=useState(30);
+  const [mailDefaults, setMailDefaults] = useState<{ template?: OutreachTemplate; company?: string }>({});
   const [boxes, setBoxes] = useState<Mailbox[]>([]);
   const [boxId, setBoxId] = useState('');
   const [canRaise, setCanRaise] = useState(false);
@@ -159,9 +161,10 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   const total = loaded?.key === key ? loaded.total : 0;
   useEffect(() => {
     const ctrl = new AbortController();
-    void api<{ connections: Mailbox[]; canRaise: boolean;userId:string }>(`${ENDPOINT}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
+    void api<{ connections: Mailbox[]; canRaise: boolean;userId:string; template?: OutreachTemplate; company?: string }>(`${ENDPOINT}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
       if (ctrl.signal.aborted) return;
       if (!res.ok) { setError(res.error); return; }
+      setMailDefaults({template: res.data.template, company: res.data.company});
       setBoxes(res.data.connections); setCanRaise(res.data.canRaise);setUserId(res.data.userId);
       setBoxId(id => res.data.connections.some(c => c.id === id) ? id : res.data.connections[0]?.id ?? '');
     });
@@ -225,8 +228,11 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
   // The conversation stays open beside the compose and hiring-request dialogs, so they do not close it.
   const compose = (incoming?: RecruitmentEmail) => {
     setError(''); setReview(null);
-    setDraft({ id: crypto.randomUUID(), ...(incoming ? { replyToId: incoming.id } : { candidateId: candidate?.candidateId }),
-      subject: incoming ? `Re: ${incoming.subject.replace(/^re:\s*/i, '')}`.slice(0, 250) : '', body: '' });
+    const name = incoming ? party(incoming.sender).name || party(incoming.sender).address : candidate?.fullName ?? '';
+    const values = { candidate_name: name, full_name: name, first_name: name.split(/\s+/)[0], role: candidate?.role, company: mailDefaults.company };
+    const subject = incoming ? `Re: ${incoming.subject.replace(/^re:\s*/i, '')}`.slice(0, 250) : fillTemplate(mailDefaults.template?.subject || '', values).text;
+    const body = fillTemplate(mailDefaults.template?.body || '', values).text;
+    setDraft({ id: crypto.randomUUID(), ...(incoming ? { replyToId: incoming.id } : { candidateId: candidate?.candidateId }), subject, body });
   };
   const resumeDraft = (m: RecruitmentEmail) => {
     setError('');
@@ -477,12 +483,12 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
       {errorMessage}
       {draft && <div className="space-y-3">
         {review ? <>
-          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><p className="font-medium break-words">{review.subject}</p><EmailBody text={review.body}/>
+          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><p className="font-medium break-words">{review.subject}</p><EmailBody text={review.body}/><p className='text-sm'>{mailDefaults.template?.buttonLabel || 'Reply to recruitment'} · mailto:{review.sender}</p>
           {review.last_error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{review.last_error} Close this preview and open the outgoing email to resolve its status.</p>}
           <div className="flex flex-wrap gap-x-2 gap-y-2"><button type="button" className={BTN_SECONDARY} disabled={busy || review.status !== 'draft'} onClick={() => setReview(null)}>Edit email</button><button type="button" className={BTN_PRIMARY} disabled={busy || review.status !== 'draft'} onClick={() => void send()}>Send email</button></div>
         </> : <>
           <label className="block"><span className={LABEL}>Subject</span><input aria-label="Email subject" className={`${FIELD} mt-1 w-full`} maxLength={250} value={draft.subject} disabled={busy} onChange={e => setDraft({ ...draft, subject: e.target.value })} /></label>
-          <label className="block"><span className={LABEL}>Message</span><textarea aria-label="Email message" className={`${FIELD} mt-1 min-h-48 w-full py-2`} maxLength={20000} value={draft.body} disabled={busy} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
+          <label className="block"><span className={LABEL}>Message</span><textarea rows={8} aria-label="Email message" className={`${FIELD} mt-1 min-h-48 w-full py-2`} maxLength={20000} value={draft.body} disabled={busy} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
           <button type="button" className={BTN_PRIMARY} disabled={busy || !draft.subject.trim() || !draft.body.trim()} onClick={async () => { const r = await call<{ message: RecruitmentEmail }>('draft', { ...draft }); if (r) setReview(r.message); }}>Save draft and review</button>
           <p className="text-xs text-text-secondary">Plain text, one recipient. Saving a draft sends nothing.</p>
         </>}

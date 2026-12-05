@@ -1,3 +1,5 @@
+import { emailLayout, textHtml } from './workflow-email';
+import { loadRecruitmentConfig } from './requisitions';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { canContactCandidate } from './candidate-consent';
 import { z } from 'zod';
@@ -29,8 +31,8 @@ export function emailDb(error: { code?: string; message: string } | null) {
 export async function emailConnections(db: SupabaseClient, orgId: string, userId: string) {
   const result = await db.from(MAIL_CONNECTIONS).select('id, address, folder_id, folder_name, since_date, active, can_send, email_scan_start, email_auto_sync, email_last_synced_at, email_last_error, refresh_token_enc').eq('organization_id', orgId).order('created_at');
   emailDb(result.error);
-  const access = await requisitionAccess(db, userId, orgId);
-  return { connections: (result.data ?? []).map(({ refresh_token_enc, ...c }) => ({ ...c, connected: Boolean(refresh_token_enc) })), canRaise: access.canRaise, userId };
+  const [access, { outreach }] = await Promise.all([requisitionAccess(db, userId, orgId), loadRecruitmentConfig(db, orgId)]);
+  return { template: outreach.templates.find(t => t.id === "email_mailbox_message"), company: outreach.companyName, connections: (result.data ?? []).map(({ refresh_token_enc, ...c }) => ({ ...c, connected: Boolean(refresh_token_enc) })), canRaise: access.canRaise, userId };
 }
 async function row(db: SupabaseClient, orgId: string, id: unknown): Promise<RecruitmentEmail> {
   const result = await db.from(TABLE).select(COLUMNS).eq('organization_id', orgId).eq('id', mailId(id)).maybeSingle();
@@ -154,7 +156,7 @@ export async function saveEmailDraft(db: SupabaseClient, orgId: string, userId: 
     return { message: saved.data as RecruitmentEmail };
   });
 }
-export async function sendEmail(db: SupabaseClient, orgId: string, userId: string, id: unknown, reviewedAt: unknown, mail: Mail = ZohoMailService) {
+export async function sendEmail(db: SupabaseClient, orgId: string, userId: string, id: unknown, reviewedAt: unknown, mail: Mail = ZohoMailService, action?: {url: string; label: string}) {
   const initial = await row(db, orgId, id);
   return locked(db, orgId, initial.connection_id, async c => {
     const m = await row(db, orgId, id);
@@ -177,6 +179,9 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
     }
     const reply = m.reply_to_id ? await row(db, orgId, m.reply_to_id) : null;
     if (reply && (reply.connection_id !== c.id || reply.direction !== 'incoming' || reply.sender !== m.recipient)) throw new CandidateActionError(409, 'The reply destination changed. Create a fresh draft.');
+    const { outreach } = await loadRecruitmentConfig(db, orgId);
+    const template = outreach.templates.find(t => t.id === 'email_mailbox_message');
+    const html = emailLayout(outreach.companyName, m.subject, textHtml(m.body), [action ?? { url: `mailto:${c.address}`, label: template?.buttonLabel || 'Reply to recruitment' }]);
     const g = grant(c, db);
     const now = new Date().toISOString();
     const claimed = await db.from(TABLE).update({ status: 'sending', attempted_at: now, updated_at: now, last_error: null })
@@ -185,7 +190,7 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
     if (!claimed.data?.length) throw new CandidateActionError(409, 'This email is already being sent.');
     let sent: { messageId: string | null; threadId: string | null };
     try {
-      sent = await mail.sendMessageWithGrant(g, { from: c.address, to: m.recipient, subject: m.subject, body: m.body, ...(reply ? { replyMessageId: reply.message_id! } : {}) });
+      sent = await mail.sendMessageWithGrant(g, { from: c.address, to: m.recipient, subject: m.subject, body: html, html: true, ...(reply ? { replyMessageId: reply.message_id! } : {}) });
     } catch (error) {
       const rejected = error instanceof ZohoMailSendError && error.rejected;
       const result = await db.from(TABLE).update({ status: rejected ? 'failed' : 'unknown', last_error: rejected ? 'Zoho refused the email. Check the address and sending permissions.' : 'Sending was not confirmed. Check Sent in Zoho before retrying.', updated_at: new Date().toISOString() }).eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();

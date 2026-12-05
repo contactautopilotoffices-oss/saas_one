@@ -68,7 +68,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   type MemberRow = { id: string; candidate_id: string; position_id: string; application_id: string | null; stage: Stage; stage_changed_at: string; added_at: string; remark: string | null };
   const [ivs, cards, rawMembers, offers, reviews] = await Promise.all([
     client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, interviewer_ids, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at"),
-    (async()=>({data:await allRows<{id:string;interview_id:string;panel_user_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,interview_id,panel_user_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))(),
+    (async()=>({data:await allRows<{id:string;interview_id:string;panel_user_id:string|null;panel_profile_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))(),
     (async () => {
       const rows: MemberRow[] = [];
       for (let i = 0; i < positionIds.length; i += 100) rows.push(...await allRows<MemberRow>((from, to) =>
@@ -81,7 +81,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   ]);
   if(ivs.error || cards.error || offers.error)throw ivs.error??cards.error??offers.error;
   const memberRows=await liveEntries(client,orgId,rawMembers);
-  const cardRows = (cards.data ?? []) as {id:string; interview_id: string; panel_user_id:string|null; panel_name: string | null }[];
+  const cardRows = cards.data ?? [];
   const cardInterviews:{id:string;candidate_id:string;application_id:string|null;position_id:string|null;interviewer_ids:string[];round:string|null;at:string;status:InterviewStatus}[]=[];
   const pendingInterviews=[...new Set(cardRows.map(c=>c.interview_id))];
   for(let i=0;i<pendingInterviews.length;i+=200){
@@ -105,9 +105,9 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   const reviewerNames=await namesOf(client,[...new Set([...weekRows.flatMap(iv=>iv.interviewer_ids),...cardRows.flatMap(card=>card.panel_user_id?[card.panel_user_id]:[])])]);
   const panel=new Map<string,string[]>();
   if(weekRows.length){
-    const result=await client.from('recruitment_scorecards').select('interview_id,panel_user_id,panel_name').eq('organization_id',orgId).in('interview_id',weekRows.map(r=>r.id));
+    const result=await client.from('recruitment_scorecards').select('interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).in('interview_id',weekRows.map(r=>r.id));
     if(result.error)throw result.error;
-    for(const card of result.data??[])if(card.panel_name&&weekRows.some(iv=>iv.id===card.interview_id&&iv.interviewer_ids.includes(card.panel_user_id)))panel.set(card.interview_id,[...(panel.get(card.interview_id)??[]),card.panel_name]);
+    for(const card of result.data??[])if(card.panel_name&&weekRows.some(iv=>iv.id===card.interview_id&&iv.interviewer_ids.includes(card.panel_user_id ?? card.panel_profile_id)))panel.set(card.interview_id,[...(panel.get(card.interview_id)??[]),card.panel_name]);
   }
   for(const iv of weekRows)if(iv.interviewer_ids.every(id=>reviewerNames.has(id)))panel.set(iv.id,iv.interviewer_ids.map(id=>reviewerNames.get(id)??'Interviewer'));
   const ids = [...new Set([...ivRows.map((r) => r.candidate_id), ...cardInterviews.map((r) => r.candidate_id), ...early.map((m) => m.candidate_id), ...offersInPlay.map((o) => o.candidate_id)])];
@@ -210,7 +210,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     conversionRoles: report?.positions,
     today: {
       interviews: ivRows.map((r) => ({ panel:panel.get(r.id)??[], id: r.id, candidateName: name(r.candidate_id), round: r.round, positionTitle: r.position_id ? titleOf.get(r.position_id) ?? null : null, at: r.at, mode: r.mode, status: r.status })),
-      scorecardsPending: cardRows.filter((c) => pastInterview.has(c.interview_id) && !!c.panel_user_id && pastInterview.get(c.interview_id)!.interviewer_ids.includes(c.panel_user_id)).map((c) => {
+      scorecardsPending: cardRows.filter(c => pastInterview.get(c.interview_id)?.interviewer_ids.includes(c.panel_user_id ?? c.panel_profile_id ?? '')).map((c) => {
         const r = pastInterview.get(c.interview_id)!;
         return { id:c.id, canOpen:!!viewer && c.panel_user_id===viewer.userId, interviewId: c.interview_id, candidateName: name(r.candidate_id), panelName: c.panel_user_id?reviewerNames.get(c.panel_user_id)??c.panel_name:c.panel_name, round: r.round, at: r.at };
       }),
@@ -263,13 +263,13 @@ export async function interviewsBetween(client: SupabaseClient, orgId: string, f
   }
   const [positions, cards, reviewerNames] = await Promise.all([
     positionIds.length ? client.from("candidate_positions").select("id, title, recruiter_id, created_by, deleted_at").eq("organization_id", orgId).in("id", positionIds) : Promise.resolve({ data: [], error: null }),
-    client.from("recruitment_scorecards").select("interview_id, panel_user_id, panel_name").eq("organization_id", orgId).in("interview_id", rows.map((r) => r.id)),
+    client.from("recruitment_scorecards").select("interview_id, panel_user_id, panel_profile_id, panel_name").eq("organization_id", orgId).in("interview_id", rows.map((r) => r.id)),
     namesOf(client,[...new Set(rows.flatMap(iv=>iv.interviewer_ids))]),
   ]);
   const byPosition = new Map(((positions.data ?? []) as { id: string; title: string; recruiter_id: string | null; created_by: string | null; deleted_at: string | null }[]).map(p => [p.id, p]));
   const panel = new Map<string, string[]>();
-  for (const c of (cards.error ? [] : cards.data ?? []) as { interview_id: string; panel_user_id:string|null; panel_name: string | null }[]) {
-    if (c.panel_name && rows.some(iv=>iv.id===c.interview_id&&!!c.panel_user_id&&iv.interviewer_ids.includes(c.panel_user_id))) panel.set(c.interview_id, [...(panel.get(c.interview_id) ?? []), c.panel_name]);
+  for (const c of cards.error ? [] : cards.data ?? []) {
+    if (c.panel_name && rows.some(iv=>iv.id===c.interview_id&&iv.interviewer_ids.includes(c.panel_user_id ?? c.panel_profile_id))) panel.set(c.interview_id, [...(panel.get(c.interview_id) ?? []), c.panel_name]);
   }
   for(const iv of rows)if(iv.interviewer_ids.every(id=>reviewerNames.has(id)))panel.set(iv.id,iv.interviewer_ids.map(id=>reviewerNames.get(id)??'Interviewer'));
   return rows.map((r) => {

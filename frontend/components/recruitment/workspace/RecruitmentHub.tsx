@@ -377,14 +377,20 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
                 <section id="dashboard-scorecards" tabIndex={-1} aria-label="Just in" className={`${GLASS} flex min-w-0 flex-[1_1_300px] flex-col gap-1 p-4`}>
                     <div className="mx-1.5 mb-1.5 flex items-baseline gap-2"><h2 className={`${H2} grow`}>Just in</h2><span className={`text-[13px] ${INK3}`}>{plural(t.offersAwaiting.length, 'offer', 'offers')}</span></div>
                     {!t.offersAwaiting.length && !t.scorecardsPending.length && <p className={`mx-1.5 text-sm ${INK3}`}>No offers or scorecards to follow up.</p>}
-                    {t.scorecardsPending.length>0&&<><h3 className={`mx-1.5 my-2 ${EYEBROW}`}>{plural(t.scorecardsPending.length,'scorecard pending','scorecards pending')}</h3><DashboardScorecards orgId={orgId} cards={t.scorecardsPending}/></>}
-                    {t.offersAwaiting.slice(0, 6).map(o => (
-                        <button key={o.id} type="button" onClick={() => onOpen('offers')} className="flex items-start gap-3 rounded-xl p-2 text-left transition-colors hover:bg-surface-elevated">
-                            <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${o.status === 'pending' ? TONE.a : TONE.p}`}>{initials(o.candidateName)}</span>
-                            <span className="block min-w-0 flex-1"><span className="block text-sm font-semibold">{o.candidateName}</span><span className={`block truncate text-xs ${INK3}`}>{[o.positionTitle, OFFER_STATUS_LABELS[o.status]].filter(Boolean).join(' · ')}</span></span>
-                            <span className={`shrink-0 text-xs ${INK3}`}>{plural(o.days, 'day', 'days')}</span>
-                        </button>
-                    ))}
+                    {t.scorecardsPending.length > 0 && <h3 className={`mx-1.5 my-2 ${EYEBROW}`}>{plural(t.scorecardsPending.length, 'scorecard pending', 'scorecards pending')}</h3>}
+                    {(t.scorecardsPending.length > 0 || t.offersAwaiting.length > 0) && (
+                        <div role="region" aria-label="Pending scorecards and offers" tabIndex={0}
+                            className="grid max-h-[min(22rem,55dvh)] content-start gap-1 overflow-y-auto rounded-xl focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary">
+                            {t.scorecardsPending.length > 0 && <DashboardScorecards orgId={orgId} cards={t.scorecardsPending} />}
+                            {t.offersAwaiting.slice(0, 6).map(o => (
+                                <button key={o.id} type="button" onClick={() => onOpen('offers')} className="flex items-start gap-3 rounded-xl p-2 text-left transition-colors hover:bg-surface-elevated">
+                                    <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${o.status === 'pending' ? TONE.a : TONE.p}`}>{initials(o.candidateName)}</span>
+                                    <span className="block min-w-0 flex-1"><span className="block text-sm font-semibold">{o.candidateName}</span><span className={`block truncate text-xs ${INK3}`}>{[o.positionTitle, OFFER_STATUS_LABELS[o.status]].filter(Boolean).join(' · ')}</span></span>
+                                    <span className={`shrink-0 text-xs ${INK3}`}>{plural(o.days, 'day', 'days')}</span>
+                                </button>
+                            ))}
+                        </div>
+                    )}
                 </section>
             </div>
 

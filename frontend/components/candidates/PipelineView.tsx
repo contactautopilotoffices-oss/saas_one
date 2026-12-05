@@ -5,7 +5,7 @@ import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, re
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useReducedMotion } from 'framer-motion';
 import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Plus, Send, UserPlus, X } from 'lucide-react';
-import { boardColumns, canManuallyMoveStage, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { DEFAULT_OUTREACH, stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import { recordOrigin, type CandidateRecord, type Position, type PositionMember, type Stage, type StageNotification } from '@/backend/lib/candidates/types';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
@@ -40,6 +40,12 @@ import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD,  EmptyState, INPUT
 const WAITING_DAYS = 2;
 /** Cards shown per status area before "+N more". */
 const ZONE_SHOWN = 4;
+const STAGE_MOVE_HINTS: Record<string, string> = {
+    approval_granted: 'Approval Granted updates when a reviewer approves the request from Approval & Offer.',
+    salary_pending: 'Salary Discussion Pending updates when the candidate agrees to the proposed salary.',
+    salary_completed: 'The candidate must agree to the salary before HR can complete the discussion.',
+    offer: 'Offer Letter updates when the candidate accepts the LOI.',
+};
 
 const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
 
@@ -126,7 +132,7 @@ function CardMenu({ name, canOpen, busy, onOpen, onAssess, onNotify, onRemove }:
                     <button ref={firstItem} type="button" role="menuitem" disabled={!canOpen} onClick={() => { setOpen(false); onOpen(); }} className={`${item} text-text-primary hover:bg-muted`}>
                         <PanelRightOpen className="h-4 w-4 shrink-0 text-text-secondary" aria-hidden />Open details
                     </button>
-                    {/* Owner 2026-11-25: the reference's "Add assessment"; ours is sent per person, from their Assignment & documents tab. */}
+                    {/* Assessments are sent to each candidate from their Assignments tab. */}
                     <button type="button" role="menuitem" disabled={!canOpen} onClick={() => { setOpen(false); onAssess(); }} className={`${item} text-text-primary hover:bg-muted`}>
                         <ClipboardCheck className="h-4 w-4 shrink-0 text-text-secondary" aria-hidden />Send assessment
                     </button>
@@ -155,10 +161,11 @@ type MemberCardProps = {
 function MemberCard(props: MemberCardProps) {
     const { member, busy } = props;
     const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: member.id, disabled: busy, attributes: { role: 'listitem', roleDescription: 'draggable candidate' } });
+    const fromMenu = (target: EventTarget) => target instanceof Element && !!target.closest('[aria-haspopup="menu"], [role="menu"]');
     return (
         <li ref={setNodeRef} {...attributes} aria-label={`Move ${member.record?.fullName ?? 'candidate'}`}
-            onMouseDown={e => { if (!(e.target as Element).closest('button')) listeners?.onMouseDown?.(e); }}
-            onTouchStart={e => { if (!(e.target as Element).closest('button')) listeners?.onTouchStart?.(e); }}
+            onMouseDown={e => { if (!fromMenu(e.target)) listeners?.onMouseDown?.(e); }}
+            onTouchStart={e => { if (!fromMenu(e.target)) listeners?.onTouchStart?.(e); }}
             onKeyDown={e => { if (e.target === e.currentTarget) listeners?.onKeyDown?.(e); }}
             className={`rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary ${busy ? '' : 'cursor-grab active:cursor-grabbing'} ${isDragging ? 'opacity-30' : ''}`}>
             <MemberCardBody {...props} />
@@ -314,6 +321,17 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 
     const list = !members || members.id !== positionId ? null
         : moving && moving.positionId === positionId ? [moving, ...members.list.filter(m => m.id !== moving.id)] : members.list;
+    const waitingOnWorkflow = list?.some(member => CANDIDATE_APPROVAL_STAGES.some(stage => stage === member.stage));
+    useEffect(() => {
+        if (!waitingOnWorkflow || busy || dragId) return;
+        const refreshMembers = () => { if (document.visibilityState === 'visible') setMemberAttempt(n => n + 1); };
+        window.addEventListener('focus', refreshMembers);
+        document.addEventListener('visibilitychange', refreshMembers);
+        return () => {
+            window.removeEventListener('focus', refreshMembers);
+            document.removeEventListener('visibilitychange', refreshMembers);
+        };
+    }, [waitingOnWorkflow, busy, dragId]);
     const refresh = () => { setNonce(n => n + 1); onDataChanged(); };
 
     const canNotify = (member: PositionMember, stage: StageDef) =>
@@ -335,9 +353,13 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     };
 
     const move = async (member: PositionMember, stageKey: Stage, remark: string | null = null) => {
-        if (!canManuallyMoveStage(member.stage, stageKey)) return;
         const stage = findStage(stageList?.stages ?? [], stageKey);
         if (!stage || stage.hidden || stageKey === member.stage || !position || busy) return;
+        if (!canManuallyMoveStage(member.stage, stageKey)) {
+            notify(STAGE_MOVE_HINTS[stageKey] ?? `Complete the previous step before moving to ${stage.name}.`, 'info');
+            setMemberAttempt(n => n + 1);
+            return;
+        }
         // Owner 2026-11-21 (spec): a reason to reject or to move back a round, as for a stage that needs a remark.
         if ((stage.needsRemark || reasonNeeded(stageList?.stages ?? [], member.stage, stageKey)) && !remark) { setPendingMove({ member, stage }); return; }
         setBusy(true);
@@ -420,7 +442,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const openMember = (m: PositionMember, ids: string[], scopeLabel: string) => { if (m.record) setDetails({ memberId: m.id, record: m.record, ids, scopeLabel, open: true }); };
     const cardProps = {
         busy, onRemove: (m: PositionMember) => void remove(m), onOpen: (m: PositionMember) => openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name),
-        // Opens the person's panel on Assignment & documents, where an assessment is sent.
+        // Opens the candidate's Assignments tab to send an assessment.
         onAssess: (m: PositionMember) => { openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name); setShowTab(t => ({ tab: 'work', nonce: (t?.nonce ?? 0) + 1 })); },
     };
     const card = (m: PositionMember) => {
@@ -582,7 +604,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                             {open && (
                                                                 <ul className="mt-2 space-y-2.5">
                                                                     {shown.map(card)}
-                                                                    {!items.length && <li className="px-1 pb-1 text-xs text-text-tertiary">Drop a card here</li>}
+                                                                    {!items.length && <li className="px-1 pb-1 text-xs text-text-tertiary">
+                                                                        {st.key === 'approval_granted' ? 'Moves here when approved' : st.key === 'salary_pending' ? 'Moves here when the candidate agrees' : 'Drop a card here'}
+                                                                    </li>}
                                                                     {!folds && items.length > ZONE_SHOWN && (
                                                                         <li>
                                                                             <button type="button" onClick={() => setExpanded(e => ({ ...e, [`more:${st.key}`]: !e[`more:${st.key}`] }))} className={`${WELL} block w-full bg-surface px-3 py-2.5 text-left text-sm text-text-secondary hover:text-text-primary`}>

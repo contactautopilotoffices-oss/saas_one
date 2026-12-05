@@ -207,9 +207,9 @@ describe("screening and interview pages", () => {
     const mails: { to: string; subject: string }[] = [];
     const sendEmail = async (to: string, subject: string) => { mails.push({ to, subject }); };
     await assert.rejects(rsvpInterview(client, token, { answer: "maybe" }), /Yes or No/);
-    assert.equal(await rsvpInterview(client, token, { answer: "yes" }, { sendEmail }), "yes");
+    assert.equal(await rsvpInterview(client, token, { answer: "yes" }, { sendEmail, appUrl: "https://app.test" }), "yes");
     assert.equal(mails.length, 0);
-    assert.equal(await rsvpInterview(client, token, { answer: "no", note: "Travelling that day" }, { sendEmail }), "no");
+    assert.equal(await rsvpInterview(client, token, { answer: "no", note: "Travelling that day" }, { sendEmail, appUrl: "https://app.test" }), "no");
     assert.equal(mails.length, 1, "the booker is told");
     assert.equal(mails[0].to, "shweta@example.com");
     assert.equal((await publicInterview(client, token))?.rsvp, "no");

@@ -47,7 +47,6 @@ it("warns about missing screening notes without blocking progress and preserves 
     const interviewDeps: InterviewDeps = {
       appUrl: "https://app.test", now: () => now,
       async createMeeting() { assert.fail("An in-person interview does not need a video meeting"); },
-      async people() { return []; },
       async sendWhatsApp() { assert.fail("No WhatsApp invite was requested"); },
       async sendEmail() { assert.fail("No email invite was requested"); },
     };
