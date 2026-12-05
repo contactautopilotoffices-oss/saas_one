@@ -338,9 +338,9 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
             setTestResult({
                 ok: Boolean(body.ok),
                 text: body.ok
-                    ? `AiSensy accepted it for ${body.destination}, with ${body.params_sent} variables. If nothing arrives, the template or its API campaign is not live.`
+                    ? `AiSensy accepted it for ${body.destination}, with ${body.params_sent} variables. Accepted is not delivered: if nothing arrives, open this message in AiSensy and read its status there.`
                     : [body.error, body.detail].filter(Boolean).join(' ') || `Failed (${res.status})`,
-                raw: body.aisensy_response ?? null,
+                raw: body.aisensy_message_id ? `message id ${body.aisensy_message_id}` : (body.aisensy_response ?? null),
             });
         } catch (e) {
             setTestResult({ ok: false, text: e instanceof Error ? e.message : 'Could not send the test' });

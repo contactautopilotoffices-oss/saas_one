@@ -4,6 +4,7 @@ import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backe
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
 import { loadCampaignOwners, loadOrgCampaignNames, ownerFor } from '@/backend/lib/crm/abmCallNotify';
+import { loadAbmCalls } from '@/backend/lib/crm/abmCallLog';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -311,6 +312,9 @@ export async function GET(request: NextRequest) {
         }
     }
 
+    // Who made each call, for the tick on the row.
+    const callLog = await loadAbmCalls(access.organizationId, leads.filter((l) => l.called_at).map((l) => l.id));
+
     const people = leads
         .map((l) => {
             const name = [l.first_name, l.last_name].filter(Boolean).join(' ').trim();
@@ -321,6 +325,8 @@ export async function GET(request: NextRequest) {
                 // needs it on screen. This route is already CRM-admin only.
                 phone: l.phone,
                 called_at: l.called_at,
+                called_by_name: callLog.get(l.id)?.called_by_name ?? null,
+                call_outcome: callLog.get(l.id)?.outcome ?? null,
                 call: callStatus({
                     score: l.score,
                     stage: l.stage,
