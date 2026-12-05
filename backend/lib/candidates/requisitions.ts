@@ -200,7 +200,7 @@ export async function saveOutreachSettings(client: SupabaseClient, orgId: string
   }
   const current = await loadRecruitmentConfig(client, orgId);
   if (body && typeof body === "object") {
-    for (const key of ["deadlines", "sources", "postingChannels", "holidays", "requisitionTiming", "headcountPlan"] as const) {
+    for (const key of ["deadlines", "sources", "postingChannels", "holidays", "requisitionTiming", "headcountPlan", "companyAbout"] as const) {
       if (!(key in body)) Object.assign(outreach, { [key]: current.outreach[key] });
     }
   }

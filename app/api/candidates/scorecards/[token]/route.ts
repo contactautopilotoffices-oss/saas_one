@@ -4,10 +4,9 @@ import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { guestScorecardContext, scorecardContext, SCORECARD_ENTITY, submitScorecard } from "@/backend/lib/candidates/hiring";
 import { directoryInterviewers } from "@/backend/lib/candidates/interviewer-directory";
 import { requireAssignedReviewer } from "@/app/api/recruitment/_lib/reviewer";
-import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/review-page";
+import { escapeReviewText as esc, reviewPage, reviewNotice } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
 import { RECOMMENDATION_LABELS, SCORECARD_SKILLS, type Scorecard } from "@/backend/lib/candidates/types";
-import { actionPage } from "@/backend/lib/emailActions/page";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult, revokeTokensForEntity } from "@/backend/lib/emailActions/tokens";
 
 /**
@@ -40,7 +39,7 @@ function others(list: Scorecard[]): string {
 <table>${Object.entries(c.ratings).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}/5</td></tr>`).join("")}</table>${c.comments ? `<p class="muted">“${esc(c.comments)}”</p>` : ""}</div>`).join("");
 }
 
-const gone = () => html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the scorecard was already submitted. Ask HR for a new link if you still need to fill it." }), 410);
+const gone = () => html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the scorecard was already submitted. Ask HR for a new link if you still need to fill it." }), 410);
 
 async function openScorecard(request: NextRequest, token: string) {
   const admin = getCandidatesAdmin();
@@ -91,7 +90,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       return html(reviewPage("Scorecard submitted", '<div class="rf-card"><h1>Thank you. Your scorecard is in.</h1></div>'));
     } catch (error) {
       if (error instanceof CandidateActionError && error.status === 409) return gone();
-      return html(actionPage({ kind: "error", title: "Could not save your scorecard", message: "Please try again." }), 503);
+      return html(reviewNotice({ kind: "error", title: "Could not save your scorecard", message: "Please try again." }), 503);
     }
   }
 
@@ -106,6 +105,6 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   } catch (error) {
     const message = error instanceof CandidateActionError ? error.message : "Something went wrong.";
     await recordTokenResult(claim.token.id, message, ip);
-    return html(actionPage({ kind: "error", title: "The scorecard was not saved", message: `${message} Ask HR for a new link.` }), 500);
+    return html(reviewNotice({ kind: "error", title: "The scorecard was not saved", message: `${message} Ask HR for a new link.` }), 500);
   }
 }

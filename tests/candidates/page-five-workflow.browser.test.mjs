@@ -451,7 +451,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await offerLetter.getByRole('button', { name: 'Send offer letter' }).click();
             await offerLetter.getByRole('textbox', { name: 'Subject' }).fill('Your Engineer offer');
             const emailBody = offerLetter.getByRole('textbox', { name: /Message/ });
-            assert.match(await emailBody.inputValue(), /position attached/);
+            assert.equal(await emailBody.inputValue(), 'Dear Candidate, your offer letter is attached.');
             await emailBody.fill('Hello, please review your attached offer letter.');
             await offerLetter.getByRole('button', { name: 'Send email', exact: true }).click();
             await offerLetter.getByRole('status').getByText(/Emailed/).waitFor();

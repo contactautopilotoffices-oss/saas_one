@@ -2,9 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { breakupGroups, decideOffer, defaultFlowDeps, lpa, OFFER_ENTITY, OFFER_LEVEL_LABELS, type OfferLevel, type OfferLinkSummary } from "@/backend/lib/candidates/hiring";
-import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/review-page";
+import { escapeReviewText as esc, reviewPage, reviewNotice } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
-import { actionPage } from "@/backend/lib/emailActions/page";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult } from "@/backend/lib/emailActions/tokens";
 import { requireAssignedReviewer } from "../../../_lib/reviewer";
 
@@ -18,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 const html = (body: string, status = 200) => new NextResponse(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 const inr = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const used = () => html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the offer was already decided. Ask HR for the current status." }), 410);
+const used = () => html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the offer was already decided. Ask HR for the current status." }), 410);
 
 type Peek = { entityType: string; payload: Record<string, unknown> };
 
@@ -89,7 +88,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (decision !== "approve" && !reason) return html(decisionPage(got.summary, got.level, decision === "reject" ? "Give the reason for rejecting." : "Say what to change.", decision, reason), 400);
 
   const claim = await consumeEmailActionToken(token);
-  if (!claim.ok) return html(actionPage({ kind: "error", title: "This link has already been used", message: "The offer may already be decided. Ask HR for the current status." }), 410);
+  if (!claim.ok) return html(reviewNotice({ kind: "error", title: "This link has already been used", message: "The offer may already be decided. Ask HR for the current status." }), 410);
   const t = claim.token;
   const admin = getCandidatesAdmin();
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || null;
@@ -101,10 +100,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const message = offer.status === "approved" ? "Every approval is in. HR will release the letter to the candidate."
       : offer.status === "pending" ? `It goes on to the ${offer.currentLevel ? OFFER_LEVEL_LABELS[offer.currentLevel] : "next approver"}.`
       : "HR has been told. Thank you.";
-    return html(actionPage({ kind: "success", title: `Offer for ${got.summary.candidateName}: ${decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "sent back"}`, message }));
+    return html(reviewNotice({ kind: "success", title: `Offer for ${got.summary.candidateName}: ${decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "sent back"}`, message }));
   } catch (error) {
     const message = error instanceof CandidateActionError ? error.message : "Something went wrong.";
     await recordTokenResult(t.id, message, ip);
-    return html(actionPage({ kind: "error", title: "The decision was not recorded", message: `${message} This link is now used; ask HR for a new one.` }), error instanceof CandidateActionError ? error.status : 500);
+    return html(reviewNotice({ kind: "error", title: "The decision was not recorded", message: `${message} This link is now used; ask HR for a new one.` }), error instanceof CandidateActionError ? error.status : 500);
   }
 }

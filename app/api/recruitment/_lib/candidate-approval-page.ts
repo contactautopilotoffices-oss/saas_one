@@ -11,9 +11,8 @@ import { rateLimited } from '../../candidates/_lib/auth';
 import { requireAssignedReviewer } from './reviewer';
 
 type Link = NonNullable<Awaited<ReturnType<typeof openApprovalLink>>>;
-const html = (title: string, body: string, status = 200) => new NextResponse(reviewPage(title, body), { status,
+const html = (title: string, body: string, status = 200, portal?: string) => new NextResponse(reviewPage(title, body, portal), { status,
   headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' } });
-const notice = (title: string, message: string, status = 200) => html(title, `<section class="rf-card rf-hero"><h1>${esc(title)}</h1><p>${esc(message)}</p></section>`, status);
 const inr = (amount: number) => `₹${amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const table = (values: [string, unknown][]) => `<table>${values.map(([label, value]) => `<tr><th scope="row">${esc(label)}</th><td>${esc(value)}</td></tr>`).join('')}</table>`;
 
@@ -59,10 +58,11 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
   return html(title, `<section class="rf-card rf-hero"><p class="rf-kicker">${title}</p><h1>${esc(heading)}</h1>
     ${link.test ? '<p>Approving moves a candidate who is pending approval to Approval Granted.</p>' : ''}
     ${error ? `<p role="alert" class="err">${esc(error)}</p>` : ''}${!open ? `<p role="status">${esc(response)}</p>` : ''}</section>
-    <section class="rf-card"><h2>${review ? 'Details for review' : 'Proposed salary'}</h2>${table(values)}</section>${salary}${open ? form : ''}`, status);
+    <section class="rf-card"><h2>${review ? 'Details for review' : 'Proposed salary'}</h2>${table(values)}</section>${salary}${open ? form : ''}`, status, review ? 'Reviewer portal' : 'Candidate portal');
 }
 
 export async function candidateApprovalPage(request: NextRequest, token: string, kind: 'review' | 'salary') {
+  const notice = (title: string, message: string, status = 200) => html(title, `<section class="rf-card rf-hero"><h1>${esc(title)}</h1><p>${esc(message)}</p></section>`, status, kind === 'salary' ? 'Candidate portal' : 'Reviewer portal');
   const posting = request.method === 'POST';
   const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown';
   const limited = rateLimited(`candidate-approval-${posting ? 'write' : 'read'}`, ip, { maxRequests: posting ? 12 : 60, windowMs: 60_000 });

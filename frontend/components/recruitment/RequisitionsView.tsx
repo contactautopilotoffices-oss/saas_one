@@ -130,7 +130,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const headOf = access?.headOf ?? [];
     const priorities = [
         { label: 'Waiting for your decision', count: forMe, icon: ClipboardList, color: 'bg-amber-500/15 text-amber-800 dark:text-amber-300', selected: filter === 'mine', run: () => { setFilter('mine'); setStatus(''); } },
-        { label: 'Requests in progress', count: openCount, icon: Hourglass, color: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300', selected: filter === 'open', run: () => { setFilter('open'); setStatus(''); } },
+        { label: 'Requests in progress', count: openCount, icon: Hourglass, color: 'bg-primary/10 text-primary-dark', selected: filter === 'open', run: () => { setFilter('open'); setStatus(''); } },
         { label: 'Approved for hiring', count: approvedCount, icon: CircleCheck, color: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300', selected: status === 'approved', run: () => { setFilter('all'); setStatus('approved'); } },
     ];
 

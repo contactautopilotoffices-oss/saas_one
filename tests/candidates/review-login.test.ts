@@ -35,7 +35,11 @@ test('a guest can open and submit only the scorecard in their link without signi
   const page = await GET(new NextRequest(url), params);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Anyone with this link can submit this scorecard once/);
-  assert.equal((await GET(new NextRequest(url), {params:Promise.resolve({token:'guest.invalid'})})).status, 410);
+  const expired = await GET(new NextRequest(url), {params:Promise.resolve({token:'guest.invalid'})});
+  assert.equal(expired.status, 410);
+  const notice = await expired.text();
+  assert.match(notice, /recruitment-forms\.css[\s\S]*role="alert"[\s\S]*This link is not valid/);
+  assert.doesNotMatch(notice, /sessionStorage/);
   const form = new URLSearchParams({overall:'4', recommendation:'proceed'});
   SCORECARD_SKILLS.forEach((_skill, index) => form.set('s' + index, '4'));
   const result = await POST(new NextRequest(url,{method:'POST',body:form}), params);

@@ -301,6 +301,13 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             await page.getByText('All changes saved', {exact:true}).waitFor();
             assert.equal(screeningMetadata.settings.requisitionTiming.firstReminderHours, 12);
             assert.ok(screeningMetadata.settings.holidays.includes(holiday));
+            await page.getByRole('button', {name:'Interview invitation',exact:true}).click();
+            await page.getByRole('textbox', {name:'About the company', exact:true}).fill(`Enterprise offices ${width}.`);
+            await page.getByRole('textbox', {name:'Video interview guidelines, one per line', exact:true}).fill('Join early.\nUse earphones.');
+            await page.getByRole('button', {name:'Save',exact:true}).click();
+            await page.getByText('All changes saved', {exact:true}).waitFor();
+            assert.equal(screeningMetadata.settings.companyAbout, `Enterprise offices ${width}.`);
+            assert.deepEqual(screeningMetadata.settings.interview.guidelinesOnline, ['Join early.', 'Use earphones.']);
             await page.getByRole('button', {name:'Screening & interviews',exact:true}).click();
             const enable = page.getByRole('checkbox', {name:'Send the screening questions on the move'});
             assert.equal(await enable.isChecked(), false);
