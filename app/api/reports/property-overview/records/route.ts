@@ -150,7 +150,10 @@ export async function GET(request: NextRequest) {
 
     try {
         if (mod === 'tickets') {
-            const base = 'id, ticket_number, title, status, priority, created_at, resolved_at, internal, floor_number, sla_breached, sla_deadline, property_id, assigned_to, raised_by, category, issue_category:category_id(name)';
+            const base = 'id, ticket_number, title, status, priority, created_at, resolved_at, internal, floor_number, sla_enabled, sla_breached, sla_deadline, property_id, assigned_to, raised_by, category, issue_category:category_id(name)';
+            const closed = (t: Row) => TICKET_CLOSED.includes(str(t.status));
+            const breached = (t: Row) => t.sla_enabled !== false &&
+                (t.sla_breached === true || (!!str(t.sla_deadline) && str(t.sla_deadline) < nowIso && !closed(t)));
             let list: Row[];
             if (filter === 'open_now') {
                 list = await q(supabaseAdmin.from('tickets').select(base).in('property_id', ids)
@@ -160,13 +163,12 @@ export async function GET(request: NextRequest) {
                 list = await q(supabaseAdmin.from('tickets').select(base).in('property_id', ids)
                     .gte('created_at', fromTs).lt('created_at', toTsExclusive)
                     .order('created_at', { ascending: false }).range(0, LIMIT * 3 - 1));
-                const closed = (t: Row) => TICKET_CLOSED.includes(str(t.status));
                 const pick: Record<string, (t: Row) => boolean> = {
                     all: () => true,
                     closed,
                     open: t => !closed(t) && str(t.status) !== 'pending_validation',
                     pending_validation: t => str(t.status) === 'pending_validation',
-                    sla_breached: t => t.sla_breached === true || (!!str(t.sla_deadline) && str(t.sla_deadline) < nowIso && !closed(t)),
+                    sla_breached: breached,
                     internal: t => t.internal === true,
                 };
                 list = list.filter(pick[filter]);
@@ -185,7 +187,7 @@ export async function GET(request: NextRequest) {
                 istStamp(t.created_at),
                 TICKET_CLOSED.includes(str(t.status)) ? istStamp(t.resolved_at) : '',
                 TICKET_CLOSED.includes(str(t.status)) ? hoursBetween(t.created_at, t.resolved_at) : null,
-                t.sla_breached === true || (!!str(t.sla_deadline) && str(t.sla_deadline) < nowIso && !TICKET_CLOSED.includes(str(t.status))) ? 'Breached' : 'Within',
+                t.sla_enabled === false ? '' : (breached(t) ? 'Breached' : 'Within'),
                 names.get(str(t.assigned_to)) || '',
                 names.get(str(t.raised_by)) || '',
             ]);

@@ -19,13 +19,12 @@ interface TicketsPayload {
   open_tickets: number;
   in_progress: number;
   pending_validation: number;
+  sla_tracked: number;
   sla_breached: number;
   urgent_open: number;
-  /** Per-property breakdown — the route does not compute sla_breached per property, so a
-   *  scoped view's `breached` is always 0 (matches the legacy dashboard's own behavior). */
   properties?: Array<{
     property_id: string; open: number; in_progress: number; pending_validation: number;
-    resolved: number; urgent_open: number; total: number;
+    resolved: number; urgent_open: number; total: number; sla_tracked: number; sla_breached: number;
   }>;
 }
 
@@ -73,7 +72,7 @@ export interface TicketsRisk {
   /** Urgent open tickets — closest honest proxy for "at risk of breach". */
   atRisk: number;
   breached: number;
-  withinSla: number;
+  withinSla: number | null;
 }
 
 export interface MailboxStats {
@@ -162,18 +161,12 @@ export function useCommandCenterData(orgId: string | null, propertyId: string | 
   let tickets: TicketsRisk | null = null;
   if (ticketsQ.data) {
     const d = ticketsQ.data;
-    if (propertyId) {
-      const p = d.properties?.find((x) => x.property_id === propertyId);
-      const active = (p?.open ?? 0) + (p?.in_progress ?? 0) + (p?.pending_validation ?? 0);
-      tickets = { atRisk: p?.urgent_open ?? 0, breached: 0, withinSla: active };
-    } else {
-      const active = d.open_tickets + d.in_progress + d.pending_validation;
-      tickets = {
-        atRisk: d.urgent_open,
-        breached: d.sla_breached,
-        withinSla: Math.max(0, active - d.sla_breached),
-      };
-    }
+    const scope = propertyId ? d.properties?.find((x) => x.property_id === propertyId) : d;
+    tickets = {
+      atRisk: scope?.urgent_open ?? 0,
+      breached: scope?.sla_breached ?? 0,
+      withinSla: scope && scope.sla_tracked > 0 ? Math.max(0, scope.sla_tracked - scope.sla_breached) : null,
+    };
   }
 
   /* Purchase Mailbox (PriorityActions) + Mail Digest (BottomRow) — one endpoint, shared cache */

@@ -42,6 +42,7 @@ export async function GET(
                 resolved: 0,
                 pending_validation: 0,
                 validated_closed: 0,
+                sla_tracked: 0,
                 sla_breached: 0,
                 avg_resolution_hours: 0,
                 properties_with_validation: 0,
@@ -69,7 +70,15 @@ export async function GET(
         const resolvedStatuses = ['closed', 'satisfied', 'resolved', 'completed', 'cancelled', 'duplicate', 'rejected'];
         const openStatuses = ['open', 'waitlist', 'blocked'];
         const inProgressStatuses = ['assigned', 'in_progress', 'paused', 'work_started'];
+        const activeStatuses = [...openStatuses, ...inProgressStatuses, 'pending_validation'];
         const urgentPriorities = ['urgent', 'high', 'critical'];
+        const activeSla = (propertyId: string) => supabase.from('tickets')
+            .select('id', { count: 'exact', head: true })
+            .eq('property_id', propertyId)
+            .gte('created_at', periodFilter || '1970-01-01')
+            .in('status', activeStatuses)
+            .eq('sla_enabled', true);
+        const nowIso = new Date().toISOString();
 
         // Exact counts per property via concurrent count queries. They only need the property list, so they start now,
         // together with the organization-wide queries below, instead of after them (performance plan Phase 4). Their
@@ -82,28 +91,24 @@ export async function GET(
             supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('property_id', p.id).gte('created_at', periodFilter || '1970-01-01').in('status', inProgressStatuses),
             supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('property_id', p.id).gte('created_at', periodFilter || '1970-01-01').in('status', resolvedStatuses),
             supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('property_id', p.id).gte('created_at', periodFilter || '1970-01-01').eq('status', 'pending_validation'),
-            supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('property_id', p.id).gte('created_at', periodFilter || '1970-01-01').in('priority', urgentPriorities).not('status', 'in', `(${resolvedStatuses.map(s => `"${s}"`).join(',')},"pending_validation")`)
+            supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('property_id', p.id).gte('created_at', periodFilter || '1970-01-01').in('priority', urgentPriorities).not('status', 'in', `(${resolvedStatuses.map(s => `"${s}"`).join(',')},"pending_validation")`),
+            activeSla(p.id),
+            activeSla(p.id).or(`sla_deadline.lt.${nowIso},sla_breached.eq.true`),
         ]));
         propertyCountRequests.forEach(request => request.catch(() => { /* handled when awaited below */ }));
 
         // Organization totals for total / open / waitlist / in progress / pending / resolved / urgent are the SUM of the
         // per-property counts above (every ticket belongs to exactly one property, same filters), so those 7 org-wide
-        // count queries are no longer sent (performance plan Phase 5.5; verified equal on live data). SLA has no
-        // per-property query, so it stays org-wide.
+        // count queries are no longer sent (performance plan Phase 5.5; verified equal on live data).
         const [
-            slaBreachCountRes,
             validationFeaturesRes,
             trendDataRes
         ] = await Promise.all([
-            // SLA Breached (deadline passed and still active)
-            supabase.from('tickets').select('id', { count: 'exact', head: true }).in('property_id', propertyIds).gte('created_at', periodFilter || '1970-01-01').or(`sla_deadline.lt.${new Date().toISOString()},sla_breached.eq.true`).not('status', 'in', '("resolved","closed")'),
             // Validation Features
             supabase.from('property_features').select('property_id, is_enabled').eq('feature_key', 'ticket_validation').in('property_id', propertyIds),
             // Trend Data (always last 30 days for charts)
             supabase.from('tickets').select('status, priority, created_at, resolved_at, property_id').in('property_id', propertyIds).gte('created_at', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()).limit(100000)
         ]);
-
-        const slaBreachCount = slaBreachCountRes.count || 0;
 
         const validationMap = new Map((validationFeaturesRes.data || []).map((f: any) => [f.property_id, f.is_enabled]));
         const validationEnabledIds = new Set(propertyIds.filter(id => validationMap.get(id) === true));
@@ -154,8 +159,11 @@ export async function GET(
                  pInProgress,
                  pResolved,
                  pPending,
-                 pUrgent
+                 pUrgent,
+                 pSlaTracked,
+                 pSlaBreached,
             ] = await propertyCountRequests[index];
+            if (pSlaTracked.error || pSlaBreached.error) throw pSlaTracked.error || pSlaBreached.error;
 
             const trends = propTrends.get(p.id) || { total: new Array(30).fill(0), resolved: new Array(30).fill(0), active: new Array(30).fill(0), pending: new Array(30).fill(0) };
 
@@ -171,6 +179,8 @@ export async function GET(
                 resolved: pResolved.count || 0,
                 pending_validation: pPending.count || 0,
                 urgent_open: pUrgent.count || 0,
+                sla_tracked: pSlaTracked.count || 0,
+                sla_breached: pSlaBreached.count || 0,
                 trends
             };
         });
@@ -198,7 +208,8 @@ export async function GET(
             in_progress: inProgressCount,
             resolved: resolvedCount,
             pending_validation: pendingCount,
-            sla_breached: slaBreachCount,
+            sla_tracked: sumOf(p => p.sla_tracked),
+            sla_breached: sumOf(p => p.sla_breached),
             urgent_open: urgentOpenCount,
             avg_resolution_hours: 0,
             properties_with_validation: validationEnabledIds.size,

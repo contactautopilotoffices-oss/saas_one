@@ -18,7 +18,7 @@ import { CardSkeleton, CardEmpty, fetchErrorReason } from './CardStates';
  *
  *   input                     weight   source
  *   SLA health                40       /api/organizations/{orgId}/tickets-summary?period=all
- *        = 100 * (1 - sla_breached / active tickets)
+ *        = 100 * (1 - sla_breached / active tickets with SLA tracking)
  *   Resolution health         30       same endpoint
  *        = 100 * resolved / total tickets
  *   Urgency health            30       same endpoint
@@ -80,12 +80,13 @@ export default function HealthScoreCard() {
   let components: Component[] = [];
 
   if (t) {
-    const active = Math.max(1, t.open_tickets + t.in_progress + t.pending_validation);
     components = [
-      { label: 'SLA health', value: Math.max(0, 100 * (1 - t.sla_breached / active)), weight: 40 },
       { label: 'Resolution rate', value: t.total_tickets > 0 ? (100 * t.resolved) / t.total_tickets : 100, weight: 30 },
       { label: 'Urgency', value: Math.max(0, 100 - 2 * t.urgent_open), weight: 30 },
     ];
+    if (t.sla_tracked > 0) {
+      components.unshift({ label: 'SLA health', value: Math.max(0, 100 * (1 - t.sla_breached / t.sla_tracked)), weight: 40 });
+    }
     const util = aop?.current?.utilisation_pct;
     if (util != null) {
       components.push({ label: 'Budget adherence', value: Math.max(0, 100 - Math.max(0, util - 100)), weight: 20 });

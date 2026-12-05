@@ -223,7 +223,7 @@ export async function GET(request: NextRequest) {
                 .neq('sla_paused', true)
                 .not('status', 'in', '("resolved","closed")');
         } else if (slaBreached === 'false') {
-            query = query.or(`sla_deadline.gte.${new Date().toISOString()},sla_deadline.is.null,status.in.("resolved","closed")`);
+            query = query.eq('sla_enabled', true).or(`sla_deadline.gte.${new Date().toISOString()},sla_deadline.is.null,status.in.("resolved","closed")`);
         }
         // Manual date range handling (ensuring IST boundaries)
         if (dateFrom) {

@@ -18,13 +18,14 @@ interface Props {
 }
 
 const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onClose }) => {
-    const [features, setFeatures] = useState<FeatureFlag[]>([]);
+    const [features, setFeatures] = useState<FeatureFlag[] | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [message, setMessage] = useState<{ type: 'success' | 'error', text: string } | null>(null);
 
     // Known features to manage
     const activeFeatures = [
         { key: 'ticket_validation', label: 'Ticket Validation', description: 'Require tenant approval before closing tickets' },
+        { key: 'ticket_sla', label: 'Ticket SLA', description: 'Track SLA deadlines and breaches for new tickets at this property' },
     ];
 
     useEffect(() => {
@@ -33,14 +34,15 @@ const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onCl
 
     const fetchFeatures = async () => {
         setIsLoading(true);
+        setFeatures(null);
         try {
             const response = await fetch(`/api/properties/${propertyId}/features`);
-            if (response.ok) {
-                const data = await response.json();
-                setFeatures(data.features || []);
-            }
+            if (!response.ok) throw new Error('Failed to load property settings');
+            const data = await response.json();
+            setFeatures(data.features || []);
         } catch (error) {
             console.error('Error fetching features:', error);
+            setMessage({ type: 'error', text: 'Could not load property settings' });
         } finally {
             setIsLoading(false);
         }
@@ -59,14 +61,7 @@ const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onCl
 
             if (response.ok) {
                 const { feature } = await response.json();
-                setFeatures(prev => {
-                    const exists = prev.find(f => f.feature_key === featureKey);
-                    if (exists) {
-                        return prev.map(f => f.feature_key === featureKey ? feature : f);
-                    } else {
-                        return [...prev, feature];
-                    }
-                });
+                setFeatures(prev => prev && [...prev.filter(f => f.feature_key !== featureKey), feature]);
                 setMessage({ type: 'success', text: 'Settings updated' });
                 setTimeout(() => setMessage(null), 3000);
             } else {
@@ -79,7 +74,7 @@ const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onCl
     };
 
     const isEnabled = (key: string) => {
-        const feature = features.find(f => f.feature_key === key);
+        const feature = features?.find(f => f.feature_key === key);
         return feature ? feature.is_enabled : true;
     };
 
@@ -121,7 +116,7 @@ const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onCl
                                 <Loader2 className="w-8 h-8 animate-spin" />
                                 <p className="text-xs font-black uppercase tracking-widest">Accessing Registry...</p>
                             </div>
-                        ) : (
+                        ) : features && (
                             <div className="space-y-4">
                                 {activeFeatures.map(item => {
                                     const active = isEnabled(item.key);
@@ -132,8 +127,12 @@ const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onCl
                                                 <p className="text-xs text-slate-400 font-medium leading-relaxed">{item.description}</p>
                                             </div>
                                             <button
+                                                type="button"
+                                                role="switch"
+                                                aria-label={item.label}
+                                                aria-checked={active}
                                                 onClick={() => handleToggle(item.key, active)}
-                                                className="focus:outline-none transition-transform active:scale-95"
+                                                className="rounded-full focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900 transition-transform active:scale-95"
                                             >
                                                 {active ? (
                                                     <div className="w-14 h-7 bg-emerald-500 rounded-full relative transition-colors duration-300">
