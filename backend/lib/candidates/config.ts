@@ -3,7 +3,8 @@ import { EMBEDDING_MODEL as GEMINI_EMBEDDING_MODEL } from "@/backend/lib/hr-assi
 
 import type { CriterionKey } from "./types";
 
-export const HR_ROLES: readonly string[] = ["hr", "hr_head", "hr_manager", "hr_ops"];
+import { HR_ROLES } from "@/backend/lib/users/managementRoles";
+export { HR_ROLES };
 export const CANDIDATE_ACCESS_ROLES = [...HR_ROLES, "recruiter"] as const;
 
 /**

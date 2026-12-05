@@ -54,6 +54,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
             page.setDefaultTimeout(12000);
             let saved;
+            const reactivated = new Set();
             let applicationAnswers;
             let fields = [{ key: 'candidateName', label: 'Candidate Name', visible: true, required: true }, { key: 'reason', label: 'Reason', visible: true, required: false }];
             const workflow = { company: 'Example Company', offerEmail: { subject: 'Offer letter for {{role}}', body: 'Dear {{candidate_name}}, your offer letter is attached.' }, positions: [{ memberId: 'member', positionId: 'position', title: 'Engineer', stage: 'pending_approval', stageName: 'Pending Approval',
@@ -71,6 +72,12 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                         {id:'email_loi',name:'Letter of intent',channel:'email',subject:'Offer for {{role}}',body:'Dear candidate'},
                         {id:'email_candidate_approval',name:'Candidate approval request',channel:'email',subject:'Approval request',body:'Please review this candidate.'},
                     ]}}});
+                }
+                if (req.pathname === '/api/users/approve') {
+                    const input = route.request().postDataJSON();
+                    assert.deepEqual(input, {userId:input.userId,organizationId:'org',action:'approve',organizationAccessOnly:true,expectedRole:'finance'});
+                    reactivated.add(input.userId);
+                    return route.fulfill({json:{success:true}});
                 }
                 if (req.pathname === '/api/candidates/application/actions') return route.fulfill({ json: {positions:[{id:'position',title:'Engineer',location:'Mumbai'}]} });
                 if (req.pathname === '/api/public/apply/demo') {
@@ -140,7 +147,8 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 if (route.request().url().includes('slots=1')) return route.fulfill({ json: { slots: ['2026-12-01T11:00'] } });
                 if (route.request().url().includes('/candidates/offers')) return route.fulfill({ json: { offers: [], canManageOffers: true } });
                 if (route.request().url().includes('hiring-manager')) return route.fulfill({ json: { positions: [{ id: 'position', title: 'Engineer', status: 'open', candidates: [{ memberId: 'member', name: 'Candidate', stage: 'on_hold', stageName: 'On hold', reviewStage: 'final_select', canDecide: true, interviews: [] }] }] } });
-                return route.fulfill({ json: { people: [{id:'manager', name:'Hiring Manager'}, {id:'finance',name:'Finance Lead'}] } });
+                return route.fulfill({ json: { people: [{id:'manager', name:'Hiring Manager'}, {id:'finance',name:'Finance Lead'},
+                    ...['Pat','Sam'].map(id => ({id,name:id,...(reactivated.has(id) ? {} : {inactiveRole:'finance'})}))] } });
             });
             const base = `http://127.0.0.1:${server.address().port}`;
             if (controlsOnly) {
@@ -162,6 +170,16 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     assert.ok(button.x >= bounds.x && button.x + button.width <= bounds.x + bounds.width + 1);
                 }
                 await clear.getByRole('button', {name:'Cancel'}).click();
+                await page.goto(`${base}/slots`);
+                await page.getByLabel('Search the interviewers').fill('Pat');
+                const interviewer = page.getByRole('button', {name:/Pat · Inactive/});
+                page.once('dialog', dialog => dialog.dismiss());
+                await interviewer.click();
+                assert.equal(reactivated.size, 0);
+                page.once('dialog', dialog => dialog.accept());
+                await interviewer.click();
+                await page.getByRole('button', {name:'Remove Pat'}).waitFor();
+                assert.ok(reactivated.has('Pat'));
                 await page.goto(`${base}/approval`);
                 const summary = page.getByRole('region', { name: 'Approval & Offer', exact: true });
                 await summary.getByRole('button', { name:'Request approval',exact:true }).click();
@@ -175,9 +193,17 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 const recipient = request.getByLabel('Send approval to');
                 assert.equal(await recipient.inputValue(), 'member:manager');
                 await recipient.selectOption('member:finance');
+                assert.equal(reactivated.size, 1);
+                page.once('dialog', dialog => dialog.dismiss());
+                await recipient.selectOption('member:Sam');
+                assert.equal(await recipient.inputValue(), 'member:finance');
+                page.once('dialog', dialog => dialog.accept());
+                await recipient.selectOption('member:Sam');
+                await request.getByRole('option', {name:'Sam',exact:true}).waitFor({state:'attached'});
+                assert.ok(reactivated.has('Sam'));
                 await request.getByRole('button', {name:'Send approval request',exact:true}).click();
                 await summary.getByText('Awaiting approval', {exact:true}).waitFor();
-                assert.equal(saved.reviewerId, 'finance');
+                assert.equal(saved.reviewerId, 'Sam');
                 Object.assign(approval.packet, {state:'approved',meetingAt:'2026-12-15T06:00:00Z',meetingUrl:'https://app.test/guest/meeting'});
                 await page.evaluate(() => window.dispatchEvent(new Event('focus')));
                 const join = summary.getByRole('link', {name:'Join salary discussion'});

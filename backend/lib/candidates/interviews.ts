@@ -175,6 +175,13 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   // The interviewers: only people on the Task Manager's list (the meeting's own check is the same).
   const everyone = input.interviewerIds.length ? await deps.people() : [];
   const interviewers = [...new Set(input.interviewerIds.map((id) => id.toLowerCase()))].map((id) => everyone.find((p) => p.id.toLowerCase() === id)).filter((p): p is NonNullable<typeof p> => !!p);
+  if (interviewers.length) {
+    const members = await client.from("organization_memberships").select("user_id,role").eq("organization_id", orgId)
+      .eq("is_active", true).in("user_id", interviewers.map(p => p.id));
+    if (members.error) throw members.error;
+    const active = new Set((members.data ?? []).filter(m => m.role).map(m => m.user_id));
+    if (interviewers.some(p => !active.has(p.id))) throw new CandidateActionError(409, "An interviewer needs active organization access. Refresh the interviewer list and select them again.");
+  }
   await requireInterviewSlot(client, orgId, interviewers.map(p => p.id), record.candidateId, when);
 
   let meeting: { id: string; joinPath: string | null } | null = null;
@@ -277,14 +284,19 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   return { interview: interviews.find(i => i.followUpId === interviewId) ?? legacyInterview, sent, screeningNoteMissing: noteMissing };
 }
 
-export async function interviewPanelPeople(client: SupabaseClient, orgId: string, deps: Pick<InterviewDeps, "people">) {
+export async function interviewPanelPeople(client: SupabaseClient, orgId: string, deps: Pick<InterviewDeps, "people">, includeInactive = false) {
   const [people, members] = await Promise.all([
     deps.people(),
-    allRows<{ user_id: string }>((from, to) => client.from("organization_memberships").select("user_id")
-      .eq("organization_id", orgId).eq("is_active", true).order("id").range(from, to)),
+    allRows<{ user_id: string; is_active: boolean; role: string }>((from, to) => {
+      const query = client.from("organization_memberships").select("user_id,is_active,role").eq("organization_id", orgId);
+      return (includeInactive ? query : query.eq("is_active", true)).order("id").range(from, to);
+    }),
   ]);
-  const memberIds = new Set(members.map(m => m.user_id));
-  return people.filter(person => memberIds.has(person.id));
+  const byUser = new Map(members.map(m => [m.user_id, m]));
+  return people.flatMap(person => {
+    const member = byUser.get(person.id);
+    return member?.role ? [{ ...person, ...(member.is_active ? {} : { inactiveRole: member.role }) }] : [];
+  });
 }
 
 export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: string, by: Actor, id: string,

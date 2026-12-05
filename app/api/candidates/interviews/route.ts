@@ -2,6 +2,7 @@ import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
+import { canApproveOrganizationAccess } from "@/backend/lib/users/managementRoles";
 import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/candidates/interview-analysis";
 import { listScorecardInterviews } from "@/backend/lib/candidates/hiring";
 import { defaultInterviewDeps, interviewPanelPeople, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
@@ -33,13 +34,16 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "Choose the position, candidate, panel and a valid starting time." }, { status: 400 });
       }
       await requirePositionOwner(auth, positionId);
-      const people = panel.length ? await defaultInterviewDeps(url.origin, auth.orgId).people() : [];
+      const people = panel.length ? await interviewPanelPeople(auth.admin, auth.orgId, defaultInterviewDeps(url.origin, auth.orgId)) : [];
       if (panel.some(id => !people.some(p => p.id === id))) return NextResponse.json({ error: "Choose panel members from the interviewer list." }, { status: 400 });
       const record = await getRecord(auth.admin, auth.orgId, applicationId);
       return NextResponse.json({ slots: await suggestInterviewSlots(auth.admin, auth.orgId, panel, record.candidateId, from) });
     }
     if (params.get("people") === "1") return NextResponse.json({ people: await defaultInterviewDeps(url.origin, auth.orgId).people() });
-    if (params.get("people") === "organization") return NextResponse.json({ people: await interviewPanelPeople(auth.admin, auth.orgId, defaultInterviewDeps(url.origin, auth.orgId)) });
+    if (params.get("people") === "organization") {
+      const includeInactive = params.get("includeInactive") === "1" && (auth.roles.isMasterAdmin || auth.roles.orgRoles.some(canApproveOrganizationAccess));
+      return NextResponse.json({ people: await interviewPanelPeople(auth.admin, auth.orgId, defaultInterviewDeps(url.origin, auth.orgId), includeInactive) });
+    }
     const from = params.get("from");
     const to = params.get("to");
     if (from || to) {

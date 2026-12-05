@@ -7,6 +7,7 @@ import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAUL
 import { CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
 import type { approvalLetter } from '@/backend/lib/candidates/candidate-approval';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
+import { useReviewerAccess } from './useReviewerAccess';
 import { api, qs } from './api';
 import { formatDateTime } from './format';
 import { ReadMore } from './CandidateOverview';
@@ -266,7 +267,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     });
     const [reviewer, setReviewer] = useState<string | null>(null);
     const [teams, setTeams] = useState<Teams | null>(null);
-    const [members, setMembers] = useState<{id: string; name: string; department?: string | null}[]>([]);
+    const { people, setPeople: setMembers, choose, activating } = useReviewerAccess(orgId);
+    const members = people ?? [];
     const [teamError, setTeamError] = useState('');
     const [email, setEmail] = useState(true);
     const [whatsapp, setWhatsapp] = useState(false);
@@ -277,7 +279,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     const [letter, setLetter] = useState('');
     const [joiningDate, setJoiningDate] = useState('');
     const [error, setError] = useState('');
-    const [busy, setBusy] = useState(false);
+    const [saving, setBusy] = useState(false);
+    const busy = saving || activating;
 
     useEffect(() => {
         const popup = dialog.current;
@@ -296,7 +299,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                 setLetter(res.data.letter);
                 setJoiningDate(res.data.joiningDate);
             });
-        if (step === 'request' && !testReview) void api<{people: typeof members}>(`/api/candidates/interviews${qs({ orgId, people: 'organization' })}`, { signal })
+        if (step === 'request' && !testReview) void api<{people: typeof members}>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1' })}`, { signal })
             .then(res => { if (!signal.aborted) { if (res.ok) setMembers(res.data.people); else setTeamError(res.error); } });
         if (step === 'request') void api<Teams>(`${PATH}${qs({ orgId, view: 'teams' })}`, { signal })
             .then(res => { if (!signal.aborted) { if (res.ok) setTeams(res.data); else setTeamError(res.error); } });
@@ -307,7 +310,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     const netHike = salaryHike(details.previousSalary, details.proposedSalary);
     const previousReviewerId = testReview?.revision?.reviewerId;
     const previousTeam = previousReviewerId && (['hr', 'tech'] as const).find(team => teams?.[team].some(person => person.id === previousReviewerId));
-    const recipient = reviewer ?? (testReview ? previousTeam ? `${previousTeam}:${previousReviewerId}` : '' : members.some(person => person.id === p.raiserId) ? `member:${p.raiserId}` : '');
+    const recipient = reviewer ?? (testReview ? previousTeam ? `${previousTeam}:${previousReviewerId}` : '' : members.some(person => person.id === p.raiserId && !person.inactiveRole) ? `member:${p.raiserId}` : '');
     const [group, reviewerId] = recipient.split(':');
     const teamTest = step === 'request' && (group === 'hr' || group === 'tech');
     const reviewReason = testReview?.review_reason ?? (packet?.state === 'changes' || packet?.state === 'rejected' ? packet.reviewReason : null);
@@ -371,10 +374,14 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                         </label>)}
                         <p className="text-sm text-text-secondary sm:col-span-2 xl:col-span-3">First-year CTC <strong>{salaryMoney(Number(details.proposedCtc))}</strong> includes {salaryMoney(Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0))} in bonuses.</p>
                     </div>
-                    <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={recipient} onChange={e => setReviewer(e.target.value)}>
+                    <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={recipient} onChange={e => {
+                        const value = e.target.value;
+                        const person = members.find(m => value === `member:${m.id}`);
+                        if (person) void choose(person, () => setReviewer(value)); else setReviewer(value);
+                    }}>
                         <option value="" disabled>Select a reviewer</option>
                         {!testReview && members.map(person => <option key={person.id} value={`member:${person.id}`}>
-                            {person.name}{person.id === p.raiserId ? ' · Requisition raiser' : person.department ? ` · ${person.department}` : ''}
+                            {person.name}{person.inactiveRole && ' · Inactive'}{person.id === p.raiserId ? ' · Requisition raiser' : person.department ? ` · ${person.department}` : ''}
                         </option>)}
                         {teams && (['hr', 'tech'] as const).map(team => <optgroup key={team} label={team === 'hr' ? 'HR team (test)' : 'Tech team (test)'}>
                             {teams[team].map(person => <option key={person.id} value={`${team}:${person.id}`}>{person.name}</option>)}

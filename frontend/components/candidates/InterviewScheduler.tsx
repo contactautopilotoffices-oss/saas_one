@@ -1,4 +1,5 @@
 'use client';
+import { useReviewerAccess, type ReviewerOption as Person } from './useReviewerAccess';
 import {ProviderActions} from './ProviderConnections';
 
 import { useDraftState } from './useDraftState';
@@ -31,8 +32,6 @@ const MeetingReview = dynamic(() => import('@/frontend/components/task-manager/m
  * call ("Join call") and records an in-person interview ("Record interview") over the Recruitment page, and shows the
  * notes after; HR never goes to the Meeting Assistant, where these meetings are not listed.
  */
-
-interface Person { id: string; name: string; department?: string | null }
 
 /** Tomorrow at 11:00, local, as a datetime-local input wants it. */
 function tomorrowAt11(): string {
@@ -89,13 +88,14 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [toWhatsApp, setToWhatsApp] = useState(canWhatsApp);
     const [toEmail, setToEmail] = useState(canEmail);
     const [toInterviewers, setToInterviewers] = useState(true);
-    const [busy, setBusy] = useState(false);
+    const [saving, setBusy] = useState(false);
     const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null; screeningNoteMissing: boolean } | null>(null);
 
-    const [people, setPeople] = useState<Person[] | null>(null);
+    const { people, setPeople, choose, activating } = useReviewerAccess(orgId);
+    const busy = saving || activating;
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization' })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1' })}`, { signal: ctrl.signal }).then(res => {
             if (!ctrl.signal.aborted) setPeople(res.ok ? res.data.people : []);
         });
         return () => ctrl.abort();
@@ -219,10 +219,10 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                             const on = picked.has(p.id);
                             return (
                                 <li key={p.id}>
-                                    <button type="button" onClick={() => { setPicked(s => { const n = new Set(s); if (on) n.delete(p.id); else if (n.size < 10) n.add(p.id); return n; }); setQuery(''); }}
+                                    <button type="button" disabled={busy || (!on && picked.size >= 10)} onClick={() => void choose(p, () => { setPicked(s => { const n = new Set(s); if (on) n.delete(p.id); else n.add(p.id); return n; }); setQuery(''); })}
                                         className="flex w-full items-center gap-x-2 px-3 py-2 text-left text-sm hover:bg-surface-elevated">
                                         <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-primary bg-primary text-white' : 'border-border'}`}>{on && <Check className="h-3 w-3" />}</span>
-                                        <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{p.name}</span>
+                                        <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{p.name}{p.inactiveRole && ' · Inactive'}</span>
                                         {p.department && <span className="shrink-0 text-xs text-text-tertiary">{p.department}</span>}
                                     </button>
                                 </li>
@@ -477,13 +477,14 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
  */
 function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; interview: Interview; onChanged: (change: Partial<Pick<Interview, 'status' | 'statusReason'>>) => void }) {
     const { notify } = useUi();
-    const [busy, setBusy] = useState(false);
+    const [saving, setBusy] = useState(false);
     const [moving, setMoving] = useState(false);
     const [at, setAt] = useState(i.at);
     const [reason, setReason] = useState('');
     const [manualCopy, setManualCopy] = useState<{ id: string; url: string } | null>(null);
     const [adding, setAdding] = useState(false);
-    const [people, setPeople] = useState<Person[] | null>(null);
+    const { people, setPeople, choose, activating } = useReviewerAccess(orgId);
+    const busy = saving || activating;
     const [selected, setSelected] = useState('');
     const [scorecardChannel, setScorecardChannel] = useState('email');
     if (!i.followUpId) return null;
@@ -526,7 +527,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
         setMoving(false);
         setSelected('');
         if (people) return;
-        const res = await api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization' })}`);
+        const res = await api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1' })}`);
         if (res.ok) setPeople(res.data.people);
         else { setAdding(false); notify(res.error, 'error'); }
     };
@@ -576,9 +577,9 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
             {status === 'scheduled' && adding && (
                 <div className={`${WELL} mt-2 flex flex-wrap items-end gap-2 px-3 py-2.5`}>
                     <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Interviewer
-                        <select aria-label="Interviewer" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy || !available?.length} className={`${INPUT} mt-1 h-9`}>
+                        <select aria-label="Interviewer" value={selected} onChange={e => { const person = available?.find(p => p.id === e.target.value); if (person) void choose(person, () => setSelected(person.id)); else setSelected(''); }} disabled={busy || !available?.length} className={`${INPUT} mt-1 h-9`}>
                             <option value="">{!available ? 'Loading interviewers…' : available.length ? 'Choose an interviewer' : 'No additional interviewers'}</option>
-                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.department ? ` · ${person.department}` : ''}</option>)}
+                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.inactiveRole ? ' · Inactive' : person.department ? ` · ${person.department}` : ''}</option>)}
                         </select>
                     </label>
                     <button type="button" onClick={() => void add()} disabled={busy || !selected} className={BTN_PRIMARY}>{busy && <Spinner />}Add and send invite</button>

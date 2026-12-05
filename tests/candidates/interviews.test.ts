@@ -15,7 +15,7 @@ import { listActions, resetHistoryCheck, setBlacklist } from "../../backend/lib/
 import type { PipelineDeps } from "../../backend/lib/callInsights/pipeline";
 import { listCalls, retryCall } from "../../backend/lib/candidates/calls";
 import { ensureInterviewAnalysis, mapInterviewRoundToCallRound, resetInterviewAnalysisChecks, segmentsFromMeetingTranscript } from "../../backend/lib/candidates/interview-analysis";
-import { inviteInterviewInterviewer, istLabel, listInterviews, scheduleInterview, startInterviewRecording, type InterviewDeps } from "../../backend/lib/candidates/interviews";
+import { interviewPanelPeople, inviteInterviewInterviewer, istLabel, listInterviews, scheduleInterview, startInterviewRecording, type InterviewDeps } from "../../backend/lib/candidates/interviews";
 import { addMembers, createPosition, listMembers } from "../../backend/lib/candidates/positions";
 import { createRecord } from "../../backend/lib/candidates/records";
 import type { CallInsights } from "../../backend/lib/candidates/types";
@@ -60,6 +60,7 @@ describe("schedule interview", () => {
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     for (const id of [USER, PRIYA, NOMAIL]) await db.query("insert into auth.users (id) values ($1)", [id]);
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Priya Shah', 'priya@example.com'), ($2, 'Kunal Rao', null)", [PRIYA, NOMAIL]);
+    await db.query("insert into organization_memberships (organization_id,user_id,role) values ($1,$2,'member'),($1,$3,'member')", [ORG, PRIYA, NOMAIL]);
     // The Meeting Assistant's table, as far as the interviews list and automatic analysis read it.
     await db.exec("create table public.meeting_notes (id uuid primary key, purpose text, status text, transcript jsonb, summary jsonb, duration_seconds integer, stt jsonb, meeting_date text, workspace text, kind text, attendee_ids uuid[] not null default '{}', scheduled_for timestamptz, created_by uuid, updated_at timestamptz, lease_until timestamptz)");
     await db.exec(readFileSync('supabase/migrations/20261126000004_interview_analysis_consent.sql', 'utf8'));
@@ -148,8 +149,13 @@ describe("schedule interview", () => {
       values ($1, 'interview', 'scheduled', 'hr', 'online', array[$2::uuid], $3, now() + interval '1 minute')`, [meetingId, NOMAIL, at]);
     const add = () => inviteInterviewInterviewer(client, ORG, ME, id, { interviewerId: PRIYA }, deps);
 
+    await db.query("update organization_memberships set is_active=false where organization_id=$1 and user_id=$2", [ORG, PRIYA]);
+    assert.ok(!(await interviewPanelPeople(client, ORG, deps)).some(p => p.id === PRIYA));
+    assert.equal((await interviewPanelPeople(client, ORG, deps, true)).find(p => p.id === PRIYA)?.inactiveRole, 'member');
     await assert.rejects(add(), /active interviewer in this organization/);
-    await db.query("insert into organization_memberships (organization_id, user_id, role) values ($1, $2, 'member')", [ORG, PRIYA]);
+    await assert.rejects(scheduleInterview(client, ORG, ME, {applicationId: record.id, positionId, round: 'HR', mode: 'in_person',
+      at: '2026-12-02T11:00', interviewerIds: [PRIYA]}, deps), /active organization access/);
+    await db.query("update organization_memberships set is_active=true where organization_id=$1 and user_id=$2", [ORG, PRIYA]);
     deps.scorecardLink = async () => null;
     const conflictingMeeting = "00000000-0000-0000-0000-0000000000ac";
     await db.query("insert into meeting_notes (id, status, attendee_ids, scheduled_for) values ($1, 'scheduled', array[$2::uuid], $3)", [conflictingMeeting, PRIYA, at]);

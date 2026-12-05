@@ -16,10 +16,11 @@ export function fixture({ callerRole = 'ops_super_admin', active = true, authent
             updateUserById: async (...args) => { authCalls.push(['update', ...args]); return { data: {}, error: null }; }, deleteUser: async () => ({ error: null })
         } },
         from(table) {
-            let operation = 'select', values, columns = '*'; const filters = [];
+            let operation = 'select', values, columns = '*', limit; const filters = [];
             const embed = row => ({ ...row, user: db.users.find(u => u.id === row.user_id), property: db.properties.find(p => p.id === row.property_id) });
             const match = row => filters.every(([key, value, kind]) => {
                 const actual = key.startsWith('property.') ? db.properties.find(p => p.id === row.property_id)?.[key.slice(9)] : row[key];
+                if (kind === 'ilike') return typeof actual === 'string' && actual.toLowerCase() === value.toLowerCase();
                 return kind === 'in' ? value.includes(actual) : actual === value;
             });
             const execute = single => {
@@ -27,16 +28,20 @@ export function fixture({ callerRole = 'ops_super_admin', active = true, authent
                 if (filters.some(([key]) => key.startsWith('properties.'))) return { data: null, error: { message: 'wrong embed alias' } };
                 if (operation !== 'select') {
                     writes.push({ table, operation, values, filters: [...filters] });
-                    if (operation === 'update') db[table].filter(match).forEach(row => Object.assign(row, values));
+                    if (operation === 'update') {
+                        const rows = db[table].filter(match);
+                        rows.forEach(row => Object.assign(row, values));
+                        if (single) return { data: rows[0] ?? null, error: null };
+                    }
                     else (Array.isArray(values) ? values : [values]).forEach(row => db[table].push({ ...row }));
                     return { data: null, error: null };
                 }
                 reads.push({ table, filters: [...filters], columns });
-                const rows = db[table].filter(match).map(embed);
+                const rows = db[table].filter(match).slice(0, limit).map(embed);
                 if (single && rows.length > 1) return { data: null, error: { message: 'multiple rows' } };
                 return { data: single ? rows[0] || null : rows, error: null };
             };
-            const q = { select(v) { columns = v; return q; }, eq(k, v) { filters.push([k, v]); return q; }, in(k, v) { filters.push([k, v, 'in']); return q; }, is(k, v) { filters.push([k, v]); return q; }, or() { return q; }, update(v) { operation = 'update'; values = v; return q; }, insert(v) { operation = 'insert'; values = v; return q; }, upsert(v) { operation = 'upsert'; values = v; return q; }, single: async () => execute(true), maybeSingle: async () => execute(true), then: (resolve, reject) => Promise.resolve(execute(false)).then(resolve, reject) };
+            const q = { select(v) { columns = v; return q; }, limit(n) { limit = n; return q; }, ilike(k, v) { filters.push([k, v, 'ilike']); return q; }, eq(k, v) { filters.push([k, v]); return q; }, in(k, v) { filters.push([k, v, 'in']); return q; }, is(k, v) { filters.push([k, v]); return q; }, or() { return q; }, update(v) { operation = 'update'; values = v; return q; }, insert(v) { operation = 'insert'; values = v; return q; }, upsert(v) { operation = 'upsert'; values = v; return q; }, single: async () => execute(true), maybeSingle: async () => execute(true), then: (resolve, reject) => Promise.resolve(execute(false)).then(resolve, reject) };
             return q;
         }
     };
