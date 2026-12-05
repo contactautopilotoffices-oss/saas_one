@@ -89,7 +89,7 @@ describe("the hiring flow after booking", () => {
     assert.equal((await run(1.5)).reminders, 1, "the 2 h reminder");
     sent.length = 0;
     assert.equal((await run(-2)).nudges, 1);
-    assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Mark the interview/.test(s.subject)), "the person who booked it is asked to mark it");
+    assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Interview outcome requested/.test(s.subject)), "the person who booked it is asked to mark it");
   });
 
   it("moves an interview (everyone told, reminders again) and marks it done", async () => {

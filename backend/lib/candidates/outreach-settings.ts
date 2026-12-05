@@ -91,6 +91,12 @@ export const DEFAULT_APPLICATION_FORM: ApplicationFormConfig = {
 // The message templates ----------------------------------------------------------------------------------------------
 
 export const PLACEHOLDERS = {
+  event_subject: 'Subject supplied by the recruitment event',
+  event_details: 'Details supplied by the recruitment event',
+  reviewer_name: 'Assigned reviewer',
+  department: 'Hiring department',
+  decision: 'Review outcome',
+  action_link: 'Destination for this message',
   recruiter_contact:"Recruiter email or phone",
   joining_date:"Joining date",
   joining_venue:"Joining location",
@@ -128,6 +134,7 @@ export interface OutreachTemplate {
   params?: Placeholder[];
   /** Email: the subject, with placeholders. */
   subject?: string;
+  buttonLabel?: string;
   /** Email: the text sent. WhatsApp: what the approved template says (the preview), with placeholders. */
   body: string;
 }
@@ -241,10 +248,15 @@ export function stageNotification(stage: StageDef, whatsappSupported: boolean, r
   return whatsapp || emailTemplateId ? { whatsapp, emailTemplateId } : null;
 }
 
+// Previously saved copies of the shipped email text can adopt updates while preserving HR's edits.
+const previousEventCopy = new Map<string, { subject: string; body: string }>([
+  ['email_joining_instructions', { subject: 'Joining instructions for {{role}}', body: 'Hello {{first_name}}, please join on {{joining_date}} at {{joining_venue}}. Your contact is {{recruiter_name}}: {{recruiter_contact}}.' }],
+  ['email_screening', { subject: 'Screening questions for {{role}}', body: 'Hello {{first_name}}, please complete the screening questions for {{role}}: {{screening_link}}' }],
+]);
 export const EVENT_TEMPLATES:OutreachTemplate[]=[
  {id:'wa_prejoining',name:'Pre-joining contact (manual)',channel:'whatsapp',campaign:'hr_candidate_prejoining_v1',params:['first_name','role','joining_date','recruiter_name','recruiter_contact'],body:'Hello {{first_name}}, checking in before you join as {{role}} on {{joining_date}}. Please contact {{recruiter_name}} at {{recruiter_contact}} if you need help.'},
- {id:'email_joining_instructions',name:'Joining instructions (manual)',channel:'email',subject:'Joining instructions for {{role}}',body:'Hello {{first_name}}, please join on {{joining_date}} at {{joining_venue}}. Your contact is {{recruiter_name}}: {{recruiter_contact}}.'},
- {id:'email_screening',name:'Screening questions',channel:'email',subject:'Screening questions for {{role}}',body:'Hello {{first_name}}, please complete the screening questions for {{role}}: {{screening_link}}'},
+ {id:'email_joining_instructions',name:'Joining instructions (manual)',channel:'email',subject:'Joining instructions for {{role}} at {{company}}',body:'Dear {{first_name}},\n\nWe look forward to welcoming you to {{company}} as {{role}}. Please report to {{joining_venue}} on {{joining_date}}.\n\nIf you have questions before your first day, please contact {{recruiter_name}} at {{recruiter_contact}}.\n\nRegards,\n{{company}} Recruitment Team'},
+ {id:'email_screening',name:'Screening questions',channel:'email',subject:'Next step in your application for {{role}}',buttonLabel:'Complete screening questions',body:'Dear {{first_name}},\n\nThank you for your interest in the {{role}} position at {{company}}. Please complete the screening questions so our team can review your application.\n\nRegards,\n{{company}} Recruitment Team'},
  {
    id: 'wa_interview_scorecard',
    name: 'Interview scorecard',
@@ -264,10 +276,51 @@ Recruitment Team`,
  },
  ...(['interview_invite','interview_reminder','interview_rescheduled','interview_cancelled','offer_reminder'] as const).flatMap(event=>{
  const body=event==='offer_reminder'?'Hello {{first_name}}, please respond to your offer for {{role}} at {{company}}: {{loi_link}}':event==='interview_cancelled'?'Hello {{first_name}}, your {{round}} interview for {{role}} has been cancelled. Our recruiter will contact you.':'Hello {{first_name}}, '+(event==='interview_rescheduled'?'your interview has been rescheduled. ':'')+'Your {{round}} interview for {{role}} is on {{interview_time}}. Details: {{interview_page}}';
- return [{id:`email_${event}`,name:event.replaceAll('_',' '),channel:'email' as const,subject:event==='offer_reminder'?'Your offer for {{role}}':'Interview update: {{role}}',body},
+ previousEventCopy.set(`email_${event}`, {subject: event === 'offer_reminder' ? 'Your offer for {{role}}' : 'Interview update: {{role}}', body});
+ const title = {interview_invite:'Interview invitation',interview_reminder:'Interview reminder',interview_rescheduled:'Updated interview time',interview_cancelled:'Interview cancelled',offer_reminder:'Your offer response is requested'}[event];
+ const message = event === 'offer_reminder' ? 'Please review your letter of intent and compensation details for the {{role}} position, then record your response on your offer page.'
+   : event === 'interview_cancelled' ? 'Your {{round}} interview for the {{role}} position has been cancelled. Our recruitment team will contact you about the next steps.'
+   : (event === 'interview_rescheduled' ? 'Your {{round}} interview for the {{role}} position has been rescheduled to {{interview_time}}.' : 'Your {{round}} interview for the {{role}} position is scheduled for {{interview_time}}.') + ' Please review the meeting details and confirm your attendance on your interview page.';
+ return [{id:`email_${event}`,name:title,channel:'email' as const,subject:`${title} — {{role}} at {{company}}`,body:`Dear {{first_name}},\n\n${message}\n\nRegards,\n{{company}} Recruitment Team`},
  ...(['interview_rescheduled','interview_cancelled','offer_reminder'].includes(event)?[{id:`wa_${event}`,name:event.replaceAll('_',' '),channel:'whatsapp' as const,campaign:`hr_candidate_${event}_v1`,params:(event==='offer_reminder'?['first_name','role','company','loi_link']:event==='interview_cancelled'?['first_name','role']:['first_name','role','interview_time','interview_page']) as Placeholder[],body:event==='interview_rescheduled'?'Hello {{first_name}},\n\nYour interview for the {{role}} role has been rescheduled to {{interview_time}}.\n\nPlease check the updated details and confirm your attendance here: {{interview_page}}':event==='interview_cancelled'?'Hello {{first_name}},\n\nYour interview for the {{role}} role has been cancelled.\n\nOur recruiter will contact you.':event==='offer_reminder'?'Hello {{first_name}},\n\nThis is a reminder to review your offer for the {{role}} role at {{company}}.\n\nPlease review your letter of intent and salary details, and submit your acceptance or decline using the link below:\n{{loi_link}}\n\nPlease contact our recruitment team if you need any clarification.\n\nRegards,\n{{company}} Recruitment Team':body}]:[])];
  })];
-export const DEFAULT_TEMPLATES: OutreachTemplate[] = [...BASE_TEMPLATES, ...FLOW_TEMPLATES, ...OFFER_TEMPLATES, CANDIDATE_APPROVAL_WHATSAPP, SELECTION_EMAIL,...EVENT_TEMPLATES];
+const workflowEvents = [
+  'panel_invite', 'panel_cancelled', 'panel_rescheduled', 'panel_reminder', 'interview_outcome', 'interview_escalation',
+  'scorecard_request', 'scorecard_overdue', 'scorecard_reminder', 'rsvp_declined', 'offer_approval', 'offer_revision',
+  'offer_approved', 'offer_declined', 'offer_accepted', 'onboarding_ready', 'joining_dropped', 'offer_approval_overdue',
+  'release_escalation', 'release_reminder', 'offer_unanswered', 'joining_followup', 'contact_escalation', 'contact_overdue',
+  'joining_soon', 'joining_confirm', 'recruiter_assigned', 'integration_alert',
+  ...['awaiting', 'reminder_24', 'reminder_48', 'decided', 'director_informed', 'approval_sla', 'escalation_72',
+    'department_head', 'role_opened', 'still_needed', 'raised', 'decided_fyi', 'hold_15', 'hold_20', 'hold_25', 'unassigned_48'].map(kind => `request_${kind}`),
+  ...['ageing_director', 'jd_posting', 'first_profiles', 'round_scheduling', 'screening', 'shortlist', 'selection',
+    'ageing_weekly', 'recruiter_daily'].map(kind => `followup_${kind}`),
+  'stakeholder_update', 'onboarding_checklist', 'assessment',
+];
+export const WORKFLOW_EMAILS: OutreachTemplate[] = workflowEvents.map(event => ({
+  id: `email_${event}`, name: event.replaceAll('_', ' '), channel: 'email', subject: '{{event_subject}}', body: '{{event_details}}',
+}));
+function emailTemplate(id: string, name: string, subject: string, body: string, buttonLabel: string): OutreachTemplate {
+  return { id: `email_${id}`, name, channel: 'email', subject, body, buttonLabel };
+}
+WORKFLOW_EMAILS.push(
+  emailTemplate('channel_fallback', 'Recruitment update by email', 'Update on your {{role}} application at {{company}}',
+    '{{event_details}}\n\nRegards,\n{{company}} Recruitment Team', ''),
+  emailTemplate('mailbox_message', 'Recruitment correspondence', 'Recruitment correspondence from {{company}}',
+    'Dear {{first_name}},\n\n\n\nRegards,\n{{company}} Recruitment Team', 'Reply to recruitment'),
+  emailTemplate('candidate_approval', 'Candidate approval request', 'Approval requested for {{candidate_name}} — {{role}}',
+    'Dear {{reviewer_name}},\n\n{{recruiter_name}} has requested your review of {{candidate_name}} for the {{role}} position.\n\n{{event_details}}\n\nPlease review the candidate and select Approve, Request changes, or Reject. Your decision will be recorded on the candidate’s profile.', 'Review candidate'),
+  emailTemplate('test_approval', 'Test candidate approval', 'Test approval for {{candidate_name}} — {{role}}',
+    'Dear {{reviewer_name}},\n\n{{recruiter_name}} has invited you to test the approval for {{candidate_name}} for the {{role}} position.\n\n{{event_details}}\n\nPlease review the details and record your decision.', 'Review test candidate'),
+  emailTemplate('approval_response', 'Candidate review outcome', '{{decision}} — {{candidate_name}} · {{role}}',
+    'Dear {{reviewer_name}},\n\n{{decision}} for {{candidate_name}}, who is being considered for {{role}}.\n\n{{event_details}}\n\nOpen the recruitment record to review the response and next steps.', 'Open candidate record'),
+  emailTemplate('salary_discussion', 'Salary discussion invitation', 'Salary discussion for {{role}} — {{company}}',
+    'Dear {{candidate_name}},\n\nWe have scheduled your salary discussion for the {{role}} position on {{interview_time}}. Please review the proposed salary annexure before joining the meeting.', 'View salary annexure and join the meeting'),
+  emailTemplate('loi', 'Letter of intent', 'Letter of intent for {{candidate_name}} — {{role}}',
+    'Dear {{candidate_name}},\n\nPlease review your letter of intent for the {{role}} position at {{company}}, together with the compensation details below. Please record your response on your offer page.\n\n{{event_details}}', 'Accept or decline'),
+  emailTemplate('final_offer', 'Final offer letter', 'Offer letter for {{role}}',
+    'Dear {{candidate_name}},\n\nPlease find your offer letter for the {{role}} position at {{company}} attached. Please contact the recruitment team if you have any questions.\n\nRegards,\n{{company}} Recruitment Team', 'View offer'),
+);
+export const DEFAULT_TEMPLATES: OutreachTemplate[] = [...BASE_TEMPLATES, ...FLOW_TEMPLATES, ...OFFER_TEMPLATES, CANDIDATE_APPROVAL_WHATSAPP, SELECTION_EMAIL,...EVENT_TEMPLATES, ...WORKFLOW_EMAILS];
 
 // Assignments, documents and offers (owner 2026-11-24) ---------------------------------------------------------------------
 
@@ -472,6 +525,7 @@ const TemplateInput = z.object({
   campaign: z.string().trim().max(120).optional(),
   params: z.array(z.enum(PLACEHOLDER_KEYS)).max(10).optional(),
   subject: z.string().trim().max(250).optional(),
+  buttonLabel: z.string().trim().max(80).optional(),
   body: z.string().trim().min(1, "Write the message.").max(5000),
 });
 const AutoInput = z.object({
@@ -564,7 +618,7 @@ export const OutreachSettingsInput = z.object({
   companyName: z.string().trim().min(1).max(120),
   companyProfileUrl: z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\/\S+$/i.test(v), "The company profile link must start with https://."),
   applicationForm: FormInput,
-  templates: z.array(TemplateInput).max(50),
+  templates: z.array(TemplateInput).max(200),
   auto: AutoInput,
   screening: ScreeningInput,
   interview: InterviewInput,
@@ -663,9 +717,15 @@ export class SettingsError extends Error {}
 export function toOutreachSettings(raw: unknown): OutreachSettings {
   if (!raw || typeof raw !== "object") return DEFAULT_OUTREACH;
   const r = raw as Partial<OutreachSettings>;
-  const saved = Array.isArray(r.templates) ? (r.templates as OutreachTemplate[]) : null;
+  const saved = Array.isArray(r.templates) ? r.templates.map(t => {
+    const old = previousEventCopy.get(t?.id);
+    if (!old || t.channel !== 'email') return t;
+    const current = EVENT_TEMPLATES.find(event => event.id === t.id)!;
+    return { ...t, subject: t.subject === old.subject ? current.subject : t.subject,
+      body: t.body === old.body ? current.body : t.body, buttonLabel: t.buttonLabel ?? current.buttonLabel };
+  }) : null;
   // Restore the screening template removed by the internal-only version; sending remains opt-in.
-  const added = [CANDIDATE_APPROVAL_WHATSAPP, ...EVENT_TEMPLATES,...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
+  const added = [...WORKFLOW_EMAILS, CANDIDATE_APPROVAL_WHATSAPP, ...EVENT_TEMPLATES,...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];
   const templates = saved ? [...saved, ...added.filter((t) => !saved.some((x) => x.id === t.id))] : DEFAULT_TEMPLATES;
   try {
     return validateOutreachSettings({

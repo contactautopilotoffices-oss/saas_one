@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { openRequisitionPosition } from "@/backend/lib/candidates/requisitions";
-import { listPositions } from "@/backend/lib/candidates/positions";
+import { linkPositionJd } from "@/backend/lib/candidates/jd-library";
+import { createPosition, listPositions } from "@/backend/lib/candidates/positions";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
 
@@ -45,12 +46,19 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
-  if (typeof body.requisitionId !== "string" || !UUID.test(body.requisitionId)) {
-    return NextResponse.json({ error: "Positions open through approved hiring requests. Raise a hiring request first." }, { status: 409 });
-  }
   try {
-    const position = await openRequisitionPosition(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body.requisitionId);
-    return NextResponse.json({ position });
+    const by = await actorFor(auth.admin, auth.user);
+    if (body.requisitionId !== undefined) {
+      if (typeof body.requisitionId !== "string" || !UUID.test(body.requisitionId)) return NextResponse.json({ error: "Choose a valid hiring request." }, { status: 400 });
+      return NextResponse.json({ position: await openRequisitionPosition(auth.admin, auth.orgId, by, body.requisitionId) });
+    }
+    if (body.recruiterId !== undefined) return NextResponse.json({ error: "Assign a recruiter after creating the position." }, { status: 400 });
+    const position = await createPosition(auth.admin, auth.orgId, by, body);
+    if (body.jdLibrary === undefined) return NextResponse.json({ position });
+    const link = await linkPositionJd(auth.admin, auth.orgId, by, {
+      id: position.id, title: position.title, department: position.department, jdText: typeof body.jdText === "string" ? body.jdText : null, jdFileName: position.jdFileName,
+    }, body.jdLibrary);
+    return NextResponse.json({ position: { ...position, jd: link.jd }, notice: link.notice });
   } catch (error) {
     return errorResponse(error, "Couldn't save the position");
   }

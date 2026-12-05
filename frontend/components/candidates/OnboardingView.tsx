@@ -261,7 +261,7 @@ function Setup({ row, busy, save }: { row: OnboardingRow; busy: boolean; save: S
             <input className={K_FIELD} type="date" value={joiningDate} disabled={busy || row.offer_status === 'joined'} onChange={e => setDate(e.target.value)} />
         </label>
         {changedOfferDate && <label className="grid gap-y-1"><span className={K_LABEL}>Reason for changing the offer date</span>
-            <input className={K_FIELD} required maxLength={1000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)} />
+            <textarea rows={4} className={K_FIELD} required maxLength={1000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)} />
         </label>}
         <fieldset className="space-y-2" disabled={busy}>
             <legend className={K_FORM_LABEL}>Checklist</legend>

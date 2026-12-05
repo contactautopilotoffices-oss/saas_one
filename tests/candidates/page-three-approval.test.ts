@@ -27,6 +27,7 @@ async function setup() {
   await db.exec("create role service_role");
   await db.exec(migration);
   await db.exec(migration);
+  await db.exec(readFileSync("supabase/migrations/20261205000001_recruitment_direct_positions.sql", "utf8"));
   await db.query("insert into organizations(id) values ($1)", [org]);
   for (const [id, role] of [[manager, "manager"], [head, "hr_head"], [director, "director"]]) {
     await db.query("insert into auth.users(id) values ($1)", [id]);
@@ -77,15 +78,17 @@ it("uses the enabled plan, rechecks stale capacity atomically, and routes extra 
   } finally { await db.close(); }
 });
 
-it("blocks direct, cross-scope and duplicate position creation while allowing recovery of the approved position", async () => {
+it("creates standalone positions and keeps the scope and uniqueness of requisition positions", async () => {
   const { db, client } = await setup();
   try {
-    await assert.rejects(createPosition(client, org, by(head), { title: "Unapproved" }), { status: 409 });
+    const direct = await createPosition(client, org, by(head), { title: "Direct hire" });
+    assert.equal((await updatePosition(client, org, direct.id, { title: "Updated direct hire" }, by(head))).title, "Updated direct hire");
     const request = await createRequisition(client, org, by(manager), form, { now: () => at("20") });
     await assert.rejects(openRequisitionPosition(client, org, by(head), request.id), { status: 409 });
     const approved = await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { now: () => at("20") });
     assert.ok(approved.positionId);
     const original = await openRequisitionPosition(client, org, by(head), request.id);
+    await assert.rejects(db.query("update candidate_positions set requisition_id=null where id=$1", [original.id]), /keep its hiring request/);
     await assert.rejects(updatePosition(client, org, original.id, { openings: 2 }, by(head)), { status: 409 });
     await assert.rejects(updatePosition(client, org, original.id, { title: "Different role" }, by(head)), { status: 409 });
     await db.query("update recruitment_requisitions set position_id=null where id=$1", [request.id]);

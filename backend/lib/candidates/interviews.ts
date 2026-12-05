@@ -1,3 +1,4 @@
+import { workflowEmail, type EmailSettings } from './workflow-email';
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 /**
  * Interviews (owner 2026-11-19; HRMS meeting: "FMS meeting integration … generate meeting links directly within the
@@ -34,10 +35,11 @@ import { markContacted } from "./audit";
 import { parsePhone } from "./normalize";
 import { campaignFor, maskPhone, withinSendingHours } from "./outreach";
 import { moveMember } from "./positions";
-import { defaultFlowDeps, fileInterview, getScorecard, interviewExtras, scorecardLinks, type FlowDeps } from "./hiring";
+import { defaultFlowDeps, fileInterview, instantToIst, getScorecard, interviewExtras, scorecardLinks, type FlowDeps } from "./hiring";
 import { loadInterviewAnalyses } from "./interview-analysis";
+import { listMemberships } from './positions';
 import { interviewPageUrl, newInterviewToken } from "./interview-page";
-import { guidelinesLine, whatsappParams } from "./outreach-settings";
+import { guidelinesLine, whatsappParams, type PlaceholderValues } from "./outreach-settings";
 import { loadRecruitmentConfig } from "./requisitions";
 import { allRows } from "./paged-rows";
 import { CandidateActionError, getRecord } from "./records";
@@ -242,7 +244,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     if (blacklisted) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "This person is blacklisted. No message goes to them." });
     else if (!record.email) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "No email address on record." });
     else {
-      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,{role,round:input.round,interview_time:label,interview_page:where},[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
+      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,{role,round:input.round,interview_time:label,interview_page:pageUrl || joinUrl || settings.companyProfileUrl,location:venue},[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
     }
   }
   // Owner 2026-11-24: the hiring manager, the department head and the Director hear of it (not the people on the panel,
@@ -263,7 +265,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
           ...(venue && !online ? [["Where", venue] as [string, string]] : []), ...(about ? [["Candidate", about] as [string, string]] : []), ...(names ? [["Interviewers", names] as [string, string]] : []),
           ...(input.note ? [["Note", input.note] as [string, string]] : []), ["Scheduled by", by.name ?? "HR"]],
         joinUrl, online ? "You go straight in with your login; the candidate waits until someone in the call lets them in. The call is recorded and the notes appear on the candidate's profile." : "HR records the interview from the Recruitment module; the notes appear on the candidate's profile.", cardLinks.get(p.id) ?? null);
-      deliveries.push(tryEmail(deps, email, `Interview: ${record.fullName} · ${input.round} · ${label}`, html, { to: "interviewer", name: p.name },[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]));
+      deliveries.push(tryEmail(settings, deps, { candidate_name: record.fullName, role, round: input.round, interview_time: label }, email, `Interview: ${record.fullName} · ${input.round} · ${label}`, html, { to: "interviewer", name: p.name },[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]));
     }
   }
 
@@ -358,13 +360,15 @@ export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: 
       ...(original.data?.remark ? [["Note", original.data.remark] as [string, string]] : []),
       ["Scheduled by", original.data?.created_by_name ?? "HR"]],
     joinUrl, "This is your personal invitation and scorecard link.", scorecard);
-  return tryEmail(deps, email, `Interview: ${record.fullName} · ${round} · ${label}`, html, who,
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
+  return tryEmail(outreach, deps, { candidate_name: record.fullName, role, round, interview_time: label }, email, `Interview: ${record.fullName} · ${round} · ${label}`, html, who,
     [interviewCalendar(id, when.toISOString(), `Interview: ${role}`, joinUrl ?? where)]);
 }
 
-async function tryEmail(deps: InterviewDeps, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string },attachments?:{filename:string;content:Buffer;contentType?:string}[]): Promise<InterviewSend> {
+async function tryEmail(settings: EmailSettings, deps: InterviewDeps, values: PlaceholderValues, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string },attachments?:{filename:string;content:Buffer;contentType?:string}[]): Promise<InterviewSend> {
   try {
-    await deps.sendEmail(to, subject, html,attachments);
+    const mail = workflowEmail(settings, 'panel_invite', subject, html, { url: `${deps.appUrl}/recruitment?view=interviews`, label: 'Open interviews' }, { ...values, reviewer_name: who.name });
+    await deps.sendEmail(to, mail.subject, mail.html, attachments);
     return { ...who, channel: "email", ok: true, note: null };
   } catch (error) {
     console.error("[candidates] interview email failed", error);
@@ -452,7 +456,7 @@ export async function listInterviews(client: SupabaseClient, orgId: string, cand
   // The latest reschedule, if any, gives the time.
   const movedTo = new Map<string, string>();
   for (const x of all) if (x.action === "remark" && x.meta.kind === "interview_rescheduled" && typeof x.meta.interviewId === "string" && typeof x.meta.at === "string" && !movedTo.has(x.meta.interviewId)) movedTo.set(x.meta.interviewId, x.meta.at);
-  return actions.map((a) => {
+  const interviews: Interview[] = actions.map((a) => {
     const extra = typeof a.meta.interviewId === "string" ? extras.get(a.meta.interviewId) : undefined;
     const meetingId = meetingOf(a);
     const m = meetingId ? byMeeting.get(meetingId) : undefined;
@@ -485,6 +489,25 @@ export async function listInterviews(client: SupabaseClient, orgId: string, cand
       createdAt: a.at,
     };
   });
+  const memberships = await listMemberships(client, orgId, candidateId);
+  if (memberships.length) {
+    const positions = new Map(memberships.map(({ member, position }) => [member.id, position]));
+    const { data, error } = await client.from('recruitment_candidate_approvals')
+      .select('id,member_id,salary_meeting_id,salary_meeting_at,meeting_url,created_at')
+      .eq('organization_id', orgId).in('member_id', [...positions.keys()]).not('salary_meeting_id', 'is', null);
+    if (error && !['42P01', '42703', 'PGRST204', 'PGRST205'].includes(error.code)) throw error;
+    for (const row of data ?? []) {
+      const position = positions.get(row.member_id);
+      if (!position || !row.salary_meeting_at) continue;
+      interviews.push({ id: row.id, kind: 'salary', positionId: position.id, positionTitle: position.title,
+        round: 'Salary discussion', at: instantToIst(new Date(row.salary_meeting_at)), mode: 'online', venue: null,
+        interviewers: null, note: null, meetingId: row.salary_meeting_id, joinUrl: row.meeting_url, meeting: null,
+        byName: null, createdAt: row.created_at });
+    }
+  }
+  const now = instantToIst(new Date());
+  const upcoming = (i: Interview) => (i.status ?? 'scheduled') === 'scheduled' && i.at >= now;
+  return interviews.sort((a, b) => Number(upcoming(b)) - Number(upcoming(a)) || b.at.localeCompare(a.at) || b.id.localeCompare(a.id));
 }
 
 export const isInterviewMode = (v: unknown): v is InterviewMode => typeof v === "string" && (INTERVIEW_MODES as readonly string[]).includes(v);
