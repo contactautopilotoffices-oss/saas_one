@@ -4,6 +4,46 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { NextRequest } from 'next/server';
 import { reviewReturnPath } from '../../frontend/lib/auth/review-redirect';
+import { SCORECARD_SKILLS } from '../../backend/lib/candidates/types';
+
+test('a guest can open and submit only the scorecard in their link without signing in', async () => {
+  const raw = 'guest.' + 'a'.repeat(43);
+  const fixture = {
+    guestScorecardContext: async (_db: unknown, token: string) => token === raw
+      ? { cardId: 'card', context: { candidate: 'Candidate', role: 'Engineer', panelName: 'Interviewer' } } : null,
+    getCandidatesAdmin: () => ({}),
+    submitScorecard: async (_db: unknown, id: string, _body: unknown, _now: Date, token: string) => {
+      assert.equal(id, 'card');
+      assert.equal(token, raw);
+      return { others: [{ comments: 'Private panel feedback' }] };
+    },
+  };
+  const bundle = await build({
+    entryPoints: ['app/api/candidates/scorecards/[token]/route.ts'], bundle: true, write: false,
+    platform: 'node', format: 'cjs', external: ['next/server'],
+    plugins: [{ name: 'guest-scorecard', setup(builder) {
+      builder.onResolve({filter: /\/(?:candidates\/(?:hiring|access|records|interviewer-directory)|_lib\/reviewer|emailActions\/tokens)$/},
+        () => ({path:'guest-fixture',external:true}));
+    } }],
+  });
+  const mod = {exports:{}};
+  const realRequire = createRequire(import.meta.url);
+  new Function('module','exports','require',bundle.outputFiles[0].text)(mod,mod.exports,(id: string) => id === 'guest-fixture' ? fixture : realRequire(id));
+  const {GET,POST} = mod.exports as typeof import('../../app/api/candidates/scorecards/[token]/route');
+  const url = 'https://example.test/api/candidates/scorecards/' + raw;
+  const params = { params: Promise.resolve({token:raw}) };
+  const page = await GET(new NextRequest(url), params);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /Anyone with this link can submit this scorecard once/);
+  assert.equal((await GET(new NextRequest(url), {params:Promise.resolve({token:'guest.invalid'})})).status, 410);
+  const form = new URLSearchParams({overall:'4', recommendation:'proceed'});
+  SCORECARD_SKILLS.forEach((_skill, index) => form.set('s' + index, '4'));
+  const result = await POST(new NextRequest(url,{method:'POST',body:form}), params);
+  assert.equal(result.status, 200);
+  const body = await result.text();
+  assert.match(body, /Your scorecard is in/);
+  assert.doesNotMatch(body, /Private panel feedback/);
+});
 
 test('internal review links preserve the form through login and require the assigned reviewer', async () => {
   const bundle = await build({

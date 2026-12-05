@@ -21,6 +21,8 @@ import { createRecord } from "../../backend/lib/candidates/records";
 import type { CallInsights } from "../../backend/lib/candidates/types";
 
 import { freshDb } from "./db-stub";
+import { guestScorecardContext, shareScorecard, submitScorecard } from "../../backend/lib/candidates/hiring";
+import { SCORECARD_SKILLS } from "../../backend/lib/candidates/types";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -40,7 +42,6 @@ function fakes() {
       log.meetings.push({ userId, ...input });
       return input.kind === "online" ? { id: MEETING, joinPath: "/guest/secret-link" } : { id: RECORDING, joinPath: null };
     },
-    async people() { return [{ id: PRIYA, name: "Priya Shah", department: "Finance" }, { id: NOMAIL, name: "Kunal Rao", department: "Finance" }]; },
     async sendWhatsApp(o) { log.whatsapp.push(o); return { success: true, providerReference: "wa-1" }; },
     async sendEmail(to, subject, html) { log.emails.push({ to, subject, html }); },
     appUrl: "https://app.example.com",
@@ -66,6 +67,11 @@ describe("schedule interview", () => {
     await db.exec(readFileSync('supabase/migrations/20261126000004_interview_analysis_consent.sql', 'utf8'));
     await db.exec("create role service_role");
     await db.exec(readFileSync('supabase/migrations/20261130000002_recruitment_add_interviewer.sql', 'utf8'));
+    const hr = readFileSync('supabase/migrations/20260910000001_hr_ticketing_module.sql', 'utf8');
+    await db.exec(hr.slice(hr.indexOf('CREATE TABLE IF NOT EXISTS public.employee_profiles'), hr.indexOf('-- 2. HR Ticket Categories Master')));
+    await db.exec("alter table users add column deleted_at timestamptz, add column user_photo_url text; alter table candidates add column if not exists do_not_contact_at timestamptz; alter table meeting_notes add column extra_names text[] default '{}'; create table properties(id uuid primary key, organization_id uuid); create table property_memberships(property_id uuid, user_id uuid, role text)");
+    await db.exec(readFileSync('supabase/migrations/20261205000002_recruitment_employee_directory.sql', 'utf8'));
+    await db.query("insert into employee_profiles(organization_id,user_id,employee_code,first_name,last_name) values ($1,$2,'P','Priya','Shah'), ($1,$3,'K','Kunal','Rao')", [ORG, PRIYA, NOMAIL]);
     client = pgliteSupabase(db);
     positionId = (await createPosition(client, ORG, ME, { title: "Assistant Manager – Accounts", location: "Vadodara" })).id;
     const { record } = await createRecord(client, ORG, USER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accountant" });
@@ -82,11 +88,71 @@ describe("schedule interview", () => {
     assert.equal(istLabel("2026-11-21T11:00"), "Sat, 21 Nov 2026 at 11:00 am (IST)");
   });
 
+  it("schedules a directory-only interviewer and accepts one score from their guest link", async () => {
+    const guest = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    await db.query("insert into organizations(id) values ($1)", [other]);
+    await db.query("insert into employee_profiles(id,organization_id,employee_code,first_name,last_name,email,is_active) values ($1,$2,'E98','Nirupam','Lahiri','nirupam@example.test',null)", [guest, ORG]);
+    assert.ok((await interviewPanelPeople(client, ORG)).some(p => p.id === guest && p.name === 'Nirupam Lahiri' && p.guest));
+    assert.deepEqual(await interviewPanelPeople(client, other), []);
+    const { deps, log } = fakes();
+    const { record } = await createRecord(client, ORG, USER, { fullName: "Guest panel candidate", email: "guestpanel@example.test" });
+    await addMembers(client, ORG, ME, positionId, [record.id]);
+    deps.createMeeting = async (_user, input) => { log.meetings.push(input); return { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', joinPath: '/guest/other-meeting' }; };
+    const delivery = { ...deps, now: () => new Date(), scorecardLink: async () => { throw Error('Guest has no app account'); } };
+    const { interview } = await scheduleInterview(client, ORG, ME, { applicationId: record.id, positionId, round: 'Director',
+      mode: 'online', at: '2027-01-12T14:00', interviewerIds: [guest], notify: { interviewers: true } }, { ...delivery, now: NOW });
+    assert.deepEqual((log.meetings[0] as { attendeeIds: string[] }).attendeeIds, []);
+    assert.equal(log.emails[0].to, 'nirupam@example.test');
+    assert.match(log.emails[0].html, /scorecards\/guest\./);
+    const card = interview.scorecards![0];
+    const copy = async () => {
+      const { url } = await shareScorecard(client, ORG, card.id, 'copy', delivery);
+      return url!.split('/').pop()!;
+    };
+    const token = await copy();
+    const otherToken = await copy();
+    assert.equal((await guestScorecardContext(client, token))?.cardId, card.id);
+    assert.equal(await guestScorecardContext(client, token + 'x'), null);
+    const values = { ratings: Object.fromEntries(SCORECARD_SKILLS.map(k => [k, 4])), overall: 4, recommendation: 'proceed' };
+    await assert.rejects(submitScorecard(client, card.id, values), { status: 403 });
+    await db.query("update recruitment_guest_scorecard_links set expires_at=now()-interval '1 day' where token_hash<>''");
+    assert.equal(await guestScorecardContext(client, otherToken), null);
+    const freshToken = await copy();
+    await db.query("update recruitment_interviews set status='cancelled' where id=$1", [interview.followUpId]);
+    assert.equal(await guestScorecardContext(client, freshToken), null);
+    await assert.rejects(submitScorecard(client, card.id, values, new Date(), freshToken));
+    await db.query("update recruitment_interviews set status='scheduled' where id=$1", [interview.followUpId]);
+    const scores = await Promise.allSettled([freshToken, await copy()].map(t => submitScorecard(client, card.id, values, new Date(), t)));
+    assert.equal(scores.filter(r => r.status === 'fulfilled').length, 1);
+    assert.equal(await guestScorecardContext(client, freshToken), null);
+    assert.equal((await db.query("select overall from recruitment_scorecards where id=$1", [card.id])).rows[0].overall, 4);
+
+    const later = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    await db.query("insert into employee_profiles(id,organization_id,employee_code,first_name,last_name,email) values ($1,$2,'E99','Second','Reviewer','later@example.test')",[later, ORG]);
+    await db.query("insert into meeting_notes(id,purpose,status,workspace,kind) values ($1,'interview','scheduled','hr','online')", [interview.meetingId]);
+    assert.equal((await inviteInterviewInterviewer(client, ORG, ME, interview.followUpId!, { interviewerId: later }, delivery)).ok, true);
+    const laterToken = /scorecards\/(guest\.[A-Za-z0-9_-]+)/.exec(log.emails.at(-1)!.html)![1];
+    assert.ok(await guestScorecardContext(client, laterToken));
+    const meeting = (await db.query<{attendee_ids:string[];extra_names:string[]}>("select attendee_ids,extra_names from meeting_notes where id=$1", [interview.meetingId])).rows[0];
+    assert.deepEqual(meeting.extra_names, ['Second Reviewer']);
+    assert.deepEqual(meeting.attendee_ids, []);
+    await db.query("insert into users(id,full_name) values ($1,'Second Reviewer')", [USER]);
+    await db.query("update employee_profiles set user_id=$1 where id=$2", [USER,later]);
+    assert.equal(await guestScorecardContext(client, laterToken), null);
+    assert.ok((await db.query<{interviewer_ids:string[]}>("select interviewer_ids from recruitment_interviews where id=$1", [interview.followUpId])).rows[0].interviewer_ids.includes(USER));
+    await db.query("insert into properties(id,organization_id) values ($1,$2)", [later,ORG]);
+    await db.query("insert into property_memberships(property_id,user_id,role) values ($1,$2,'staff')", [later,USER]);
+    await db.query("update employee_profiles set organization_id=null where id=$1", [later]);
+    assert.ok((await interviewPanelPeople(client, ORG)).some(p => p.id === USER && !p.guest));
+    assert.deepEqual(await interviewPanelPeople(client, other), []);
+  });
+
   it("makes the video call, files the interview, moves the person and sends only the invites ticked", async () => {
     const { deps, log } = fakes();
     const { interview, sent } = await scheduleInterview(client, ORG, ME, {
       applicationId: farah.id, positionId, round: "L1", at: "2026-11-21T11:00", mode: "online",
-      interviewerIds: [PRIYA, NOMAIL, "00000000-0000-0000-0000-0000000000ff"], note: "Check Tally and GST returns", moveTo: "l1_pending",
+      interviewerIds: [PRIYA, NOMAIL], note: "Check Tally and GST returns", moveTo: "l1_pending",
       notify: { whatsapp: true, email: true, interviewers: true },
     }, deps);
 
@@ -150,11 +216,11 @@ describe("schedule interview", () => {
     const add = () => inviteInterviewInterviewer(client, ORG, ME, id, { interviewerId: PRIYA }, deps);
 
     await db.query("update organization_memberships set is_active=false where organization_id=$1 and user_id=$2", [ORG, PRIYA]);
-    assert.ok(!(await interviewPanelPeople(client, ORG, deps)).some(p => p.id === PRIYA));
-    assert.equal((await interviewPanelPeople(client, ORG, deps, true)).find(p => p.id === PRIYA)?.inactiveRole, 'member');
+    assert.ok(!(await interviewPanelPeople(client, ORG)).some(p => p.id === PRIYA));
+    assert.equal((await interviewPanelPeople(client, ORG, true)).find(p => p.id === PRIYA)?.inactiveRole, 'member');
     await assert.rejects(add(), /active interviewer in this organization/);
     await assert.rejects(scheduleInterview(client, ORG, ME, {applicationId: record.id, positionId, round: 'HR', mode: 'in_person',
-      at: '2026-12-02T11:00', interviewerIds: [PRIYA]}, deps), /active organization access/);
+      at: '2026-12-02T11:00', interviewerIds: [PRIYA]}, deps), /interviewer is unavailable/);
     await db.query("update organization_memberships set is_active=true where organization_id=$1 and user_id=$2", [ORG, PRIYA]);
     deps.scorecardLink = async () => null;
     const conflictingMeeting = "00000000-0000-0000-0000-0000000000ac";

@@ -378,7 +378,7 @@ export class MeetingService {
      * Owner 2026-11-18: `kind` 'online' makes a video call with its own link instead of a phone recording; it may be
      * planned for later (`scheduledFor`, an ISO date-time). It starts as 'scheduled' and goes live when someone joins.
      */
-    static async create(userId: string, input: { title?: unknown; attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown; confidential?: unknown; kind?: unknown; scheduledFor?: unknown; findTasks?: unknown; purpose?: unknown }, space: MeetingSpace) {
+    static async create(userId: string, input: { title?: unknown; attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown; confidential?: unknown; kind?: unknown; scheduledFor?: unknown; findTasks?: unknown; purpose?: unknown }, space: MeetingSpace, interviewOrgId?: string) {
         const title = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
         if (title.length < 1 || title.length > 150) throw new MeetingError(400, 'Give the meeting a name (up to 150 characters).');
         const online = input.kind === 'online';
@@ -388,7 +388,7 @@ export class MeetingService {
             if (gaps.length) throw new MeetingError(503, `Online meetings are not set up yet. ${gaps.join(' ')}`, 'NOT_READY');
             try { scheduledFor = parseScheduledFor(input.scheduledFor); } catch (e) { throw new MeetingError(400, e instanceof Error ? e.message : 'The meeting time is not valid.'); }
         }
-        const { attendeeIds, extraNames, externalContacts } = await this.checkPeople(input);
+        const { attendeeIds, extraNames, externalContacts } = await this.checkPeople(input, undefined, interviewOrgId);
         // The meeting's date is the planned day (India time) when it is scheduled, else today
         const meetingDate = scheduledFor ? new Date(Date.parse(scheduledFor) + 330 * 60_000).toISOString().slice(0, 10) : todayIST();
         const id = randomUUID();
@@ -592,11 +592,14 @@ export class MeetingService {
     private static async checkPeople(
         input: { attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown },
         existingContacts?: ExternalContact[],
+        interviewOrgId?: string,
     ) {
         const wanted = Array.isArray(input.attendeeIds) ? input.attendeeIds.filter(isUuid) : [];
-        const known = new Set((await this.people()).map(p => p.id));
+        const directory = interviewOrgId && wanted.length
+            ? await (await import('@/backend/lib/candidates/interviewer-directory')).directoryInterviewers(supabaseAdmin, interviewOrgId, wanted) : [];
+        const known = new Set((interviewOrgId ? directory.filter(p => !p.guest) : await this.people()).map(p => p.id));
         const attendeeIds = [...new Set(wanted.filter(id => known.has(id)))];
-        const extraNames = [...new Set((Array.isArray(input.extraNames) ? input.extraNames : [])
+        const extraNames = [...new Set([...(Array.isArray(input.extraNames) ? input.extraNames : []), ...directory.filter(p => p.guest).map(p => p.name)]
             .map(n => (typeof n === 'string' ? n.replace(/\s+/g, ' ').trim() : '')).filter(n => n.length >= 1 && n.length <= 80))].slice(0, 30);
         let externalContacts: ExternalContact[] = [];
         try {

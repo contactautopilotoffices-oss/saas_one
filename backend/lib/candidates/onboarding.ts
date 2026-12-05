@@ -25,6 +25,7 @@ const item = z.object({
 });
 const version = { id: z.uuid(), revision: z.number().int().nonnegative() };
 export const onboardingInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("addToOffered"), memberId: z.uuid() }),
   z.object({ action: z.literal("add"), person, joiningDate: z.iso.date().nullable() }),
   z.object({ action: z.literal("start"), id: z.uuid().optional(), offerId: z.uuid().optional() })
     .refine(p => Boolean(p.id) !== Boolean(p.offerId), "Choose a candidate or offer."),
@@ -46,6 +47,8 @@ export type OnboardingItem = z.infer<typeof item> & {
   note?: string | null;
 };
 export interface OnboardingRow {
+  ready_member_id: string | null;
+  salary_completed_at: string | null;
   id: string;
   case_id: string | null;
   offer_id: string | null;
@@ -65,7 +68,7 @@ export interface OnboardingRow {
 }
 const QUEUE = "recruitment_onboarding_queue";
 const CASES = "recruitment_onboarding_cases";
-const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked";
+const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked, ready_member_id, salary_completed_at";
 
 function check(error: { code?: string; message: string } | null): void {
   if (!error) return;
@@ -158,7 +161,9 @@ export async function writeOnboarding(client: SupabaseClient, orgId: string, act
     if (!data) throw new CandidateActionError(404, "Onboarding entry not found. Refresh the list.");
     await retryHandover(client, orgId, input.offerId);
   }
-  const { data, error } = await client.rpc("recruitment_write_onboarding", {
+  const { data, error } = input.action === "addToOffered"
+    ? await client.rpc("recruitment_add_salary_onboarding", { p_org: orgId, p_member: input.memberId })
+    : await client.rpc("recruitment_write_onboarding", {
     p_org: orgId, p_actor: actor.id, p_name: actor.name, p_input: input,
   });
   check(error);

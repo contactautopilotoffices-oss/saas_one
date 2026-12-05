@@ -21,6 +21,7 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.exec(sql("20261129000005_recruitment_joining.sql"));
     await db.exec(sql("20261204000001_recruitment_hr_onboarding.sql"));
     await db.exec(sql("20261204000005_recruitment_onboarding_removal.sql"));
+    await db.exec(sql("20261205000003_recruitment_salary_onboarding.sql"));
     const org = randomUUID();
     const otherOrg = randomUUID();
     const actor = { id: randomUUID(), name: "HR" };
@@ -40,19 +41,39 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.query(`insert into recruitment_interviews(id, organization_id, candidate_id, position_id, status, at, at_local)
       values (gen_random_uuid(), $1, $2, $3, 'done', '2025-01-01T05:30:00Z', '2025-01-01T11:00')`, [org, record.candidateId, role.id]);
     const offer = randomUUID();
+    const member = randomUUID();
+    await db.query(`insert into candidate_position_members(id,organization_id,position_id,candidate_id,stage)
+      values ($1,$2,$3,$4,'salary_completed')`, [member, org, role.id, record.candidateId]);
+    const [ready] = await listOnboarding(client, org);
+    assert.equal(ready.ready_member_id, member);
+    assert.ok(ready.salary_completed_at);
+    await assert.rejects(write({ action: "addToOffered", memberId: member }, otherOrg), { status: 409 });
+    const added = await write({ action: "addToOffered", memberId: member });
+    assert.equal(added.ready_member_id, null);
+    assert.equal(added.candidate_id, record.candidateId);
+    assert.equal(added.position_id, role.id);
+    assert.equal((await write({ action: "addToOffered", memberId: member })).id, added.id);
+    const early = await write({ action: "start", id: added.id });
+    assert.ok(early.started_at);
+    const itemId = randomUUID();
+    const item = { id: itemId, kind: "document", label: "ID proof", required: true };
+    await write({ action: "setup", id: early.id, revision: early.revision, items: [item],
+      previousJoiningDate: null, joiningDate: null, finalize: false });
     await db.query(`insert into recruitment_offers(id, organization_id, candidate_id, position_id, proposed_ctc, status, joining_date)
-      values ($1, $2, $3, $4, 600000, 'accepted', '2099-02-22')`, [offer, org, record.candidateId, role.id]);
+      values ($1, $2, $3, $4, 600000, 'released', '2099-02-22')`, [offer, org, record.candidateId, role.id]);
+    await assert.rejects(db.query("update recruitment_onboarding_cases set activated_at=now() where id=$1", [early.id]), /joining outcome/);
+    await db.query("update recruitment_offers set status='accepted' where id=$1", [offer]);
     assert.equal((await listOnboarding(client, org))[0].person.name, "Mira Sharma");
     assert.deepEqual(await listOnboarding(client, otherOrg), []);
     await assert.rejects(write({ action: "start", offerId: offer }, otherOrg), { status: 404 });
 
     const started = await write({ action: "start", offerId: offer });
+    assert.equal(started.id, added.id);
     assert.ok(started.started_at);
     assert.equal((await write({ action: "start", offerId: offer })).id, started.id);
     assert.equal((await listOnboarding(client, org)).length, 1);
-    const itemId = randomUUID();
+    assert.equal(started.checklist[0].id, itemId);
     const expected = { id: started.id, revision: started.revision };
-    const item = { id: itemId, kind: "document", label: "ID proof", required: true };
     const setup = {
       action: "setup", ...expected, joiningDate: "2025-01-02", previousJoiningDate: "2099-02-22",
       items: [item], reason: "Confirmed earlier joining date", finalize: true,
@@ -118,9 +139,15 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.query(`insert into recruitment_interviews(id, organization_id, candidate_id, position_id, status, at, at_local)
       values (gen_random_uuid(), $1, $2, $3, 'done', '2025-01-01T05:30:00Z', '2025-01-01T11:00')`, [org, second.candidateId, role.id]);
     const unstartedOffer = randomUUID();
+    const secondMember = randomUUID();
+    await db.query("insert into candidate_position_members(id,organization_id,position_id,candidate_id,stage) values ($1,$2,$3,$4,'salary_completed')",
+      [secondMember,org,role.id,second.candidateId]);
+    assert.ok((await listOnboarding(client,org)).some(r => r.ready_member_id === secondMember));
     await db.query(`insert into recruitment_offers(id, organization_id, candidate_id, position_id, proposed_ctc, status, joining_date)
       values ($1, $2, $3, $4, 600000, 'accepted', '2025-01-02')`, [unstartedOffer, org, second.candidateId, role.id]);
     assert.equal((await listOnboarding(client, org)).find(row => row.id === unstartedOffer)?.case_id, null);
+    assert.equal((await listOnboarding(client, org)).filter(row => row.candidate_id === second.candidateId).length, 1);
+    await assert.rejects(write({action:"addToOffered",memberId:secondMember}), {status:409});
     assert.equal(await remove(unstartedOffer), 1);
     assert.deepEqual(await client.rpc("recruitment_open_onboarding", { p_org: org, p_offer: unstartedOffer, p_now: "2025-01-03T00:00:00Z" }),
       { data: null, error: null });

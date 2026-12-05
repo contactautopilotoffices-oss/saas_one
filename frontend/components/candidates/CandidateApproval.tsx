@@ -310,7 +310,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     const netHike = salaryHike(details.previousSalary, details.proposedSalary);
     const previousReviewerId = testReview?.revision?.reviewerId;
     const previousTeam = previousReviewerId && (['hr', 'tech'] as const).find(team => teams?.[team].some(person => person.id === previousReviewerId));
-    const recipient = reviewer ?? (testReview ? previousTeam ? `${previousTeam}:${previousReviewerId}` : '' : members.some(person => person.id === p.raiserId && !person.inactiveRole) ? `member:${p.raiserId}` : '');
+    const recipient = reviewer ?? (testReview ? previousTeam ? `${previousTeam}:${previousReviewerId}` : '' : members.some(person => person.id === p.raiserId && person.hasOrgRole !== false && !person.inactiveRole) ? `member:${p.raiserId}` : '');
     const [group, reviewerId] = recipient.split(':');
     const teamTest = step === 'request' && (group === 'hr' || group === 'tech');
     const reviewReason = testReview?.review_reason ?? (packet?.state === 'changes' || packet?.state === 'rejected' ? packet.reviewReason : null);
@@ -380,8 +380,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                         if (person) void choose(person, () => setReviewer(value)); else setReviewer(value);
                     }}>
                         <option value="" disabled>Select a reviewer</option>
-                        {!testReview && members.map(person => <option key={person.id} value={`member:${person.id}`}>
-                            {person.name}{person.inactiveRole && ' · Inactive'}{person.id === p.raiserId ? ' · Requisition raiser' : person.department ? ` · ${person.department}` : ''}
+                        {!testReview && members.map(person => <option key={person.id} value={`member:${person.id}`} disabled={person.hasOrgRole === false}>
+                            {person.name}{person.hasOrgRole === false ? ' · Organization login required' : person.inactiveRole && ' · Inactive'}{person.id === p.raiserId ? ' · Requisition raiser' : person.department ? ` · ${person.department}` : ''}
                         </option>)}
                         {teams && (['hr', 'tech'] as const).map(team => <optgroup key={team} label={team === 'hr' ? 'HR team (test)' : 'Tech team (test)'}>
                             {teams[team].map(person => <option key={person.id} value={`${team}:${person.id}`}>{person.name}</option>)}

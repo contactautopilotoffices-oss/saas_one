@@ -148,6 +148,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 if (route.request().url().includes('/candidates/offers')) return route.fulfill({ json: { offers: [], canManageOffers: true } });
                 if (route.request().url().includes('hiring-manager')) return route.fulfill({ json: { positions: [{ id: 'position', title: 'Engineer', status: 'open', candidates: [{ memberId: 'member', name: 'Candidate', stage: 'on_hold', stageName: 'On hold', reviewStage: 'final_select', canDecide: true, interviews: [] }] }] } });
                 return route.fulfill({ json: { people: [{id:'manager', name:'Hiring Manager'}, {id:'finance',name:'Finance Lead'},
+                    {id:'directory-only',name:'Nirupam Lahiri',guest:true,hasOrgRole:false},
                     ...['Pat','Sam'].map(id => ({id,name:id,...(reactivated.has(id) ? {} : {inactiveRole:'finance'})}))] } });
             });
             const base = `http://127.0.0.1:${server.address().port}`;
@@ -171,6 +172,14 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 }
                 await clear.getByRole('button', {name:'Cancel'}).click();
                 await page.goto(`${base}/slots`);
+                const search = page.getByLabel('Search the interviewers');
+                await search.focus();
+                await page.getByRole('button', {name:/Nirupam Lahiri · Guest scorecard link/}).waitFor();
+                await search.fill('Unknown employee');
+                await page.getByText('No matching employees found in the Employee Directory.',{exact:true}).waitFor();
+                await search.fill('Lahiri');
+                await page.getByRole('button', {name:/Nirupam Lahiri/}).click();
+                await page.getByRole('button', {name:'Remove Nirupam Lahiri'}).click();
                 await page.getByLabel('Search the interviewers').fill('Pat');
                 const interviewer = page.getByRole('button', {name:/Pat · Inactive/});
                 page.once('dialog', dialog => dialog.dismiss());

@@ -9,5 +9,6 @@ export function sourceFromResumeName(name: string): UploadSource {
 }
 
 export function resumeSourceLabel(source: UploadSource): string {
+    if (source.kind === 'employee_referral') return source.name ? `Referral · Referred by ${source.name}` : 'Referral';
     return source.kind ? source.name || SOURCE_KIND_LABELS[source.kind] || source.kind : 'Unknown';
 }

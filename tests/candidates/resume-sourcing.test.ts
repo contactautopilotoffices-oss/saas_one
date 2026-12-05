@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import type { PGlite } from '@electric-sql/pglite';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sourceFromResumeName } from '../../backend/lib/candidates/resume-source';
+import { resumeReferrers } from '../../backend/lib/candidates/resume-referrals';
 import { listResumeFiles, parseResumeQuery, prepareResumeUploads, resumeManifest, resumeWorkbook, updateResumeMetadata, type ResumeStorage } from '../../backend/lib/candidates/resumes';
 import { freshDb, RESUME_SOURCING_MIGRATION } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
@@ -87,6 +89,38 @@ describe('resume sourcing and assigned designations', () => {
         assert.equal(person.rows[0].current_designation, 'Executive');
         await assert.rejects(updateResumeMetadata(client, ORG, f.id, { ...metadata, sourcedRole: 'x'.repeat(201) }), /Check/);
         await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { device: 'HR user', files: [file(0, 'Bad.pdf', { source: { kind: 'invalid', name: null } })] }), /configured source category/);
+    });
+
+    it('attributes a referral to the selected directory employee across upload, linking and correction', async () => {
+        await db.exec(`create role service_role;
+            create table employee_profiles(id uuid primary key, organization_id uuid, first_name text, last_name text, department text, employee_code text);
+            create view hr_directory_profiles as select *, organization_id as directory_org_id from employee_profiles;`);
+        for (const migration of ['20261128000004_recruitment_followups', '20261128000005_recruitment_sourcing_reports', '20261129000002_recruitment_configurable_sources', '20261205000004_recruitment_resume_referrals'])
+            await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
+        const employee = '10000000-0000-4000-8000-000000000001';
+        const outsider = '10000000-0000-4000-8000-000000000002';
+        const candidateId = '10000000-0000-4000-8000-000000000003';
+        await db.query("insert into employee_profiles values ($1,$2,'Dev','Shah','Engineering','E12'),($3,$4,'Dev','Shah','Sales','S01')", [employee, ORG, outsider, OTHER]);
+        assert.deepEqual((await resumeReferrers(client, ORG)).map(p => p.id), [employee]);
+        const source = { kind: 'employee_referral', referrerId: employee, name: 'Unverified name' };
+        const input = { device: 'HR user', source, files: [file(0, 'Referred.pdf'), file(1, 'Other CV.pdf', { source: { kind: null, name: null } })] };
+        await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { ...input, source: { ...source, referrerId: outsider } }), { status: 400 });
+        await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { ...input, source: { ...source, referrerId: null } }), { status: 400 });
+        const { files } = await prepareResumeUploads(client, storage, ORG, USER, input);
+        const id = files[0].id!;
+        await db.query("insert into candidates (id,organization_id,full_name) values ($1,$2,'Candidate')", [candidateId, ORG]);
+        await db.query("update candidate_resume_files set status='ready',candidate_id=$1 where id=any($2::uuid[])", [candidateId, files.map(f => f.id)]);
+        await db.query("update candidate_resume_files set created_at='2020-01-01' where id=$1", [id]);
+        const profile = () => listResumeFiles(client, ORG, query({ candidateId, pageSize: '1' }));
+        assert.equal((await profile()).referralName, 'Dev Shah', 'an older linked referral appears on the first profile page');
+        const saved = (await listResumeFiles(client, ORG, query({ source: 'employee_referral' }))).files[0];
+        assert.deepEqual([saved.referrerId, saved.sourceName], [employee, 'Dev Shah']);
+        await assert.rejects(updateResumeMetadata(client, ORG, id, { source: { ...source, referrerId: outsider }, sourcedRole: null }), { status: 400 });
+        await updateResumeMetadata(client, ORG, id, { source: { kind: 'own', name: null }, sourcedRole: null });
+        assert.equal((await profile()).referralName, null);
+        assert.equal((await db.query<{ referrer_id: string | null }>('select referrer_id from candidate_resume_files where id=$1', [id])).rows[0].referrer_id, null);
+        await updateResumeMetadata(client, ORG, id, { source, sourcedRole: null });
+        assert.equal((await profile()).referralName, 'Dev Shah');
     });
 });
 

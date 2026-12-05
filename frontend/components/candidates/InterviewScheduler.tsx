@@ -81,6 +81,9 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [venue,setVenue,clearvenue]=useDraftState(`${orgId}:interview:${member.id}:venue`,'');
     const [picked, setPicked] = useState<Set<string>>(new Set());
     const [query, setQuery] = useState('');
+    const [showDirectory, setShowDirectory] = useState(false);
+    const [directoryError, setDirectoryError] = useState('');
+    const [directoryRevision, setDirectoryRevision] = useState(0);
     const [note,setNote,clearnote]=useDraftState(`${orgId}:interview:${member.id}:note`,'');
     const [moveTo,setMoveTo,clearmoveTo]=useDraftState(`${orgId}:interview:${member.id}:moveTo`,'');
     const canWhatsApp = !!record.phone && !record.blacklisted;
@@ -96,14 +99,16 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     useEffect(() => {
         const ctrl = new AbortController();
         void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1' })}`, { signal: ctrl.signal }).then(res => {
-            if (!ctrl.signal.aborted) setPeople(res.ok ? res.data.people : []);
+            if (ctrl.signal.aborted) return;
+            if (res.ok) { setPeople(res.data.people); setDirectoryError(''); }
+            else setDirectoryError(res.error);
         });
         return () => ctrl.abort();
-    }, [orgId]);
+    }, [orgId, directoryRevision, setPeople]);
     const shown = useMemo(() => {
         const q = query.trim().toLowerCase();
         const list = people ?? [];
-        return (q ? list.filter(p => p.name.toLowerCase().includes(q) || (p.department ?? '').toLowerCase().includes(q)) : list).slice(0, 50);
+        return q ? list.filter(p => p.name.toLowerCase().includes(q) || (p.department ?? '').toLowerCase().includes(q)) : list;
     }, [people, query]);
     const choices = stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && !x.needsRemark) })).filter(g => g.stages.length);
     const first = record.fullName.split(' ')[0];
@@ -188,7 +193,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             </div>
             <p className="mt-1 text-xs text-text-tertiary">
                 {mode === 'online'
-                    ? 'Makes a video call with one link. Join it from the candidate’s Interviews tab; interviewers go straight in, the candidate waits until someone in the call lets them in. Recorded, and the notes show in the Interviews tab.'
+                    ? 'Join the video call from the candidate’s Interviews tab. Signed-in panel members can admit the candidate and guests. The recording and notes appear in Interviews.'
                     : 'No video call. When it starts, press “Record interview” in the candidate’s Interviews tab; the notes show there after.'}
             </p>
             {mode === 'in_person' && (
@@ -211,24 +216,26 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                 )}
                 <div className="relative mt-1.5">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" aria-hidden />
-                    <input value={query} onChange={e => setQuery(e.target.value)} placeholder={people === null ? 'Loading the people…' : 'Search by name or department'} aria-label="Search the interviewers" className={`${INPUT} pl-9`} />
+                    <input value={query} onFocus={() => setShowDirectory(true)} onKeyDown={e => { if (e.key === 'Escape') setShowDirectory(false); }}
+                        onChange={e => { setQuery(e.target.value); setShowDirectory(true); }} placeholder="Search by name or department" aria-label="Search the interviewers" className={`${INPUT} pl-9`} />
                 </div>
-                {query.trim() && (
+                {directoryError && <div role="alert">{directoryError} <button type="button" className={BTN_GHOST} onClick={() => setDirectoryRevision(n => n + 1)}>Retry</button></div>}
+                {showDirectory && !directoryError && (
                     <ul className="mt-1 max-h-48 overflow-y-auto rounded-xl bg-surface ring-1 ring-inset ring-border">
                         {shown.map(p => {
                             const on = picked.has(p.id);
                             return (
                                 <li key={p.id}>
-                                    <button type="button" disabled={busy || (!on && picked.size >= 10)} onClick={() => void choose(p, () => { setPicked(s => { const n = new Set(s); if (on) n.delete(p.id); else n.add(p.id); return n; }); setQuery(''); })}
+                                    <button type="button" disabled={busy || (!on && picked.size >= 10)} onClick={() => void choose(p, () => { setPicked(s => { const n = new Set(s); if (on) n.delete(p.id); else n.add(p.id); return n; }); setQuery(''); setShowDirectory(false); })}
                                         className="flex w-full items-center gap-x-2 px-3 py-2 text-left text-sm hover:bg-surface-elevated">
                                         <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-primary bg-primary text-white' : 'border-border'}`}>{on && <Check className="h-3 w-3" />}</span>
-                                        <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{p.name}{p.inactiveRole && ' · Inactive'}</span>
+                                        <span className="min-w-0 flex-1 break-words font-medium text-text-primary">{p.name}{p.guest ? ' · Guest scorecard link' : p.inactiveRole && ' · Inactive'}</span>
                                         {p.department && <span className="shrink-0 text-xs text-text-tertiary">{p.department}</span>}
                                     </button>
                                 </li>
                             );
                         })}
-                        {!shown.length && <li className="px-3 py-2 text-sm text-text-tertiary">Nobody by that name in the Task Manager.</li>}
+                        {!shown.length && <li className="px-3 py-2 text-sm text-text-tertiary">{people === null ? 'Loading Employee Directory…' : 'No matching employees found in the Employee Directory.'}</li>}
                     </ul>
                 )}
             </div>
@@ -579,7 +586,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                     <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Interviewer
                         <select aria-label="Interviewer" value={selected} onChange={e => { const person = available?.find(p => p.id === e.target.value); if (person) void choose(person, () => setSelected(person.id)); else setSelected(''); }} disabled={busy || !available?.length} className={`${INPUT} mt-1 h-9`}>
                             <option value="">{!available ? 'Loading interviewers…' : available.length ? 'Choose an interviewer' : 'No additional interviewers'}</option>
-                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.inactiveRole ? ' · Inactive' : person.department ? ` · ${person.department}` : ''}</option>)}
+                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.guest ? ' · Guest scorecard link' : person.inactiveRole ? ' · Inactive' : person.department ? ` · ${person.department}` : ''}</option>)}
                         </select>
                     </label>
                     <button type="button" onClick={() => void add()} disabled={busy || !selected} className={BTN_PRIMARY}>{busy && <Spinner />}Add and send invite</button>
