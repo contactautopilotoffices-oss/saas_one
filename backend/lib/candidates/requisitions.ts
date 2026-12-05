@@ -452,7 +452,7 @@ export async function mayConfigureApprovals(client: SupabaseClient, userId: stri
 /** Someone to pick (the Task Manager's people list: name and department). */
 export interface PickablePerson { id: string; name: string; department: string | null; role: string | null }
 
-export const HR_ROLES: readonly string[] = ["hr", "hr_head", "hr_manager", "hr_ops"];
+export { HR_ROLES } from "./config";
 export const DIRECTOR_ROLES: readonly string[] = ["org_super_admin", "director"];
 
 /**

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { resolveCandidateAccess } from "../../backend/lib/candidates/access";
+import { candidateRoleFacts, resolveCandidateAccess } from "../../backend/lib/candidates/access";
 import { personalLink, publicForm } from "../../backend/lib/candidates/applications";
+import { getEnrichment } from "../../backend/lib/candidates/enrichment";
 import { createPosition } from "../../backend/lib/candidates/positions";
 import { removeArchivedPersonData, removePersonData } from "../../backend/lib/candidates/privacy";
 import { createRecord, deleteRecord, matchingArchivedRecordIds, restoreRecord } from "../../backend/lib/candidates/records";
@@ -14,16 +15,23 @@ const ORG = "00000000-0000-0000-0000-00000000000a";
 const OTHER = "00000000-0000-0000-0000-00000000000b";
 const ACTOR = "00000000-0000-0000-0000-000000000031";
 
-test("offer operations and candidate removal require active HR roles independently of workspace access", () => {
+test("all HR roles can manage candidate data while recruiter and organisation-wide permissions stay separate", () => {
   for (const role of ["org_super_admin", "tech", "director", "manager"]) {
     const facts = { isMasterAdmin: true, orgRoles: [role] };
     assert.equal(resolveCandidateAccess(facts), false);
     assert.equal(resolveCandidateAccess(facts, "hr"), false);
+    assert.equal(resolveCandidateAccess(facts, "candidate_data"), false);
     assert.equal(resolveCandidateAccess(facts, "remove_data"), false);
   }
   assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: ["hr_ops"] }, "hr"), true);
   assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: ["hr_ops"] }, "remove_data"), false);
   assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: ["hr_head"] }, "remove_data"), true);
+  for (const role of ["hr", "hr_ops", "hr_head", "hr_manager"]) {
+    assert.equal(resolveCandidateAccess({ isMasterAdmin: false, orgRoles: [role] }, "candidate_data"), true);
+  }
+  const recruiter = { isMasterAdmin: false, orgRoles: ["recruiter"] };
+  assert.equal(resolveCandidateAccess(recruiter), true);
+  assert.equal(resolveCandidateAccess(recruiter, "candidate_data"), false);
 });
 
 test("candidate removal closes links, retries failed storage, and erases only the scoped candidate once", async () => {
@@ -46,12 +54,24 @@ test("candidate removal closes links, retries failed storage, and erases only th
     assert.deepEqual(privileges, [{ browser: false, server: true }]);
     await db.query("insert into public.organizations (id) values ($1), ($2)", [ORG, OTHER]);
     await db.query("insert into auth.users (id) values ($1)", [ACTOR]);
+    await db.query(`insert into organization_memberships (organization_id, user_id, role, is_active)
+      values ($1, $3, 'hr_ops', true), ($2, $3, 'hr_manager', false)`, [ORG, OTHER, ACTOR]);
     const client = pgliteSupabase(db);
+    const organizationRoles = await candidateRoleFacts(ACTOR, ORG, client);
+    const otherRoles = await candidateRoleFacts(ACTOR, OTHER, client);
+    assert.ok(organizationRoles && resolveCandidateAccess(organizationRoles, "candidate_data"));
+    assert.ok(otherRoles && !resolveCandidateAccess(otherRoles, "candidate_data"));
     const by = { id: ACTOR, name: "HR Head" };
     const profile = { fullName: "Remove Me", email: "remove@example.test", currentInhand: 1000, alternatePhone: "9876543210", state: "Goa",
       dateOfBirth: "1990-01-01", currentAnnualCtc: 1200000, legacyNotes: "Private certification", certifications: ["Safety"] };
     const { record } = await createRecord(client, ORG, ACTOR, profile);
     const { record: other } = await createRecord(client, OTHER, ACTOR, { fullName: "Keep Me", email: "keep@example.test" });
+    assert.deepEqual((await getEnrichment(client, ORG, record.id)).resumes, []);
+    await db.exec("alter table candidate_source_resumes rename to test_missing_source_resumes");
+    await assert.rejects(getEnrichment(client, ORG, record.id), {
+      status: 503, message: "Apply migration 20261129000016_candidate_enrichment.sql to load source fields.",
+    });
+    await db.exec("alter table test_missing_source_resumes rename to candidate_source_resumes");
     const position = await createPosition(client, ORG, by, { title: "Test role" });
     await db.query(`insert into public.recruitment_interviews (id, organization_id, candidate_id, position_id, at, at_local, status)
       values (gen_random_uuid(), $1, $2, $3, now(), '2026-11-28T10:00', 'done')`, [ORG, record.candidateId, position.id]);
@@ -105,6 +125,9 @@ test("candidate removal closes links, retries failed storage, and erases only th
     await db.query("update public.recruitment_documents set file_path = $1 where candidate_id = $2 and item = 'Uploaded document'", [documentPath, record.candidateId]);
     await assert.rejects(removePersonData(client, ORG, by, record.candidateId, "Request received"), /Retry to finish/);
     await assert.rejects(restoreRecord(client, ORG, ACTOR, record.id), /Erasure has started/);
+    await assert.rejects(getEnrichment(client, ORG, record.id), {
+      status: 410, message: "This candidate is marked for data removal. Their source fields are unavailable.",
+    });
     assert.equal(await publicForm(client, link.token), null);
     await assert.rejects(db.query("update public.candidates set blacklisted_at = null where id = $1", [record.candidateId]), /candidate_removal_blocks_contact/);
     assert.deepEqual((await db.query("select payload, consumed_at is not null as revoked from public.email_action_tokens")).rows, [{ payload: {}, revoked: true }]);

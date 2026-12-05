@@ -24,7 +24,7 @@ export async function GET(request: Request) {
   }
   try {
     const deleted = params.get("deleted") === "1";
-    const canRemoveData = resolveCandidateAccess(auth.roles, "remove_data");
+    const canRemoveData = resolveCandidateAccess(auth.roles, "candidate_data");
     const list = await listRecords(auth.admin, auth.orgId, {
       distinctCandidates: true,
       q: params.get("q"),

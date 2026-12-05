@@ -9,8 +9,8 @@ import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "
  *   Stage 6, interviews  : mark done / no-show / cancelled; reschedule (everyone told, T07); reminders 24 h and 2 h
  *                          before (A10, T06); the person who booked it is asked to mark it once its time has passed,
  *                          and the HR Head the next day (A12).
- *   Scorecards           : one per interviewer, filled from a one-time link (no login: "the approval and feedback screens
- *                          are used mostly on phones"); ratings 1-5 per skill, overall, proceed / hold / reject, comments
+ *   Scorecards           : one per interviewer, filled from a one-time link using the assigned account;
+ *                          ratings 1-5 per skill, overall, proceed / hold / reject, comments
  *                          required to reject; a panel member sees the others' ratings only after submitting (spec rule);
  *                          chasers at 24 h and 48 h after the interview, the HR Head at 72 h (A11).
  *   Stage 7-8, selection : the combined scorecard; select with the offer CTC (rupees per year, as the request's band);
@@ -264,6 +264,13 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
 const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional(),
   scorecardChannel: z.enum(["email", "whatsapp"]).default("email") });
 
+async function scorecardWhatsAppDelivery(client: SupabaseClient, orgId: string, deps: FlowDeps) {
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
+  const template = outreach.templates.filter(isScorecardWhatsAppTemplate).find(t => t.id === outreach.interview.scorecardTemplateId);
+  if (!template || !deps.sendWhatsApp) throw new CandidateActionError(409, "Set up the scorecard WhatsApp template in Outreach, or choose Email.");
+  return { template, companyName: outreach.companyName, send: deps.sendWhatsApp };
+}
+
 /** Marks an interview done, no-show or cancelled (a cancellation tells the candidate and the panel unless notify is false). */
 export async function setInterviewStatus(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{
   status: InterviewStatus; told: number; scorecardWarning?: string;
@@ -274,9 +281,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
   const { status, scorecardChannel } = parsed.data;
   if (row.status === status) return { status, told: 0 };
   if (row.status !== "scheduled") throw new CandidateActionError(409, "This interview is already closed. Refresh to see its status.");
-  const outreach = status === "done" && scorecardChannel === "whatsapp" ? (await loadRecruitmentConfig(client, orgId)).outreach : undefined;
-  const template = outreach?.templates.filter(isScorecardWhatsAppTemplate).find(t => t.id === outreach.interview.scorecardTemplateId);
-  if (outreach && (!template || !deps.sendWhatsApp)) throw new CandidateActionError(409, "Set up the scorecard WhatsApp template in Outreach, or choose Email.");
+  const whatsapp = status === "done" && scorecardChannel === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
   const reason = parsed.data.reason || null;
   const now = (deps.now?.() ?? new Date()).toISOString();
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id, status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now })
@@ -288,28 +293,16 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
     toValue: `Interview ${row.round ?? ""}: ${INTERVIEW_STATUS_LABELS[status]}`.replace(/\s+:/, ":"), remark: reason, meta: { kind: "interview_status", interviewId: row.id, status },
   });
   if (status === "done") {
-    const { data: cards, error: cardsError } = await client.from(CARDS).select("id, panel_user_id, panel_name")
+    const { data: cards, error: cardsError } = await client.from(CARDS).select("id")
       .eq("organization_id", orgId).eq("interview_id", id).is("submitted_at", null);
     if (cardsError) {
       console.error("[candidates] completed interview scorecards could not be loaded", { code: cardsError.code });
       return { status, told: 0, scorecardWarning: "Scorecards could not be loaded for delivery. Reopen the interview to send them manually." };
     }
-    const delivered = await Promise.allSettled((cards ?? []).map(async card => {
-      if (!template || !deps.sendWhatsApp) return shareScorecard(client, orgId, card.id, "email", deps);
-      const person = await client.from("users").select("phone").eq("id", card.panel_user_id).maybeSingle();
-      const phone = parsePhone(person.data?.phone).key;
-      if (!phone) throw new Error("Interviewer has no valid mobile number");
-      const { url } = await shareScorecard(client, orgId, card.id, "copy", deps);
-      const ctx = await interviewContext(client, orgId, row);
-      const { params, gaps } = whatsappParams(template, { first_name: firstName(card.panel_name), full_name: card.panel_name,
-        scorecard_link: url, candidate_name: ctx.candidate.name, role: ctx.role, round: row.round, interview_time: istText(new Date(row.at)), company: outreach?.companyName });
-      if (gaps.length) throw new Error("Missing scorecard WhatsApp template values");
-      const result = await deps.sendWhatsApp({ phone: `91${phone}`, campaignName: template.campaign, templateParams: params, userName: card.panel_name ?? undefined });
-      if (!result.success) throw new Error("Scorecard WhatsApp delivery failed");
-    }));
+    const delivered = await Promise.allSettled((cards ?? []).map(card => shareScorecard(client, orgId, card.id, scorecardChannel, deps, whatsapp)));
     const told = delivered.filter(delivery => delivery.status === "fulfilled").length;
     const failed = delivered.length - told;
-    return { status, told, ...(failed ? { scorecardWarning: `${failed} scorecard message${failed === 1 ? "" : "s"} could not be sent. Use Resend by email on the pending scorecards.` } : {}) };
+    return { status, told, ...(failed ? { scorecardWarning: `${failed} scorecard message${failed === 1 ? "" : "s"} could not be sent. Use the resend buttons next to the pending scorecards.` } : {}) };
   }
   let told = 0;
   if (status === "cancelled" && parsed.data.notify !== false) {
@@ -452,14 +445,24 @@ export async function scorecardContext(client: SupabaseClient, token: { entityId
   };
 }
 
-export async function shareScorecard(client: SupabaseClient, orgId: string, id: unknown, action: unknown, deps: FlowDeps) {
-  if (typeof id !== "string" || !UUID.test(id) || (action !== "copy" && action !== "email")) throw new CandidateActionError(400, "Choose a scorecard and how to share it.");
+export async function shareScorecard(client: SupabaseClient, orgId: string, id: unknown, action: unknown, deps: FlowDeps,
+  whatsappDelivery?: Awaited<ReturnType<typeof scorecardWhatsAppDelivery>>) {
+  if (typeof id !== "string" || !UUID.test(id) || (action !== "copy" && action !== "email" && action !== "whatsapp")) throw new CandidateActionError(400, "Choose a scorecard and how to share it.");
   const card = await getScorecard(client, id);
   if (card.organizationId !== orgId) throw new CandidateActionError(404, "That scorecard is no longer there.");
   if (card.submittedAt) throw new CandidateActionError(409, "This scorecard was already submitted.");
   const row = await loadInterview(client, orgId, card.interviewId);
   if (row.status === "cancelled" || row.status === "no_show") throw new CandidateActionError(409, "This interview did not take place.");
   if (!card.panelUserId || !row.interviewer_ids.includes(card.panelUserId)) throw new CandidateActionError(409, "This interviewer is no longer assigned.");
+  if (action === "whatsapp" && row.status !== "done") throw new CandidateActionError(409, "Mark the interview Done before resending the scorecard by WhatsApp.");
+  const whatsapp = action === "whatsapp" ? (whatsappDelivery ?? await scorecardWhatsAppDelivery(client, orgId, deps)) : null;
+  let phone: string | null = null;
+  if (whatsapp) {
+    const { data: person, error } = await client.from("users").select("phone").eq("id", card.panelUserId).maybeSingle();
+    if (error) fail("load the interviewer’s phone number", error);
+    phone = parsePhone(person?.phone).key;
+    if (!phone) throw new CandidateActionError(409, "This interviewer has no valid mobile number. Use Resend by email or Copy scorecard link.");
+  }
   const email = action === "email" ? (await emailsOf(client, [card.panelUserId])).get(card.panelUserId)?.email : null;
   if (action === "email" && !email) throw new CandidateActionError(409, "This interviewer has no email address. Use Copy link instead.");
   const ctx = await interviewContext(client, orgId, row);
@@ -469,6 +472,14 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
     scorecardId: id, interviewId: row.id, candidate: ctx.candidate.name, role: ctx.role, round: row.round, when, panelName: card.panelName, designation: null,
   });
   if (!link) throw new CandidateActionError(503, "Could not create the scorecard link. Please try again.");
+  if (whatsapp && phone) {
+    const { params, gaps } = whatsappParams(whatsapp.template, { first_name: firstName(card.panelName), full_name: card.panelName,
+      scorecard_link: link, candidate_name: ctx.candidate.name, role: ctx.role, round: row.round, interview_time: when, company: whatsapp.companyName });
+    if (gaps.length) throw new CandidateActionError(409, "The scorecard is missing details required by the WhatsApp template. Use Resend by email or Copy scorecard link.");
+    const result = await whatsapp.send({ phone: `91${phone}`, campaignName: whatsapp.template.campaign, templateParams: params, userName: card.panelName ?? undefined });
+    if (!result.success) throw new CandidateActionError(502, "Could not send the scorecard by WhatsApp. Retry or copy the link.");
+    return { sentByWhatsApp: true };
+  }
   if (!email) return { url: link };
   const sent = await send(deps, [email], `Interview scorecard: ${ctx.candidate.name} · ${row.round ?? "Interview"} · ${when}`,
     mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Feedback is optional. This link is personal to you."));

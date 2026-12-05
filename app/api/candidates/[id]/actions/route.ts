@@ -36,7 +36,7 @@ export async function POST(request: Request, { params }: Params) {
   if (body instanceof NextResponse) return body;
   const previewReset = body.action === "preview_reset";
   const resetting = body.action === "reset" || previewReset;
-  const auth = await requireCandidateAccess(body.orgId, resetting ? "remove_data" : "workspace");
+  const auth = await requireCandidateAccess(body.orgId, resetting ? "candidate_data" : "workspace");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return notFound();
