@@ -24,12 +24,14 @@ import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "
  *
  * Nothing here decides who is hired: people do.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { directoryInterviewers } from "./interviewer-directory";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { recordAction, type Actor } from "./actions";
+import { systemActor } from "./applications";
 import { audit, logMessage, markContacted } from "./audit";
 import { parsePhone } from "./normalize";
 import { withinSendingHours } from "./outreach";
@@ -124,7 +126,8 @@ export interface OfferLinkSummary {
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").replace(/\/$/, "");
 export const SCORECARD_ENTITY = "recruitment_scorecard";
 
-export function defaultFlowDeps(mailOrgId?: string): FlowDeps {
+export function defaultFlowDeps(mailOrgId?: string, requestOrigin = ""): FlowDeps {
+  const appUrl = APP_URL || requestOrigin;
   return {
     async sendEmail(to, subject, html, attachments) {
       if(mailOrgId){const {companyEmail}=await import('./company-email');const {getCandidatesAdmin}=await import('./access');return companyEmail(getCandidatesAdmin(),mailOrgId,to,subject,html,attachments);}
@@ -132,13 +135,13 @@ export function defaultFlowDeps(mailOrgId?: string): FlowDeps {
       if (!await EmailService.sendEmail({ to, subject, html, attachments })) throw new Error("Email delivery failed.");
     },
     async scorecardLink(orgId, card, payload) {
-      if (!APP_URL) return null;
+      if (!appUrl) return null;
       const { issueEmailActionToken } = await import("@/backend/lib/emailActions/tokens");
       const ttlHours = Math.max(24, Math.ceil((card.expiresAt.getTime() - Date.now()) / HOUR));
       const raw = await issueEmailActionToken({ organizationId: orgId, userId: card.userId, entityType: SCORECARD_ENTITY, entityId: card.id, action: "submit", payload, ttlHours });
-      return raw ? `${APP_URL}/api/candidates/scorecards/${raw}` : null;
+      return raw ? `${appUrl}/api/candidates/scorecards/${raw}` : null;
     },
-    appUrl: APP_URL,
+    appUrl,
     async sendWhatsApp(o) {
       const { AiSensyService } = await import("@/backend/services/AiSensyService");
       return AiSensyService.sendTemplate(o);
@@ -206,7 +209,7 @@ const INTERVIEW_COLUMNS = "id, organization_id, candidate_id, application_id, po
 /** Files a booked interview (scheduleInterview) and makes a scorecard per interviewer. Before the migration: nothing, quietly. */
 export async function fileInterview(client: SupabaseClient, orgId: string, by: Actor, row: {
   id: string; candidateId: string; applicationId: string | null; positionId: string; round: string; atLocal: string; mode: string; venue: string | null;
-  interviewers: { id: string; name: string }[]; joinPath: string | null;
+  interviewers: { id: string; name: string; guest?: boolean }[]; joinPath: string | null;
   /** Owner 2026-11-24 (migration 20261124000003): the interview page's key; left out before the migration. */
   publicToken?: string | null;
 }): Promise<Map<string, string>> {
@@ -223,7 +226,8 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
     return cards;
   }
   for (const p of row.interviewers) {
-    const { data, error: cardError } = await client.from(CARDS).insert({ organization_id: orgId, interview_id: row.id, panel_user_id: p.id, panel_name: p.name }).select("id").single();
+    const { data, error: cardError } = await client.from(CARDS).insert({ organization_id: orgId, interview_id: row.id,
+      ...(p.guest ? { panel_profile_id: p.id } : { panel_user_id: p.id }), panel_name: p.name }).select("id").single();
     if (cardError) console.error("[candidates] hiring: a scorecard was not made", cardError);
     else cards.set(p.id, (data as { id: string }).id);
   }
@@ -234,10 +238,12 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
 export interface ScorecardPayload { scorecardId: string; interviewId: string; candidate: string; role: string | null; round: string | null; when: string; panelName: string | null; designation: string | null }
 
 /** The scorecard links for an interview's interviewers, for their invite (one per person; userId -> link). */
-export async function scorecardLinks(client: SupabaseClient, orgId: string, deps: FlowDeps, interviewId: string, cards: Map<string, string>, context: Omit<ScorecardPayload, "scorecardId" | "interviewId" | "panelName">, names: Map<string, string>, at: Date): Promise<Map<string, string>> {
+export async function scorecardLinks(client: SupabaseClient, orgId: string, deps: FlowDeps, interviewId: string, cards: Map<string, string>, context: Omit<ScorecardPayload, "scorecardId" | "interviewId" | "panelName">, names: Map<string, string>, at: Date, guests: string[] = []): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const [userId, cardId] of cards) {
-    const link = await deps.scorecardLink(orgId, { id: cardId, userId, interviewId, expiresAt: new Date(at.getTime() + 7 * DAY) }, { scorecardId: cardId, interviewId, panelName: names.get(userId) ?? null, ...context });
+    const expiresAt = new Date(at.getTime() + 7 * DAY);
+    const link = guests.includes(userId) ? await guestScorecardLink(client, deps.appUrl, cardId, expiresAt)
+      : await deps.scorecardLink(orgId, { id: cardId, userId, interviewId, expiresAt }, { scorecardId: cardId, interviewId, panelName: names.get(userId) ?? null, ...context });
     if (link) out.set(userId, link);
   }
   return out;
@@ -257,6 +263,8 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
     row.position_id ? client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const people = await emailsOf(client, [...row.interviewer_ids, row.created_by]);
+  const missing = row.interviewer_ids.filter(id => !people.has(id));
+  if (missing.length) for (const p of await directoryInterviewers(client, orgId, missing)) people.set(p.id, p);
   return {
     // A blacklisted person gets nothing (spec: "do not contact" receives no messages): no email address, so reminders,
     // reschedules and cancellations go to the panel only.
@@ -370,7 +378,7 @@ export async function interviewExtras(client: SupabaseClient, orgId: string, ids
   const read = (columns: string) => client.from(INTERVIEWS).select(columns).eq("organization_id", orgId).in("id", ids);
   const [first, cards] = await Promise.all([
     read("id, status, status_reason, interviewer_ids, rsvp, rsvp_note"),
-    client.from(CARDS).select("id, interview_id, panel_user_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("organization_id", orgId).in("interview_id", ids),
+    client.from(CARDS).select("*").eq("organization_id", orgId).in("interview_id", ids),
   ]);
   // Before migration 20261124000003 there is no RSVP: read without it.
   const rows = first.error && /rsvp/.test(first.error.message ?? "") ? await read("id, status, status_reason, interviewer_ids") : first;
@@ -381,7 +389,7 @@ export async function interviewExtras(client: SupabaseClient, orgId: string, ids
   const panelNames = new Map<string, string>();
   for (const c of cards.error ? [] : cards.data ?? []) {
     out.get(c.interview_id)?.scorecards.push(toScorecard(c));
-    if (c.panel_name) panelNames.set(`${c.interview_id}:${c.panel_user_id}`, c.panel_name);
+    if (c.panel_name) panelNames.set(`${c.interview_id}:${c.panel_user_id ?? c.panel_profile_id}`, c.panel_name);
   }
   for (const [id, entry] of out) {
     const names = entry.interviewerIds.map(person => panelNames.get(`${id}:${person}`));
@@ -427,21 +435,42 @@ export async function listScorecardInterviews(client: SupabaseClient, orgId: str
     round: row.round, at: row.at_local, status: row.status, scorecards: cardsByInterview.get(row.id) ?? [] }));
 }
 
-export async function getScorecard(client: SupabaseClient, id: string): Promise<Scorecard & { organizationId: string; panelUserId: string | null }> {
-  const { data, error } = await client.from(CARDS).select("id, organization_id, interview_id, panel_user_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("id", id).maybeSingle();
+export async function getScorecard(client: SupabaseClient, id: string): Promise<Scorecard & { organizationId: string; panelUserId: string | null; panelProfileId: string | null }> {
+  const { data, error } = await client.from(CARDS).select("*").eq("id", id).maybeSingle();
   if (error) fail("load the scorecard", error);
   if (!data) throw new CandidateActionError(404, "That scorecard is no longer there.");
   const d = data as { organization_id: string; panel_user_id: string | null };
-  return { ...toScorecard(data as Record<string, unknown>), organizationId: d.organization_id, panelUserId: d.panel_user_id };
+  return { ...toScorecard(data as Record<string, unknown>), organizationId: d.organization_id, panelUserId: d.panel_user_id, panelProfileId: data.panel_profile_id ?? null };
+}
+
+const guestHash = (raw: string) => createHash("sha256").update(raw).digest("hex");
+
+async function guestScorecardLink(client: SupabaseClient, base: string, cardId: string, expiresAt: Date) {
+  if (!base) return null;
+  const raw = "guest." + randomBytes(32).toString("base64url");
+  const { error } = await client.from("recruitment_guest_scorecard_links").insert({ token_hash: guestHash(raw), scorecard_id: cardId, expires_at: expiresAt.toISOString() });
+  if (error) fail("create the guest scorecard link", error);
+  return `${base}/api/candidates/scorecards/${raw}`;
+}
+
+export async function guestScorecardContext(client: SupabaseClient, raw: string) {
+  if (!/^guest\.[A-Za-z0-9_-]{43}$/.test(raw)) return null;
+  const { data, error } = await client.from("recruitment_open_guest_scorecards").select("organization_id,scorecard_id,panel_profile_id")
+    .eq("token_hash", guestHash(raw)).maybeSingle();
+  if (error || !data) return null;
+  const context = await scorecardContext(client, { organizationId: data.organization_id, entityId: data.scorecard_id, profileId: data.panel_profile_id });
+  return context ? { context, cardId: data.scorecard_id as string } : null;
 }
 
 /** Context for the recipient of a valid, unused scorecard link. */
-export async function scorecardContext(client: SupabaseClient, token: { entityId: string; organizationId: string; userId: string }) {
-  const { entityId, organizationId: orgId, userId } = token;
+export async function scorecardContext(client: SupabaseClient, token: { entityId: string; organizationId: string } & ({userId: string} | {profileId: string})) {
+  const { entityId, organizationId: orgId } = token;
   const card = await getScorecard(client, entityId);
-  if (card.organizationId !== orgId || card.panelUserId !== userId || card.submittedAt) return null;
+  const assignedId = "profileId" in token ? token.profileId : token.userId;
+  if (!assignedId || card.organizationId !== orgId || card.submittedAt ||
+    ("profileId" in token ? card.panelProfileId : card.panelUserId) !== assignedId) return null;
   const interview = await loadInterview(client, orgId, card.interviewId);
-  if (!interview.interviewer_ids.includes(userId) || interview.status === "cancelled" || interview.status === "no_show") return null;
+  if (!interview.interviewer_ids.includes(assignedId) || interview.status === "cancelled" || interview.status === "no_show") return null;
   if (!canUseCandidate(await candidateConsent(client, orgId, interview.candidate_id))) return null;
   const { data: candidate, error } = await client.from("candidates").select("full_name")
     .eq("organization_id", orgId).eq("id", interview.candidate_id).is("removed_at", null).maybeSingle();
@@ -463,22 +492,25 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
   if (card.submittedAt) throw new CandidateActionError(409, "This scorecard was already submitted.");
   const row = await loadInterview(client, orgId, card.interviewId);
   if (row.status === "cancelled" || row.status === "no_show") throw new CandidateActionError(409, "This interview did not take place.");
-  if (!card.panelUserId || !row.interviewer_ids.includes(card.panelUserId)) throw new CandidateActionError(409, "This interviewer is no longer assigned.");
+  const panelId = card.panelUserId ?? card.panelProfileId;
+  if (!panelId || !row.interviewer_ids.includes(panelId)) throw new CandidateActionError(409, "This interviewer is no longer assigned.");
+  const guest = card.panelProfileId ? (await directoryInterviewers(client, orgId, [panelId])).find(p => p.guest) : null;
+  if (card.panelProfileId && !guest) throw new CandidateActionError(409, "This employee's directory access changed. Refresh the interview.");
   if (action === "whatsapp" && row.status !== "done") throw new CandidateActionError(409, "Mark the interview Done before resending the scorecard by WhatsApp.");
   const whatsapp = action === "whatsapp" ? (whatsappDelivery ?? await scorecardWhatsAppDelivery(client, orgId, deps)) : null;
   let phone: string | null = null;
   if (whatsapp) {
-    const { data: person, error } = await client.from("users").select("phone").eq("id", card.panelUserId).maybeSingle();
+    const { data: person, error } = guest ? {data: guest, error: null} : await client.from("users").select("phone").eq("id", panelId).maybeSingle();
     if (error) fail("load the interviewer’s phone number", error);
     phone = parsePhone(person?.phone).key;
     if (!phone) throw new CandidateActionError(409, "This interviewer has no valid mobile number. Use Resend by email or Copy scorecard link.");
   }
-  const email = action === "email" ? (await emailsOf(client, [card.panelUserId])).get(card.panelUserId)?.email : null;
+  const email = action === "email" ? (guest ? guest.email : (await emailsOf(client, [panelId])).get(panelId)?.email) : null;
   if (action === "email" && !email) throw new CandidateActionError(409, "This interviewer has no email address. Use Copy link instead.");
   const ctx = await interviewContext(client, orgId, row);
   const when = istText(new Date(row.at));
   const expiresAt = new Date(Math.max(new Date(row.at).getTime(), (deps.now?.() ?? new Date()).getTime()) + 7 * DAY);
-  const link = await deps.scorecardLink(orgId, { id, userId: card.panelUserId, interviewId: row.id, expiresAt }, {
+  const link = guest ? await guestScorecardLink(client, deps.appUrl, id, expiresAt) : await deps.scorecardLink(orgId, { id, userId: panelId, interviewId: row.id, expiresAt }, {
     scorecardId: id, interviewId: row.id, candidate: ctx.candidate.name, role: ctx.role, round: row.round, when, panelName: card.panelName, designation: null,
   });
   if (!link) throw new CandidateActionError(503, "Could not create the scorecard link. Please try again.");
@@ -516,7 +548,7 @@ const ScoreInput = z.object({
 });
 
 /** One interviewer's scorecard, once. Comments are required to reject. Returns the others' submitted cards (now visible). */
-export async function submitScorecard(client: SupabaseClient, id: string, body: unknown, now = new Date()): Promise<{ card: Scorecard; others: Scorecard[] }> {
+export async function submitScorecard(client: SupabaseClient, id: string, body: unknown, now = new Date(), guestToken?: string): Promise<{ card: Scorecard; others: Scorecard[] }> {
   const parsed = ScoreInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Fill in the ratings.");
   const s = parsed.data;
@@ -525,18 +557,21 @@ export async function submitScorecard(client: SupabaseClient, id: string, body: 
   if (s.recommendation === "reject" && !s.comments) throw new CandidateActionError(400, "Comments are required to reject.");
   const card = await getScorecard(client, id);
   if (card.submittedAt) throw new CandidateActionError(409, "This scorecard was already submitted.");
-  const { data: saved, error } = await client.from(CARDS).update({ ratings: s.ratings, overall: s.overall, recommendation: s.recommendation, comments: s.comments || null, submitted_at: now.toISOString() }).eq("id", id).is("submitted_at", null).select("id").maybeSingle();
+  if (card.panelProfileId && !guestToken) throw new CandidateActionError(403, "Open the link issued for this scorecard.");
+  const { data: saved, error } = guestToken
+    ? await client.rpc("recruitment_submit_guest_scorecard", { p_hash: guestHash(guestToken), p_card: id, p_values: s })
+    : await client.from(CARDS).update({ ratings: s.ratings, overall: s.overall, recommendation: s.recommendation, comments: s.comments || null, submitted_at: now.toISOString() }).eq("id", id).is("submitted_at", null).select("id").maybeSingle();
   if (error) fail("save the scorecard", error);
   if (!saved) throw new CandidateActionError(409, "This scorecard was already submitted.");
   const { data: row } = await client.from(INTERVIEWS).select("candidate_id, application_id, position_id, round").eq("id", card.interviewId).maybeSingle();
-  if (row && card.panelUserId) {
+  if (row && (card.panelUserId || guestToken)) {
     const r = row as { candidate_id: string; application_id: string | null; position_id: string | null; round: string | null };
-    await recordAction(client, card.organizationId, { id: card.panelUserId, name: card.panelName }, {
+    await recordAction(client, card.organizationId, systemActor(guestToken ? "Guest scorecard link" : card.panelName ?? "Interviewer", card.panelUserId), {
       candidateId: r.candidate_id, applicationId: r.application_id, positionId: r.position_id, action: "remark",
       toValue: `Scorecard ${r.round ?? ""}: ${s.overall}/5, ${s.recommendation}`.replace(/\s+:/, ":"), remark: s.comments || null, meta: { kind: "scorecard", interviewId: card.interviewId, scorecardId: id, round: r.round, rating: s.overall, recommendation: s.recommendation },
     }).catch((e) => console.error("[candidates] scorecard history not written", e));
   }
-  const { data: others } = await client.from(CARDS).select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("interview_id", card.interviewId).neq("id", id).not("submitted_at", "is", null);
+  const { data: others } = guestToken ? { data: [] } : await client.from(CARDS).select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("interview_id", card.interviewId).neq("id", id).not("submitted_at", "is", null);
   return { card: { ...card, ...toScorecard({ ...s, id, interview_id: card.interviewId, panel_name: card.panelName, submitted_at: now.toISOString() }) }, others: ((others ?? []) as Record<string, unknown>[]).map(toScorecard) };
 }
 
@@ -570,24 +605,33 @@ export async function runInterviewJobs(client: SupabaseClient, orgId: string, de
   }
   reminders += await whatsappReminders(client, orgId, deps, (data ?? []) as unknown as InterviewRow[], now);
   // Scorecard chasers: past interviews with cards still empty: 24 h, 48 h, then the HR Head at 72 h.
-  const { data: cards } = await client.from(CARDS).select("id, interview_id, panel_user_id, panel_name, chased_24_at, chased_48_at, escalated_at").eq("organization_id", orgId).is("submitted_at", null);
-  const pending = (cards ?? []) as { id: string; interview_id: string; panel_user_id: string | null; panel_name: string | null; chased_24_at: string | null; chased_48_at: string | null; escalated_at: string | null }[];
+  const { data: cards } = await client.from(CARDS).select("id, interview_id, panel_user_id, panel_profile_id, panel_name, chased_24_at, chased_48_at, escalated_at").eq("organization_id", orgId).is("submitted_at", null);
+  const pending = cards ?? [];
   if (pending.length) {
     const { data: ivs } = await client.from(INTERVIEWS).select(INTERVIEW_COLUMNS).in("id", [...new Set(pending.map((c) => c.interview_id))]).neq("status", "cancelled").neq("status", "no_show");
     const byId = new Map(((ivs ?? []) as unknown as InterviewRow[]).map((r) => [r.id, r]));
     for (const card of pending) {
       const row = byId.get(card.interview_id);
-      if (!row) continue;
+      if (!row || !row.interviewer_ids.includes(card.panel_user_id ?? card.panel_profile_id)) continue;
       const since = workingHoursBetween(new Date(row.at), now, config.outreach.holidays);
       const deadline = config.outreach.deadlines.feedback * 24;
       const step = since >= config.outreach.requisitionTiming.scorecardEscalationHours ? "escalated_at" : since >= deadline ? "chased_48_at" : since >= config.outreach.requisitionTiming.scorecardFirstReminderHours ? "chased_24_at" : null;
       if (!step || card[step]) continue;
       const ctx = await interviewContext(client, orgId, row);
       if (step === "escalated_at") {
-        const membership=await client.from("employee_profiles").select("department").eq("user_id",card.panel_user_id).maybeSingle();
+        const membership=await client.from("employee_profiles").select("department")
+          .eq(card.panel_profile_id ? "id" : "user_id", card.panel_profile_id ?? card.panel_user_id).maybeSingle();
         const head=membership.data?.department ? headOfDepartment(config,membership.data.department) : null;
         const heads = await emailsOf(client, head?[head]:hrHeads(config));
         await send(client, orgId, deps, 'scorecard_overdue', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [...heads.values()].map((p) => p.email), `Scorecard overdue: ${card.panel_name ?? "an interviewer"} · ${ctx.candidate.name}`, mail(`${card.panel_name ?? "An interviewer"} has not filled the scorecard for ${ctx.candidate.name} (${row.round ?? "interview"}, ${istText(new Date(row.at))}).`, [], null, null));
+      } else if (card.panel_profile_id) {
+        const [guest] = await directoryInterviewers(client, orgId, [card.panel_profile_id]);
+        if (!guest?.guest || !guest.email) continue;
+        const url = await guestScorecardLink(client, deps.appUrl, card.id, new Date(+now + 7 * DAY));
+        if (!url) continue;
+        await send(client, orgId, deps, 'scorecard_reminder', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round },
+          [guest.email], `Reminder: your scorecard for ${ctx.candidate.name}`, mail("Interview feedback requested",
+            [["Candidate",ctx.candidate.name],["Role",ctx.role ?? "—"]], {href:url,label:"Fill the scorecard"}, "Anyone with this link can submit this scorecard once."));
       } else if (card.panel_user_id) {
         const person = (await emailsOf(client, [card.panel_user_id])).get(card.panel_user_id);
         const link = await deps.scorecardLink(orgId, { id: card.id, userId: card.panel_user_id, interviewId: row.id, expiresAt: new Date(now.getTime() + 7 * DAY) }, { scorecardId: card.id, interviewId: row.id, candidate: ctx.candidate.name, role: ctx.role, round: row.round, when: istText(new Date(row.at)), panelName: card.panel_name, designation: null });

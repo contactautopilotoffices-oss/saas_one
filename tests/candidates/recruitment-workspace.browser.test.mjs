@@ -81,6 +81,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     person:{name:'Dev Joshi',email:'dev@example.test',role:position.title,department:position.department},
     offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
    let hireRemoved=false;
+   const salaryHire={...hire,id:'salary-member',ready_member_id:'salary-member',salary_completed_at:today,offer_id:null,
+    person:{...hire.person,name:'Mira Shah'},offer_status:'awaiting_acceptance'};
    let exitOnly=false;
    let activityCleared=false;
    const resetPositions=[{id:position.id,title:position.title,location:position.location},{id:'position-2',title:'Design Manager',location:'Pune'}];
@@ -121,7 +123,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/stages?')) body={stages,changes:[],counts:{}};
     else if(url.includes('/resumes/summary?')) { summaryReads++; body={total:0,totalBytes:0,devices:[],linked:0,unlinked:0,textPending:0,scanPending:0,extractPending:0,unreadable:0,rejected:0,other:0}; }
     else if(url.includes('/resumes?')) body={files:[{id:'resume-1',fileName:'asha.pdf',fileSize:1024,candidateId:candidate.candidateId,
-     candidateName:candidate.fullName,textStatus:'ready',sourceKind:'own',createdAt:'2026-11-30'}],total:1,page:1,pageSize:20};
+     candidateName:candidate.fullName,textStatus:'ready',sourceKind:'employee_referral',sourceName:'Dev Shah',createdAt:'2026-11-30'}],referralName:'Dev Shah',total:1,page:1,pageSize:20};
     else if(url.includes('/enrichment?')) body={fields:{'Original: Candidate Name':'unverified@example.com'},conflicts:[],resumes:[]};
     else if(url.includes('/screening?')) body={questions:[],views:[{positionId:position.id,positionTitle:position.title,review:null,
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
@@ -179,6 +181,11 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(new URL(url).pathname==='/api/candidates/onboarding') {
      if(route.request().method()==='POST') {
       const action=route.request().postDataJSON();
+      if(action.action==='addToOffered') {
+       assert.equal(action.memberId,'salary-member');
+       Object.assign(salaryHire,{id:'salary-case',case_id:'salary-case',ready_member_id:null});
+       return route.fulfill({json:{row:salaryHire}});
+      }
       if(action.action==='remove') {
        assert.equal(action.id,hire.id);
        hireRemoved=true;
@@ -190,7 +197,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       if(action.action==='activate') hire.activated_at=today;
       hire.revision++;
       body={row:hire};
-     } else body={rows:hireRemoved?[]:[hire],canActivate:true,today};
+     } else body={rows:hireRemoved?[salaryHire]:[hire,salaryHire],canActivate:true,today};
     }
     else if(new URL(url).pathname==='/api/candidates') {
      const records=new URL(url).searchParams.get('deleted')==='1'
@@ -347,7 +354,12 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      assert.equal(await page.locator('#recruitment-nav-offers + button').getAttribute('id'),'recruitment-nav-onboarding');
      const steps=screen.getByRole('list',{name:'Onboarding stages'});
      assert.equal(await steps.getByRole('button',{name:'Offered',exact:true}).getAttribute('aria-current'),'step');
-     await screen.getByRole('button',{name:'Start onboarding',exact:true}).click();
+     const ready=screen.getByRole('region',{name:'Ready for offer'});
+     await ready.getByText('Mira Shah',{exact:true}).waitFor();
+     await ready.getByRole('button',{name:'Add to Offered'}).click();
+     await ready.waitFor({state:'hidden'});
+     await screen.getByRole('row').filter({hasText:'Mira Shah'}).getByRole('button',{name:'Start onboarding'}).waitFor();
+     await screen.getByRole('row').filter({hasText:'Dev Joshi'}).getByRole('button',{name:'Start onboarding',exact:true}).click();
      await screen.getByRole('button',{name:'Add item',exact:true}).click();
      assert.equal(await steps.getByRole('button',{name:'Onboarding Tasks',exact:true}).getAttribute('aria-current'),'step');
      await screen.getByRole('textbox',{name:'Item 1 name',exact:true}).fill('Identity proof');
@@ -403,6 +415,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      ];
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
+     await profile.getByText('Referral · Referred by Dev Shah',{exact:true}).waitFor();
      await profile.getByText('Good candidate').waitFor();
      await profile.getByText('Job application',{exact:true}).waitFor();
      for(const unwanted of ['Imported salary notes','Information from all sources','Last contacted','Mumbai only','Job details']) {

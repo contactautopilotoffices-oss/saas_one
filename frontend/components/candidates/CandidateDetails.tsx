@@ -27,7 +27,7 @@ import CandidateApproval from './CandidateApproval';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
-type Files = { candidateId: string; files: ResumeFile[]; error: string };
+type Files = { candidateId: string; files: ResumeFile[]; referralName?: string | null; error: string };
 type Membership = { member: Omit<PositionMember, 'record'>; position: Pick<Position, 'id' | 'title' | 'location' | 'status'> };
 type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
 export type CandidateTab = Tab;
@@ -148,7 +148,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 setLoaded({ candidateId: r.candidateId, files: [], error: res.error });
                 return;
             }
-            setLoaded({ candidateId: r.candidateId, files: res.data.files, error: '' });
+            setLoaded({ candidateId: r.candidateId, files: res.data.files, referralName: res.data.referralName, error: '' });
             if (res.data.files.some(applicationResumePending)) timer = setTimeout(() => void loadFiles(true), 15_000);
             else if (polling) setRefreshNonce(n => n + 1);
         }
@@ -292,6 +292,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         ['Added on', formatDate(r.createdAt)],
         ...(pipeline ? [['Position', pipeline.position.title] as [string, string]] : []),
     ];
+    if (mine?.referralName) facts.push(['Source', `Referral · Referred by ${mine.referralName}`]);
     const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
     const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
     const openJobApplication = (positionId = pipeline?.position.id) => setSendApplication({ positionId });

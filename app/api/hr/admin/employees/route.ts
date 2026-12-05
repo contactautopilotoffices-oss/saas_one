@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { resolveCaller, isCallerError, forbidden, isOrgAdmin, isInternalOrgMember, internalOrgIds } from '@/backend/lib/auth/callerAccess';
 import { isHrAdmin, hrAdminOfProfile } from '@/backend/lib/auth/hrAccess';
+import { allRows } from '@/backend/lib/candidates/paged-rows';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -48,25 +49,19 @@ export async function GET(request: Request) {
         }
 
         // 1. Fetch profiles from employee_profiles table (active profiles only)
-        let query = supabaseAdmin
-            .from('employee_profiles')
-            .select(`
+        const dbProfiles = await allRows<any>((from, to) => {
+            let query = supabaseAdmin.from(orgId ? 'hr_directory_profiles' : 'employee_profiles')
+            .select(orgId ? '*' : `
                 *,
                 user:users!user_id(id, email, full_name, phone, user_photo_url, deleted_at),
                 reporting_manager:users!reporting_manager_id(id, email, full_name, phone, user_photo_url)
             `)
             .or('is_active.eq.true,is_active.is.null')
-            .order('employee_code', { ascending: true });
-
-        if (orgId) {
-            query = query.or(`organization_id.eq.${orgId},organization_id.is.null`);
-        }
-        if (department) {
-            query = query.eq('department', department);
-        }
-
-        const { data: dbProfiles, error: profileErr } = await query;
-        if (profileErr) console.warn('Error querying employee_profiles:', profileErr);
+            .order('employee_code').order('id');
+            if (orgId) query = query.eq('directory_org_id', orgId);
+            if (department) query = query.eq('department', department);
+            return query.range(from, to);
+        });
 
         let profiles = (dbProfiles || []).filter(p => {
             if (p.is_active === false) return false;

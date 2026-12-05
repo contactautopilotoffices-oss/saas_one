@@ -34,7 +34,7 @@ function blockers(row: OnboardingRow, today: string) {
     return {
         pending,
         joining: !row.joining_date || row.joining_date > today ? 'Wait until the joining date.' : null,
-        offer: Boolean(row.offer_id && row.offer_status !== 'joined'),
+        offer: Boolean(row.offer_status && row.offer_status !== 'joined'),
         email: !row.person.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.person.email.trim()),
     };
 }
@@ -67,8 +67,10 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
     const panel = useRef<HTMLElement>(null);
     const rows = queue?.rows ?? [];
     const search = query.trim().toLowerCase();
-    const visible = rows.filter(row => stageOf(row) === stage && [row.person.name, row.person.role, row.person.department]
+    const matching = rows.filter(row => [row.person.name, row.person.role, row.person.department]
         .some(value => value?.toLowerCase().includes(search)));
+    const ready = matching.filter(row => row.ready_member_id);
+    const visible = matching.filter(row => !row.ready_member_id && stageOf(row) === stage);
     const current = visible.find(r => r.id === selected);
 
     useEffect(() => {
@@ -91,7 +93,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         setError('');
         const result = await api<{ row: OnboardingRow }>(PATH, { json: { orgId, ...action } });
         setBusy(false);
-        if (!result.ok) { setError(result.error); notify(result.error, 'error'); return false; }
+        if (!result.ok) { setError(result.error); notify(result.error, 'error'); if (action.action === 'addToOffered') setReload(n => n + 1); return false; }
         const row = result.data.row;
         if (action.action === 'start' || action.action === 'add') {
             setStage(stageOf(row));
@@ -102,10 +104,12 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         }
         setQueue(previous => previous && { ...previous, rows: [
             ...(previous.rows.some(r => r.id === row.id) ? [] : [row]),
-            ...previous.rows.filter(r => action.action !== 'start' || !action.offerId || r.offer_id !== action.offerId || r.id === row.id)
+            ...previous.rows.filter(r => action.action !== 'addToOffered' || r.ready_member_id !== action.memberId)
+                .filter(r => action.action !== 'start' || !action.offerId || r.offer_id !== action.offerId || r.id === row.id)
                 .map(r => r.id === row.id ? row : r),
         ] });
         if (action.action === 'setup') notify(action.finalize ? 'Setup finalized.' : 'Draft saved.', 'success');
+        if (action.action === 'addToOffered') notify(`${row.person.name} added to Offered.`, 'success');
         if (action.action === 'remind') notify('Reminder sent.', 'success');
         if (action.action === 'activate') notify('Employee activated in the directory.', 'success');
         return true;
@@ -149,6 +153,16 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                     <Plus className="h-4 w-4" aria-hidden /> Add candidate
                 </button>}
             </div>
+            {stage === 'offered' && ready.length > 0 && <section className={`${K_CARD} p-4`} aria-label="Ready for offer">
+                <h2 className="font-semibold">Ready for offer ({ready.length})</h2>
+                <ul className="divide-y divide-border">{ready.map(row => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <div><div className="font-semibold">{row.person.name}</div>
+                        <div className="text-sm text-text-secondary">{row.person.role} · Salary discussion completed {formatDate(row.salary_completed_at)}</div>
+                    </div>
+                    <button type="button" className={K_BTN_PRIMARY} disabled={busy}
+                        onClick={() => void save({ action: 'addToOffered', memberId: row.id })}>Add to Offered</button>
+                </li>)}</ul>
+            </section>}
             <div className={current ? 'grid min-w-0 items-start gap-x-4 gap-y-4 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,27rem)]' : undefined}>
                 <div className={`${K_CARD} min-w-0 overflow-hidden`}>
                     {visible.length === 0 ? <EmptyBlock icon={ClipboardCheck} title={search ? 'No matching candidates' : 'No candidates in this stage'}>
