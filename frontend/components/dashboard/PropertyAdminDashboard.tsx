@@ -895,7 +895,12 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                                     ))}
                                 </div>
                                 {reportsView === 'overview' ? (
-                                    <PropertyOverviewReport propertyId={property.id} propertyName={property.name} />
+                                    <PropertyOverviewReport
+                                        {...(property.id === 'all' && isElevatedRole && property.organization_id
+                                            ? { orgId: property.organization_id }
+                                            : { propertyId: property.id })}
+                                        propertyName={property.name}
+                                    />
                                 ) : (
                                     <ImportReportsView
                                         propertyId={property.id}
