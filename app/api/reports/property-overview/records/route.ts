@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
-import { guardOrg, guardProperty } from '@/backend/lib/auth/callerAccess';
+import { reportProperties } from '@/backend/lib/reports/propertyOverviewScope';
 import { isMissingRelation } from '@/backend/lib/commandCenter/access';
 
 /**
  * GET /api/reports/property-overview/records
- *   ?propertyId=<uuid> | orgId=<uuid>
+ *   ?propertyId=<uuid>|all or orgId=<uuid>
  *   &from=YYYY-MM-DD&to=YYYY-MM-DD
  *   &module=tickets|sop|ppm|procurement|requisitions|petty_cash
  *   &filter=<bucket>   (see FILTERS below; default "all")
@@ -116,28 +116,16 @@ export async function GET(request: NextRequest) {
     const dayCount = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
     if (dayCount > MAX_DAYS) return NextResponse.json({ error: `Range must be at most ${MAX_DAYS} days` }, { status: 400 });
 
-    // Scope, with the same guards as the report.
-    let properties: { id: string; name: string }[] = [];
-    if (propertyId) {
-        const denied = await guardProperty(request, propertyId);
-        if (denied) return denied;
-        const { data } = await supabaseAdmin.from('properties').select('id, name').eq('id', propertyId).maybeSingle();
-        if (!data) return NextResponse.json({ error: 'Property not found' }, { status: 404 });
-        properties = [{ id: String(data.id), name: String(data.name) }];
-    } else {
-        const orgId = orgIdParam as string;
-        const denied = await guardOrg(request, orgId);
-        if (denied) return denied;
-        const { data } = await supabaseAdmin.from('properties').select('id, name, is_active').eq('organization_id', orgId).order('name');
-        properties = ((data || []) as Row[]).filter(p => p.is_active !== false).map(p => ({ id: str(p.id), name: str(p.name) }));
-        if (!properties.length) return NextResponse.json({ error: 'No active properties in this organisation' }, { status: 404 });
-    }
-    // Optional narrowing to one property inside an organisation report.
+    let properties = await reportProperties(request, propertyId, orgIdParam);
+    if (properties instanceof NextResponse) return properties;
+    const multi = !propertyId || propertyId === 'all';
     const only = sp.get('onlyProperty');
-    if (only && properties.some(p => p.id === only)) properties = properties.filter(p => p.id === only);
+    if (only) {
+        properties = properties.filter(p => p.id === only);
+        if (!properties.length) return NextResponse.json({ error: 'Property outside this report' }, { status: 403 });
+    }
     const ids = properties.map(p => p.id);
     const nameOf = new Map(properties.map(p => [p.id, p.name]));
-    const multi = !propertyId;
 
     const fromTs = `${from}T00:00:00${IST_OFFSET}`;
     const toTsExclusive = `${addDays(to, 1)}T00:00:00${IST_OFFSET}`;
@@ -371,5 +359,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
         module: mod, filter, range: { from, to }, columns, rows: out, links,
         total, shown: out.length, truncated: total > out.length,
-    }, { headers: { 'Cache-Control': 'private, max-age=30' } });
+    }, { headers: { 'Cache-Control': multi ? 'private, no-store' : 'private, max-age=30' } });
 }
