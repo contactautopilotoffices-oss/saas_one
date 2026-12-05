@@ -349,7 +349,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
             {pasteOpen && (
                 <section id="pos-paste-panel" aria-label="Paste a job description" className="space-y-2 rounded-[18px] border border-border-subtle bg-surface px-5 py-4 shadow-[var(--w-shadow)]">
                     <label htmlFor="pos-paste" className="block text-sm font-semibold text-text-primary">Job description</label>
-                    <textarea id="pos-paste" rows={5} value={pasteText} onChange={e => setPasteText(e.target.value)} maxLength={20000} className={`${INPUT} h-auto min-h-[110px] resize-y py-2.5 leading-relaxed`} placeholder="Paste the job description here" />
+                    <textarea id="pos-paste" rows={8} value={pasteText} onChange={e => setPasteText(e.target.value)} maxLength={20000} className={`${INPUT} h-auto min-h-[110px] resize-y py-2.5 leading-relaxed`} placeholder="Paste the job description here" />
                     <div className="flex items-center gap-x-2">
                         <button type="button" onClick={() => void readJd(pasteText)} disabled={busy || !pasteText.trim()} className={`${BTN_PRIMARY} rounded-lg font-semibold ${FOCUS}`}>{busy && <Spinner />}Read it into the form</button>
                         <button type="button" onClick={() => setPasteOpen(false)} className={`${BTN_SECONDARY} rounded-lg font-semibold ${FOCUS}`}>Cancel</button>

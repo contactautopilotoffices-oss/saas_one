@@ -130,7 +130,7 @@ export function EraseCandidateDialog({ orgId, candidate, recordIds, onClose, onE
             footer={<><button type="button" onClick={onClose} disabled={busy} className={BTN_GHOST}>Cancel</button>
                 <button type="button" onClick={() => void remove()} disabled={busy || !reason.trim()} className={BTN_DANGER_FILLED}>{busy && <Spinner />}{error ? 'Finish removal' : ERASE_CANDIDATE_LABEL}</button></>}>
             <label className={LABEL} htmlFor="candidate-erasure-reason">Reason for erasure</label>
-            <input id="candidate-erasure-reason" value={reason} onChange={e => setReason(e.target.value)} disabled={busy} maxLength={500} className={`${INPUT} mt-1`} />
+            <textarea rows={4} id="candidate-erasure-reason" value={reason} onChange={e => setReason(e.target.value)} disabled={busy} maxLength={500} className={`${INPUT} mt-1`} />
             {busy && remaining && <p role="status" className="mt-2 text-sm">Processed {progress} of {remaining.length}</p>}
             {error && <p role="alert" className="mt-2 text-sm text-error">{error}</p>}
         </Dialog>

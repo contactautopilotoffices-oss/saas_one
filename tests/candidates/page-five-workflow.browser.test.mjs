@@ -9,13 +9,15 @@ import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 
-test('selection, approval, salary discussion and LOI controls work on desktop and phone', { timeout: 120000 }, async () => {
+for (const controlsOnly of [true, false]) test(controlsOnly ? 'direct hiring, approval recipients, writing fields and dialog buttons on desktop and phone' : 'selection, approval, salary discussion and LOI controls work on desktop and phone', { timeout: 120000 }, async () => {
     const bundle = await build({ stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
 import PositionForm from './frontend/components/candidates/PositionForm';
 import {ScheduleInterviewForm} from './frontend/components/candidates/InterviewScheduler';
 import HiringManagerCandidates from './frontend/components/recruitment/HiringManagerCandidates';
 import {CandidateOffers} from './frontend/components/candidates/OffersView';
 import CandidateApproval from './frontend/components/candidates/CandidateApproval';
+import OutreachView from './frontend/components/candidates/OutreachView';
+import {ClearActivityButton} from './frontend/components/candidates/PrivacyControls';
 import ApprovalFormSettings from './frontend/components/candidates/ApprovalFormSettings';
 import ApplyPage from './app/apply/[token]/page';
 import {DEFAULT_STAGES} from './backend/lib/candidates/stage-list';
@@ -23,7 +25,7 @@ import {UiProvider} from './frontend/components/candidates/ui';
 const position={id:'position',title:'Engineer',department:'Operations',location:'Mumbai',status:'open',interviewRounds:['Manager','HR'],filters:{expMin:0,expMax:1},prefer:{},openings:1,approvedRequest:{openings:1,hasExperience:true}};
 const record={id:'application',candidateId:'candidate',fullName:'Candidate',email:'candidate@example.test'};
 const application = Promise.resolve({ token: 'demo' });
-createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}>{location.pathname==='/position' ? <PositionForm open orgId="org" position={position} onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/slots' ? <ScheduleInterviewForm orgId="org" position={position} record={record} member={{stage:'l1_pending'}} stages={DEFAULT_STAGES} onCancel={()=>{}} onSaved={()=>{}}/> : location.pathname==='/offer' ? <CandidateOffers orgId="org" record={record} interviews={[{id:'interview',positionId:'position',positionTitle:'Engineer',status:'done',scorecards:[]}]}/> : location.pathname==='/approval' ? <CandidateApproval orgId="org" record={{...record,currentAnnualCtc:480000,currentInhand:22000}} nonce={0} onChanged={()=>{}}/> : location.pathname==='/approval-settings' ? <ApprovalFormSettings orgId="org"/> : location.pathname==='/application' ? <ApplyPage params={application}/> : <HiringManagerCandidates orgId="org"/>}</UiProvider>);`, resolveDir: process.cwd(), loader: 'tsx' },
+createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}>{location.pathname==='/templates' ? <OutreachView orgId="org"/> : location.pathname==='/direct' ? <PositionForm open orgId="org" onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/clear' ? <ClearActivityButton record={record} orgId="org" onCleared={()=>{}}/> : location.pathname==='/position' ? <PositionForm open orgId="org" position={position} onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/slots' ? <ScheduleInterviewForm orgId="org" position={position} record={record} member={{stage:'l1_pending'}} stages={DEFAULT_STAGES} onCancel={()=>{}} onSaved={()=>{}}/> : location.pathname==='/offer' ? <CandidateOffers orgId="org" record={record} interviews={[{id:'interview',positionId:'position',positionTitle:'Engineer',status:'done',scorecards:[]}]}/> : location.pathname==='/approval' ? <CandidateApproval orgId="org" record={{...record,currentAnnualCtc:480000,currentInhand:22000}} nonce={0} onChanged={()=>{}}/> : location.pathname==='/approval-settings' ? <ApprovalFormSettings orgId="org"/> : location.pathname==='/application' ? <ApplyPage params={application}/> : <HiringManagerCandidates orgId="org"/>}</UiProvider>);`, resolveDir: process.cwd(), loader: 'tsx' },
         bundle: true, write: false, format: 'iife', tsconfig: resolve('tsconfig.json'), define: { 'process.env': '{}' },
         plugins: [{ name: 'skip-recording-ui', setup(builder) {
             builder.onResolve({ filter: /^(next\/dynamic|.*\/(VideoCall|MeetingRecorder|MeetingReview|CallInsightsView))$/ }, args => ({ path: args.path, namespace: 'stub' }));
@@ -40,7 +42,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             response.setHeader('Content-Type', 'font/ttf');
             return response.end(manrope);
         }
-        const approval = request.url === '/approval';
+        const approval = ['/approval','/direct','/clear','/templates'].includes(request.url);
         response.setHeader('Content-Type', 'text/html');
         response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">${approval ? `<style>${popupCss}</style>` : ''}<div id="root"${approval ? ' data-recruitment-workspace' : ''}></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
     });
@@ -54,11 +56,23 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             let saved;
             let applicationAnswers;
             let fields = [{ key: 'candidateName', label: 'Candidate Name', visible: true, required: true }, { key: 'reason', label: 'Reason', visible: true, required: false }];
-            const workflow = { positions: [{ memberId: 'member', positionId: 'position', title: 'Engineer', stage: 'pending_approval', stageName: 'Pending Approval',
-                raiser: 'Hiring Manager', packet: null, testReviews: [], defaults: { profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
+            const workflow = { company: 'Example Company', offerEmail: { subject: 'Offer letter for {{role}}', body: 'Dear {{candidate_name}}, your offer letter is attached.' }, positions: [{ memberId: 'member', positionId: 'position', title: 'Engineer', stage: 'pending_approval', stageName: 'Pending Approval',
+                raiser: 'Hiring Manager', raiserId: 'manager', packet: null, testReviews: [], defaults: { profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
             const approval = workflow.positions[0];
             await page.route('**/api/**', route => {
                 const req = new URL(route.request().url());
+                if (req.pathname.endsWith('/outreach/campaigns')) return route.fulfill({ json: {campaigns:[]} });
+                if (req.pathname.endsWith('/outreach/settings')) {
+                    if (route.request().method() === 'PATCH') {
+                        saved = route.request().postDataJSON();
+                        return route.fulfill({json: {settings:saved.settings}});
+                    }
+                    return route.fulfill({json: {placeholders:{role:'Position title'}, targets:{}, settings:{assignment:{library:[]}, deadlines:{}, templates:[
+                        {id:'email_loi',name:'Letter of intent',channel:'email',subject:'Offer for {{role}}',body:'Dear candidate'},
+                        {id:'email_candidate_approval',name:'Candidate approval request',channel:'email',subject:'Approval request',body:'Please review this candidate.'},
+                    ]}}});
+                }
+                if (req.pathname === '/api/candidates/application/actions') return route.fulfill({ json: {positions:[{id:'position',title:'Engineer',location:'Mumbai'}]} });
                 if (req.pathname === '/api/public/apply/demo') {
                     if (route.request().method() === 'POST') {
                         applicationAnswers = JSON.parse(/name="answers"\r\n\r\n([^\r]+)\r\n/.exec(route.request().postData())[1]);
@@ -85,7 +99,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     saved = route.request().postDataJSON();
                     if (saved.action === 'request' && saved.target === 'tech') approval.testReviews = [{ id: 'test-request', reviewer_name: 'Tech Reviewer',
                         state: 'changes', review_reason: 'Check gross salary', revision: { reviewerId: 'tech', details: saved.details } }];
-                    if (saved.action === 'request' && saved.target === 'raiser') approval.packet = { id: 'request', state: 'pending', reviewer: 'Hiring Manager', details: saved.details };
+                    if (saved.action === 'request' && saved.target === 'member') approval.packet = { id: 'request', state: 'pending', reviewer: 'Hiring Manager', details: saved.details };
                     if (saved.action === 'draft') approval.packet.salaryDraft = { ...saved.compensation, id: 'draft', savedAt: '2026-12-01T08:00:00Z',
                         lines: { 'Basic pay': 11632, 'Personal allowance': 18368, 'Employee PF': 1892, 'Professional tax': 200, 'Employer PF': 29496 } };
                     if (saved.action === 'share') Object.assign(approval.packet, { meetingAt: new Date(saved.meetingAt + ':00+05:30').toISOString(), meetingUrl: 'https://app.test/guest/meeting' });
@@ -126,9 +140,62 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 if (route.request().url().includes('slots=1')) return route.fulfill({ json: { slots: ['2026-12-01T11:00'] } });
                 if (route.request().url().includes('/candidates/offers')) return route.fulfill({ json: { offers: [], canManageOffers: true } });
                 if (route.request().url().includes('hiring-manager')) return route.fulfill({ json: { positions: [{ id: 'position', title: 'Engineer', status: 'open', candidates: [{ memberId: 'member', name: 'Candidate', stage: 'on_hold', stageName: 'On hold', reviewStage: 'final_select', canDecide: true, interviews: [] }] }] } });
-                return route.fulfill({ json: { people: [] } });
+                return route.fulfill({ json: { people: [{id:'manager', name:'Hiring Manager'}, {id:'finance',name:'Finance Lead'}] } });
             });
             const base = `http://127.0.0.1:${server.address().port}`;
+            if (controlsOnly) {
+                await page.goto(`${base}/direct`);
+                const direct = page.getByRole('dialog', {name:'New position'});
+                await direct.locator('#pos-title').fill('Facilities coordinator');
+                const posted = page.waitForRequest(req => req.method() === 'POST' && new URL(req.url()).pathname === '/api/candidates/positions');
+                await direct.getByRole('button', {name:'Save position'}).click();
+                const positionInput = (await posted).postDataJSON();
+                assert.equal(positionInput.title, 'Facilities coordinator');
+                assert.equal(positionInput.requisitionId, undefined);
+                await page.goto(`${base}/clear`);
+                await page.getByRole('button', {name:'Clear activity…'}).click();
+                const clear = page.getByRole('dialog');
+                await clear.getByRole('button', {name:'Clear activity and remove from positions'}).waitFor();
+                const bounds = await clear.boundingBox();
+                for (const name of ['Cancel','Clear activity and remove from positions']) {
+                    const button = await clear.getByRole('button', {name,exact:true}).boundingBox();
+                    assert.ok(button.x >= bounds.x && button.x + button.width <= bounds.x + bounds.width + 1);
+                }
+                await clear.getByRole('button', {name:'Cancel'}).click();
+                await page.goto(`${base}/approval`);
+                const summary = page.getByRole('region', { name: 'Approval & Offer', exact: true });
+                await summary.getByRole('button', { name:'Request approval',exact:true }).click();
+                const request = page.getByRole('dialog', { name:'Candidate approval details' });
+                const reason = request.getByRole('textbox', {name:'Reason',exact:true});
+                const initialHeight = await reason.evaluate(el => el.clientHeight);
+                assert.ok(initialHeight >= 80);
+                await reason.fill(Array(10).fill('A complete line of hiring context.').join('\n'));
+                assert.ok(await reason.evaluate(el => el.clientHeight) > initialHeight);
+                await request.getByRole('option', { name:'Hiring Manager · Requisition raiser' }).waitFor({state:'attached'});
+                const recipient = request.getByLabel('Send approval to');
+                assert.equal(await recipient.inputValue(), 'member:manager');
+                await recipient.selectOption('member:finance');
+                await request.getByRole('button', {name:'Send approval request',exact:true}).click();
+                await summary.getByText('Awaiting approval', {exact:true}).waitFor();
+                assert.equal(saved.reviewerId, 'finance');
+                Object.assign(approval.packet, {state:'approved',meetingAt:'2026-12-15T06:00:00Z',meetingUrl:'https://app.test/guest/meeting'});
+                await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+                const join = summary.getByRole('link', {name:'Join salary discussion'});
+                assert.equal(await join.getAttribute('href'), 'https://app.test/guest/meeting');
+                assert.ok((await join.boundingBox()).height >= 32);
+                await page.goto(`${base}/templates`);
+                await page.getByRole('button', {name:'Templates',exact:true}).click();
+                await page.getByLabel('Template to edit').selectOption('email_candidate_approval');
+                await page.getByLabel('Subject', {exact:true}).fill('Approval requested for {{role}}');
+                await page.getByLabel('Button label', {exact:true}).fill('Review application');
+                await page.getByText('Preview with sample details', {exact:true}).click();
+                await page.getByText('Approval requested for Facilities Manager', {exact:true}).waitFor();
+                const patch = page.waitForRequest(req => req.method() === 'PATCH' && req.url().includes('/outreach/settings'));
+                await page.getByRole('button', {name:/^Save/}).click();
+                assert.equal((await patch).postDataJSON().settings.templates[1].buttonLabel,'Review application');
+                await page.close();
+                continue;
+            }
             await page.goto(`${base}/position`);
             await page.getByRole('button', { name: 'Paste a JD', exact: true }).click();
             await page.getByLabel('Job description text').fill('Contract design role.');
@@ -194,7 +261,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             const frame = await requestPopup.boundingBox();
             const footer = await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).boundingBox();
             assert.ok(frame.width < width && footer.y + footer.height < 1000, 'the popup fits the viewport and keeps Submit visible');
-            await requestPopup.getByRole('option', { name: 'Requisition raiser · Hiring Manager', exact: true }).waitFor({ state: 'attached' });
+            await requestPopup.getByRole('option', { name: 'Hiring Manager · Requisition raiser', exact: true }).waitFor({ state: 'attached' });
             await requestPopup.getByLabel('Send approval to').selectOption({ label: 'Tech Reviewer' });
             await requestPopup.getByRole('button', { name: 'Test approval', exact: true }).click();
             await requestPopup.waitFor({ state: 'detached' });
@@ -213,9 +280,12 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
             await requestPopup.getByLabel('Performance bonus (₹/year)', { exact: true }).fill('30000');
             await requestPopup.getByLabel('Joining bonus (one-time) (₹)', { exact: true }).fill('10000');
+            assert.equal(await requestPopup.getByLabel('Send approval to').inputValue(), 'member:manager');
+            await requestPopup.getByLabel('Send approval to').selectOption('member:finance');
             await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).click();
             await summary.getByText('Awaiting approval', { exact: true }).waitFor();
-            assert.equal(saved.target, 'raiser');
+            assert.equal(saved.target, 'member');
+            assert.equal(saved.reviewerId, 'finance');
             approval.packet.state = 'changes'; approval.packet.reviewReason = 'Confirm joining location';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             const changes = summary.getByRole('region', { name: 'Approval changes requested', exact: true });

@@ -410,7 +410,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                     {field('Target joining date', 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />)}
                 </div></FormGroup>
                 <FormGroup step={3} title="Job description"><div className="space-y-3">
-                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={6} className={K_AREA} />)}
+                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
                     <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
                     <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
                     <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>

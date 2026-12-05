@@ -1081,6 +1081,7 @@ export interface InterviewAnalysis {
 }
 
 export interface Interview {
+  kind?: "salary";
   /** The history entry's id. */
   id: string;
   positionId: string | null;

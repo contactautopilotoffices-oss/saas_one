@@ -1,3 +1,4 @@
+import { workflowEmail } from './workflow-email';
 /**
  * Requisition alerts, reminders and escalation (owner 2026-11-17; Stage 2 of the Recruitment Module spec: "task plus
  * email and WhatsApp alert to the approver; reminder at 24 h and 48 h; escalation at 72 h").
@@ -209,9 +210,12 @@ async function deliver(client: SupabaseClient, orgId: string, deps: NotifyDeps, 
     deps.deferDelivery(() => deliver(client, orgId, { ...deps, deferDelivery: undefined }, r, kind, level, to, subject, html));
     return;
   }
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   for (const email of [...new Set(to.emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]) {
     try {
-      await deps.sendEmail(email, subject, html);
+      const mail = workflowEmail(outreach, `request_${kind}`, subject, html, { url: `${deps.appUrl}/${orgId}/hiring-requests`, label: 'Open hiring request' },
+        { role: r.roleTitle, department: r.department, recruiter_name: r.raisedByName });
+      await deps.sendEmail(email, mail.subject, mail.html);
       await note(client, orgId, r.id, kind, level, "email", email, true, null);
     } catch (error) {
       await note(client, orgId, r.id, kind, level, "email", email, false, error instanceof Error ? error.message : String(error));
@@ -242,7 +246,7 @@ async function notifyAwaiting(client: SupabaseClient, orgId: string, deps: Notif
     <p>Hello ${esc(firstName(approver?.name ?? null))},</p>
     <p>${reminder ? `This hiring request has waited the configured reminder period for your decision as ${APPROVAL_LEVEL_LABELS[level]}.` : `A hiring request needs your decision as ${APPROVAL_LEVEL_LABELS[level]}.`}</p>
     ${summaryHtml(r)}
-    ${link ? `<p style="margin-top:16px"><a href="${esc(link)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Review and decide</a></p><p style="color:#64748b;font-size:12px">The link works once, for 7 days, without signing in. You can also decide from the app under Hiring requests.</p>` : `<p>Open the app and go to Hiring requests to decide.</p>`}`;
+    ${link ? `<p style="margin-top:16px"><a href="${esc(link)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Review and decide</a></p><p style="color:#64748b;font-size:12px">The link works once, for 7 days. Sign in with the assigned account. You can also decide from the app under Hiring requests.</p>` : `<p>Open the app and go to Hiring requests to decide.</p>`}`;
   const params = [firstName(approver?.name ?? null), r.requisitionNo ?? "", r.roleTitle, r.raisedByName ?? "", link ?? `${deps.appUrl}/dashboard?tab=grievance&hr=hiring`];
   const campaign = reminder ? CAMPAIGNS.reminder : CAMPAIGNS.awaiting;
   await deliver(client, orgId, deps, r, kind, level, {
@@ -345,12 +349,15 @@ async function notifyStillNeeded(client: SupabaseClient, orgId: string, deps: No
 }
 
 /** Owner 2026-11-21: a recruiter is told when they are assigned to a position (Recruitment → Positions). */
-export async function notifyRecruiterAssigned(client: SupabaseClient, position: { id: string; title: string }, recruiterId: string, byName: string | null, deps: Pick<NotifyDeps, "sendEmail"> = defaultNotifyDeps()): Promise<void> {
+export async function notifyRecruiterAssigned(client: SupabaseClient, orgId: string, position: { id: string; title: string }, recruiterId: string, byName: string | null, deps: Pick<NotifyDeps, "sendEmail" | "appUrl"> = defaultNotifyDeps(orgId)): Promise<void> {
   const recruiter = (await people(client, [recruiterId])).get(recruiterId);
   if (!recruiter?.email) return;
   try {
-    await deps.sendEmail(recruiter.email, `You are the recruiter for ${position.title}`, `<p>Hello ${esc(firstName(recruiter.name))},</p>
-      <p>${esc(byName ?? "HR")} made you the recruiter for <strong>${esc(position.title)}</strong>. You will find it under Recruitment → Positions.</p>`);
+    const { outreach } = await loadRecruitmentConfig(client, orgId);
+    const mail = workflowEmail(outreach, 'recruiter_assigned', `You are the recruiter for ${position.title}`, `<p>Hello ${esc(firstName(recruiter.name))},</p>
+      <p>${esc(byName ?? "HR")} made you the recruiter for <strong>${esc(position.title)}</strong>. You will find it under Recruitment → Positions.</p>`,
+      { url: `${deps.appUrl}/${orgId}/recruitment?view=positions`, label: 'Open positions' }, { role: position.title });
+    await deps.sendEmail(recruiter.email, mail.subject, mail.html);
   } catch (error) {
     console.error("[candidates] recruiter alert failed", error);
   }

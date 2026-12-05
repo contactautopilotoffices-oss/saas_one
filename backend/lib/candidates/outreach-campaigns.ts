@@ -1,3 +1,4 @@
+import { emailLayout, textHtml } from './workflow-email';
 import {logMessage} from "./audit";
 /**
  * Bulk and automatic outreach (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000002):
@@ -54,7 +55,7 @@ function fail(what: string, error: { code?: string; message?: string }): never {
 export interface CampaignSenders {
   whatsapp: (o: { phone: string; campaignName: string; templateParams: string[]; userName?: string }) => Promise<{ success: boolean; error?: string; providerReference?: string }>;
   /** Sends one email from the connected mailbox; throws on failure (`rejected`: the provider refused it for sure). */
-  email: (o: { connectionId: string; to: string; subject: string; body: string }) => Promise<{ messageId: string | null; threadId: string | null; from: string }>;
+  email: (o: { connectionId: string; to: string; subject: string; body: string; action: { url: string | null; label?: string }; company: string }) => Promise<{ messageId: string | null; threadId: string | null; from: string }>;
   now?: () => Date;
 }
 
@@ -69,7 +70,7 @@ export function defaultCampaignSenders(client: SupabaseClient, orgId: string): C
       const [{ connection, grant }, { ZohoMailService }] = await Promise.all([import("./resume-mail"), import("@/backend/services/zohoMailService")]);
       const c = await connection(client, orgId, o.connectionId);
       if (!c.active || !c.can_send || !c.refresh_token_enc) throw new CandidateActionError(409, "The mailbox is not connected for sending.");
-      const sent = await ZohoMailService.sendMessageWithGrant(grant(c, client), { from: c.address, to: o.to, subject: o.subject, body: o.body });
+      const sent = await ZohoMailService.sendMessageWithGrant(grant(c, client), { from: c.address, to: o.to, subject: o.subject, html: true, body: emailLayout(o.company, o.subject, textHtml(o.body), [{ url: o.action.url || `mailto:${c.address}`, label: o.action.label || (o.action.url ? "View application" : "Contact recruitment") }]) });
       return { ...sent, from: c.address };
     },
   };
@@ -303,7 +304,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
   if (gaps.length) return skip(`Missing ${gaps.join(", ")} for the template.`);
   if (!c.mail_connection_id) return skip("No mailbox chosen for sending.");
   try {
-    const sent = await senders.email({ connectionId: c.mail_connection_id, to: emailKey as string, subject: subject.text.replace(/[\r\n]+/g, " ").slice(0, 250), body: body.text });
+    const sent = await senders.email({ connectionId: c.mail_connection_id, to: emailKey as string, subject: subject.text.replace(/[\r\n]+/g, " ").slice(0, 250), body: body.text, action: { url: linkUrl, label: template.buttonLabel }, company: settings.companyName });
     await finish(client, row.id, { status: "sent", sent_at: new Date().toISOString(), recipient: emailKey, link_id: linkId, provider_ref: sent.messageId });
     await markContacted(client, orgId, row.candidate_id);
     // The Email tab shows it with the rest of the mailbox's mail.

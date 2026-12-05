@@ -95,7 +95,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [people, setPeople] = useState<Person[] | null>(null);
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: '1' })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization' })}`, { signal: ctrl.signal }).then(res => {
             if (!ctrl.signal.aborted) setPeople(res.ok ? res.data.people : []);
         });
         return () => ctrl.abort();
@@ -242,7 +242,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
 
             <FormGroup step={3} title="The invite">
             <label className="block"><span className={K_FORM_LABEL}>Note <span className="font-medium normal-case tracking-normal text-text-tertiary">· optional, for the interviewers and the history</span></span>
-                <input value={note} onChange={e => setNote(e.target.value)} maxLength={REMARK_MAX} placeholder="What this round should check" className={`${INPUT} mt-1`} />
+                <textarea rows={4} value={note} onChange={e => setNote(e.target.value)} maxLength={REMARK_MAX} placeholder="What this round should check" className={`${INPUT} mt-1`} />
             </label>
             {choices.length > 0 && (
                 <label className="mt-2 block"><span className={K_FORM_LABEL}>Also move to <span className="font-medium normal-case tracking-normal text-text-tertiary">· optional</span></span>
@@ -362,6 +362,11 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
         <ul className="space-y-2.5">
             {list.map(i => {
                 const ahead = Date.parse(`${i.at}:00+05:30`) > (state?.at ?? 0) - 3 * 3_600_000;
+                if (i.kind === 'salary') return <li key={i.id} className={`${CARD} px-4 py-3`}>
+                    <strong className="text-sm">Salary discussion · {interviewWhen(i.at)}</strong>
+                    <p className="text-sm text-text-secondary">{i.positionTitle}</p>
+                    {ahead && i.joinUrl && <a href={i.joinUrl} className={`${BTN_PRIMARY} mt-2`} target="_blank" rel="noreferrer">Join salary discussion</a>}
+                </li>;
                 const summary = i.meeting?.summary;
                 const analysis = i.analysis ?? null;
                 const analysisWorking = analysis && ['uploaded', 'transcribing', 'analysing'].includes(analysis.status);
@@ -564,7 +569,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
             {moving && (
                 <div className={`${WELL} mt-2 flex flex-wrap items-end gap-2 px-3 py-2.5`}>
                     <label className="text-xs text-text-secondary">New time (IST)<input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1 h-9`} /></label>
-                    <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Why (optional)<input value={reason} onChange={e => setReason(e.target.value)} maxLength={300} className={`${INPUT} mt-1 h-9`} /></label>
+                    <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Why (optional)<textarea rows={4} value={reason} onChange={e => setReason(e.target.value)} maxLength={300} className={`${INPUT} mt-1 h-9`} /></label>
                     <button type="button" onClick={() => void patch({ reschedule: at, reason: reason || undefined }, 'Moved')} disabled={busy || !at} className={BTN_PRIMARY}>{busy && <Spinner />}Move and tell everyone</button>
                 </div>
             )}

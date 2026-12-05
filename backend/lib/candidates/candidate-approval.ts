@@ -1,3 +1,4 @@
+import { workflowEmail, textHtml } from './workflow-email';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
@@ -111,7 +112,7 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
       ? (await managerReviews(client, orgId, position.id)).find(r => r.meta.memberId === member.id && r.meta.reviewStage === 'final_select' && r.meta.decision === 'select') : null;
     const raiser = requisition?.raised_by_name || (requisition?.raised_by ? (await people(client, [requisition.raised_by]))[0]?.name : null);
     return { memberId: member.id, positionId: position.id, title: position.title, stage: member.stage, stageName: stageName(stages, member.stage),
-      raiser: raiser ?? null, packet: packet ? toPacket(packet) : null,
+      raiser: raiser ?? null, raiserId: requisition?.raised_by ?? null, packet: packet ? toPacket(packet) : null,
       testReviews: testRows.filter(review => review.member_id === member.id).map(({ id, reviewer_name, state, review_reason, reviewer_id, details }) => ({
         id, reviewer_name, state, review_reason, ...(state === 'changes' ? { revision: { reviewerId: reviewer_id, details: formDetails(details) } } : {}),
       })),
@@ -200,7 +201,7 @@ const compensationSchema = z.object({
     performanceBonus: z.number().min(0).max(1_000_000_000).optional(), joiningBonus: z.number().min(0).max(1_000_000_000).optional() }),
 });
 const actions = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
+  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'member', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
   z.object({ action: z.literal('draft'), draftId: z.uuid().nullish(), compensation: compensationSchema }),
   z.object({ action: z.literal('share'), meetingAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick the salary discussion date and time.').optional(),
     draftId: z.uuid().nullish(), breakup: z.record(z.string().max(60), z.number().min(0).max(1_000_000_000)).optional(), email: z.boolean(),
@@ -214,10 +215,6 @@ async function step(client: SupabaseClient, member: { id: string }, orgId: strin
   return checked(await client.rpc('recruitment_candidate_step', {
     p_org: orgId, p_member: member.id, p_latest: latest, p_action: action, p_by: by?.id ?? null, p_name: by?.name ?? null, p_values: values,
   })) as string | null;
-}
-
-function reviewEmail(name: string, url: string, link = 'Open candidate profile', reason?: string) {
-  return `<p>${esc(name)}</p>${reason ? `<p style="white-space:pre-wrap">${esc(reason)}</p>` : ''}<p><a href="${esc(url)}">${esc(link)}</a></p>`;
 }
 
 export interface ApprovalWorkflowDeps extends FlowDeps {
@@ -271,26 +268,31 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
       percentageHike: hike === null ? '' : String(Math.round(hike)), replacementOf: input.details.replacementOf ?? input.details.replacement, _form: fields };
     const missing = fields.find(field => field.visible && field.required && !details[field.key]?.trim());
     if (missing) throw new CandidateActionError(400, `Fill in ${missing.label}.`);
-    const positionTitle = input.channels.whatsapp ? (await getPosition(client, orgId, member.position_id)).title : details.profile;
-    if (input.target !== 'raiser') {
+    const positionTitle = (await getPosition(client, orgId, member.position_id)).title;
+    const context = { candidateName: details.candidateName, positionTitle, details, recruiter: by.name ?? 'Recruitment' };
+    if (input.target === 'hr' || input.target === 'tech') {
       if (!input.reviewerId) throw new CandidateActionError(400, 'Select an individual HR or Tech member for this test.');
       const team = (await approvalTeams(client, orgId, input.reviewerId))[input.target];
       const reviewer = team.find(person => person.id === input.reviewerId);
       if (!reviewer) throw new CandidateActionError(400, 'Select an active HR or Tech member for this test.');
       const token = TEST_PREFIX + newToken();
       const deliver = approvalDelivery(config.outreach, input.channels, reviewer, `${base}/api/recruitment/candidate-approval/${token}`,
-        { candidateName: details.candidateName, positionTitle }, deps, true);
+        context, deps, true);
       checked(await client.from(TEST_TABLE).insert({ organization_id: orgId, member_id: member.id,
         reviewer_id: reviewer.id, reviewer_name: reviewer.name, details, review_hash: hash(token) }));
       return { warnings: await deliver() };
     }
     const req = checked(await client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).eq('position_id', member.position_id)
       .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle());
-    const reviewer = (await people(client, req?.raised_by ? [req.raised_by] : []))[0];
-    if (!reviewer) throw new CandidateActionError(400, 'Link a requisition with a requester before sending a live approval.');
+    const reviewerId = input.target === 'member' ? input.reviewerId : req?.raised_by;
+    if (!reviewerId) throw new CandidateActionError(400, 'Choose the person who should review this candidate.');
+    const active = checked(await client.from('organization_memberships').select('user_id').eq('organization_id', orgId)
+      .eq('user_id', reviewerId).eq('is_active', true).limit(1).maybeSingle());
+    const reviewer = active && (await people(client, [reviewerId]))[0];
+    if (!reviewer) throw new CandidateActionError(400, 'Choose an active reviewer in this organization.');
     const token = newToken();
     const url = `${base}/api/recruitment/candidate-approval/${token}`;
-    const deliver = approvalDelivery(config.outreach, input.channels, reviewer, url, { candidateName: details.candidateName, positionTitle }, deps);
+    const deliver = approvalDelivery(config.outreach, input.channels, reviewer, url, context, deps);
     await step(client, member, orgId, expected, 'request', by, { hash: hash(token), requisition: req?.id, reviewer: reviewer.id, reviewerName: reviewer.name, details });
     return { warnings: await deliver() };
   }
@@ -359,8 +361,10 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     if (input.email) {
       const calendar = interviewCalendar(meetingId!, when.toISOString(), 'Salary discussion', meetingUrl ?? '');
       try {
-        await deps.sendEmail(person.email!, 'Your salary discussion', reviewEmail(`Your salary discussion is scheduled for ${istText(when)}.`, url, 'View salary annexure and join the meeting'),
-          [{ ...calendar, filename: 'salary-discussion.ics' }]);
+        const { outreach } = await loadRecruitmentConfig(client, orgId);
+        const mail = workflowEmail(outreach, 'salary_discussion', '', '', { url, label: 'View salary discussion' },
+          { candidate_name: packet.details.candidateName, role: packet.details.profile, interview_time: istText(when) });
+        await deps.sendEmail(person.email!, mail.subject, mail.html, [{ ...calendar, filename: 'salary-discussion.ics' }]);
       }
       catch { warnings.push('Email failed. Copy the link to share it or try again.'); }
     }
@@ -393,7 +397,7 @@ async function contact(client: SupabaseClient, orgId: string, candidateId: strin
 type ApprovalOutreach = Awaited<ReturnType<typeof loadRecruitmentConfig>>['outreach'];
 type Reviewer = Awaited<ReturnType<typeof people>>[number];
 function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels, reviewer: Reviewer, url: string,
-  { candidateName, positionTitle }: { candidateName: string; positionTitle: string }, deps: FlowDeps, test = false) {
+  { candidateName, positionTitle, details, recruiter }: { candidateName: string; positionTitle: string; details: ApprovalDetails; recruiter: string }, deps: FlowDeps, test = false) {
   if (channels.email && !reviewer.email) throw new CandidateActionError(400, 'This reviewer has no email address.');
   const phone = parsePhone(reviewer.phone ?? '').key;
   let whatsapp: Parameters<NonNullable<FlowDeps['sendWhatsApp']>>[0] | null = null;
@@ -405,10 +409,14 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
     if (gaps.length) throw new CandidateActionError(400, 'Complete the approval WhatsApp template first.');
     whatsapp = { phone: `91${phone}`, campaignName: t.campaign, templateParams: params, userName: reviewer.name };
   }
+  const rows = [['Department', details.department], ['Location', details.location], ['Proposed joining date', details.joiningDate]]
+    .filter(([, value]) => value).map(([label, value]) => `<p><strong>${esc(label)}</strong> · ${esc(value)}</p>`).join('');
+  const mail = channels.email && workflowEmail(outreach, test ? 'test_approval' : 'candidate_approval', '', rows,
+    { url, label: 'Review candidate' }, { candidate_name: candidateName, role: positionTitle, reviewer_name: reviewer.name,
+      recruiter_name: recruiter, department: details.department, location: details.location, joining_date: details.joiningDate, approval_link: url });
   return async () => {
     const warnings: string[] = [];
-    if (channels.email) try { await deps.sendEmail(reviewer.email!, test ? 'Test candidate approval' : 'Candidate approval requested',
-      reviewEmail(test ? 'You’ve been invited to test the candidate approval form.' : 'A candidate is awaiting your review.', url, 'Review candidate')); }
+    if (mail) try { await deps.sendEmail(reviewer.email!, mail.subject, mail.html); }
     catch { warnings.push('Approval email failed. You can resend the request from the profile.'); }
     if (whatsapp) try { if (!(await deps.sendWhatsApp!(whatsapp)).success) throw new Error(); }
     catch { warnings.push('Approval WhatsApp failed. You can resend the request from the profile.'); }
@@ -481,9 +489,13 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
       .eq('is_active', true).in('role', [...CANDIDATE_ACCESS_ROLES]));
     const hr = await people(client, (memberships ?? []).map(item => item.user_id));
     const url = `${deps.appUrl}/recruitment?view=pipeline&position=${member.position_id}`;
-    const title = `${message} · ${row.details.candidateName}`;
+    const { outreach } = await loadRecruitmentConfig(client, row.organization_id);
     const attempts = await Promise.allSettled([
-      ...hr.filter(u => u.email).map(u => deps.sendEmail(u.email!, title, reviewEmail(title, url, undefined, result.data.reason))),
+      ...hr.filter(u => u.email).map(async u => {
+        const mail = workflowEmail(outreach, 'approval_response', '', textHtml(result.data.reason), { url, label: 'Open candidate record' },
+          { reviewer_name: u.name, decision: message, role: row.details.profile, candidate_name: row.details.candidateName });
+        await deps.sendEmail(u.email!, mail.subject, mail.html);
+      }),
       ...(!link.test || advanced ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
     ]);
     if (attempts.some(attempt => attempt.status === 'rejected')) console.error('[candidates] Some approval notifications failed');

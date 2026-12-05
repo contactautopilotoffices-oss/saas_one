@@ -1,3 +1,4 @@
+import { workflowEmail } from './workflow-email';
 /**
  * The interview page (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000003): /interview/<token>.
  *   "Interview invites should include position, location, JD, company profile and interview link"; "reminders should
@@ -106,7 +107,7 @@ export async function publicInterview(client: SupabaseClient, token: string, now
  * The candidate's answer. Yes or No (with an optional note), changeable until the interview's time. A "No" emails the
  * person who booked it. Recorded in the candidate's history.
  */
-export async function rsvpInterview(client: SupabaseClient, token: string, input: { answer: unknown; note?: unknown }, deps: { sendEmail?: (to: string, subject: string, html: string) => Promise<void>; now?: () => Date } = {}): Promise<"yes" | "no"> {
+export async function rsvpInterview(client: SupabaseClient, token: string, input: { answer: unknown; note?: unknown }, deps: { appUrl?: string; sendEmail?: (to: string, subject: string, html: string) => Promise<void>; now?: () => Date } = {}): Promise<"yes" | "no"> {
   const answer = input.answer === "yes" || input.answer === "no" ? input.answer : null;
   if (!answer) throw new CandidateActionError(400, "Choose Yes or No.");
   const note = typeof input.note === "string" ? input.note.trim().slice(0, 500) || null : null;
@@ -133,8 +134,11 @@ export async function rsvpInterview(client: SupabaseClient, token: string, input
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
     if (email) {
       try {
-        await deps.sendEmail(email, `${name} cannot attend the ${row.round ?? ""} interview · ${istWhen(new Date(row.at))}`.replace(/\s+/g, " "),
-          `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p><strong>${esc(name)}</strong> said they cannot attend the ${esc(row.round ?? "")} interview on ${esc(istWhen(new Date(row.at)))}.</p>${note ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px">${esc(note)}</p>` : ""}<p>Open the candidate's Interviews tab in Recruitment to reschedule or cancel it.</p></div>`);
+        const { outreach } = await loadRecruitmentConfig(client, row.organization_id);
+        const mail = workflowEmail(outreach, 'rsvp_declined', `${name} cannot attend the ${row.round ?? ""} interview · ${istWhen(new Date(row.at))}`.replace(/\s+/g, " "),
+          `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p><strong>${esc(name)}</strong> said they cannot attend the ${esc(row.round ?? "")} interview on ${esc(istWhen(new Date(row.at)))}.</p>${note ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px">${esc(note)}</p>` : ""}<p>Open the candidate's Interviews tab in Recruitment to reschedule or cancel it.</p></div>`,
+          { url: `${APP_URL || deps.appUrl}/${row.organization_id}/recruitment?view=interviews`, label: 'Open interviews' }, { candidate_name: name, round: row.round });
+        await deps.sendEmail(email, mail.subject, mail.html);
       } catch (e) {
         console.error("[candidates] rsvp: the booker was not told", e);
       }

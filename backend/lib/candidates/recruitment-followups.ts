@@ -1,3 +1,4 @@
+import { workflowEmail, type EmailSettings } from './workflow-email';
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type { FlowDeps } from "./hiring";
@@ -84,7 +85,7 @@ export async function organisationsWithRecruitmentFollowups(client: SupabaseClie
 
 async function deliver(
   client: SupabaseClient, orgId: string, deps: Pick<FlowDeps, "appUrl" | "sendEmail" | "notifyInApp">,
-  notice: Notice, recipientId: string, email: string, now: Date,
+  settings: EmailSettings, notice: Notice, recipientId: string, email: string, now: Date,
 ): Promise<boolean> {
   const key = { organization_id: orgId, notice_key: notice.key, recipient_id: recipientId };
   const claimedAt = now.toISOString();
@@ -105,7 +106,8 @@ async function deliver(
   const href = `${deps.appUrl.replace(/\/$/, "")}${path}`;
   const html = `<p>${esc(notice.subject)}</p><ul>${notice.lines.map(line => `<li>${esc(line)}</li>`).join("")}</ul><p><a href="${esc(href)}">${notice.memberId ? "View candidate summary" : "Open Recruitment"}</a></p>`;
   try {
-    await deps.sendEmail(email, notice.subject, html);
+    const mail = workflowEmail(settings, `followup_${notice.key.split('/')[0].replaceAll('-', '_')}`, notice.subject, html, { url: href, label: 'Open recruitment' });
+    await deps.sendEmail(email, mail.subject, mail.html);
     await deps.notifyInApp?.([recipientId],{organizationId:orgId,title:notice.subject,message:notice.lines.join(" · ")});
   } catch (failure) {
     const release = await client.from(NOTICES).delete()
@@ -287,7 +289,7 @@ export async function runRecruitmentFollowups(
     for (const person of new Set(notice.recipients)) {
       if (Date.now() >= deadline) return sent;
       const email = person && emails.get(person);
-      if (person && email && !sentBefore.has(`${notice.key}/${person}`) && await deliver(client, orgId, deps, notice, person, email, now)) sent += 1;
+      if (person && email && !sentBefore.has(`${notice.key}/${person}`) && await deliver(client, orgId, deps, config.outreach, notice, person, email, now)) sent += 1;
     }
   }
   return sent;
