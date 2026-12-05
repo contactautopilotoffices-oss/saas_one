@@ -436,3 +436,26 @@ test('ABM alerts write the same notification columns NotificationService does', 
         );
     }
 });
+
+/**
+ * ABM replies arrive on the one webhook AiSensy allows per project, the same
+ * route every other WhatsApp feature already shares. These guard the two
+ * things that would hurt: a prospect's reply reaching the staff assistant,
+ * and a staff message being swallowed by ABM.
+ */
+test('ABM joins the shared inbound webhook rather than asking for a second one', () => {
+    const route = src('app/api/webhooks/aisensy/route.ts');
+    assert.ok(route.includes('claimAbmReply'), 'the shared webhook claims ABM replies');
+    // Compare where they are CALLED, not imported: the import block says
+    // nothing about the order the claims actually run in.
+    assert.ok(
+        route.indexOf('await claimAbmReply(') < route.indexOf('await claimVoiceNote('),
+        'ABM is claimed before the bots see it'
+    );
+
+    const claim = src('backend/lib/crm/abmInboundReply.ts');
+    // Claimed only on a number that is a live lead; everything else falls through.
+    assert.ok(/from\('abm_leads'\)[\s\S]*\.eq\('phone'/.test(claim), 'the number is looked up before anything is written');
+    assert.ok(claim.includes("is('stopped_at', null)"), 'a stopped lead is not claimed');
+    assert.equal((claim.match(/return \{ handled: false \}/g) || []).length >= 4, true, 'anything unmatched falls through untouched');
+});

@@ -75,7 +75,7 @@ export async function POST(request: NextRequest) {
         error: sent.error,
         // Exactly what AiSensy said, so "accepted" can be told apart from
         // "delivered" without reading a cron log.
-        aisensy_status: sent.status ?? null,
+        aisensy_message_id: sent.messageId ?? null,
         aisensy_response: sent.response ?? null,
     }, { status: sent.ok ? 200 : 502 });
 }

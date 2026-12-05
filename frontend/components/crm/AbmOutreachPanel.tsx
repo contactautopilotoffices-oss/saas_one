@@ -36,6 +36,9 @@ export interface AbmPerson {
     /** The number itself, for whoever owes the call. */
     phone?: string | null;
     called_at?: string | null;
+    /** Who logged the call, and what they said happened. */
+    called_by_name?: string | null;
+    call_outcome?: string | null;
     /** Whether a call is owed, coming up, missed or done. */
     call?: CallStatus;
     /** The BD person who launched this lead's campaign. */
@@ -249,7 +252,9 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                                         : callState === 'missed'
                                                             ? 'bg-rose-600 text-white'
                                                             : 'bg-surface-elevated text-text-secondary border border-border';
-                                                const state = done ? 'done' : callState === 'due' ? 'call owed now' : callState === 'missed' ? 'window missed' : 'not yet';
+                                                const state = done
+                                                    ? (s.key === 'called' && p.called_by_name ? `called by ${p.called_by_name}` : 'done')
+                                                    : callState === 'due' ? 'call owed now' : callState === 'missed' ? 'window missed' : 'not yet';
                                                 return (
                                                     <span
                                                         key={s.key}
@@ -264,6 +269,11 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                         {p.call?.state === 'due' && (
                                             <span className="mt-1 flex items-center gap-1 text-[11px] font-black text-orange-700 dark:text-orange-300">
                                                 <PhoneCall className="w-3 h-3" /> Call owed now
+                                            </span>
+                                        )}
+                                        {p.touches.called && p.called_by_name && (
+                                            <span className="mt-1 flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                                <Phone className="w-3 h-3" /> Called by {p.called_by_name}
                                             </span>
                                         )}
                                         {p.call?.state === 'missed' && (
