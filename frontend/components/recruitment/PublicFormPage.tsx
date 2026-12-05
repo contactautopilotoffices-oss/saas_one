@@ -3,9 +3,12 @@ import type { ReactNode } from 'react';
 import { FormattedAnswer } from '@/frontend/components/hr-assistant/FormattedAnswer';
 
 export function PublicFormPage({ company, title, className = '', children }: { company?: string; title: string; className?: string; children: ReactNode }) {
+    const showWordmark = company?.trim().toLowerCase() === 'autopilot offices';
     return <main className={`rf ${className}`}>
         <link rel="stylesheet" href="/apply/assets/recruitment-forms.css" precedence="recruitment" />
-        <div className="rf-bar"><div className="rf-brand"><span className="rf-mark"><Building2 size={18} aria-hidden /></span>{company || 'Recruitment'}</div><span>{title}</span></div>
+        <div className="rf-bar"><div className="rf-brand">{showWordmark
+            ? <img src="/apply/assets/autopilot-wordmark.png" alt={company} width={175} height={21} />
+            : <><span className="rf-mark"><Building2 size={18} aria-hidden /></span>{company || 'Recruitment'}</>}</div><span>{title}</span></div>
         <div className="rf-content">{children}</div>
     </main>;
 }
@@ -35,7 +38,8 @@ export function FormDocument({ text }: { text: string }) {
         const fact = readFormDocumentFact(clean);
         if (heading) {
             flushProse(); flushFacts();
-            blocks.push(<h3 key={blocks.length}>{heading[1] || heading[3]}</h3>);
+            const label = heading[1] || heading[3];
+            blocks.push(<h3 key={blocks.length} data-section={label.toLowerCase()}>{label}</h3>);
         } else if (fact) {
             flushProse(); facts.push([fact[1], fact[2]]);
         } else {

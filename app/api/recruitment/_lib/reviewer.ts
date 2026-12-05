@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { canActAtApprovalLevel, candidateRoleFacts } from "@/backend/lib/candidates/access";
+import { reviewNotice } from "@/backend/lib/candidates/review-page";
 import { createClient } from "@/frontend/utils/supabase/server";
 
 /** A forwarded link must not act as the assigned employee. */
@@ -13,7 +14,11 @@ export async function requireAssignedReviewer(request: NextRequest, token: { use
     return NextResponse.redirect(login, { status: 303, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
   const roles = await candidateRoleFacts(user.id, token.organizationId);
-  if (!roles) return new NextResponse("We couldn't check your access. Please try again.", { status: 503, headers: { "Cache-Control": "no-store" } });
+  const unavailable = (message: string, status: number) => new NextResponse(
+    reviewNotice({ kind: "error", title: "Review unavailable", message }),
+    { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } },
+  );
+  if (!roles) return unavailable("We couldn't check your access. Please try again.", 503);
   return roles?.orgRoles.length && (!level || eligibleRole(roles, level)) ? null
-    : new NextResponse("Your account does not currently have access to this review. Contact HR to restore access or reassign the review.", { status: 403, headers: { "Cache-Control": "no-store" } });
+    : unavailable("Your account does not currently have access to this review. Contact HR to restore access or reassign the review.", 403);
 }

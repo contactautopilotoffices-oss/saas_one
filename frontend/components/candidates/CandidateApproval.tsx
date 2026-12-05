@@ -72,9 +72,9 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
     const position = data?.positions.find(p => p.positionId === chosenPosition)
         ?? data?.positions.find(p => p.positionId === activePosition) ?? data?.positions[0];
     return <section aria-label="Approval & Offer" className="space-y-4">
-        <div className="overflow-hidden rounded-[24px] border border-indigo-200/60 bg-surface shadow-[var(--w-shadow)] dark:border-indigo-400/20">
-            <header className="flex flex-wrap items-center gap-3 border-b border-indigo-200/50 bg-gradient-to-br from-indigo-50 via-surface to-violet-100/70 px-4 py-5 dark:border-indigo-400/20 dark:from-indigo-500/[.12] dark:to-violet-500/[.13] @lg:px-6">
-                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200"><Handshake className="size-6" aria-hidden /></span>
+        <div className="overflow-hidden rounded-[24px] border border-primary/20 bg-surface shadow-[var(--w-shadow)]">
+            <header className="flex flex-wrap items-center gap-3 border-b border-primary/20 bg-primary/5 px-4 py-5 @lg:px-6">
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-primary/10 text-primary-dark"><Handshake className="size-6" aria-hidden /></span>
                 <div className="min-w-0 flex-1">
                     <h3 className="font-display text-xl font-bold tracking-tight text-text-primary">Approval &amp; Offer</h3>
                     {position && <p className="mt-1 break-words text-sm font-medium text-text-secondary">{position.title}</p>}
@@ -108,21 +108,21 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                     {action === 'request' && <button type="button" className={BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: 'request' })}>{actionLabel}</button>}
                 </section>}
                 <dl className="grid gap-3 @lg:grid-cols-2">
-                    <ApprovalTile icon={ClipboardList} color="bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200" label="Requisition raised by">
+                    <ApprovalTile icon={ClipboardList} label="Requisition raised by">
                         <span>{p.raiser ?? 'No requisition requester recorded'}</span>
                     </ApprovalTile>
-                    <ApprovalTile icon={ShieldCheck} color="bg-emerald-100 text-emerald-700 dark:bg-emerald-400/20 dark:text-emerald-200" label="Candidate approval">
+                    <ApprovalTile icon={ShieldCheck} label="Candidate approval">
                         <span>{packet ? REVIEW[packet.state] : 'Awaiting request'}</span>
                         {packet?.reviewer && <small>{packet.reviewer}{packet.reviewedAt && ` · ${formatDateTime(packet.reviewedAt)}`}</small>}
                         {!needsChanges && packet?.reviewReason && <ReadMore label="the reviewer’s response" text={packet.reviewReason} />}
                     </ApprovalTile>
-                    <ApprovalTile icon={MessageSquareText} color="bg-orange-100 text-orange-700 dark:bg-orange-400/20 dark:text-orange-200" label="Candidate’s salary response">
+                    <ApprovalTile icon={MessageSquareText} label="Candidate’s salary response">
                         <span>{packet?.salaryResponse === 'agreed' ? 'Agreed' : packet?.salaryResponse === 'changes' ? 'Requested changes'
                             : packet?.meetingUrl ? 'Awaiting response' : 'Awaiting salary discussion'}</span>
                         {packet?.salaryRespondedAt && <small>{formatDateTime(packet.salaryRespondedAt)}</small>}
                         {packet?.salaryReason && <ReadMore label="the candidate’s salary response" text={packet.salaryReason} />}
                     </ApprovalTile>
-                    <ApprovalTile icon={FileCheck2} color="bg-violet-100 text-violet-700 dark:bg-violet-400/20 dark:text-violet-200" label="LOI status">
+                    <ApprovalTile icon={FileCheck2} label="LOI status">
                         <span>{p.loi?.status === 'approved' ? 'Ready to send' : p.loi?.status === 'accepted' ? 'Accepted' : p.loi ? OFFER_STATUS_LABELS[p.loi.status] : 'Awaiting LOI'}</span>
                         {p.loi?.reason && <ReadMore label="the LOI response" text={p.loi.reason} />}
                     </ApprovalTile>
@@ -138,7 +138,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                 {p.offerLetter && (p.stage === 'offer' || p.offerLetter.fileName) && <OfferLetterUpload orgId={orgId} letter={p.offerLetter} record={record} role={p.title} template={data?.offerEmail} company={data?.company}
                     canUpload={p.stage === 'offer' && p.loi?.status === 'accepted'} onUploaded={() => setVersion(n => n + 1)} />}
                 {!!p.responses?.length && <details className="rounded-xl border border-border-subtle px-3 py-2.5 text-sm"><summary className="cursor-pointer font-semibold"><History className="mr-2 inline size-4 align-text-bottom text-primary" aria-hidden />Response history</summary>
-                    <ul className="ml-2 mt-3 space-y-3 border-l border-indigo-200 pl-3 dark:border-indigo-400/30">{p.responses.map(reply => <li key={reply.id}>
+                    <ul className="ml-2 mt-3 space-y-3 border-l border-primary/20 pl-3">{p.responses.map(reply => <li key={reply.id}>
                         <p>{reply.message}{reply.byName && ` · ${reply.byName}`} <span className="text-text-secondary">· {formatDateTime(reply.at)}</span></p>
                         {reply.reason && <ReadMore label={reply.message} text={reply.reason} />}
                     </li>)}</ul></details>}
@@ -170,9 +170,9 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
     </section>;
 }
 
-function ApprovalTile({ icon: Icon, color, label, children }: { icon: LucideIcon; color: string; label: string; children: ReactNode }) {
+function ApprovalTile({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
     return <div className="flex min-w-0 items-start gap-3 rounded-2xl border border-border-subtle bg-surface-elevated/75 px-3 py-3.5">
-        <span className={`grid size-10 shrink-0 place-items-center rounded-full ${color}`}><Icon className="size-5" aria-hidden /></span>
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-primary-dark"><Icon className="size-5" aria-hidden /></span>
         <div className="min-w-0 flex-1">
             <dt className="text-xs font-semibold text-text-secondary">{label}</dt>
             <dd className="mt-1 flex flex-col gap-0.5 break-words text-sm font-semibold text-text-primary [&>small]:text-xs [&>small]:font-normal [&>small]:text-text-secondary">{children}</dd>
@@ -336,12 +336,12 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     }
 
     return <dialog ref={dialog} aria-labelledby={id} aria-modal="true"
-        className={`m-auto w-[calc(100%-1rem)] overflow-hidden rounded-2xl border border-indigo-200/60 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] dark:border-indigo-400/20 ${step === 'calculate'
-            ? 'h-[min(calc(94dvh/var(--app-zoom,1)),60rem)] max-w-[90rem]' : 'h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] max-w-[78rem]'}`}
+        className={`m-auto w-[calc(100%-1rem)] overflow-hidden rounded-2xl border border-primary/20 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] ${step === 'calculate'
+            ? 'h-[min(calc(96dvh/var(--app-zoom,1)),60rem)] max-w-[90rem]' : 'h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] max-w-[78rem]'}`}
         onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
         onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
         <form onSubmit={submit} aria-labelledby={id} className="flex h-full min-h-0 flex-col">
-            <header className="flex items-start justify-between gap-3 border-b border-border-subtle bg-indigo-50/70 px-4 py-3 sm:px-6 dark:bg-indigo-400/10">
+            <header className="flex items-start justify-between gap-3 border-b border-border-subtle bg-primary/5 px-4 py-3 sm:px-6">
                 <div><h3 id={id} className="font-display text-lg font-semibold">{heading}</h3><p className="text-sm text-text-secondary">{record.fullName} · {p.title}</p></div>
                 <button type="button" className={BTN_GHOST} aria-label="Close" onClick={onClose} disabled={busy}><X aria-hidden className="size-5" /></button>
             </header>

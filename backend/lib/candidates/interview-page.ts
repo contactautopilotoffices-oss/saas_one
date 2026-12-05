@@ -17,6 +17,7 @@ import { recordAction } from "./actions";
 import { systemActor } from "./applications";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
+import { splitInterviewJd } from "./interview-jd";
 
 const INTERVIEWS = "recruitment_interviews";
 const TOKEN = /^[A-Za-z0-9_-]{32,64}$/;
@@ -37,9 +38,11 @@ export function istWhen(at: Date): string {
 export interface PublicInterview {
   companyName: string;
   companyProfileUrl: string | null;
+  companyAbout: string | null;
   firstName: string | null;
   role: string | null;
   location: string | null;
+  department: string | null;
   round: string | null;
   when: string;
   online: boolean;
@@ -76,18 +79,21 @@ export async function publicInterview(client: SupabaseClient, token: string, now
   const [config, { data: person }, { data: pos }] = await Promise.all([
     loadRecruitmentConfig(client, row.organization_id),
     client.from("candidates").select("full_name").eq("organization_id", row.organization_id).eq("id", row.candidate_id).maybeSingle(),
-    row.position_id ? client.from("candidate_positions").select("title, location, summary, jd_text").eq("organization_id", row.organization_id).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
+    row.position_id ? client.from("candidate_positions").select("title, location, department, summary, jd_text").eq("organization_id", row.organization_id).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const p = pos as { title?: string; location?: string | null; summary?: string | null; jd_text?: string | null } | null;
+  const p = pos as { title?: string; location?: string | null; department?: string | null; summary?: string | null; jd_text?: string | null } | null;
   const online = row.mode === "online";
   const at = new Date(row.at);
   const s = config.outreach;
+  const document = splitInterviewJd(p?.jd_text?.trim().slice(0, 20_000) ?? "", s.companyName, p?.title ?? null);
   return {
     companyName: s.companyName,
     companyProfileUrl: s.companyProfileUrl || null,
+    companyAbout: s.companyAbout || document.about || null,
     firstName: ((person as { full_name?: string | null } | null)?.full_name ?? "").trim().split(/\s+/)[0] || null,
     role: p?.title ?? null,
     location: p?.location ?? null,
+    department: p?.department ?? null,
     round: row.round,
     when: istWhen(at),
     online,
@@ -96,7 +102,7 @@ export async function publicInterview(client: SupabaseClient, token: string, now
     venue: online ? null : row.venue,
     guidelines: online ? s.interview.guidelinesOnline : s.interview.guidelinesInPerson,
     summary: p?.summary?.trim() || null,
-    jd: p?.jd_text?.trim().slice(0, 20_000) || null,
+    jd: document.jd || null,
     status: row.status,
     past: at.getTime() < now.getTime(),
     rsvp: row.rsvp,

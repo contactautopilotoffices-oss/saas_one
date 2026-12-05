@@ -31,10 +31,10 @@ import {
  *   Automatic        : what happens when a hiring request is approved.
  */
 
-type Section = 'sends' | 'applications' | 'form' | 'screening' | 'offer' | 'sources' | 'headcount' | 'deadlines' | 'templates' | 'auto' | 'integrations';
+type Section = 'sends' | 'applications' | 'form' | 'screening' | 'invitation' | 'offer' | 'sources' | 'headcount' | 'deadlines' | 'templates' | 'auto' | 'integrations';
 const SECTIONS: { id: Section; label: string }[] = [
     { id: 'sends', label: 'Sends' }, { id: 'applications', label: 'Applications' }, { id: 'form', label: 'Application form' },
-    { id: 'screening', label: 'Screening & interviews' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
+    { id: 'screening', label: 'Screening & interviews' }, { id: 'invitation', label: 'Interview invitation' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
     { id: 'deadlines', label: 'Deadlines' },
     { id: 'sources', label: 'Sources' },
     { id: 'headcount', label: 'Headcount plan' },{id:'integrations',label:'Integrations'},
@@ -364,6 +364,19 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Sec
         <fieldset disabled={busy} className="min-w-0 space-y-4 pb-16">
             {section === 'form' && <FormEditor value={draft.applicationForm} targets={meta.targets} onChange={applicationForm => setDraft(d => d && { ...d, applicationForm })} />}
             {section === 'screening' && <ScreeningEditor orgId={orgId} value={draft} targets={meta.targets} onChange={setDraft} />}
+            {section === 'invitation' && <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Interview invitation">
+                <h2 className={H}>Interview invitation</h2>
+                <p className="text-sm text-text-secondary">These details appear on candidate invitations. Edit the job description on the position.</p>
+                <label className="block"><span className={K_LABEL}>Company name on invitations and messages</span><input value={draft.companyName} onChange={e => setDraft({ ...draft, companyName: e.target.value })} maxLength={120} className={INPUT} /></label>
+                <label className="block"><span className={K_LABEL}>About the company</span><textarea value={draft.companyAbout ?? ''} onChange={e => setDraft({ ...draft, companyAbout: e.target.value })} maxLength={2000} rows={5} className={K_AREA} /></label>
+                <label className="block"><span className={K_LABEL}>Company profile link</span><input value={draft.companyProfileUrl} onChange={e => setDraft({ ...draft, companyProfileUrl: e.target.value })} maxLength={500} placeholder="https://…" className={INPUT} /></label>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    {([['guidelinesOnline', 'Video interview'], ['guidelinesInPerson', 'In-person interview']] as const).map(([key, label]) => <label key={key} className="block">
+                        <span className={K_LABEL}>{label} guidelines, one per line</span>
+                        <textarea value={draft.interview[key].join('\n')} onChange={e => setDraft({ ...draft, interview: { ...draft.interview, [key]: e.target.value.split('\n') } })} rows={5} className={K_AREA} />
+                    </label>)}
+                </div>
+            </section>}
             {section === 'offer' && <OfferSettingsEditor value={draft} onChange={setDraft} files={files} setFile={setFile} />}
             {section === 'templates' && <TemplatesEditor value={draft.templates} placeholders={meta.placeholders} onChange={templates => setDraft(d => d && { ...d, templates })} />}
             {section === 'auto' && <AutoEditor value={draft} onChange={setDraft} />}
@@ -533,7 +546,6 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
     }, [orgId]);
     const wa = value.templates.filter(t => t.channel === 'whatsapp');
     const em = value.templates.filter(t => t.channel === 'email' && !WORKFLOW_EMAILS.some(workflow => workflow.id === t.id));
-    const lines = (v: string) => v.split('\n').map(x => x.trim()).filter(Boolean);
     const stageOptions = (current: string) => [...stages, ...(current && !stages.some(x => x.key === current) ? [{ key: current, name: current }] : [])];
     return (
         <div className="space-y-4">
@@ -562,7 +574,6 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
                     <h2 className={H}>Interviews</h2>
                     <p className="mt-0.5 text-sm text-text-secondary">Each interview gets its own page for the candidate: the job description, your company profile, these guidelines, how to join (or the address), and &quot;Will you attend? Yes / No&quot;. The WhatsApp invite and the reminder (the day before) link to it. A &quot;No&quot; tells whoever booked the interview.</p>
                 </div>
-                <label className="block"><span className={K_LABEL}>Company profile link ({'{{company_profile}}'})</span><input value={value.companyProfileUrl} onChange={e => onChange({ ...value, companyProfileUrl: e.target.value })} maxLength={500} placeholder="https://…" className={`${INPUT} mt-1`} /></label>
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block"><span className={K_LABEL}>WhatsApp invite</span>
                         <select value={iv.inviteTemplateId} onChange={e => setI({ inviteTemplateId: e.target.value })} className={`${INPUT} mt-1`}><option value="">The standard invite</option>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
@@ -575,8 +586,6 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
                             <option value="">Email only</option>{wa.filter(isScorecardWhatsAppTemplate).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                     </label>
-                    <label className="block"><span className={K_LABEL}>Guidelines for a video interview, one per line</span><textarea value={iv.guidelinesOnline.join('\n')} onChange={e => setI({ guidelinesOnline: lines(e.target.value) })} rows={5} className={`${K_AREA} mt-1`} /></label>
-                    <label className="block"><span className={K_LABEL}>Guidelines for an in-person interview, one per line</span><textarea value={iv.guidelinesInPerson.join('\n')} onChange={e => setI({ guidelinesInPerson: lines(e.target.value) })} rows={5} className={`${K_AREA} mt-1`} /></label>
                 </div>
             </section>
             <section className={`${K_CARD} space-y-3 px-4 py-4 sm:px-5`} aria-label="Rejection email">
@@ -757,7 +766,6 @@ function AutoEditor({ value, onChange }: { value: OutreachSettings; onChange: (v
                 <label className="block"><span className={K_LABEL}>Skip anyone messaged in the last (days)</span><input type="number" min={0} max={365} value={a.skipContactedDays} onChange={e => set({ skipContactedDays: Math.max(0, Math.min(365, Number(e.target.value) || 0)) })} className={`${INPUT} mt-1`} /></label>
             </div>
             <label className="inline-flex items-center gap-2 text-sm text-text-primary"><input type="checkbox" checked={a.matchLocation} onChange={e => set({ matchLocation: e.target.checked })} className={CHECK} />Only people in the role&apos;s location (or willing to move there)</label>
-            <label className="block max-w-md"><span className={K_LABEL}>Company name in messages ({'{{company}}'})</span><input value={value.companyName} onChange={e => onChange({ ...value, companyName: e.target.value })} maxLength={120} className={`${INPUT} mt-1`} /></label>
         </section>
     );
 }

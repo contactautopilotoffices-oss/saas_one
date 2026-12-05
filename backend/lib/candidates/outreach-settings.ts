@@ -473,6 +473,7 @@ export interface OutreachSettings {
   holidays: string[];
   requisitionTiming: typeof DEFAULT_REQUISITION_TIMING;
   companyName: string;
+  companyAbout: string;
   /** Owner 2026-11-24: the company profile link HR sets ({{company_profile}}; shown on the interview page). "" = none yet. */
   companyProfileUrl: string;
   applicationForm: ApplicationFormConfig;
@@ -488,7 +489,7 @@ export interface OutreachSettings {
   deadlines: typeof DEFAULT_RECRUITMENT_DEADLINES;
 }
 export const DEFAULT_OUTREACH: OutreachSettings = {
-  companyName: "Autopilot Offices", companyProfileUrl: "", applicationForm: DEFAULT_APPLICATION_FORM, templates: DEFAULT_TEMPLATES, auto: DEFAULT_AUTO,
+  companyName: "Autopilot Offices", companyAbout: "", companyProfileUrl: "", applicationForm: DEFAULT_APPLICATION_FORM, templates: DEFAULT_TEMPLATES, auto: DEFAULT_AUTO,
   screening: DEFAULT_SCREENING, interview: DEFAULT_INTERVIEW, rejectionEmailTemplateId: "email_rejection",
   assignment: DEFAULT_ASSIGNMENT, documents: DEFAULT_DOCUMENTS, offer: DEFAULT_OFFER,
   deadlines: DEFAULT_RECRUITMENT_DEADLINES,
@@ -547,12 +548,13 @@ const ScreeningInput = z.object({
   fields: z.array(FieldInput).min(1, "Keep at least one screening question.").max(25),
   maxQuestions: z.number().int().min(5, "Allow at least 5 screening questions.").max(40, "40 screening questions is the most."),
 });
+const interviewGuidelines = z.array(z.string().trim().max(200)).transform(lines => lines.filter(Boolean)).pipe(z.array(z.string()).max(15));
 const InterviewInput = z.object({
   inviteTemplateId: z.string().regex(KEY),
   reminderTemplateId: z.string().regex(KEY),
   scorecardTemplateId: z.string().regex(KEY).default(""),
-  guidelinesOnline: z.array(z.string().trim().min(1).max(200)).max(15),
-  guidelinesInPerson: z.array(z.string().trim().min(1).max(200)).max(15),
+  guidelinesOnline: interviewGuidelines,
+  guidelinesInPerson: interviewGuidelines,
 });
 const names = (max: number) => z.array(z.string().trim().min(1).max(80)).max(max);
 const AssignmentInput = z.object({
@@ -616,6 +618,7 @@ export const OutreachSettingsInput = z.object({
   holidays: z.array(z.iso.date()).max(1000).transform(dates => [...new Set(dates)].sort()).default([]),
   requisitionTiming: RequisitionTimingInput.default(DEFAULT_REQUISITION_TIMING),
   companyName: z.string().trim().min(1).max(120),
+  companyAbout: z.string().trim().max(2000).default(""),
   companyProfileUrl: z.string().trim().max(500).refine((v) => v === "" || /^https?:\/\/\S+$/i.test(v), "The company profile link must start with https://."),
   applicationForm: FormInput,
   templates: z.array(TemplateInput).max(200),
@@ -733,6 +736,7 @@ export function toOutreachSettings(raw: unknown): OutreachSettings {
       sources: r.sources ?? DEFAULT_SOURCES, postingChannels: r.postingChannels ?? POSTING_CHANNELS, holidays: r.holidays ?? [],
       requisitionTiming: { ...DEFAULT_REQUISITION_TIMING, ...(r.requisitionTiming ?? {}) },
       companyName: r.companyName ?? DEFAULT_OUTREACH.companyName,
+      companyAbout: r.companyAbout ?? "",
       companyProfileUrl: r.companyProfileUrl ?? "",
       applicationForm: r.applicationForm ?? DEFAULT_APPLICATION_FORM,
       templates,
