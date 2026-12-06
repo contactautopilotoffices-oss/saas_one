@@ -93,14 +93,13 @@ describe('resume sourcing and assigned designations', () => {
 
     it('attributes a referral to the selected directory employee across upload, linking and correction', async () => {
         await db.exec(`create role service_role;
-            create table employee_profiles(id uuid primary key, organization_id uuid, first_name text, last_name text, department text, employee_code text);
             create view hr_directory_profiles as select *, organization_id as directory_org_id from employee_profiles;`);
         for (const migration of ['20261128000004_recruitment_followups', '20261128000005_recruitment_sourcing_reports', '20261129000002_recruitment_configurable_sources', '20261205000004_recruitment_resume_referrals'])
             await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
         const employee = '10000000-0000-4000-8000-000000000001';
         const outsider = '10000000-0000-4000-8000-000000000002';
         const candidateId = '10000000-0000-4000-8000-000000000003';
-        await db.query("insert into employee_profiles values ($1,$2,'Dev','Shah','Engineering','E12'),($3,$4,'Dev','Shah','Sales','S01')", [employee, ORG, outsider, OTHER]);
+        await db.query("insert into employee_profiles(id,organization_id,first_name,last_name,department,employee_code) values ($1,$2,'Dev','Shah','Engineering','E12'),($3,$4,'Dev','Shah','Sales','S01')", [employee, ORG, outsider, OTHER]);
         assert.deepEqual((await resumeReferrers(client, ORG)).map(p => p.id), [employee]);
         const source = { kind: 'employee_referral', referrerId: employee, name: 'Unverified name' };
         const input = { device: 'HR user', source, files: [file(0, 'Referred.pdf'), file(1, 'Other CV.pdf', { source: { kind: null, name: null } })] };

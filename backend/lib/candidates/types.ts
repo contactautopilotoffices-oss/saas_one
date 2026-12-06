@@ -1156,9 +1156,9 @@ export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
  * Owner 2026-11-24: a hiring request goes to its department head first ("hod"), then the HR Head, then (out of plan or
  * above the CTC level) the Director. Offers keep HR Head → Director only.
  */
-export const REQUISITION_LEVELS = ["hod", ...APPROVAL_LEVELS] as const;
+export const REQUISITION_LEVELS = ["manager", "hod", ...APPROVAL_LEVELS] as const;
 export type RequisitionLevel = (typeof REQUISITION_LEVELS)[number];
-export const APPROVAL_LEVEL_LABELS: Record<RequisitionLevel, string> = { hod: "Department head", hr_head: "HR Head", director: "Director" };
+export const APPROVAL_LEVEL_LABELS: Record<RequisitionLevel, string> = { manager: "Reporting manager", hod: "Department head", hr_head: "HR Head", director: "Director" };
 /** Owner 2026-11-24: hours the department head has before the request passes to the HR Head on its own. */
 export const HOD_DECISION_HOURS = 48;
 export const REQUEST_TYPES = ["new", "replacement"] as const;
@@ -1171,6 +1171,7 @@ export type RequisitionDecision = (typeof REQUISITION_DECISIONS)[number];
 export interface RecruitmentConfig {
   hrHead: { userId: string | null; backupUserId: string | null };
   director: { userId: string | null; backupUserId: string | null };
+  hrReviewerIds?: string[];
   requisitionApprovers?: Pick<RecruitmentConfig, "hrHead" | "director">;
   /** Rupees per year (CTC). A request whose top budget is above this also needs the Director. null = never on pay alone. */
   directorCtcLevel: number | null;
@@ -1215,6 +1216,8 @@ export interface Requisition {
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
+  canDecide?: boolean;
+  approvalRoute?: { hrReviewerIds?: string[]; manager: string | null; hod: string | null; hrHead: RecruitmentConfig["hrHead"]; director: RecruitmentConfig["director"] } | null;
   currentLevel: RequisitionLevel | null;
   currentApproverId: string | null;
   currentApproverName: string | null;
@@ -1295,6 +1298,7 @@ export interface RequisitionAccess {
   seesAll: boolean;
   /** The levels this person approves at (primary or backup; "hod" when they head a department). */
   approverLevels: RequisitionLevel[];
+  eligibleLevels?: RequisitionLevel[];
   /** The approvers are set in Recruitment -> Configurations (a request cannot be submitted until they are). */
   configured: boolean;
   /** Owner 2026-11-20: this person may raise a hiring request (set in the Tech dashboard). */

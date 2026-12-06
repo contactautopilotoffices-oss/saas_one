@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { canActAtApprovalLevel, candidateRoleFacts } from "@/backend/lib/candidates/access";
+import { canActAtApprovalLevel, candidateRoleFacts, getCandidatesAdmin } from "@/backend/lib/candidates/access";
+import { rolesOf } from "@/backend/lib/candidates/requisitions";
 import { reviewNotice } from "@/backend/lib/candidates/review-page";
 import { createClient } from "@/frontend/utils/supabase/server";
 
@@ -13,12 +14,18 @@ export async function requireAssignedReviewer(request: NextRequest, token: { use
     login.searchParams.set("redirect", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(login, { status: 303, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
   }
-  const roles = await candidateRoleFacts(user.id, token.organizationId);
   const unavailable = (message: string, status: number) => new NextResponse(
     reviewNotice({ kind: "error", title: "Review unavailable", message }),
     { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } },
   );
-  if (!roles) return unavailable("We couldn't check your access. Please try again.", 503);
-  return roles?.orgRoles.length && (!level || eligibleRole(roles, level)) ? null
+  const lookupError = "We couldn't check your access. Please try again.";
+  if (level === "manager" || level === "hod") {
+    const roles = await rolesOf(getCandidatesAdmin(), user.id, token.organizationId).catch(() => null);
+    if (!roles) return unavailable(lookupError, 503);
+    return roles.length ? null : unavailable("An active employee login is required.", 403);
+  }
+  const roles = await candidateRoleFacts(user.id, token.organizationId);
+  if (!roles) return unavailable(lookupError, 503);
+  return roles.orgRoles.length && (!level || eligibleRole(roles, level)) ? null
     : unavailable("Your account does not currently have access to this review. Contact HR to restore access or reassign the review.", 403);
 }

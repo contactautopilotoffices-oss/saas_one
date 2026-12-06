@@ -725,7 +725,8 @@ export function toOutreachSettings(raw: unknown): OutreachSettings {
     if (!old || t.channel !== 'email') return t;
     const current = EVENT_TEMPLATES.find(event => event.id === t.id)!;
     return { ...t, subject: t.subject === old.subject ? current.subject : t.subject,
-      body: t.body === old.body ? current.body : t.body, buttonLabel: t.buttonLabel ?? current.buttonLabel };
+      body: t.body === old.body ? current.body : t.body,
+      ...(t.buttonLabel == null && current.buttonLabel != null ? { buttonLabel: current.buttonLabel } : {}) };
   }) : null;
   // Restore the screening template removed by the internal-only version; sending remains opt-in.
   const added = [...WORKFLOW_EMAILS, CANDIDATE_APPROVAL_WHATSAPP, ...EVENT_TEMPLATES,...FLOW_TEMPLATES.filter(t => r.screening === undefined || t.id === "wa_screening"), ...(r.assignment === undefined ? OFFER_TEMPLATES : [])];

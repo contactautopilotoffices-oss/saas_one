@@ -42,7 +42,7 @@ export async function GET(request: Request, { params }: Params) {
     const body: RequisitionResponse = {
       requisition, approvals, access,
       canDecide: canDecide(requisition, auth.user.id, access),
-      canEdit: mine && (requisition.status === "draft" || requisition.status === "sent_back"),
+      canEdit: access.canRaise === true && mine && (requisition.status === "draft" || requisition.status === "sent_back"),
       canWithdraw: mine && ["draft", "submitted", "sent_back", "on_hold"].includes(requisition.status),
       // Owner 2026-11-21: the department head endorses; the raiser confirms a request on hold is still needed (spec A24).
       canEndorse: canEndorse(requisition, auth.user.id, access, endorsed),
@@ -77,9 +77,10 @@ export async function PATCH(request: Request, { params }: Params) {
     // Owner 2026-11-24: a submitted role must come from the form's list (or "Others").
     const submitting = fields.action === "submit" || (fields.action === undefined && fields.submit === true);
     const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(auth.orgId), deferDelivery: after });
-    if (fields.action === "withdraw") return NextResponse.json({ requisition: await withdrawRequisition(auth.admin, auth.orgId, by, id, fields.reason) });
+    if (fields.action === "withdraw") return NextResponse.json({ requisition: await withdrawRequisition(auth.admin, auth.orgId, by, id, fields.reason, { notify }) });
     if (fields.action === "still_needed") return NextResponse.json({ requisition: await confirmStillNeeded(auth.admin, auth.orgId, by, id, fields.note, { notify }) });
     if (fields.action === "endorse") return NextResponse.json({ requisition: await endorseRequisition(auth.admin, auth.orgId, by, id, fields.note) });
+    if (!auth.access.canRaise) return NextResponse.json({ error: "Hiring request permission is required to edit or submit." }, { status: 403 });
     const [hierarchy, requesterDepartment, jd] = await Promise.all([
       submitting ? formHierarchy(auth.admin, auth.orgId, auth.access.config) : undefined,
       employeeDepartment(auth.admin, auth.orgId, auth.user.id),

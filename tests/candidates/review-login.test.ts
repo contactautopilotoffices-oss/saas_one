@@ -57,11 +57,13 @@ test('internal review links preserve the form through login and require the assi
       name: 'mock-reviewer-session',
       setup(builder) {
         builder.onResolve({ filter: /^@supabase\/ssr$/ }, () => ({path:'middleware',namespace:'review-session'}));
-        builder.onResolve({ filter: /\/(supabase\/server|candidates\/access)$/ }, args => ({ path: args.path, namespace: 'review-session' }));
+        builder.onResolve({ filter: /\/(supabase\/server|candidates\/(access|requisitions))$/ }, args => ({ path: args.path, namespace: 'review-session' }));
         builder.onLoad({ filter: /.*/, namespace: 'review-session' }, args => ({
           contents: args.path === 'middleware' ? 'export const createServerClient = () => ({auth:{getUser:async()=>({data:{user:{id:"someone-else"}}})}});' : args.path.endsWith('/server')
             ? 'export let user = null; export function setUser(value) { user = value; } export const createClient = async () => ({auth:{getUser: async () => ({data:{user}})}});'
-            : 'export const candidateRoleFacts = async (_,org) => org === "unavailable" ? null : ({ orgRoles: org === "inactive" ? [] : ["hr"] }); export const canActAtApprovalLevel = () => true;',
+            : args.path.endsWith('/requisitions')
+              ? 'export const rolesOf = async (_,user,org) => { if (org === "unavailable") throw Error("lookup failed"); return org === "property" && user === "reviewer" ? ["staff"] : []; };'
+              : 'export const getCandidatesAdmin = () => ({}); export const candidateRoleFacts = async (_,org) => org === "unavailable" ? null : ({ orgRoles: org === "org" ? ["hr"] : [] }); export const canActAtApprovalLevel = () => true;',
         }));
       },
     }],
@@ -112,6 +114,12 @@ test('internal review links preserve the form through login and require the assi
     assert.equal(await requireAssignedReviewer(request, assigned), null);
     assert.equal((await requireAssignedReviewer(request, { ...assigned, organizationId:'inactive' }))?.status, 403);
     assert.equal((await requireAssignedReviewer(request, { ...assigned, organizationId:'unavailable' }))?.status, 503);
+  }
+  const requisition = new NextRequest(origin + '/api/recruitment/requisitions/act/requisition-token');
+  for (const level of ['manager', 'hod']) {
+    assert.equal(await requireAssignedReviewer(requisition, { ...assigned, organizationId: 'property' }, level), null);
+    assert.equal((await requireAssignedReviewer(requisition, { ...assigned, organizationId: 'inactive' }, level))?.status, 403);
+    assert.equal((await requireAssignedReviewer(requisition, { ...assigned, organizationId: 'unavailable' }, level))?.status, 503);
   }
   assert.equal(reviewReturnPath('//somewhere.example.test'), null);
   assert.equal(reviewReturnPath('/api/recruitment/salary-discussion/candidate-token'), null);

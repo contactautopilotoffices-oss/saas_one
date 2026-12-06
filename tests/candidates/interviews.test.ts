@@ -67,9 +67,7 @@ describe("schedule interview", () => {
     await db.exec(readFileSync('supabase/migrations/20261126000004_interview_analysis_consent.sql', 'utf8'));
     await db.exec("create role service_role");
     await db.exec(readFileSync('supabase/migrations/20261130000002_recruitment_add_interviewer.sql', 'utf8'));
-    const hr = readFileSync('supabase/migrations/20260910000001_hr_ticketing_module.sql', 'utf8');
-    await db.exec(hr.slice(hr.indexOf('CREATE TABLE IF NOT EXISTS public.employee_profiles'), hr.indexOf('-- 2. HR Ticket Categories Master')));
-    await db.exec("alter table users add column deleted_at timestamptz, add column user_photo_url text; alter table candidates add column if not exists do_not_contact_at timestamptz; alter table meeting_notes add column extra_names text[] default '{}'; create table properties(id uuid primary key, organization_id uuid); create table property_memberships(property_id uuid, user_id uuid, role text)");
+    await db.exec("alter table users add column user_photo_url text; alter table candidates add column if not exists do_not_contact_at timestamptz; alter table meeting_notes add column extra_names text[] default '{}'");
     await db.exec(readFileSync('supabase/migrations/20261205000002_recruitment_employee_directory.sql', 'utf8'));
     await db.query("insert into employee_profiles(organization_id,user_id,employee_code,first_name,last_name) values ($1,$2,'P','Priya','Shah'), ($1,$3,'K','Kunal','Rao')", [ORG, PRIYA, NOMAIL]);
     client = pgliteSupabase(db);
@@ -126,7 +124,7 @@ describe("schedule interview", () => {
     const scores = await Promise.allSettled([freshToken, await copy()].map(t => submitScorecard(client, card.id, values, new Date(), t)));
     assert.equal(scores.filter(r => r.status === 'fulfilled').length, 1);
     assert.equal(await guestScorecardContext(client, freshToken), null);
-    assert.equal((await db.query("select overall from recruitment_scorecards where id=$1", [card.id])).rows[0].overall, 4);
+    assert.equal((await db.query<{ overall: number }>("select overall from recruitment_scorecards where id=$1", [card.id])).rows[0].overall, 4);
 
     const later = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     await db.query("insert into employee_profiles(id,organization_id,employee_code,first_name,last_name,email) values ($1,$2,'E99','Second','Reviewer','later@example.test')",[later, ORG]);

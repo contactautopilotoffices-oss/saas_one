@@ -1,7 +1,7 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
+import { defaultNotifyDeps, requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
 import { decideRequisition } from "@/backend/lib/candidates/requisitions";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireOrgMember, UUID } from "../../../_lib/auth";
@@ -26,7 +26,7 @@ export async function POST(request: Request, { params }: Params) {
   if (limited) return limited;
   try {
     const by = await actorFor(auth.admin, auth.user);
-    const requisition = await decideRequisition(auth.admin, auth.orgId, by, id, body, { notify: requisitionNotifier(auth.admin, auth.orgId), via: "app" });
+    const requisition = await decideRequisition(auth.admin, auth.orgId, by, id, body, { notify: requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(auth.orgId), deferDelivery: after }), via: "app" });
     return NextResponse.json({ requisition });
   } catch (error) {
     return errorResponse(error, "Couldn't record the decision");

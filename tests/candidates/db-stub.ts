@@ -176,6 +176,12 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     await db.exec(readFileSync("supabase/migrations/20261201000001_recruitment_application_responses.sql", "utf8").replace(/grant\b[^;]*\bto service_role;/gi, ""));
     await db.exec(readFileSync("supabase/migrations/20261201000006_recruitment_application_resumes.sql", "utf8").replace(/grant\b[^;]*\bto service_role;/gi, ""));
   }
+  if (options.resumeFields !== false && options.requisitionFollowups !== false && options.stages !== false) {
+    const hr = readFileSync("supabase/migrations/20260910000001_hr_ticketing_module.sql", "utf8");
+    await db.exec(hr.slice(hr.indexOf("CREATE TABLE IF NOT EXISTS public.employee_profiles"), hr.indexOf("-- 2. HR Ticket Categories Master")));
+    await db.exec("alter table users add column if not exists deleted_at timestamptz; alter table employee_profiles add column if not exists department_id uuid; create table if not exists properties(id uuid primary key, organization_id uuid); create table if not exists property_memberships(user_id uuid, property_id uuid, organization_id uuid, role text, is_active boolean default true)");
+    await db.exec(readFileSync("supabase/migrations/20261206000001_recruitment_org_workflow.sql", "utf8").replace(/^grant execute .* to service_role;$/gm,""));
+  }
   return db;
 }
 

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 
 import { canApproveRequisitionAtLevel, getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { escapeReviewText as esc, reviewPage, reviewNotice } from "@/backend/lib/candidates/review-page";
@@ -49,7 +49,7 @@ ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
 <p class="muted">Justification</p><div class="just">${esc(summary.justification ?? "—")}</div>
 ${summary.structureNote ? `<p class="muted">Place in the current structure</p><div class="just">${esc(summary.structureNote)}</div>` : ""}
 </section><section class="rf-card"><form method="POST" action=""><fieldset><legend>Your decision</legend>
-${choice("approve", "Approve", level === "hod" ? "It goes on to the HR Head." : level === "hr_head" ? "In plan: the role opens. Out of plan or above the CTC level: it goes to the Director." : "The role opens.")}
+${choice("approve", "Approve", level === "manager" ? "It goes to the next approver in the reporting chain." : level === "hod" ? "It goes on to the HR Head." : level === "hr_head" ? "In plan: the role opens. Out of plan or above the CTC level: it goes to the Director." : "The role opens.")}
 ${choice("send_back", "Send back for change", "The manager changes the request and submits it again. Say what needs to change.")}
 ${choice("hold", "Put on hold", "It waits until an approver resumes it. Give the reason.")}
 ${choice("reject", "Reject", "Final. Give the reason.")}
@@ -111,7 +111,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const { data: user } = await admin.from("users").select("full_name").eq("id", t.user_id).maybeSingle();
     const by = { id: t.user_id, name: ((user as { full_name?: string | null } | null)?.full_name ?? "").trim() || null };
-    const requisition = await decideRequisition(admin, t.organization_id, by, t.entity_id, { decision, reason: reason || undefined, ...(level === "hr_head" ? { inPlan } : {}) }, { notify: requisitionNotifier(admin, t.organization_id, defaultNotifyDeps(t.organization_id)), via: "link" });
+    const requisition = await decideRequisition(admin, t.organization_id, by, t.entity_id, { decision, expectedLevel:level, reason: reason || undefined, ...(level === "hr_head" ? { inPlan } : {}) }, { notify: requisitionNotifier(admin, t.organization_id, { ...defaultNotifyDeps(t.organization_id), deferDelivery: after }), via: "link" });
     // The other links for this request were revoked by the notifier before it issued the next level's link (revoking
     // here, after the decision, would also kill the Director's fresh link).
     await recordTokenResult(t.id, "ok", ip);

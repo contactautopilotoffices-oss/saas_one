@@ -155,7 +155,9 @@ class Query implements PromiseLike<Result> {
     if (negate) rest = rest.slice(4);
     const op = rest.slice(0, rest.indexOf("."));
     const raw = rest.slice(op.length + 1);
-    const sql = this.condition(column, op, raw);
+    if (column === 'approval_route->hrReviewerIds' && op === 'cs') return `approval_route->'hrReviewerIds' @> ${this.p(raw)}::jsonb`;
+    const jsonField = /^approval_route->(hrHead|director)->>(backupUserId|userId)$/.exec(column);
+    const sql = this.condition(jsonField ? `approval_route->'${jsonField[1]}'->>'${jsonField[2]}'` : column, op, raw);
     return negate ? `not (${sql})` : sql;
   }
   private condition(column: string, op: string, raw: string): string {

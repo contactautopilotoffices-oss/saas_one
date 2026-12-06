@@ -3942,7 +3942,8 @@ html[data-app-zoom] .w-screen { width: calc(100vw / var(--app-zoom)); }
   font-weight: 200 800;
   font-display: swap;
 }
-body:has([data-recruitment-workspace]) {
+body:has([data-recruitment-workspace]),
+[data-hr-workflow] {
   --font-body: 'Manrope', sans-serif;
   --font-display: 'Manrope', sans-serif;
   font-family: 'Manrope', sans-serif;
@@ -4003,7 +4004,8 @@ body:has([data-recruitment-workspace]) {
   --color-text-secondary: var(--text-secondary);
   --color-text-tertiary: var(--text-tertiary);
 }
-.dark body:has([data-recruitment-workspace]) {
+.dark body:has([data-recruitment-workspace]),
+.dark [data-hr-workflow] {
   --primary: #67d8ed;
   --primary-light: #67d8ed;
   --primary-dark: #b9eefa;
@@ -4030,6 +4032,24 @@ body:has([data-recruitment-workspace]) {
   --w-shadow-drag: 0 24px 60px -16px rgba(0,0,0,.6);
 }
 
+[data-hr-workflow] .org-map-canvas {
+  background-color: var(--surface-elevated);
+  background-image: radial-gradient(color-mix(in srgb, var(--primary) 17%, transparent) 1px, transparent 1px);
+  background-size: 16px 16px;
+}
+[data-hr-workflow] :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+[data-hr-workflow] .org-switch {
+  appearance: none; width: 34px; height: 20px; border-radius: 20px; border: 1px solid var(--border);
+  background: var(--surface-elevated); cursor: pointer; position: relative; vertical-align: middle; flex-shrink: 0;
+}
+[data-hr-workflow] .org-switch::before {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--text-tertiary); transition: transform .15s;
+}
+[data-hr-workflow] .org-switch:checked { background: var(--switch-color, #087f9c); border-color: transparent; }
+[data-hr-workflow] .org-switch:checked::before { background: white; transform: translateX(14px); }
+[data-hr-workflow] .org-switch:disabled { cursor: default; opacity: .67; }
+@media(prefers-reduced-motion: reduce) { [data-hr-workflow] .org-switch::before { transition: none; } }
 [data-recruitment-workspace] {
   background-image: none;
 }

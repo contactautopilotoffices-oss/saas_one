@@ -43,8 +43,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await db.query('insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)', [org, user.id, role]);
     }
     await db.exec('create table if not exists departments (id uuid primary key default gen_random_uuid(), code text, is_active boolean default true)');
-    await db.exec('create table if not exists employee_profiles (organization_id uuid, user_id uuid, department text, department_id uuid, is_active boolean default true)');
-    await db.query("insert into employee_profiles(organization_id,user_id,department) values ($1,$2,'Tech')", [org, tech2.id]);
+    await db.query("insert into employee_profiles(organization_id,user_id,department,employee_code,first_name,last_name) values ($1,$2,'Tech','T02','Second','Reviewer')", [org, tech2.id]);
     const client = pgliteSupabase(db);
     assert.deepEqual((await approvalTeams(client, org)).tech.map(person => person.id), [tech2.id, tech.id]);
     assert.equal(DEFAULT_APPROVAL_FORM.length, 20);
