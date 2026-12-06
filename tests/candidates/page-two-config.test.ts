@@ -99,9 +99,9 @@ it("runs approval reminders at HR's configured thresholds, freezes the holiday c
     await saveOutreachSettings(client, org, settings, by);
     await db.query(`insert into recruitment_requisitions(organization_id,role_title,status,current_level,current_approver_id,raised_by,level_entered_at,submitted_at)
       values ($1,'Engineer','submitted','hr_head',$2,$3,$4,$4)`, [org, head, manager, at("21")]);
-    const messages: string[] = [];
+    const remindersTo: string[] = [];
     const deps: NotifyDeps = {
-      appUrl: "https://app.test", async sendEmail(_to, subject) { messages.push(subject); },
+      appUrl: "https://app.test", async sendEmail(to, subject) { if (subject.startsWith("Reminder:")) remindersTo.push(to); },
       async sendWhatsApp() {}, async decisionLink() { return null; }, async matrixRecipients() { return { emails: [], users: [] }; },
     };
     assert.equal((await waitingRequisitions(client, org, at("24")))[0].hoursAtLevel, 24);
@@ -111,6 +111,6 @@ it("runs approval reminders at HR's configured thresholds, freezes the holiday c
     await saveOutreachSettings(client, org, { ...settings, requisitionTiming: { ...settings.requisitionTiming, firstReminderHours: 18 } }, by);
     assert.equal((await runRequisitionReminders(client, org, deps, at("24"))).reminders, 0);
     assert.equal((await runRequisitionReminders(client, org, deps, at("24", "15:00"))).reminders, 1);
-    assert.equal(messages.filter(s => s.startsWith("Reminder:")).length, 2);
+    assert.deepEqual(remindersTo.sort(), ["hr_head@example.test", "hr_head@example.test", "manager@example.test", "manager@example.test"]);
   } finally { await db.close(); }
 });

@@ -64,7 +64,7 @@ export const salaryMoney = (amount: number) => `₹${ctcRound(amount).toLocaleSt
 export function SalaryTotals({ lines }: { lines: CtcBreakup }) {
     const t = ctcTotals(lines);
     const hasBonuses = Object.values(CTC_BONUSES).some(label => lines[label] > 0);
-    return <dl aria-live="polite" className="grid grid-cols-2 gap-2 rounded-xl bg-indigo-50/60 p-3 text-sm sm:grid-cols-4 dark:bg-indigo-500/10">
+    return <dl aria-live="polite" className="grid grid-cols-2 gap-2 rounded-xl bg-primary/5 p-3 text-sm sm:grid-cols-4">
         {([[lines[CTC_BONUSES.joiningBonus] > 0 ? 'First-year annual CTC' : 'Annual CTC', t.annual],
             [hasBonuses ? 'Monthly CTC (average)' : 'Monthly CTC', t.annual / 12], ['Monthly gross', t.gross], ['Monthly in-hand', t.net]] as const)
             .map(([label, value]) => <div key={label}><dt className="text-text-secondary">{label}</dt><dd className="font-semibold">{salaryMoney(value)}</dd></div>)}
@@ -92,9 +92,9 @@ const employer = [
     ['Medical Insurance', CTC_ROWS.benefits[3], 'Monthly company cost'],
 ] as const;
 const rowClass = '[&>*]:px-2.5 [&>*]:py-0.5!';
-const headerClass = 'bg-indigo-50/70 text-text-primary dark:bg-indigo-400/10';
+const headerClass = 'bg-primary/5 text-text-primary';
 const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
-const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200';
+const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-dark';
 
 export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_CTC_FORM }: {
     draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: ApprovalDetails; fields?: CtcField[];
@@ -228,18 +228,18 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                     </label>)}
                 </div>
             </div>
-            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50/75 p-[12px] dark:border-indigo-400/20 dark:bg-indigo-400/10">
+            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-primary/20 bg-primary/5 p-[12px]">
                 <h4 className="flex items-center gap-2 text-sm font-semibold">
                     <span className={iconClass}><Calculator className="size-4" aria-hidden /></span>CTC summary
                 </h4>
                 <dl aria-live="polite" className="mt-1.5 text-sm">
                     {summary.map(([label, value], index) => <div key={label}
-                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-0.5 ${index === 3 ? 'mt-1 border-t border-indigo-200/70 pt-1.5 dark:border-indigo-400/25' : ''}`}>
+                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-0.5 ${index === 3 ? 'mt-1 border-t border-primary/20 pt-1.5' : ''}`}>
                         <dt className="text-xs text-text-secondary">{label}</dt>
                         <dd className={`font-semibold tabular-nums ${index === 0 || index === 3 ? 'text-base' : ''}`}>{value === undefined ? '—' : salaryMoney(value)}</dd>
                     </div>)}
                 </dl>
-                <p className="mt-1.5 border-t border-indigo-200/70 pt-1.5 text-xs text-text-secondary dark:border-indigo-400/25">
+                <p className="mt-1.5 border-t border-primary/20 pt-1.5 text-xs text-text-secondary">
                     Approved annual CTC <strong className="text-text-primary">{salaryMoney(Number(approved.proposedCtc))}</strong>
                     {Number(approved.joiningGrossMonthly) > 0 && <span className="mt-1 block">Monthly gross {salaryMoney(Number(approved.joiningGrossMonthly))}</span>}
                     {Number(approved.proposedSalary) > 0 && <span className="mt-1 block">Monthly in-hand {salaryMoney(Number(approved.proposedSalary))}</span>}

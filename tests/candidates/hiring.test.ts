@@ -89,7 +89,7 @@ describe("the hiring flow after booking", () => {
     assert.equal((await run(1.5)).reminders, 1, "the 2 h reminder");
     sent.length = 0;
     assert.equal((await run(-2)).nudges, 1);
-    assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Mark the interview/.test(s.subject)), "the person who booked it is asked to mark it");
+    assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Interview outcome requested/.test(s.subject)), "the person who booked it is asked to mark it");
   });
 
   it("moves an interview (everyone told, reminders again) and marks it done", async () => {
@@ -125,7 +125,7 @@ describe("the hiring flow after booking", () => {
     await db.exec("begin");
     try {
       // A missing optional column would abort this transaction before the offer read could fall back.
-      await db.exec("alter table recruitment_offers add column candidate_approval_id uuid");
+      await db.exec("alter table recruitment_offers add column candidate_approval_id uuid, add column onboarding_removed_at timestamptz");
       const offer = await createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 400000 }, deps);
       assert.equal(offer.status, "pending", "a completed interview can proceed to approval without any panel feedback");
     } finally { await db.exec("rollback"); }

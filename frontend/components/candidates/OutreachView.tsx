@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp, Copy, ExternalLink, FileText, Inbox, Link2, PanelRi
 import type { ApplicationEntry } from '@/backend/lib/candidates/applications';
 import type { CampaignSendEntry, CampaignSummary } from '@/backend/lib/candidates/outreach-campaigns';
 import {
-    APPLICATION_FIELD_TYPES, REQUIRED_TARGETS, hasApplicationChoices, isScorecardWhatsAppTemplate,
+    fillTemplate, WORKFLOW_EMAILS, APPLICATION_FIELD_TYPES, REQUIRED_TARGETS, hasApplicationChoices, isScorecardWhatsAppTemplate,
     type ApplicationField, type ApplicationTarget, type OutreachSettings, type OutreachTemplate, type Placeholder,
 } from '@/backend/lib/candidates/outreach-settings';
 import type { Position } from '@/backend/lib/candidates/types';
@@ -31,10 +31,10 @@ import {
  *   Automatic        : what happens when a hiring request is approved.
  */
 
-type Section = 'sends' | 'applications' | 'form' | 'screening' | 'offer' | 'sources' | 'headcount' | 'deadlines' | 'templates' | 'auto' | 'integrations';
+type Section = 'sends' | 'applications' | 'form' | 'screening' | 'invitation' | 'offer' | 'sources' | 'headcount' | 'deadlines' | 'templates' | 'auto' | 'integrations';
 const SECTIONS: { id: Section; label: string }[] = [
     { id: 'sends', label: 'Sends' }, { id: 'applications', label: 'Applications' }, { id: 'form', label: 'Application form' },
-    { id: 'screening', label: 'Screening & interviews' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
+    { id: 'screening', label: 'Screening & interviews' }, { id: 'invitation', label: 'Interview invitation' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
     { id: 'deadlines', label: 'Deadlines' },
     { id: 'sources', label: 'Sources' },
     { id: 'headcount', label: 'Headcount plan' },{id:'integrations',label:'Integrations'},
@@ -364,6 +364,19 @@ function SettingsPanel({ orgId, section }: { orgId: string; section: Exclude<Sec
         <fieldset disabled={busy} className="min-w-0 space-y-4 pb-16">
             {section === 'form' && <FormEditor value={draft.applicationForm} targets={meta.targets} onChange={applicationForm => setDraft(d => d && { ...d, applicationForm })} />}
             {section === 'screening' && <ScreeningEditor orgId={orgId} value={draft} targets={meta.targets} onChange={setDraft} />}
+            {section === 'invitation' && <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Interview invitation">
+                <h2 className={H}>Interview invitation</h2>
+                <p className="text-sm text-text-secondary">These details appear on candidate invitations. Edit the job description on the position.</p>
+                <label className="block"><span className={K_LABEL}>Company name on invitations and messages</span><input value={draft.companyName} onChange={e => setDraft({ ...draft, companyName: e.target.value })} maxLength={120} className={INPUT} /></label>
+                <label className="block"><span className={K_LABEL}>About the company</span><textarea value={draft.companyAbout ?? ''} onChange={e => setDraft({ ...draft, companyAbout: e.target.value })} maxLength={2000} rows={5} className={K_AREA} /></label>
+                <label className="block"><span className={K_LABEL}>Company profile link</span><input value={draft.companyProfileUrl} onChange={e => setDraft({ ...draft, companyProfileUrl: e.target.value })} maxLength={500} placeholder="https://…" className={INPUT} /></label>
+                <div className="grid gap-4 sm:grid-cols-2">
+                    {([['guidelinesOnline', 'Video interview'], ['guidelinesInPerson', 'In-person interview']] as const).map(([key, label]) => <label key={key} className="block">
+                        <span className={K_LABEL}>{label} guidelines, one per line</span>
+                        <textarea value={draft.interview[key].join('\n')} onChange={e => setDraft({ ...draft, interview: { ...draft.interview, [key]: e.target.value.split('\n') } })} rows={5} className={K_AREA} />
+                    </label>)}
+                </div>
+            </section>}
             {section === 'offer' && <OfferSettingsEditor value={draft} onChange={setDraft} files={files} setFile={setFile} />}
             {section === 'templates' && <TemplatesEditor value={draft.templates} placeholders={meta.placeholders} onChange={templates => setDraft(d => d && { ...d, templates })} />}
             {section === 'auto' && <AutoEditor value={draft} onChange={setDraft} />}
@@ -502,7 +515,7 @@ function FormEditor({ value, targets, onChange }: { value: OutreachSettings['app
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block"><span className={K_LABEL}>Title</span><input value={value.title} onChange={e => set({ title: e.target.value })} maxLength={120} className={`${INPUT} mt-1`} /></label>
-                <label className="block"><span className={K_LABEL}>Thank-you message</span><input value={value.thanks} onChange={e => set({ thanks: e.target.value })} maxLength={500} className={`${INPUT} mt-1`} /></label>
+                <label className="block"><span className={K_LABEL}>Thank-you message</span><textarea rows={4} value={value.thanks} onChange={e => set({ thanks: e.target.value })} maxLength={500} className={`${INPUT} mt-1`} /></label>
                 <label className="block sm:col-span-2"><span className={K_LABEL}>Introduction</span><textarea value={value.intro} onChange={e => set({ intro: e.target.value })} rows={2} maxLength={1000} className={`${K_AREA} mt-1`} /></label>
             </div>
             <FieldsEditor fields={value.fields} targets={targets} onChange={fields => set({ fields })} />
@@ -532,8 +545,7 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
         return () => ctrl.abort();
     }, [orgId]);
     const wa = value.templates.filter(t => t.channel === 'whatsapp');
-    const em = value.templates.filter(t => t.channel === 'email');
-    const lines = (v: string) => v.split('\n').map(x => x.trim()).filter(Boolean);
+    const em = value.templates.filter(t => t.channel === 'email' && !WORKFLOW_EMAILS.some(workflow => workflow.id === t.id));
     const stageOptions = (current: string) => [...stages, ...(current && !stages.some(x => x.key === current) ? [{ key: current, name: current }] : [])];
     return (
         <div className="space-y-4">
@@ -562,7 +574,6 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
                     <h2 className={H}>Interviews</h2>
                     <p className="mt-0.5 text-sm text-text-secondary">Each interview gets its own page for the candidate: the job description, your company profile, these guidelines, how to join (or the address), and &quot;Will you attend? Yes / No&quot;. The WhatsApp invite and the reminder (the day before) link to it. A &quot;No&quot; tells whoever booked the interview.</p>
                 </div>
-                <label className="block"><span className={K_LABEL}>Company profile link ({'{{company_profile}}'})</span><input value={value.companyProfileUrl} onChange={e => onChange({ ...value, companyProfileUrl: e.target.value })} maxLength={500} placeholder="https://…" className={`${INPUT} mt-1`} /></label>
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block"><span className={K_LABEL}>WhatsApp invite</span>
                         <select value={iv.inviteTemplateId} onChange={e => setI({ inviteTemplateId: e.target.value })} className={`${INPUT} mt-1`}><option value="">The standard invite</option>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
@@ -575,8 +586,6 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
                             <option value="">Email only</option>{wa.filter(isScorecardWhatsAppTemplate).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
                         </select>
                     </label>
-                    <label className="block"><span className={K_LABEL}>Guidelines for a video interview, one per line</span><textarea value={iv.guidelinesOnline.join('\n')} onChange={e => setI({ guidelinesOnline: lines(e.target.value) })} rows={5} className={`${K_AREA} mt-1`} /></label>
-                    <label className="block"><span className={K_LABEL}>Guidelines for an in-person interview, one per line</span><textarea value={iv.guidelinesInPerson.join('\n')} onChange={e => setI({ guidelinesInPerson: lines(e.target.value) })} rows={5} className={`${K_AREA} mt-1`} /></label>
                 </div>
             </section>
             <section className={`${K_CARD} space-y-3 px-4 py-4 sm:px-5`} aria-label="Rejection email">
@@ -659,50 +668,69 @@ function OfferSettingsEditor({ value, onChange, files, setFile }: {
 
 function TemplatesEditor({ value, placeholders, onChange }: { value: OutreachTemplate[]; placeholders: Record<Placeholder, string>; onChange: (v: OutreachTemplate[]) => void }) {
     const setT = (i: number, patch: Partial<OutreachTemplate>) => onChange(value.map((t, j) => (j === i ? { ...t, ...patch } : t)));
+    const sample = { candidate_name: 'Alex Shah', full_name: 'Alex Shah', first_name: 'Alex', role: 'Facilities Manager', company: 'Example Company', reviewer_name: 'Jordan Rao', recruiter_name: 'Sam Patel', event_subject: 'Review requested · Facilities Manager', event_details: 'Department: Operations\nLocation: Bengaluru', decision: 'Approved', interview_time: '12 January, 10:30 am IST' };
+    const preview = (text: string) => fillTemplate(text, Object.fromEntries(Object.keys(placeholders).map(key => [key, sample[key as keyof typeof sample] ?? (key.endsWith('link') || key.endsWith('page') ? 'https://example.com/review' : placeholders[key as Placeholder])]))).text;
     const keys = Object.keys(placeholders) as Placeholder[];
-    const add = (channel: 'whatsapp' | 'email') => onChange([...value, channel === 'whatsapp'
-        ? { id: slug('wa_template', value.map(t => t.id)), name: 'New WhatsApp template', channel, campaign: '', params: ['first_name'], body: 'Hello {{first_name}},' }
-        : { id: slug('email_template', value.map(t => t.id)), name: 'New email template', channel, subject: '{{role}} at {{company}}', body: 'Hello {{first_name}},' }]);
+    const [selection, setSelection] = useState('');
+    const i = Math.max(0, value.findIndex(template => template.id === selection));
+    const t = value[i];
+    const add = (channel: 'whatsapp' | 'email') => {
+        const id = slug(channel === 'whatsapp' ? 'wa_template' : 'email_template', value.map(t => t.id));
+        const template: OutreachTemplate = channel === 'whatsapp'
+            ? { id, name: 'New WhatsApp template', channel, campaign: '', params: ['first_name'], body: 'Hello {{first_name}},' }
+            : { id, name: 'New email template', channel, subject: '{{role}} at {{company}}', body: 'Hello {{first_name}},' };
+        onChange([...value, template]);
+        setSelection(id);
+    };
     return (
         <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Message templates">
             <div>
                 <h2 className={H}>Message templates</h2>
-                <p className="mt-0.5 text-sm text-text-secondary">WhatsApp and email each have their own. Placeholders: {keys.map(k => <code key={k} title={placeholders[k]} className="mr-1 rounded bg-surface-elevated px-1 py-0.5 text-[12px] text-text-primary ring-1 ring-inset ring-border">{`{{${k}}}`}</code>)}. A message whose placeholders cannot all be filled is not sent to that person.</p>
-                <p className="mt-1 text-xs text-text-tertiary">WhatsApp only sends templates Meta approved: submit the wording in AiSensy, then enter its campaign name and its variables {'{{1}}, {{2}}, …'} in order here. The text below is what the preview shows; it must say what the approved template says.</p>
+                <details className="mt-2 text-sm text-text-secondary"><summary className="cursor-pointer">Available placeholders and WhatsApp settings</summary>
+                    <p className="mt-2">Each message needs a value for every placeholder it uses. {keys.map(k => <code key={k} title={placeholders[k]} className="mr-1">{`{{${k}}}`}</code>)}</p>
+                    <p className="mt-2">For WhatsApp, enter the campaign name and variables in the order approved in AiSensy.</p>
+                </details>
             </div>
-            <ol className="space-y-3">
-                {value.map((t, i) => (
-                    <li key={t.id} className={`${K_WELL} space-y-2 px-3 py-3`}>
-                        <div className="flex flex-wrap items-center gap-2">
-                            <StatusPill tone={t.channel === 'whatsapp' ? 'green' : 'blue'}>{t.channel === 'whatsapp' ? 'WhatsApp' : 'Email'}</StatusPill>
-                            <input aria-label="Template name" value={t.name} onChange={e => setT(i, { name: e.target.value })} maxLength={80} className={`${K_FIELD} min-w-0 flex-1`} />
-                            <button type="button" aria-label={`Remove ${t.name}`} onClick={() => onChange(value.filter((_, j) => j !== i))} className={K_ICON_BTN_DANGER}><Trash2 className="h-4 w-4" /></button>
-                        </div>
-                        {t.channel === 'whatsapp' ? (
-                            <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-                                <label className="block"><span className={K_LABEL}>AiSensy campaign name</span><input value={t.campaign ?? ''} onChange={e => setT(i, { campaign: e.target.value })} maxLength={120} placeholder="hr_candidate_job_opening_v1" className={`${INPUT} mt-1 font-mono`} /></label>
-                                <div><span className={K_LABEL}>Variables in order</span>
-                                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                                        {(t.params ?? []).map((p, j) => (
-                                            <span key={j} className="inline-flex items-center gap-1">
-                                                <span className="text-xs text-text-tertiary">{`{{${j + 1}}}`}</span>
-                                                <select aria-label={`Variable ${j + 1}`} value={p} onChange={e => setT(i, { params: (t.params ?? []).map((x, k) => (k === j ? e.target.value as Placeholder : x)) })} className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
-                                                    {keys.map(k => <option key={k} value={k}>{k}</option>)}
-                                                </select>
-                                                <button type="button" aria-label={`Remove variable ${j + 1}`} onClick={() => setT(i, { params: (t.params ?? []).filter((_, k) => k !== j) })} className="inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-primary dark:hover:bg-red-500/10 dark:hover:text-red-400">×</button>
-                                            </span>
-                                        ))}
-                                        {(t.params?.length ?? 0) < 10 && <button type="button" onClick={() => setT(i, { params: [...(t.params ?? []), 'first_name'] })} className={K_BTN_GHOST}><Plus className="h-3.5 w-3.5" />Variable</button>}
-                                    </div>
-                                </div>
+            <label className="block"><span className={K_LABEL}>Template to edit</span>
+                <select className={INPUT} value={t?.id ?? ''} onChange={event => setSelection(event.target.value)}>
+                    {(['email','whatsapp'] as const).map(channel => <optgroup key={channel} label={channel === 'email' ? 'Email' : 'WhatsApp'}>
+                        {value.filter(item => item.channel === channel).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </optgroup>)}
+                </select>
+            </label>
+            {t && <div key={t.id} className={`${K_WELL} space-y-2 px-3 py-3`}>
+                <div className="flex flex-wrap items-center gap-2">
+                    <StatusPill tone={t.channel === 'whatsapp' ? 'green' : 'blue'}>{t.channel === 'whatsapp' ? 'WhatsApp' : 'Email'}</StatusPill>
+                    <input aria-label="Template name" value={t.name} onChange={e => setT(i, { name: e.target.value })} maxLength={80} className={`${K_FIELD} min-w-0 flex-1`} />
+                    {!WORKFLOW_EMAILS.some(system => system.id === t.id) && <button type="button" aria-label={`Remove ${t.name}`} onClick={() => onChange(value.filter((_, j) => j !== i))} className={K_ICON_BTN_DANGER}><Trash2 className="h-4 w-4" /></button>}
+                </div>
+                {t.channel === 'whatsapp' ? (
+                    <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+                        <label className="block"><span className={K_LABEL}>AiSensy campaign name</span><input value={t.campaign ?? ''} onChange={e => setT(i, { campaign: e.target.value })} maxLength={120} placeholder="hr_candidate_job_opening_v1" className={`${INPUT} mt-1 font-mono`} /></label>
+                        <div><span className={K_LABEL}>Variables in order</span>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {(t.params ?? []).map((p, j) => (
+                                    <span key={j} className="inline-flex items-center gap-1">
+                                        <span className="text-xs text-text-tertiary">{`{{${j + 1}}}`}</span>
+                                        <select aria-label={`Variable ${j + 1}`} value={p} onChange={e => setT(i, { params: (t.params ?? []).map((x, k) => (k === j ? e.target.value as Placeholder : x)) })} className="h-8 rounded-lg border border-border bg-surface px-2 text-xs text-text-primary outline-none focus:border-primary focus:ring-2 focus:ring-primary/20">
+                                            {keys.map(k => <option key={k} value={k}>{k}</option>)}
+                                        </select>
+                                        <button type="button" aria-label={`Remove variable ${j + 1}`} onClick={() => setT(i, { params: (t.params ?? []).filter((_, k) => k !== j) })} className="inline-flex h-6 w-6 items-center justify-center rounded text-text-tertiary hover:bg-red-50 hover:text-red-700 focus-visible:outline-2 focus-visible:outline-primary dark:hover:bg-red-500/10 dark:hover:text-red-400">×</button>
+                                    </span>
+                                ))}
+                                {(t.params?.length ?? 0) < 10 && <button type="button" onClick={() => setT(i, { params: [...(t.params ?? []), 'first_name'] })} className={K_BTN_GHOST}><Plus className="h-3.5 w-3.5" />Variable</button>}
                             </div>
-                        ) : (
-                            <label className="block"><span className={K_LABEL}>Subject</span><input value={t.subject ?? ''} onChange={e => setT(i, { subject: e.target.value })} maxLength={250} className={`${INPUT} mt-1`} /></label>
-                        )}
-                        <label className="block"><span className={K_LABEL}>{t.channel === 'whatsapp' ? 'What the approved template says (preview)' : 'Message'}</span><textarea value={t.body} onChange={e => setT(i, { body: e.target.value })} rows={6} maxLength={5000} className={`${K_AREA} mt-1`} /></label>
-                    </li>
-                ))}
-            </ol>
+                        </div>
+                    </div>
+                ) : (
+                    <label className="block"><span className={K_LABEL}>Subject</span><input value={t.subject ?? ''} onChange={e => setT(i, { subject: e.target.value })} maxLength={250} className={`${INPUT} mt-1`} /></label>
+                )}
+                {t.channel === 'email' && <label className="block"><span className={K_LABEL}>Button label</span><input className={INPUT} maxLength={80} placeholder="Use the default action label" value={t.buttonLabel ?? ''} onChange={e => setT(i, {buttonLabel:e.target.value})} /></label>}
+                <label className="block"><span className={K_LABEL}>{t.channel === 'whatsapp' ? 'What the approved template says (preview)' : 'Message'}</span><textarea value={t.body} onChange={e => setT(i, { body: e.target.value })} rows={6} maxLength={5000} className={`${K_AREA} mt-1`} /></label>
+                {t.channel === 'email' && <details><summary className="cursor-pointer text-sm font-semibold">Preview with sample details</summary>
+                    <div className={K_WELL}><strong>{preview(t.subject ?? '')}</strong><p className="whitespace-pre-wrap">{preview(t.body)}</p>
+                    <span className={K_BTN_PRIMARY}>{t.buttonLabel || 'Open details'}</span><p>https://example.com/recruitment/review</p></div></details>}
+            </div>}
             <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => add('whatsapp')} className={K_BTN}><Plus className="h-4 w-4" />WhatsApp template</button>
                 <button type="button" onClick={() => add('email')} className={K_BTN}><Plus className="h-4 w-4" />Email template</button>
@@ -715,7 +743,7 @@ function AutoEditor({ value, onChange }: { value: OutreachSettings; onChange: (v
     const a = value.auto;
     const set = (patch: Partial<OutreachSettings['auto']>) => onChange({ ...value, auto: { ...a, ...patch } });
     const wa = value.templates.filter(t => t.channel === 'whatsapp');
-    const em = value.templates.filter(t => t.channel === 'email');
+    const em = value.templates.filter(t => t.channel === 'email' && !WORKFLOW_EMAILS.some(workflow => workflow.id === t.id));
     return (
         <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Automatic outreach">
             <div>
@@ -738,7 +766,6 @@ function AutoEditor({ value, onChange }: { value: OutreachSettings; onChange: (v
                 <label className="block"><span className={K_LABEL}>Skip anyone messaged in the last (days)</span><input type="number" min={0} max={365} value={a.skipContactedDays} onChange={e => set({ skipContactedDays: Math.max(0, Math.min(365, Number(e.target.value) || 0)) })} className={`${INPUT} mt-1`} /></label>
             </div>
             <label className="inline-flex items-center gap-2 text-sm text-text-primary"><input type="checkbox" checked={a.matchLocation} onChange={e => set({ matchLocation: e.target.checked })} className={CHECK} />Only people in the role&apos;s location (or willing to move there)</label>
-            <label className="block max-w-md"><span className={K_LABEL}>Company name in messages ({'{{company}}'})</span><input value={value.companyName} onChange={e => onChange({ ...value, companyName: e.target.value })} maxLength={120} className={`${INPUT} mt-1`} /></label>
         </section>
     );
 }

@@ -13,7 +13,7 @@ test('resume preview and library work on desktop and phone without uploading bef
     const bundle = await build({
         stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import ResumesView from './frontend/components/candidates/ResumesView'; createRoot(document.getElementById('root')).render(<ResumesView orgId="test-org"/>);`, loader: 'tsx', resolveDir: root },
         bundle: true, write: false, format: 'iife', platform: 'browser', tsconfig: resolve(root, 'tsconfig.json'),
-        define: { 'process.env.NODE_ENV': '"development"' },
+        define: { 'process.env.NODE_ENV': '"development"', 'process.env': '{}' },
     });
     const css = (await postcss([tailwind()]).process(await readFile('app/globals.css', 'utf8'), { from: resolve('app/globals.css') })).css;
     const html = `<style>${css}</style><div id="root" style="padding:16px"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`;
@@ -38,6 +38,7 @@ test('resume preview and library work on desktop and phone without uploading bef
                     if (method === 'PATCH' || path.endsWith('/mark')) data = { ok: true };
                     else if (method === 'POST') data = { files: body.files.map(f => ({ index: f.index, outcome: 'duplicate' })) };
                     else if (path.includes('/resume-mail')) data = { connections: [] };
+                    else if (path.includes('view=referrers')) data = { people: [{ id: 'employee-42', name: 'Dev Shah', department: 'Finance', code: 'E42' }] };
                     else if (path.includes('/positions')) data = { positions: [{ title: 'Facility Manager' }] };
                     else if (path.includes('/summary')) data = { total: 1, totalBytes: 1000, devices: [{ label: 'HR User', count: 1, bytes: 1000, oldest: null, newest: null, lastUploadedAt: null }], linked: 1, unlinked: 0, textPending: 0, extractPending: 0, unreadable: 0, rejected: 0, other: 0, scanPending: 0, uploader: 'HR User' };
                     else if (path.includes('/repeats')) data = { repeats: [], total: 0 };
@@ -50,7 +51,7 @@ test('resume preview and library work on desktop and phone without uploading bef
             });
             await page.route('http://localhost/', route => route.fulfill({ body: html, contentType: 'text/html' }));
             await page.goto('http://localhost/');
-            await page.getByRole('combobox', { name: 'Uploaded by', exact: true }).waitFor();
+            await page.getByRole('combobox', { name: 'Uploaded by', exact: true }).waitFor().catch(error => { throw new Error(errors.join('\n') || error.message); });
             assert.match(await page.getByRole('combobox', { name: 'Uploaded by', exact: true }).innerText(), /All users/);
             const filePickers = [];
             page.on('filechooser', chooser => filePickers.push(chooser));
@@ -81,20 +82,31 @@ test('resume preview and library work on desktop and phone without uploading bef
             assert.equal(await page.getByLabel('Designation for Bilal_LinkedIn.pdf').inputValue(), 'Facility Manager');
             await page.getByLabel('Designation for Bilal_LinkedIn.pdf').fill('Engineer');
             await page.getByLabel('Source for Asha_Naukri.pdf', { exact: true }).selectOption('unknown');
+            await page.getByLabel('Source for Unclear_Naukri_LinkedIn.pdf', { exact: true }).selectOption({ label: 'Referral' });
+            await page.getByRole('button', { name: /Referred by Choose an employee/ }).click();
+            await page.getByRole('textbox', { name: 'Search Referred by' }).fill('Finance');
+            await page.getByRole('option', { name: /Dev Shah/ }).click();
             assert.equal(await page.evaluate(() => window.requests.filter(r => r.method !== 'GET').length), 0);
             await mkdir('scratch/resume-stage1', { recursive: true });
             await page.screenshot({ path: `scratch/resume-stage1/preview-${width}.png`, fullPage: true });
             await page.getByRole('button', { name: /^Upload \d/ }).click();
             await page.waitForFunction(() => window.requests.some(r => r.method === 'POST'));
             const sent = await page.evaluate(() => window.requests.find(r => r.method === 'POST').body.files);
-            assert.deepEqual(sent.map(f => [f.source.kind, f.source.name, f.sourcedRole]), [[null, null, 'Facility Manager'], ['portal', 'LinkedIn', 'Engineer'], [null, null, 'Facility Manager']]);
+            assert.deepEqual(sent.map(f => [f.source.kind, f.source.name, f.sourcedRole]), [[null, null, 'Facility Manager'], ['portal', 'LinkedIn', 'Engineer'], ['employee_referral', 'Dev Shah', 'Facility Manager']]);
+            assert.equal(sent[2].source.referrerId, 'employee-42');
             await page.getByRole('button', { name: 'Resume library', exact: true }).click();
             await page.getByRole('button', { name: /Edit details|Edit source and designation/ }).filter({ visible: true }).first().click();
             const dialog = page.getByRole('dialog');
             await dialog.getByLabel('Designation / role sourced for', { exact: true }).fill('Supervisor');
+            await dialog.getByLabel('Resume source', { exact: true }).selectOption('employee_referral');
+            assert.equal(await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true);
+            await dialog.getByRole('button', { name: /Referred by Choose an employee/ }).click();
+            await page.getByRole('textbox', { name: 'Search Referred by' }).fill('dev');
+            await page.getByRole('option', { name: /Dev Shah/ }).click();
             await dialog.getByRole('button', { name: 'Save', exact: true }).click();
             await page.waitForFunction(() => window.requests.some(r => r.method === 'PATCH'));
             assert.equal(await page.evaluate(() => window.requests.find(r => r.method === 'PATCH').body.metadata.sourcedRole), 'Supervisor');
+            assert.equal(await page.evaluate(() => window.requests.find(r => r.method === 'PATCH').body.metadata.source.referrerId), 'employee-42');
             await page.getByRole('button', { name: /^Needs attention/ }).click();
             await page.getByRole('button', { name: 'Retry parsing', exact: true }).click();
             await page.waitForFunction(() => window.requests.some(r => r.path.endsWith('/needs-review/mark') && r.body?.as === 'retry'));

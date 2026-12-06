@@ -1,12 +1,11 @@
 import { after, NextRequest, NextResponse } from "next/server";
 
 import { canApproveRequisitionAtLevel, getCandidatesAdmin } from "@/backend/lib/candidates/access";
-import { escapeReviewText as esc, reviewPage } from "@/backend/lib/candidates/review-page";
+import { escapeReviewText as esc, reviewPage, reviewNotice } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
 import { defaultNotifyDeps, mobilityText, requisitionNotifier, type LinkSummary } from "@/backend/lib/candidates/requisition-notify";
 import { decideRequisition } from "@/backend/lib/candidates/requisitions";
 import { APPROVAL_LEVEL_LABELS, experienceText, type RequisitionLevel as ApprovalLevel } from "@/backend/lib/candidates/types";
-import { actionPage } from "@/backend/lib/emailActions/page";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult } from "@/backend/lib/emailActions/tokens";
 import { requireAssignedReviewer } from "../../../_lib/reviewer";
 
@@ -71,7 +70,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const peek = await peekEmailActionToken(token);
   const { summary, level } = peek && peek.entityType === ENTITY ? summaryOf(peek) : { summary: undefined, level: undefined };
   if (!peek || !summary || !level) {
-    return html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
+    return html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
   const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
   if (denied) return denied;
@@ -83,7 +82,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const peek = await peekEmailActionToken(token);
   const { summary, level } = peek && peek.entityType === ENTITY ? summaryOf(peek) : { summary: undefined, level: undefined };
   if (!peek || !summary || !level) {
-    return html(actionPage({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
+    return html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
   const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
   if (denied) return denied;
@@ -104,7 +103,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
 
   const claim = await consumeEmailActionToken(token);
   if (!claim.ok) {
-    return html(actionPage({ kind: "error", title: "This link has already been used", message: "The request may already be decided, by you or another approver. Open the app under Hiring requests to see the current status." }), 410);
+    return html(reviewNotice({ kind: "error", title: "This link has already been used", message: "The request may already be decided, by you or another approver. Open the app under Hiring requests to see the current status." }), 410);
   }
   const t = claim.token;
   const admin = getCandidatesAdmin();
@@ -117,10 +116,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     // here, after the decision, would also kill the Director's fresh link).
     await recordTokenResult(t.id, "ok", ip);
     const what = { approved: "approved", rejected: "rejected", sent_back: "sent back for changes", on_hold: "put on hold", submitted: `passed to the ${requisition.currentLevel ? APPROVAL_LEVEL_LABELS[requisition.currentLevel] : "next approver"}` }[requisition.status as string] ?? requisition.status;
-    return html(actionPage({ kind: "success", title: `Request ${summary.requisitionNo ?? ""} ${what}`, message: requisition.status === "approved" ? "The role is now open in Recruitment → Positions." : "The manager has been told. Thank you." }));
+    return html(reviewNotice({ kind: "success", title: `Request ${summary.requisitionNo ?? ""} ${what}`, message: requisition.status === "approved" ? "The role is now open in Recruitment → Positions." : "The manager has been told. Thank you." }));
   } catch (error) {
     const message = error instanceof CandidateActionError ? error.message : "Something went wrong. Open the app under Hiring requests and decide there.";
     await recordTokenResult(t.id, message, ip);
-    return html(actionPage({ kind: "error", title: "The decision was not recorded", message: `${message} This link is now used; decide from the app, or ask for a new link.` }), error instanceof CandidateActionError ? error.status : 500);
+    return html(reviewNotice({ kind: "error", title: "The decision was not recorded", message: `${message} This link is now used; decide from the app, or ask for a new link.` }), error instanceof CandidateActionError ? error.status : 500);
   }
 }

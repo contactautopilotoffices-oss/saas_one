@@ -4,12 +4,14 @@ import { randomUUID } from 'node:crypto';
 import { freshDb } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
 import { defaultRules, ruleSchema, type OrgSnapshot } from '../../backend/lib/candidates/org-workflow';
+import { DEFAULT_OUTREACH } from '../../backend/lib/candidates/outreach-settings';
 import {
   createRequisition,
   decideRequisition,
   requisitionAccess,
   listRequisitions,
   recruitmentWorkspaceAccess,
+  saveOutreachSettings,
   saveRecruitmentConfig,
 } from '../../backend/lib/candidates/requisitions';
 import { requisitionNotifier, type NotifyDeps } from '../../backend/lib/candidates/requisition-notify';
@@ -60,6 +62,12 @@ test('organisation saves are atomic and scoped, and an in-flight request keeps i
       hrHead: { userId: hr },
       director: { userId: director },
       directorCtcLevel: 1000000,
+    });
+    await saveOutreachSettings(client, org, {
+      ...DEFAULT_OUTREACH,
+      companyName: 'Example Company',
+      templates: DEFAULT_OUTREACH.templates.map(t => t.id === 'email_request_awaiting'
+        ? { ...t, subject: 'Review {{role}}', buttonLabel: 'Open assigned review' } : t),
     });
     const snapshot = async () =>
       (await db.query<{ snapshot: OrgSnapshot }>('select recruitment_org_snapshot($1) snapshot', [org])).rows[0]
@@ -122,12 +130,12 @@ test('organisation saves are atomic and scoped, and an in-flight request keeps i
     assert.equal((await requisitionAccess(client, staff, org)).canRaise, true);
     assert.equal((await requisitionAccess(client, manager, org)).canRaise, false);
     const bells: string[][] = [],
-      mails: string[] = [];
+      mails: { to: string; subject: string; html: string }[] = [];
     const links: string[] = [];
     const deps: NotifyDeps = {
       appUrl: 'https://example.test',
-      sendEmail: async (to) => {
-        mails.push(to);
+      sendEmail: async (to, subject, html) => {
+        mails.push({ to, subject, html });
       },
       sendWhatsApp: async () => {},
       decisionLink: async (_org, _request, user) => {
@@ -162,7 +170,13 @@ test('organisation saves are atomic and scoped, and an in-flight request keeps i
     const request = await createRequisition(client, org, actor(staff), form, { notify });
     assert.deepEqual([request.currentLevel, request.currentApproverId], ['manager', manager]);
     assert.ok(bells.flat().includes(director) && bells.flat().includes(secondDirector));
-    assert.ok(!mails.includes(director + '@example.test'));
+    assert.ok(!mails.some(m => m.to === director + '@example.test'));
+    const managerMail = mails.find(m => m.to === manager + '@example.test');
+    assert.equal(managerMail?.subject, 'Review Engineer');
+    assert.match(managerMail.html, /Example Company · Recruitment/);
+    assert.match(managerMail.html, /Open assigned review/);
+    assert.ok(managerMail.html.includes('https://example.test/review/' + manager));
+    assert.ok(mails.every(m => m === managerMail || !m.html.includes('https://example.test/review/')));
     await save(saved.revision, { people: [{ id: staff, managerId: head, canRaise: false }], hrReviewerIds: [] });
     assert.equal((await requisitionAccess(client, staff, org)).canRaise, false);
     await assert.rejects(decideRequisition(client, org, actor(head), request.id, { decision: 'approve' }), {
@@ -187,7 +201,11 @@ test('organisation saves are atomic and scoped, and an in-flight request keeps i
     );
     assert.equal(reviewed.currentApproverId, hr);
     assert.equal(reviewed.currentApproverName, 'Roohi or Sanil or Third reviewer');
-    for (const id of [hr, secondHr, thirdHr]) assert.ok(links.includes(id));
+    for (const id of [hr, secondHr, thirdHr]) {
+      assert.ok(links.includes(id));
+      const approvals = mails.filter(m => m.html.includes('https://example.test/review/' + id));
+      assert.deepEqual(approvals.map(m => [m.to, m.subject]), [[id + '@example.test', 'Review Engineer']]);
+    }
     const thirdAccess = await requisitionAccess(client, thirdHr, org);
     assert.equal(thirdAccess.canRaise, false);
     assert.equal((await recruitmentWorkspaceAccess(client, thirdHr, org)).requests, true);

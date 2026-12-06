@@ -141,7 +141,7 @@ function AddJd({ orgId, onCancel, onSaved }: { orgId: string; onCancel: () => vo
                 </label>
             </div>
             <label className="block text-xs font-medium text-text-secondary">Job description
-                <textarea value={content} onChange={e => setContent(e.target.value)} rows={6} maxLength={20000} placeholder="Paste the JD here, or upload the file" className={`${INPUT} mt-1 h-auto min-h-[120px] resize-y py-2.5 leading-relaxed`} />
+                <textarea value={content} onChange={e => setContent(e.target.value)} rows={8} maxLength={20000} placeholder="Paste the JD here, or upload the file" className={`${INPUT} mt-1 h-auto min-h-[120px] resize-y py-2.5 leading-relaxed`} />
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2">
                 <input ref={fileRef} type="file" accept={JD_FILE_TYPES} className="sr-only" aria-label="Upload a JD file" onChange={e => { const f = e.target.files?.[0]; if (f) void save(f); }} />
@@ -250,7 +250,7 @@ function JdDialog({ orgId, jdId, onClose, onChanged, onOpened, onUse }: {
                         <textarea value={draft.content} onChange={e => setDraft(d => ({ ...d, content: e.target.value }))} rows={14} maxLength={20000} className={`${INPUT} mt-1 h-auto min-h-[260px] resize-y py-2.5 leading-relaxed`} />
                     </label>
                     <label className="block text-xs font-medium text-text-secondary">What changed (optional)
-                        <input value={draft.note} onChange={e => setDraft(d => ({ ...d, note: e.target.value }))} maxLength={200} placeholder="e.g. Licence requirement added" className={`${INPUT} mt-1`} />
+                        <textarea rows={4} value={draft.note} onChange={e => setDraft(d => ({ ...d, note: e.target.value }))} maxLength={200} placeholder="e.g. Licence requirement added" className={`${INPUT} mt-1`} />
                     </label>
                     <p className="text-xs text-text-tertiary">A changed text is saved as v{shown.currentVersion + 1}. v{shown.currentVersion} and every earlier version stay as they are.</p>
                 </div>

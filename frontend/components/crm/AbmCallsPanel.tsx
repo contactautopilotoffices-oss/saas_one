@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { PhoneCall, Phone, Clock, UserRound, CalendarClock, TriangleAlert, Check, Loader2 } from 'lucide-react';
+import { PhoneCall, Phone, Clock, UserRound, CalendarClock, TriangleAlert, Check, CheckCheck, Loader2 } from 'lucide-react';
 import { CALL_OUTCOMES, CALL_WINDOW, type CallOutcome } from '@/frontend/lib/crm/abmCadence';
 import type { AbmPerson } from './AbmOutreachPanel';
 import { isTestLead } from './AbmOutreachPanel';
@@ -125,10 +125,15 @@ export default function AbmCallsPanel({
             return al - bl;
         });
     const upcoming = scoped.filter((p) => p.call?.state === 'upcoming');
+    // Called today, so the team can see the ticks going up rather than rows
+    // merely vanishing when someone does the work.
+    const doneToday = scoped.filter(
+        (p) => p.call?.state === 'done' && (p.called_at || '').slice(0, 10) === new Date().toISOString().slice(0, 10)
+    );
     const missed = scoped.filter((p) => p.call?.state === 'missed');
     const anyMine = real.some((p) => p.owned_by_me && p.call && p.call.state !== 'done');
 
-    const nothing = due.length === 0 && upcoming.length === 0 && missed.length === 0;
+    const nothing = due.length === 0 && upcoming.length === 0 && missed.length === 0 && doneToday.length === 0;
 
     return (
         <section
@@ -245,6 +250,34 @@ export default function AbmCallsPanel({
                         );
                     })}
                 </ul>
+            )}
+
+            {doneToday.length > 0 && (
+                <div className={`px-5 py-3.5 ${due.length > 0 ? 'border-t border-orange-200 dark:border-orange-900/60' : ''}`}>
+                    <h3 className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-widest text-emerald-700 dark:text-emerald-400">
+                        <CheckCheck className="w-3.5 h-3.5" /> Called today · {doneToday.length}
+                    </h3>
+                    <ul className="mt-2 space-y-1.5">
+                        {doneToday.map((p) => (
+                            <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-primary">
+                                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                                    <Check className="w-3.5 h-3.5" />
+                                </span>
+                                <span className="font-bold">{p.name}</span>
+                                <span>{p.company}</span>
+                                {p.call_outcome && (
+                                    <span className="text-text-secondary">
+                                        {CALL_OUTCOMES.find((o) => o.value === p.call_outcome)?.label || p.call_outcome}
+                                    </span>
+                                )}
+                                <span className="ml-auto inline-flex items-center gap-1 font-bold">
+                                    <UserRound className="w-3 h-3 text-text-secondary" />
+                                    {p.called_by_name || 'logged'}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
             )}
 
             {(missed.length > 0 || upcoming.length > 0) && (

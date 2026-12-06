@@ -105,7 +105,8 @@ describe('Recruitment email sending, replies and hiring drafts', () => {
     assert.equal(sends.length, 0);
     await assert.rejects(send(d.id, COLLEAGUE), /person who wrote/);
     assert.equal((await send(d.id)).message.status, 'sent');
-    assert.equal(sends[0].body, 'Updated before review');
+    assert.match(sends[0].body, /<p>Updated before review<\/p>/);
+    assert.equal(sends[0].body.split('href="mailto:hr@example.test"').length - 1, 2);
     await send(d.id); assert.equal(sends.length, 1);
     await assert.rejects(saveEmailDraft(client, ORG, USER, d), /cannot be edited/);
     await assert.rejects(saveEmailDraft(client, ORG, USER, draft({ candidateId: FOREIGN })), /valid email/);

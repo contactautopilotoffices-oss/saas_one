@@ -27,7 +27,7 @@ import CandidateApproval from './CandidateApproval';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
-type Files = { candidateId: string; files: ResumeFile[]; error: string };
+type Files = { candidateId: string; files: ResumeFile[]; referralName?: string | null; error: string };
 type Membership = { member: Omit<PositionMember, 'record'>; position: Pick<Position, 'id' | 'title' | 'location' | 'status'> };
 type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
 export type CandidateTab = Tab;
@@ -148,7 +148,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 setLoaded({ candidateId: r.candidateId, files: [], error: res.error });
                 return;
             }
-            setLoaded({ candidateId: r.candidateId, files: res.data.files, error: '' });
+            setLoaded({ candidateId: r.candidateId, files: res.data.files, referralName: res.data.referralName, error: '' });
             if (res.data.files.some(applicationResumePending)) timer = setTimeout(() => void loadFiles(true), 15_000);
             else if (polling) setRefreshNonce(n => n + 1);
         }
@@ -292,6 +292,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         ['Added on', formatDate(r.createdAt)],
         ...(pipeline ? [['Position', pipeline.position.title] as [string, string]] : []),
     ];
+    if (mine?.referralName) facts.push(['Source', `Referral · Referred by ${mine.referralName}`]);
     const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
     const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
     const openJobApplication = (positionId = pipeline?.position.id) => setSendApplication({ positionId });
@@ -453,7 +454,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         <label htmlFor="cand-bl-reason" className="mt-3 block text-xs font-medium text-text-secondary">Reason</label>
                         <select id="cand-bl-reason" value={reason} onChange={e => setReason(e.target.value as BlacklistReason)} className={`${INPUT} mt-1.5`}>{BLACKLIST_REASONS.map(k => <option key={k} value={k}>{BLACKLIST_REASON_LABELS[k]}</option>)}</select>
                         <label htmlFor="cand-bl-remark" className="mt-3 block text-xs font-medium text-text-secondary">Remark <span className="text-text-tertiary">· optional, keep it factual</span></label>
-                        <input id="cand-bl-remark" value={blRemark} onChange={e => setBlRemark(e.target.value)} maxLength={REMARK_MAX} placeholder="What happened, in one line" className={`${INPUT} mt-1.5`} />
+                        <textarea rows={4} id="cand-bl-remark" value={blRemark} onChange={e => setBlRemark(e.target.value)} maxLength={REMARK_MAX} placeholder="What happened, in one line" className={`${INPUT} mt-1.5`} />
                         <div className="mt-3 flex justify-end gap-x-2">
                             <button type="button" onClick={() => setPanel(null)} disabled={busy} className={BTN_GHOST}>Cancel</button>
                             <button type="button" onClick={() => void applyBlacklist('POST', { reason, remark: blRemark.trim() })} disabled={busy} className={BTN_DANGER_FILLED}>{busy && <Spinner />}<Ban className="h-4 w-4" />Blacklist</button>

@@ -170,7 +170,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
                         </>
                     )}
                     <label htmlFor="pipe-move-remark" className="mt-2 block text-xs font-medium text-text-secondary">{reasonNeeded(stages, member.stage, form.stage) === 'reject' ? 'Note' : 'Remark'} {stageOf(form.stage).needsRemark || reasonNeeded(stages, member.stage, form.stage) === 'back' ? <span className="text-error">*</span> : '(optional)'}</label>
-                    <input id="pipe-move-remark" value={remark} onChange={e => setRemark(e.target.value)} maxLength={REMARK_MAX} autoFocus
+                    <textarea rows={4} id="pipe-move-remark" value={remark} onChange={e => setRemark(e.target.value)} maxLength={REMARK_MAX} autoFocus
                         placeholder={stageOf(form.stage).kind === 'rejected' ? 'Why, in one line (kept in the history, not sent)' : 'Why, if it helps the next person'} className={`${INPUT} mt-1`}
                         onKeyDown={e => { if (e.key === 'Enter') void saveMove(form.stage); }} />
                     <div className="mt-2.5 flex justify-end gap-x-2">
@@ -207,7 +207,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
                 <div className={`${WELL} mt-3 px-3 py-3 ring-1 ring-inset ring-error/30`}>
                     <p className="text-sm font-semibold text-text-primary">Remove {first} from {position.title}?</p>
                     <p className="mt-0.5 text-xs text-text-secondary">The record stays in the database and in searches; the history keeps that {first} was here.</p>
-                    <input value={remark} onChange={e => setRemark(e.target.value)} maxLength={REMARK_MAX} placeholder="Why (optional)" aria-label="Why (optional)" className={`${INPUT} mt-2`} />
+                    <textarea rows={4} value={remark} onChange={e => setRemark(e.target.value)} maxLength={REMARK_MAX} placeholder="Why (optional)" aria-label="Why (optional)" className={`${INPUT} mt-2`} />
                     <div className="mt-2.5 flex justify-end gap-x-2">
                         <button type="button" onClick={() => setForm(null)} disabled={busy} className={BTN_GHOST}>Keep</button>
                         <button type="button" onClick={() => void remove()} disabled={busy} className={BTN_DANGER_FILLED}>{busy && <Spinner />}Remove</button>

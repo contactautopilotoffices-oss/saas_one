@@ -118,7 +118,7 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                                     <>
                                         <label htmlFor="reason" className="text-sm font-semibold">Please tell us why</label>
                                         <textarea id="reason" rows={3} value={reason} onChange={e => setReason(e.target.value)} maxLength={1000} disabled={busy} className="block w-full rounded-xl border border-slate-300 px-3 py-2.5 text-[15px] outline-none focus:border-slate-900" />
-                                        <button type="button" disabled={busy} onClick={() => void answer('declined')} className="w-full rounded-xl bg-slate-900 px-4 py-3 text-[15px] font-bold text-white disabled:opacity-50">{busy ? 'Saving…' : 'Decline letter of intent'}</button>
+                                        <button type="button" disabled={busy} onClick={() => void answer('declined')} className="rf-primary w-full">{busy ? 'Saving…' : 'Decline letter of intent'}</button>
                                         <button type="button" disabled={busy} onClick={() => setDeclining(false)} className="w-full text-sm text-slate-600 underline">Back</button>
                                     </>
                                 )}

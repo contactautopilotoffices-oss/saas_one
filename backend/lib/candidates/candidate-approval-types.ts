@@ -26,7 +26,7 @@ export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previ
   'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount', ...Object.keys(CTC_BONUSES)];
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
 export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
-export type ApprovalTarget = 'raiser' | 'hr' | 'tech';
+export type ApprovalTarget = 'raiser' | 'member' | 'hr' | 'tech';
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';
 export type DeliveryChannels = { email: boolean; whatsapp: boolean };
@@ -57,6 +57,7 @@ export interface ApprovalPosition {
   stage: string;
   stageName: string;
   raiser: string | null;
+  raiserId?: string | null;
   packet: ApprovalPacket | null;
   responses: { id: string; message: string; reason: string | null; byName: string | null; at: string }[];
   testReviews?: { id: string; reviewer_name: string; state: 'pending' | ApprovalDecision; review_reason: string | null;

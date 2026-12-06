@@ -2,6 +2,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { channelRecipients, defaultRules, ruleSchema, type OrgPerson, type Stage } from "./org-workflow";
+import { workflowEmail } from "./workflow-email";
 import { indiaDay, workingHoursBetween } from "./workdays";
 import { APPROVAL_LEVEL_LABELS, experienceText, type Requisition, type RequisitionLevel } from "./types";
 import { headOfDepartment, heldRequisitions, HR_ROLES, loadHiringRequestConfig, loadRecruitmentConfig, passFromDepartmentHead, unassignedRoles, waitingRequisitions, type RequisitionNotifier } from "./requisitions";
@@ -237,6 +238,7 @@ async function sendWorkflowNotice(
     ]),
   ].filter((id): id is string => !!id && active.has(id));
   const requester = staff.find((p) => p.user_id === r.raisedBy);
+  const hod = r.approvalRoute ? r.approvalRoute.hod : headOfDepartment(config, r.department);
   const level = r.currentLevel,
     approver = r.currentApproverId;
   const eligibleHr = new Set(staff.filter((p) => p.hr_eligible && p.login_active).map((p) => p.user_id));
@@ -258,7 +260,7 @@ async function sendWorkflowNotice(
     manager: [
       r.approvalRoute ? r.approvalRoute.manager : staff.find((p) => p.id === requester?.manager_id)?.user_id,
     ],
-    hod: [r.approvalRoute ? r.approvalRoute.hod : headOfDepartment(config, r.department)],
+    hod: [hod],
     requester: [r.raisedBy],
     approver: notice.reviewerId ? [notice.reviewerId] : [...assigned],
   });
@@ -312,15 +314,29 @@ async function sendWorkflowNotice(
     for (const [mail, id] of emails) {
       const action = assigned.has(id) && notice.needsDecision;
       const href = (action && links.get(id)) || deps.appUrl + appPath;
-      await recorded(id, "email", mail, () =>
-        deps.sendEmail(
-          mail,
-          action && notice.stage !== "followup"
-            ? `Hiring request ${r.requisitionNo ?? ""} awaits your approval · ${r.roleTitle}`
-            : notice.title,
-          body + `<p><a href="${esc(href)}">${action ? "Review and decide" : "Open hiring requests"}</a></p>`,
-        ),
-      );
+      await recorded(id, "email", mail, async () => {
+        let template = notice.kind;
+        if (notice.stage === "raised" || notice.stage === "review") {
+          if (action) template = "awaiting";
+          else if (notice.stage === "review") template = "decided_fyi";
+          else if (id === hod) template = "department_head";
+        } else if (notice.stage === "decided" || (notice.stage === "changes" && notice.kind !== "still_needed")) {
+          template = id === r.raisedBy ? "decided" : "decided_fyi";
+          if (notice.kind === "approved" && !r.needsDirector && directors.includes(id) && id !== r.raisedBy && id !== notice.reviewerId) {
+            template = "director_informed";
+          }
+        }
+        const subject = action && notice.stage !== "followup"
+          ? `Hiring request ${r.requisitionNo ?? ""} awaits your approval · ${r.roleTitle}`
+          : notice.title;
+        const html = action && links.get(id)
+          ? body + "<p>This link works once, for 7 days. Sign in with the assigned account.</p>"
+          : body;
+        const message = workflowEmail(config.outreach, `request_${template}`, subject, html,
+          { url: href, label: action ? "Review and decide" : "Open hiring requests" },
+          { role: r.roleTitle, department: r.department, recruiter_name: r.raisedByName });
+        await deps.sendEmail(mail, message.subject, message.html);
+      });
     }
     const phones = new Map<string, Person>();
     for (const person of [...extra.users, ...[...destinations.whatsapp].flatMap((id) => who.get(id) ?? [])]) {
@@ -389,12 +405,15 @@ async function sendWorkflowNotice(
 }
 
 /** Owner 2026-11-21: a recruiter is told when they are assigned to a position (Recruitment → Positions). */
-export async function notifyRecruiterAssigned(client: SupabaseClient, position: { id: string; title: string }, recruiterId: string, byName: string | null, deps: Pick<NotifyDeps, "sendEmail"> = defaultNotifyDeps()): Promise<void> {
+export async function notifyRecruiterAssigned(client: SupabaseClient, orgId: string, position: { id: string; title: string }, recruiterId: string, byName: string | null, deps: Pick<NotifyDeps, "sendEmail" | "appUrl"> = defaultNotifyDeps(orgId)): Promise<void> {
   const recruiter = (await people(client, [recruiterId])).get(recruiterId);
   if (!recruiter?.email) return;
   try {
-    await deps.sendEmail(recruiter.email, `You are the recruiter for ${position.title}`, `<p>Hello ${esc(firstName(recruiter.name))},</p>
-      <p>${esc(byName ?? "HR")} made you the recruiter for <strong>${esc(position.title)}</strong>. You will find it under Recruitment → Positions.</p>`);
+    const { outreach } = await loadRecruitmentConfig(client, orgId);
+    const mail = workflowEmail(outreach, 'recruiter_assigned', `You are the recruiter for ${position.title}`, `<p>Hello ${esc(firstName(recruiter.name))},</p>
+      <p>${esc(byName ?? "HR")} made you the recruiter for <strong>${esc(position.title)}</strong>. You will find it under Recruitment → Positions.</p>`,
+      { url: `${deps.appUrl}/${orgId}/recruitment?view=positions`, label: 'Open positions' }, { role: position.title });
+    await deps.sendEmail(recruiter.email, mail.subject, mail.html);
   } catch (error) {
     console.error("[candidates] recruiter alert failed", error);
   }
@@ -504,7 +523,7 @@ export async function runRequisitionReminders(client: SupabaseClient, orgId: str
     let overallSent = false;
     if (overallOverdue
       && !(await sentSince(client, orgId, r.id, ["approval_sla"], r.submittedAt)).has("approval_sla")) {
-      await follow(r,"approval_sla","Escalation: approval deadline exceeded");
+      await follow(r,"approval_sla",`Escalation: overall approval overdue: ${r.requisitionNo ?? ""} · ${r.roleTitle}`);
       overallSent = true;
       escalations += 1;
     }
@@ -523,7 +542,7 @@ export async function runRequisitionReminders(client: SupabaseClient, orgId: str
     const due = ([ [timing.firstReminderHours, "reminder_24"], [timing.secondReminderHours, "reminder_48"] ] as const).filter(([hours]) => hoursAtLevel >= hours).map(([, kind]) => kind);
     // Only the latest due reminder: a request found at 50 h gets the 48 h one, not two.
     const latest = due[due.length - 1];
-    if (latest && !had.has(latest)) { await follow(r,latest,"Reminder: hiring request awaits your approval",true); reminders += 1; }
+    if (latest && !had.has(latest)) { await follow(r,latest,"Reminder: hiring request awaits approval",true); reminders += 1; }
   }
   for (const { requisition: r, daysOnHold, confirmedAt } of await heldRequisitions(client, orgId, now)) {
     const had = await sentSince(client, orgId, r.id, ["hold_15", "hold_20", "hold_25"], r.holdSince);

@@ -141,6 +141,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
   if (options.resumeFields !== false && options.trackers !== false) await db.exec(TRACKERS_MIGRATION);
   if (options.resumeFields !== false && options.trackers !== false) await db.exec(TRACKER_PREVIEW_MIGRATION);
   if (options.resumeFields !== false && options.hiringFlow !== false) await db.exec(HIRING_FLOW_MIGRATION);
+  if (options.resumeFields !== false && options.hiringFlow !== false) await db.exec("alter table recruitment_scorecards add column panel_profile_id uuid");
   if (options.resumeFields !== false && options.hiringFlow !== false && options.requisitionFollowups !== false) await db.exec(SCREENING_RSVP_MIGRATION);
   if (options.resumeFields !== false && options.hiringFlow !== false && options.requisitionFollowups !== false) await db.exec(ASSIGNMENT_LOI_AUDIT_MIGRATION + "\n" + readFileSync(path.join("supabase", "migrations", "20261126000001_recruitment_selection_gates.sql"), "utf8"));
   if (options.resumeFields !== false && options.hiringFlow !== false && options.requisitionFollowups !== false) {

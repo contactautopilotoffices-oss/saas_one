@@ -262,7 +262,7 @@ export function Dialog({
                                 </button>
                             </div>
                             {children && <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-2 sm:px-6">{children}</div>}
-                            {footer && <div className="flex flex-col-reverse gap-x-2 gap-y-2 border-t border-border-subtle px-4 py-3 sm:flex-row sm:justify-end sm:px-6 sm:py-4">{footer}</div>}
+                            {footer && <div className="recruitment-dialog-actions flex flex-wrap justify-end gap-2 border-t border-border-subtle px-4 py-3 sm:px-6 sm:py-4">{footer}</div>}
                         </motion.div>
                     </motion.div>
                 )}

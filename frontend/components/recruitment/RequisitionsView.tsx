@@ -129,7 +129,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const headOf = access?.headOf ?? [];
     const priorities = [
         { label: 'Waiting for your decision', count: forMe, icon: ClipboardList, color: 'bg-amber-500/15 text-amber-800 dark:text-amber-300', selected: filter === 'mine', run: () => { setFilter('mine'); setStatus(''); } },
-        { label: 'Requests in progress', count: openCount, icon: Hourglass, color: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300', selected: filter === 'open', run: () => { setFilter('open'); setStatus(''); } },
+        { label: 'Requests in progress', count: openCount, icon: Hourglass, color: 'bg-primary/10 text-primary-dark', selected: filter === 'open', run: () => { setFilter('open'); setStatus(''); } },
         { label: 'Approved for hiring', count: approvedCount, icon: CircleCheck, color: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300', selected: status === 'approved', run: () => { setFilter('all'); setStatus('approved'); } },
     ];
 
@@ -409,7 +409,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                     {field('Target joining date', 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />)}
                 </div></FormGroup>
                 <FormGroup step={3} title="Job description"><div className="space-y-3">
-                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={6} className={K_AREA} />)}
+                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
                     <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
                     <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
                     <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>

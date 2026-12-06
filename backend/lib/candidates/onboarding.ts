@@ -1,3 +1,5 @@
+import { workflowEmail } from './workflow-email';
+import { loadRecruitmentConfig } from './requisitions';
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
@@ -23,6 +25,7 @@ const item = z.object({
 });
 const version = { id: z.uuid(), revision: z.number().int().nonnegative() };
 export const onboardingInput = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("addToOffered"), memberId: z.uuid() }),
   z.object({ action: z.literal("add"), person, joiningDate: z.iso.date().nullable() }),
   z.object({ action: z.literal("start"), id: z.uuid().optional(), offerId: z.uuid().optional() })
     .refine(p => Boolean(p.id) !== Boolean(p.offerId), "Choose a candidate or offer."),
@@ -44,6 +47,8 @@ export type OnboardingItem = z.infer<typeof item> & {
   note?: string | null;
 };
 export interface OnboardingRow {
+  ready_member_id: string | null;
+  salary_completed_at: string | null;
   id: string;
   case_id: string | null;
   offer_id: string | null;
@@ -63,7 +68,7 @@ export interface OnboardingRow {
 }
 const QUEUE = "recruitment_onboarding_queue";
 const CASES = "recruitment_onboarding_cases";
-const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked";
+const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked, ready_member_id, salary_completed_at";
 
 function check(error: { code?: string; message: string } | null): void {
   if (!error) return;
@@ -116,6 +121,18 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
   if (!recipient.success || row.contact_blocked || (row.candidate_id && !await canContactCandidate(client, orgId, row.candidate_id))) {
     throw new CandidateActionError(409, "This candidate cannot be emailed. Check their email and contact permissions.");
   }
+  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const [{ outreach }, sender] = await Promise.all([loadRecruitmentConfig(client, orgId),
+    client.from('users').select('email').eq('id', actor.id).maybeSingle()]);
+  check(sender.error);
+  const details = `<p>Dear ${escape(row.person.name)},</p><p>Please send the following items to complete onboarding for ${escape(row.person.role || 'your new role')}.</p><ul>${pending.map(i => `<li>${escape(i.label)}${i.note ? `: ${escape(i.note)}` : ''}</li>`).join('')}</ul>`;
+  const mail = workflowEmail(outreach, 'onboarding_checklist', `Your onboarding checklist · ${row.person.role || row.person.name}`, details,
+    { url: sender.data?.email ? `mailto:${sender.data.email}` : outreach.companyProfileUrl, label: sender.data?.email ? 'Contact HR' : 'View company profile' },
+    {candidate_name: row.person.name, role: row.person.role, recruiter_name: actor.name});
+  const message = {
+    candidateId: row.candidate_id, channel: "email" as const, kind: "onboarding_reminder",
+    recipient: recipient.data, subject: mail.subject, by: actor.name, senderId: actor.id, sourceRef: `onboarding:${input.id}`,
+  };
   // Keep the claim on an ambiguous mail failure so a retry cannot immediately send the same email twice.
   const now = new Date();
   const earlier = new Date(+now - 5 * 60_000).toISOString();
@@ -126,15 +143,8 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
   check(claim.error);
   if (!claim.data?.length) throw new CandidateActionError(409, "The case changed or a reminder was just attempted. Try again in five minutes.");
 
-  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const subject = "Your onboarding checklist";
-  const message = {
-    candidateId: row.candidate_id, channel: "email" as const, kind: "onboarding_reminder",
-    recipient: recipient.data, subject, by: actor.name, senderId: actor.id, sourceRef: `onboarding:${input.id}`,
-  };
   try {
-    await companyEmail(client, orgId, recipient.data, subject,
-      `<p>Please send the following to your HR contact to complete onboarding:</p><ul>${pending.map(i => `<li>${escape(i.label)}${i.note ? `: ${escape(i.note)}` : ""}</li>`).join("")}</ul>`);
+    await companyEmail(client, orgId, recipient.data, mail.subject, mail.html);
   } catch (error) {
     await logMessage(client, orgId, { ...message, ok: false, error: "Onboarding reminder delivery failed." });
     throw error;
@@ -151,7 +161,9 @@ export async function writeOnboarding(client: SupabaseClient, orgId: string, act
     if (!data) throw new CandidateActionError(404, "Onboarding entry not found. Refresh the list.");
     await retryHandover(client, orgId, input.offerId);
   }
-  const { data, error } = await client.rpc("recruitment_write_onboarding", {
+  const { data, error } = input.action === "addToOffered"
+    ? await client.rpc("recruitment_add_salary_onboarding", { p_org: orgId, p_member: input.memberId })
+    : await client.rpc("recruitment_write_onboarding", {
     p_org: orgId, p_actor: actor.id, p_name: actor.name, p_input: input,
   });
   check(error);

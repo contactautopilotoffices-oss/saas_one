@@ -1,3 +1,4 @@
+import { workflowEmail } from './workflow-email';
 /**
  * The interview page (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000003): /interview/<token>.
  *   "Interview invites should include position, location, JD, company profile and interview link"; "reminders should
@@ -16,6 +17,7 @@ import { recordAction } from "./actions";
 import { systemActor } from "./applications";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
+import { splitInterviewJd } from "./interview-jd";
 
 const INTERVIEWS = "recruitment_interviews";
 const TOKEN = /^[A-Za-z0-9_-]{32,64}$/;
@@ -36,9 +38,11 @@ export function istWhen(at: Date): string {
 export interface PublicInterview {
   companyName: string;
   companyProfileUrl: string | null;
+  companyAbout: string | null;
   firstName: string | null;
   role: string | null;
   location: string | null;
+  department: string | null;
   round: string | null;
   when: string;
   online: boolean;
@@ -75,18 +79,21 @@ export async function publicInterview(client: SupabaseClient, token: string, now
   const [config, { data: person }, { data: pos }] = await Promise.all([
     loadRecruitmentConfig(client, row.organization_id),
     client.from("candidates").select("full_name").eq("organization_id", row.organization_id).eq("id", row.candidate_id).maybeSingle(),
-    row.position_id ? client.from("candidate_positions").select("title, location, summary, jd_text").eq("organization_id", row.organization_id).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
+    row.position_id ? client.from("candidate_positions").select("title, location, department, summary, jd_text").eq("organization_id", row.organization_id).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
-  const p = pos as { title?: string; location?: string | null; summary?: string | null; jd_text?: string | null } | null;
+  const p = pos as { title?: string; location?: string | null; department?: string | null; summary?: string | null; jd_text?: string | null } | null;
   const online = row.mode === "online";
   const at = new Date(row.at);
   const s = config.outreach;
+  const document = splitInterviewJd(p?.jd_text?.trim().slice(0, 20_000) ?? "", s.companyName, p?.title ?? null);
   return {
     companyName: s.companyName,
     companyProfileUrl: s.companyProfileUrl || null,
+    companyAbout: s.companyAbout || document.about || null,
     firstName: ((person as { full_name?: string | null } | null)?.full_name ?? "").trim().split(/\s+/)[0] || null,
     role: p?.title ?? null,
     location: p?.location ?? null,
+    department: p?.department ?? null,
     round: row.round,
     when: istWhen(at),
     online,
@@ -95,7 +102,7 @@ export async function publicInterview(client: SupabaseClient, token: string, now
     venue: online ? null : row.venue,
     guidelines: online ? s.interview.guidelinesOnline : s.interview.guidelinesInPerson,
     summary: p?.summary?.trim() || null,
-    jd: p?.jd_text?.trim().slice(0, 20_000) || null,
+    jd: document.jd || null,
     status: row.status,
     past: at.getTime() < now.getTime(),
     rsvp: row.rsvp,
@@ -106,7 +113,7 @@ export async function publicInterview(client: SupabaseClient, token: string, now
  * The candidate's answer. Yes or No (with an optional note), changeable until the interview's time. A "No" emails the
  * person who booked it. Recorded in the candidate's history.
  */
-export async function rsvpInterview(client: SupabaseClient, token: string, input: { answer: unknown; note?: unknown }, deps: { sendEmail?: (to: string, subject: string, html: string) => Promise<void>; now?: () => Date } = {}): Promise<"yes" | "no"> {
+export async function rsvpInterview(client: SupabaseClient, token: string, input: { answer: unknown; note?: unknown }, deps: { appUrl?: string; sendEmail?: (to: string, subject: string, html: string) => Promise<void>; now?: () => Date } = {}): Promise<"yes" | "no"> {
   const answer = input.answer === "yes" || input.answer === "no" ? input.answer : null;
   if (!answer) throw new CandidateActionError(400, "Choose Yes or No.");
   const note = typeof input.note === "string" ? input.note.trim().slice(0, 500) || null : null;
@@ -133,8 +140,11 @@ export async function rsvpInterview(client: SupabaseClient, token: string, input
     const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
     if (email) {
       try {
-        await deps.sendEmail(email, `${name} cannot attend the ${row.round ?? ""} interview · ${istWhen(new Date(row.at))}`.replace(/\s+/g, " "),
-          `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p><strong>${esc(name)}</strong> said they cannot attend the ${esc(row.round ?? "")} interview on ${esc(istWhen(new Date(row.at)))}.</p>${note ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px">${esc(note)}</p>` : ""}<p>Open the candidate's Interviews tab in Recruitment to reschedule or cancel it.</p></div>`);
+        const { outreach } = await loadRecruitmentConfig(client, row.organization_id);
+        const mail = workflowEmail(outreach, 'rsvp_declined', `${name} cannot attend the ${row.round ?? ""} interview · ${istWhen(new Date(row.at))}`.replace(/\s+/g, " "),
+          `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p><strong>${esc(name)}</strong> said they cannot attend the ${esc(row.round ?? "")} interview on ${esc(istWhen(new Date(row.at)))}.</p>${note ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px">${esc(note)}</p>` : ""}<p>Open the candidate's Interviews tab in Recruitment to reschedule or cancel it.</p></div>`,
+          { url: `${APP_URL || deps.appUrl}/${row.organization_id}/recruitment?view=interviews`, label: 'Open interviews' }, { candidate_name: name, round: row.round });
+        await deps.sendEmail(email, mail.subject, mail.html);
       } catch (e) {
         console.error("[candidates] rsvp: the booker was not told", e);
       }

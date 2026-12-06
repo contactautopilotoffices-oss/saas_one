@@ -127,6 +127,8 @@ export async function GET(request: NextRequest) {
     const summary = {
         expired: 0,
         sent: 0,
+        /** What AiSensy answered on the first accepted send of this run. */
+        aisensy_said: null as string | null,
         failed: 0,
         skipped_no_phone: 0,
         by_touch: {} as Record<string, number>,
@@ -194,6 +196,7 @@ export async function GET(request: NextRequest) {
             }
 
             summary.sent++;
+            summary.aisensy_said ??= sent.response ?? null;
             summary.by_touch[t.touch]++;
             budget--;
         }

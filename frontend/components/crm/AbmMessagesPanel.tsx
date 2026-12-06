@@ -3,7 +3,7 @@
 import React from 'react';
 import {
     MessagesSquare, Linkedin, MessageCircle, Lock, Sparkles, Loader2, RotateCcw, Check, CircleAlert,
-    ChevronDown, CheckCheck, UserRound, Pencil, ExternalLink,
+    ChevronDown, CheckCheck, UserRound, Pencil, ExternalLink, Send,
 } from 'lucide-react';
 import {
     DEFAULT_LINKEDIN, WHATSAPP_TEMPLATES, MESSAGE_VARIABLES, ICEBREAKER_PRESETS, DEFAULT_ICEBREAKER, ICEBREAKER_MAX,
@@ -204,6 +204,13 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
     const [saveNote, setSaveNote] = React.useState<{ ok: boolean; text: string } | null>(null);
     const [sampleId, setSampleId] = React.useState('');
 
+    // Sending a real test message. The cadence only sends on days 2, 6 and 8,
+    // so without this the only way to learn that WhatsApp is broken is an
+    // empty phone on a due date.
+    const [testPhone, setTestPhone] = React.useState('');
+    const [testing, setTesting] = React.useState(false);
+    const [testResult, setTestResult] = React.useState<{ ok: boolean; text: string; raw?: string | null } | null>(null);
+
     const textarea = React.useRef<HTMLTextAreaElement>(null);
 
     React.useEffect(() => {
@@ -315,6 +322,30 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
             setSuggestError(e instanceof Error ? e.message : 'Could not suggest icebreakers');
         } finally {
             setSuggesting(false);
+        }
+    };
+
+    const sendTest = async () => {
+        setTesting(true);
+        setTestResult(null);
+        try {
+            const res = await fetch('/api/crm/abm/test-whatsapp', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ phone: testPhone, template: waKey }),
+            });
+            const body = await res.json().catch(() => ({}));
+            setTestResult({
+                ok: Boolean(body.ok),
+                text: body.ok
+                    ? `AiSensy accepted it for ${body.destination}, with ${body.params_sent} variables. Accepted is not delivered: if nothing arrives, open this message in AiSensy and read its status there.`
+                    : [body.error, body.detail].filter(Boolean).join(' ') || `Failed (${res.status})`,
+                raw: body.aisensy_message_id ? `message id ${body.aisensy_message_id}` : (body.aisensy_response ?? null),
+            });
+        } catch (e) {
+            setTestResult({ ok: false, text: e instanceof Error ? e.message : 'Could not send the test' });
+        } finally {
+            setTesting(false);
         }
     };
 
@@ -699,6 +730,49 @@ export default function AbmMessagesPanel({ people }: { people: AbmPerson[] }) {
                                             API campaigns <ExternalLink className="w-3 h-3" />
                                         </a>
                                     </div>
+                                </div>
+
+                                <div className="mt-3 max-w-3xl rounded-xl border border-border bg-surface-elevated px-3.5 py-3">
+                                    <p className="text-[11px] font-black uppercase tracking-widest text-text-secondary">
+                                        Check it reaches a phone
+                                    </p>
+                                    <p className="text-xs text-text-primary mt-1.5 leading-relaxed">
+                                        Sends this template to one number now, through the same path the cadence uses. Nothing is
+                                        written to any lead and no sequence changes. The cadence itself only sends on days 2, 6 and 8.
+                                    </p>
+                                    <div className="mt-2.5 flex flex-wrap gap-2">
+                                        <input
+                                            type="tel"
+                                            value={testPhone}
+                                            onChange={(e) => { setTestPhone(e.target.value); setTestResult(null); }}
+                                            placeholder="Your mobile, e.g. 9812345670"
+                                            aria-label="Mobile number for the test message"
+                                            className="min-w-0 flex-1 basis-56 px-3 py-1.5 text-sm rounded-lg bg-surface border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                                        />
+                                        <button
+                                            type="button"
+                                            onClick={sendTest}
+                                            disabled={testing || !testPhone.trim()}
+                                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-black hover:bg-emerald-700 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
+                                        >
+                                            {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                                            Send test
+                                        </button>
+                                    </div>
+                                    {testResult && (
+                                        <div className={`mt-2.5 rounded-lg px-3 py-2 text-xs ${
+                                            testResult.ok
+                                                ? 'bg-emerald-50 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                                                : 'bg-rose-50 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
+                                        }`}>
+                                            <p className="font-bold">{testResult.text}</p>
+                                            {testResult.raw && (
+                                                <p className="mt-1 font-mono text-[11px] break-all opacity-80">
+                                                    AiSensy said: {testResult.raw}
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 

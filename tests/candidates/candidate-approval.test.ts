@@ -1,3 +1,5 @@
+import { recordAction } from '../../backend/lib/candidates/actions';
+import { listInterviews } from '../../backend/lib/candidates/interviews';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -41,8 +43,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await db.query('insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)', [org, user.id, role]);
     }
     await db.exec('create table if not exists departments (id uuid primary key default gen_random_uuid(), code text, is_active boolean default true)');
-    await db.exec('create table if not exists employee_profiles (organization_id uuid, user_id uuid, department text, department_id uuid, is_active boolean default true)');
-    await db.query("insert into employee_profiles(organization_id,user_id,department) values ($1,$2,'Tech')", [org, tech2.id]);
+    await db.query("insert into employee_profiles(organization_id,user_id,department,employee_code,first_name,last_name) values ($1,$2,'Tech','T02','Second','Reviewer')", [org, tech2.id]);
     const client = pgliteSupabase(db);
     assert.deepEqual((await approvalTeams(client, org)).tech.map(person => person.id), [tech2.id, tech.id]);
     assert.equal(DEFAULT_APPROVAL_FORM.length, 20);
@@ -101,6 +102,8 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.deepEqual([review.row.details.performanceBonus, review.row.details.joiningBonus], ['15000', '5004']);
     assert.equal(review.row.details.percentageHike, '34');
     assert.deepEqual(review.row.details._form, fields);
+    assert.match(email.at(-1)!.subject, /Candidate Name.*Engineer/);
+    assert.equal(email.at(-1)!.html.split(reviewToken).length - 1, 3);
     const countBeforeTest = email.length;
     await assert.rejects(approvalAction(client, org, hr, { ...request, target: 'tech', latestId: review.row.id }, deps), /individual/);
     await assert.rejects(approvalAction(client, org, hr, { ...request, target: 'tech', reviewerId: hr.id, latestId: review.row.id }, deps), /active HR or Tech/);
@@ -173,6 +176,14 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal(email.at(-1)!.files?.[0].filename, 'salary-discussion.ics');
     const savedMeeting = (await db.query<{ id: string }>("select id from meeting_notes where status='scheduled'")).rows;
     assert.equal(savedMeeting.length, 1, 'only one active meeting remains after concurrent scheduling');
+    for (const [round, days] of [['Earlier interview', 5], ['Past interview', -10], ['Later interview', 30]] as const) {
+      await recordAction(client, org, hr, { candidateId: record.candidateId, applicationId: record.id, positionId: member.positionId,
+        action: 'remark', meta: { kind: 'interview', round, at: instantToIst(new Date(Date.now() + days * 86_400_000)) } });
+    }
+    const scheduled = await listInterviews(client, org, record.candidateId, deps.appUrl);
+    assert.equal(scheduled.filter(i => i.kind === 'salary').length, 1);
+    assert.deepEqual(scheduled.map(i => i.round), ['Later interview', 'Salary discussion', 'Earlier interview', 'Past interview']);
+    assert.equal(scheduled[1].joinUrl, (await overview()).packet?.meetingUrl);
     const shared = await approvalAction(client, org, hr, { ...salary, meetingAt: undefined, email: false }, deps);
     const salaryToken = shared.url!.split('/').at(-1)!;
     const link = (await openApprovalLink(client, salaryToken, 'salary'))!;
@@ -250,6 +261,18 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal((await overview()).offerLetter?.emailState, 'sent');
     assert.ok((await overview()).offerLetter?.emailedAt);
     await assert.rejects(sendFinalOfferEmail(client, org, hr, offer.id, mail, deps), /already been emailed/);
+
+    const direct = await createPosition(client, org, hr, { title: 'Standalone position' });
+    await addMembers(client, org, hr, direct.id, [record.id]);
+    const [directMember] = await listMembers(client, org, direct.id);
+    await moveMember(client, org, hr, direct.id, directMember.id, 'pending_approval', null);
+    const directRequest = { ...request, memberId: directMember.id, target: 'member', reviewerId: tech2.id };
+    await assert.rejects(approvalAction(client, org, hr, { ...directRequest, reviewerId: '99999999-9999-4999-8999-999999999999' }, deps), /active reviewer/);
+    await approvalAction(client, org, hr, directRequest, deps);
+    assert.equal(email.at(-1)?.to, 'tech2@example.test');
+    assert.match(email.at(-1)!.subject, /Standalone position/);
+    const directReview = await openApprovalLink(client, getToken(email.at(-1)!.html), 'review');
+    assert.ok(directReview && !directReview.test && directReview.row.reviewer_id === tech2.id);
 
     const alternatePosition = await createPosition(client, org, hr, { title: 'Test Engineer' });
     await addMembers(client, org, hr, alternatePosition.id, [record.id]);

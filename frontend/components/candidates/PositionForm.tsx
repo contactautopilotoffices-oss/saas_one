@@ -229,11 +229,6 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
         onSaved(res.data.position);
     };
 
-    if (!editing) return <Dialog open={open} onClose={onClose} title="An approved hiring request is required" labelId="position-approval-title"
-        footer={<a href={`/${orgId}/hiring-requests`} className={BTN_PRIMARY}>Open hiring requests</a>}>
-        <p className="text-sm text-text-secondary">Positions are opened automatically after a hiring request is approved. Ask the hiring manager to raise the request, then edit the approved position here to add its JD and search filters.</p>
-    </Dialog>;
-
     const mustCount = f.mustHaves.filter(l => l.trim()).length;
     return (
         <Dialog
@@ -258,7 +253,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                     </div>
                     {jdOpen && (
                         <div className="mt-3 space-y-2">
-                            <textarea value={f.jdText} onChange={e => set('jdText', e.target.value)} rows={6} maxLength={20000} placeholder="Paste the job description here" aria-label="Job description text" className={`${INPUT} h-auto min-h-[120px] resize-y py-2.5 leading-relaxed`} disabled={reading} />
+                            <textarea value={f.jdText} onChange={e => set('jdText', e.target.value)} rows={8} maxLength={20000} placeholder="Paste the job description here" aria-label="Job description text" className={`${INPUT} h-auto min-h-[120px] resize-y py-2.5 leading-relaxed`} disabled={reading} />
                             <button type="button" onClick={() => void fillFrom(f.jdText)} disabled={reading || busy || !f.jdText.trim()} className={BTN_PRIMARY}>{reading ? <Spinner /> : <Sparkles className="h-4 w-4" />}{reading ? 'Reading…' : 'Fill in from the JD'}</button>
                         </div>
                     )}

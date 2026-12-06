@@ -3,6 +3,7 @@ import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm
 import { getAbmClient, isMissingColumnError } from '@/backend/lib/crm/abmClient';
 import { isCallOutcome } from '@/frontend/lib/crm/abmCadence';
 import { loadOrgCampaignNames } from '@/backend/lib/crm/abmCallNotify';
+import { recordAbmCall } from '@/backend/lib/crm/abmCallLog';
 
 /**
  * POST /api/crm/abm/leads/[id]/called — log that a call was made.
@@ -68,5 +69,15 @@ export async function POST(
         return NextResponse.json({ error: 'Could not log the call' }, { status: 502 });
     }
 
-    return NextResponse.json({ ok: true, id, outcome: body.outcome });
+    // Who made the call. The ABM database has no idea who anyone is, so the
+    // person is recorded on this side; a missing table costs the name, not
+    // the call.
+    const logged = await recordAbmCall({
+        organizationId: access.organizationId,
+        leadId: id,
+        userId: access.user.id,
+        outcome: body.outcome,
+    });
+
+    return NextResponse.json({ ok: true, id, outcome: body.outcome, attributed: logged.stored });
 }
