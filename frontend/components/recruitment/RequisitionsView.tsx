@@ -1,5 +1,6 @@
 'use client';
 
+import { defaultForm, missingFields, sections, sectionKeys, type FieldKey, type FormContext } from '@/backend/lib/candidates/request-form';
 import LastChanged from '@/frontend/components/candidates/LastChanged';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Briefcase, Check, CircleCheck, ClipboardList, FileText, Hourglass, Plus, Send, ThumbsUp, X } from 'lucide-react';
@@ -58,12 +59,15 @@ function writeDraft(key: string, f: FormState | null) {
 }
 
 interface FormState {
+    propertyId:string; managerId:string; industry:string; nomineeIds:string[];
     roleTitle: string; location: string; positions: string; requestType: 'new' | 'replacement'; replacingName: string;
     budgetMin: string; budgetMax: string; requiredSkills: string; goodToHaveSkills: string; jdText: string; minExperience: string; maxExperience: string; qualification: string; targetJoiningDate: string; justification: string; reportingManager: string;
     roleIsNew: boolean; internalMobility: '' | 'yes' | 'no'; requestedInPlan: '' | 'yes' | 'no'; removeJd: boolean;
 }
-const EMPTY_FORM: FormState = { roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', goodToHaveSkills: '', jdText: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
+const EMPTY_FORM: FormState = { propertyId:'',managerId:'',industry:'',nomineeIds:[], roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', goodToHaveSkills: '', jdText: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
 const toForm = (r: Requisition): FormState => ({
+    propertyId:r.formDetails?.property?.id ?? '', managerId:r.formDetails?.manager?.id ?? '', industry:r.formDetails?.industry ?? '',
+    nomineeIds:r.formDetails?.nominees.map(p=>p.id) ?? [],
     roleTitle: r.roleTitle, location: r.location ?? '', positions: String(r.positions), requestType: r.requestType, replacingName: r.replacingName ?? '',
     budgetMin: toLakhs(r.budgetMinCtc), budgetMax: toLakhs(r.budgetMaxCtc), requiredSkills: r.requiredSkills.join(', '), minExperience: r.minExperienceYears === null ? '' : String(r.minExperienceYears),
     goodToHaveSkills: r.goodToHaveSkills?.join(', ') ?? '', jdText: r.jdText ?? '',
@@ -73,6 +77,7 @@ const toForm = (r: Requisition): FormState => ({
     requestedInPlan: r.requestedInPlan === true ? 'yes' : r.requestedInPlan === false ? 'no' : '', removeJd: false,
 });
 const toBody = (f: FormState) => ({
+    propertyId:f.propertyId || null, managerId:f.managerId || null, industry:f.industry || null, nomineeIds:f.internalMobility==='yes' ? f.nomineeIds : [],
     roleTitle: f.roleTitle.trim(), location: f.location.trim() || null, positions: num(f.positions) ?? 1, requestType: f.requestType,
     replacingName: f.replacingName.trim() || null, budgetMinCtc: fromLakhs(f.budgetMin), budgetMaxCtc: fromLakhs(f.budgetMax),
     requiredSkills: f.requiredSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean), minExperienceYears: num(f.minExperience), maxExperienceYears: num(f.maxExperience), qualification: f.qualification.trim() || null,
@@ -135,7 +140,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
 
     return (
         <div className="space-y-5">
-            <RequisitionForm planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={state?.requesterDepartment ?? null} hierarchy={state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
+            <RequisitionForm context={state?.formContext} planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={state?.requesterDepartment ?? null} hierarchy={state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
                 onSaved={r => {
                     setForm({ open: false, requisition: null });
                     setState(current => current && ({ ...current, requisitions: [r, ...current.requisitions.filter(item => item.id !== r.id)] }));
@@ -268,7 +273,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
 }
 
 /** Stage 1: the requisition form. Save as draft, or submit for approval. */
-function RequisitionForm({ planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
+function RequisitionForm({ context, planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { context?: FormContext; planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
     const { notify, reportError } = useUi();
     const [f, setF] = useState<FormState>(EMPTY_FORM);
     const [jd, setJd] = useState<File | null>(null);
@@ -305,14 +310,20 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
     // A role saved before the list existed (or not in it) shows as "Others", with its title kept.
     const roleIsOther = f.roleIsNew || (!!f.roleTitle.trim() && designations.length > 0 && !designations.some(d => sameText(d, f.roleTitle)));
     const pickRole = (value: string) => setF(s => (value === OTHER_ROLE ? { ...s, roleIsNew: true, roleTitle: s.roleIsNew ? s.roleTitle : '' } : { ...s, roleIsNew: false, roleTitle: value }));
-    // Phase 4 (owner 2026-11-30): what still stops "Submit for approval", said in words beside the button. The same
-    // conditions as before; a disabled button with no reason was the complaint.
-    const missing = [
-        !department && 'a department on your profile', !f.roleTitle.trim() && 'the role', fromLakhs(f.budgetMax) === null && 'the maximum budget',
-        !f.justification.trim() && 'the justification', !planAutomatic && !f.requestedInPlan && 'the headcount plan status', !f.internalMobility && 'internal mobility',
-        f.requestType === 'replacement' && !f.replacingName.trim() && 'who is being replaced',
-    ].filter((m): m is string => typeof m === 'string');
-    const canSubmit = missing.length === 0;
+    const settings = context?.settings ?? defaultForm;
+    const options = new Map(settings.fields.map(rule=>[rule.key,rule]));
+    const sites = context?.sites ?? [];
+    const citySites = sites.filter(site=>site.city===f.location);
+    const visible = (key:FieldKey) => options.get(key)?.visible;
+    const bodyValues = toBody(f);
+    const missing = missingFields(settings, {
+        ...f, department, location:citySites.length ? f.location : null, property:citySites.find(p=>p.id===f.propertyId), reportingManager:context?.managers.find(p=>p.id===f.managerId),
+        experience:f.minExperience.trim() && f.maxExperience.trim(), jd:jd || f.jdText.trim() || (!f.removeJd && requisition?.jdFileName) || null,
+        requestedInPlan:f.requestedInPlan || null, internalMobility:f.internalMobility ? f.internalMobility === 'yes' : null,
+        nominees:(context?.nominees ?? []).filter(p=>f.nomineeIds.includes(p.id)), requiredSkills:bodyValues.requiredSkills, goodToHaveSkills:bodyValues.goodToHaveSkills,
+        qualification:settings.qualification.includes(f.qualification) ? f.qualification:null, industry:settings.industry.includes(f.industry) ? f.industry:null,
+    },planAutomatic);
+    const canSubmit = !!context && missing.length === 0;
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
@@ -348,6 +359,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
         else notify(res.error, 'error');
     }
 
+    if (!open) return null;
     // Revamp (owner 2026-11-30): small uppercase labels over 10 px fields, the requirement block on a light well.
     const field = (label: string, id: string, input: React.ReactNode, hint?: string) => (
         <div className="min-w-0">
@@ -355,10 +367,79 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
             <div className="mt-1.5">{input}</div>
         </div>
     );
+    const label = (key:FieldKey) => (options.get(key)?.label ?? key) + (options.get(key)?.required ? ' *' : '');
+    const select = (key:FieldKey, id:string, value:string, choices:{id:string;name:string}[], change:(value:string)=>void, disabled=false) =>
+        field(label(key),id,<select id={id} className={INPUT} value={value} disabled={disabled} onChange={e=>change(e.target.value)}>
+            <option value="">Select {options.get(key)?.label.toLowerCase()}…</option>
+            {choices.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>);
+    const strings = (list:string[]) => list.map(name=>({id:name,name}));
+
+    const controls: Record<FieldKey,React.ReactNode> = {
+        department:field(label('department'), 'req-dept', <input id="req-dept" value={department ?? ''} placeholder="No department assigned" readOnly className={`${INPUT} bg-surface-elevated`} />, 'from your employee profile'),
+        roleTitle:<>{field(label('roleTitle'), 'req-role', designations.length ? (
+                        <select id="req-role" value={roleIsOther ? OTHER_ROLE : (designations.find(d => sameText(d, f.roleTitle)) ?? '')} onChange={e => pickRole(e.target.value)} className={INPUT} autoFocus>
+                            <option value="">Pick the role…</option>
+                            {designations.map(d => <option key={d} value={d}>{d}</option>)}
+                            <option value={OTHER_ROLE}>Others (a new designation)…</option>
+                        </select>
+                    ) : <input id="req-role" value={f.roleTitle} onChange={e => setF(s => ({ ...s, roleTitle: e.target.value, roleIsNew: true }))} maxLength={120} disabled={!department} placeholder="Type the role" className={INPUT} autoFocus />)}
+                    {designations.length > 0 && roleIsOther && field('New designation', 'req-role-new', <input id="req-role-new" value={f.roleTitle} onChange={e => set('roleTitle', e.target.value)} maxLength={120} placeholder="e.g. Community Lead" className={INPUT} />, 'HR reviews this title')}</>,
+        location:select('location','req-loc',f.location,strings([...new Set(sites.map(p=>p.city))].sort()),city=>setF(prev=>({...prev,location:city,propertyId:''}))),
+        property:visible('location') && select('property','req-property',f.propertyId,citySites,id=>set('propertyId',id),!f.location),
+        reportingManager:select('reportingManager','req-rm',f.managerId,context?.managers ?? [],id=>set('managerId',id)),
+        qualification:select('qualification','req-qual',f.qualification,strings(settings.qualification),v=>set('qualification',v)),
+        industry:select('industry','req-industry',f.industry,strings(settings.industry),v=>set('industry',v)),
+        positions:field(label('positions'), 'req-n', <input id="req-n" type="number" min={1} max={500} value={f.positions} onChange={e => set('positions', e.target.value)} className={INPUT} />),
+        requestType:field(label('requestType'), 'req-type', (
+                        <select id="req-type" value={f.requestType} onChange={e => set('requestType', e.target.value as 'new' | 'replacement')} className={INPUT}>
+                            <option value="new">New position</option>
+                            <option value="replacement">Replacement</option>
+                        </select>
+                    )),
+        replacingName:visible('requestType') && f.requestType === 'replacement' && field(label('replacingName'), 'req-rep', <input id="req-rep" value={f.replacingName} onChange={e => set('replacingName', e.target.value)} maxLength={120} className={INPUT} />),
+        budgetMin:field(label('budgetMin'), 'req-bmin', <input id="req-bmin" type="number" min={0} step={0.5} value={f.budgetMin} onChange={e => set('budgetMin', e.target.value)} placeholder="e.g. 4" className={INPUT} />, 'LPA, CTC'),
+        budgetMax:field(label('budgetMax'), 'req-bmax', <input id="req-bmax" type="number" min={0} step={0.5} value={f.budgetMax} onChange={e => set('budgetMax', e.target.value)} placeholder="e.g. 6" className={INPUT} />, 'LPA, CTC'),
+        requiredSkills:field(label('requiredSkills'), 'req-skills', <input id="req-skills" value={f.requiredSkills} onChange={e => set('requiredSkills', e.target.value)} placeholder="MEP, BMS, HVAC" className={INPUT} />, 'comma-separated'),
+        goodToHaveSkills:field(label('goodToHaveSkills'), 'req-preferred-skills', <input id="req-preferred-skills" value={f.goodToHaveSkills} onChange={e => set('goodToHaveSkills', e.target.value)} placeholder="Excel, vendor management" className={INPUT} />, 'comma-separated'),
+        targetJoiningDate:field(label('targetJoiningDate'), 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />),
+        justification:field(label('justification'), 'req-why', <textarea id="req-why" rows={4} value={f.justification} onChange={e => set('justification', e.target.value)} maxLength={4000} placeholder="Why the role is needed now: the work, the site, what happens without it" className={`${K_AREA} min-h-[100px]`} />),
+        requestedInPlan:planAutomatic ? <p className="text-sm text-text-secondary">Plan status is calculated from the headcount plan.</p> : field(label('requestedInPlan'), 'req-plan', <select id="req-plan" value={f.requestedInPlan} onChange={e => set('requestedInPlan', e.target.value as FormState['requestedInPlan'])} className={INPUT}><option value="">Choose plan status…</option><option value="yes">In plan</option><option value="no">Out of plan</option></select>),
+        internalMobility:field(label('internalMobility'), 'req-mobility', (
+                    <select id="req-mobility" value={f.internalMobility} onChange={e => set('internalMobility', e.target.value as FormState['internalMobility'])} className={`${INPUT} sm:max-w-md`}>
+                        <option value="">Could someone already in the company fill it?</option>
+                        <option value="yes">Yes: someone internal may be eligible</option>
+                        <option value="no">No: hire from outside</option>
+                    </select>
+                )),
+        experience:<fieldset className="grid min-w-0 grid-cols-2 gap-2"><legend className={K_LABEL}>{label('experience')}</legend>
+                        {field('Minimum', 'req-exp', <input id="req-exp" type="number" min={0} max={50} step={0.5} value={f.minExperience} onChange={e => set('minExperience', e.target.value)} placeholder="0" className={INPUT} />)}
+                        {field('Maximum', 'req-exp-max', <input id="req-exp-max" type="number" min={0} max={50} step={0.5} value={f.maxExperience} onChange={e => set('maxExperience', e.target.value)} placeholder="1" className={INPUT} />)}
+                    </fieldset>,
+        jd:<div className="space-y-3">{field(label('jd'), 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
+                    <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
+                    <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
+                    <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
+                    <p className="mt-1 text-xs text-text-secondary">Paste, generate or attach a PDF up to 4 MB.</p>
+                    <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
+                        const selected = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!selected) return;
+                        if (selected.size > MAX_REQUISITION_JD_BYTES || !/\.pdf$/i.test(selected.name)) { notify('Choose a PDF up to 4 MB.', 'error'); return; }
+                        setJd(selected);
+                        set('removeJd', false);
+                    }} />
+                    {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
+                </div></div>,
+        nominees:visible('internalMobility') && f.internalMobility==='yes' && <fieldset className="rounded-xl border border-border p-3"><legend className={K_FORM_LABEL}>{label('nominees')}</legend>
+            <div className="grid max-h-48 gap-1 overflow-auto sm:grid-cols-2">{context?.nominees.map(p=><label key={p.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-elevated">
+                <input type="checkbox" checked={f.nomineeIds.includes(p.id)} onChange={e=>set('nomineeIds',e.target.checked?[...f.nomineeIds,p.id]:f.nomineeIds.filter(id=>id!==p.id))}/>{p.name}</label>)}</div>
+            {!context?.nominees.length && <p className="text-sm">No active employees in this department.</p>}</fieldset>,
+    };
     return (
         <Dialog open={open} onClose={() => { if (!busy && !generating) onClose(); }} labelId="req-form-title" size="xl"
             title={editing ? `Edit request${requisition.requisitionNo ? ` · ${requisition.requisitionNo}` : ''}` : 'Raise a hiring request'}
-            description="Reviewed by the department head, then the HR Head. Out-of-plan roles, or ones above the CTC level, also go to the Director."
+            description="Reviewed through your reporting chain and then by HR. Out-of-plan roles, or ones above the CTC level, also go to the Director."
             footer={<>
                 {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
                 <button type="button" onClick={cancel} disabled={!!busy || generating} className={K_BTN_GHOST}>Cancel</button>
@@ -374,67 +455,13 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                         <button type="button" onClick={discardTyped} className="rounded font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Start over</button>
                     </p>
                 )}
-                {/* Phase 4 (owner 2026-11-30): four named groups (Role · Requirements · Job description · Why this role), so a manager sees how far along they are. */}
-                <FormGroup step={1} title="Role" hint="who, where and how many"><div className="grid gap-4 sm:grid-cols-2">
-                    {field('Department', 'req-dept', <input id="req-dept" value={department ?? ''} placeholder="No department assigned" readOnly className={`${INPUT} bg-surface-elevated`} />, 'from your employee profile')}
-                    {field('Role title', 'req-role', designations.length ? (
-                        <select id="req-role" value={roleIsOther ? OTHER_ROLE : (designations.find(d => sameText(d, f.roleTitle)) ?? '')} onChange={e => pickRole(e.target.value)} className={INPUT} autoFocus>
-                            <option value="">Pick the role…</option>
-                            {designations.map(d => <option key={d} value={d}>{d}</option>)}
-                            <option value={OTHER_ROLE}>Others (a new designation)…</option>
-                        </select>
-                    ) : <input id="req-role" value={f.roleTitle} onChange={e => setF(s => ({ ...s, roleTitle: e.target.value, roleIsNew: true }))} maxLength={120} disabled={!department} placeholder="Type the role" className={INPUT} autoFocus />)}
-                    {designations.length > 0 && roleIsOther && field('New designation', 'req-role-new', <input id="req-role-new" value={f.roleTitle} onChange={e => set('roleTitle', e.target.value)} maxLength={120} placeholder="e.g. Community Lead" className={INPUT} />, 'HR reviews this title')}
-                    {field('Location', 'req-loc', <input id="req-loc" value={f.location} onChange={e => set('location', e.target.value)} maxLength={80} placeholder="City or site" className={INPUT} />)}
-                    {field('Number of positions', 'req-n', <input id="req-n" type="number" min={1} max={500} value={f.positions} onChange={e => set('positions', e.target.value)} className={INPUT} />)}
-                    {field('Replacement or new', 'req-type', (
-                        <select id="req-type" value={f.requestType} onChange={e => set('requestType', e.target.value as 'new' | 'replacement')} className={INPUT}>
-                            <option value="new">New position</option>
-                            <option value="replacement">Replacement</option>
-                        </select>
-                    ))}
-                    {f.requestType === 'replacement' && field('Employee being replaced', 'req-rep', <input id="req-rep" value={f.replacingName} onChange={e => set('replacingName', e.target.value)} maxLength={120} className={INPUT} />)}
-                    {field('Reporting manager', 'req-rm', <input id="req-rm" value={f.reportingManager} onChange={e => set('reportingManager', e.target.value)} maxLength={120} className={INPUT} />)}
-                </div></FormGroup>
-                <FormGroup step={2} title="Requirements" hint="budget, skills and experience"><div className="grid gap-4 sm:grid-cols-2">
-                    {field('Budget band, minimum', 'req-bmin', <input id="req-bmin" type="number" min={0} step={0.5} value={f.budgetMin} onChange={e => set('budgetMin', e.target.value)} placeholder="e.g. 4" className={INPUT} />, 'LPA, CTC')}
-                    {field('Budget band, maximum', 'req-bmax', <input id="req-bmax" type="number" min={0} step={0.5} value={f.budgetMax} onChange={e => set('budgetMax', e.target.value)} placeholder="e.g. 6" className={INPUT} />, 'LPA, CTC · required')}
-                    {field('Required skills', 'req-skills', <input id="req-skills" value={f.requiredSkills} onChange={e => set('requiredSkills', e.target.value)} placeholder="MEP, BMS, HVAC" className={INPUT} />, 'comma-separated')}
-                    {field('Good-to-have skills', 'req-preferred-skills', <input id="req-preferred-skills" value={f.goodToHaveSkills} onChange={e => set('goodToHaveSkills', e.target.value)} placeholder="Excel, vendor management" className={INPUT} />, 'comma-separated')}
-                    <fieldset className="grid min-w-0 grid-cols-2 gap-2"><legend className={K_LABEL}>Experience (years)</legend>
-                        {field('Minimum', 'req-exp', <input id="req-exp" type="number" min={0} max={50} step={0.5} value={f.minExperience} onChange={e => set('minExperience', e.target.value)} placeholder="0" className={INPUT} />)}
-                        {field('Maximum', 'req-exp-max', <input id="req-exp-max" type="number" min={0} max={50} step={0.5} value={f.maxExperience} onChange={e => set('maxExperience', e.target.value)} placeholder="1" className={INPUT} />)}
-                    </fieldset>
-                    {field('Qualification', 'req-qual', <input id="req-qual" value={f.qualification} onChange={e => set('qualification', e.target.value)} maxLength={200} placeholder="e.g. B.E. Electrical" className={INPUT} />)}
-                    {field('Target joining date', 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />)}
-                </div></FormGroup>
-                <FormGroup step={3} title="Job description"><div className="space-y-3">
-                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
-                    <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
-                    <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
-                    <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
-                    <p className="mt-1 text-xs text-text-secondary">Optional, up to 4 MB. The PDF is saved with this request.</p>
-                    <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
-                        const selected = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!selected) return;
-                        if (selected.size > MAX_REQUISITION_JD_BYTES || !/\.pdf$/i.test(selected.name)) { notify('Choose a PDF up to 4 MB.', 'error'); return; }
-                        setJd(selected);
-                        set('removeJd', false);
-                    }} />
-                    {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
-                </div></div></FormGroup>
-                <FormGroup step={4} title="Why this role" hint="what the approvers read first"><div className="grid gap-4">
-                {field('Justification', 'req-why', <textarea id="req-why" rows={4} value={f.justification} onChange={e => set('justification', e.target.value)} maxLength={4000} placeholder="Why the role is needed now: the work, the site, what happens without it" className={`${K_AREA} min-h-[100px]`} />, 'required to submit')}
-                {planAutomatic ? <p className="text-sm text-text-secondary">Plan status is calculated automatically from the configured headcount plan when submitted and checked again on approval.</p> : field('Headcount plan', 'req-plan', <select id="req-plan" value={f.requestedInPlan} onChange={e => set('requestedInPlan', e.target.value as FormState['requestedInPlan'])} className={INPUT}><option value="">Choose plan status…</option><option value="yes">In plan</option><option value="no">Out of plan</option></select>, 'required to submit')}
-                {field('Internal mobility', 'req-mobility', (
-                    <select id="req-mobility" value={f.internalMobility} onChange={e => set('internalMobility', e.target.value as FormState['internalMobility'])} className={`${INPUT} sm:max-w-md`}>
-                        <option value="">Could someone already in the company fill it?</option>
-                        <option value="yes">Yes: someone internal may be eligible</option>
-                        <option value="no">No: hire from outside</option>
-                    </select>
-                ), 'required to submit')}
-                </div></FormGroup>
+                {editing && !requisition?.formDetails && (requisition?.location || requisition?.reportingManager) && <p className={K_WELL + ' p-3 text-sm'}>Previously saved location: {requisition?.location || '—'} · Reporting manager: {requisition?.reportingManager || '—'}. Select the current directory entries below.</p>}
+                {sections.map((title,i) => {
+                    const fields = settings.fields.filter(rule => rule.visible && sectionKeys[i].includes(rule.key) && controls[rule.key]);
+                    return fields.length > 0 && <FormGroup key={title} step={i+1} title={title}><div className="grid gap-4 sm:grid-cols-2">
+                        {fields.map(rule => <div key={rule.key} className={['jd','nominees','justification'].includes(rule.key) ? 'sm:col-span-2' : 'min-w-0'}>{controls[rule.key]}</div>)}
+                    </div></FormGroup>;
+                })}
             </div>
         </Dialog>
     );
@@ -504,7 +531,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         ['Job description PDF', r.jdFileName && <a className="break-all font-semibold text-primary underline" href={`/api/recruitment/requisitions/${r.id}${qs({ orgId, jd: true })}`}>{r.jdFileName}</a>],
         ['Job description', r.jdText && <details><summary className="cursor-pointer font-semibold text-primary">Read job description</summary><p className="mt-2 whitespace-pre-wrap break-words">{r.jdText}</p></details>],
         ['Good-to-have skills', r.goodToHaveSkills?.join(', ')],
-        ['Qualification', r.qualification], ['Target joining', r.targetJoiningDate ? formatDate(r.targetJoiningDate) : null], ['Reporting manager', r.reportingManager],
+        ['Property', r.formDetails?.property?.name], ['Industry experience', r.formDetails?.industry], ['Internal nominees', r.formDetails?.nominees.map(p=>p.name).join(', ')], ['Qualification', r.qualification], ['Target joining', r.targetJoiningDate ? formatDate(r.targetJoiningDate) : null], ['Reporting manager', r.reportingManager],
         ['Internal mobility', r.internalMobility === true ? 'Yes: someone internal may be eligible' : r.internalMobility === false ? 'No: hire from outside' : null],
         ...(r.roleIsNew ? [['New designation', <StatusPill key="new" tone="amber">Raised under “Others”</StatusPill>] as [string, React.ReactNode]] : []),
         ['Requester’s plan status', r.requestedInPlan == null ? null : r.requestedInPlan ? 'In plan' : 'Out of plan'],

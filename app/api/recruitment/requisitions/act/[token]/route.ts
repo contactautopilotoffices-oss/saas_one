@@ -35,6 +35,7 @@ function decisionPage(summary: LinkSummary, level: ApprovalLevel, error: string 
     ...(summary.jdText ? [["Job description preview", summary.jdText] as [string, string]] : []),
     ["Qualification", summary.qualification ?? "—"],
     ["Target joining", summary.targetJoiningDate ?? "—"],
+    ...(summary.formDetails ? [["Property",summary.formDetails.property?.name],["Industry experience",summary.formDetails.industry],["Reports to",summary.reportingManager],["Internal nominees",summary.formDetails.nominees.map(p=>p.name).join(", ")]].filter((row): row is [string,string] => !!row[1]) : []),
     ["Raised by", summary.raisedByName ?? "—"],
     ...(summary.internalMobility !== undefined ? [["Internal mobility", mobilityText(summary.internalMobility)] as [string, string]] : []),
     ...(summary.roleIsNew ? [["New designation", "Raised under “Others”"] as [string, string]] : []),
@@ -72,7 +73,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!peek || !summary || !level) {
     return html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
-  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
+  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel, true);
   if (denied) return denied;
   return html(decisionPage(summary, level, null, "", ""));
 }
@@ -84,7 +85,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!peek || !summary || !level) {
     return html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
-  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
+  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel, true);
   if (denied) return denied;
   // Read and check the answer before the link is burned: a missing reason costs a re-render, not the link.
   let decision = "";

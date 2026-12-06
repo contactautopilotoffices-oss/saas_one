@@ -56,6 +56,7 @@ const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").r
 
 /** What the one-time decision page shows (kept on the token, so the page needs no id to render). */
 export interface LinkSummary {
+  formDetails?: Requisition["formDetails"]; reportingManager?: string|null;
   headcountAutomatic?: boolean;
   requisitionNo: string | null; roleTitle: string; department: string | null; location: string | null; positions: number; requestType: string; replacingName: string | null;
   budgetMinCtc: number | null; budgetMaxCtc: number | null; minExperienceYears: number | null; qualification: string | null; targetJoiningDate: string | null; justification: string | null;
@@ -66,7 +67,7 @@ export interface LinkSummary {
   requiredSkills?: string[]; goodToHaveSkills?: string[]; jdText?: string | null;
 }
 export const linkSummary = (r: Requisition): LinkSummary => ({
-  headcountAutomatic: !!r.headcountCheck,
+  formDetails:r.formDetails, reportingManager:r.reportingManager, headcountAutomatic: !!r.headcountCheck,
   requisitionNo: r.requisitionNo, roleTitle: r.roleTitle, department: r.department, location: r.location, positions: r.positions, requestType: r.requestType, replacingName: r.replacingName,
   budgetMinCtc: r.budgetMinCtc, budgetMaxCtc: r.budgetMaxCtc, minExperienceYears: r.minExperienceYears, qualification: r.qualification, targetJoiningDate: r.targetJoiningDate,
   justification: r.justification ? r.justification.slice(0, 1500) : null, raisedByName: r.raisedByName,
@@ -180,6 +181,7 @@ function summaryHtml(r: Requisition): string {
     ...(r.jdFileName ? [["Job description PDF", `${r.jdFileName} (in Hiring requests)`] as [string, string]] : []),
     ["Qualification", r.qualification ?? "—"],
     ["Target joining", r.targetJoiningDate ?? "—"],
+    ...(r.formDetails ? [["Property",r.formDetails.property?.name],["Industry experience",r.formDetails.industry],["Reports to",r.reportingManager],["Internal nominees",r.formDetails.nominees.map(p=>p.name).join(", ")]].filter((row): row is [string,string] => !!row[1]) : []),
     ["Raised by", r.raisedByName ?? "—"],
     ["Justification", r.justification ?? "—"],
     ...(r.structureNote ? [["Place in the structure", r.structureNote] as [string, string]] : []),

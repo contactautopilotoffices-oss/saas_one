@@ -1,3 +1,5 @@
+import { resolveFormDetails } from './request-form-data';
+import type { FormContext, RequestDetails } from './request-form';
 import { APPROVAL_FORM_LABELS, DEFAULT_APPROVAL_FORM, type ApprovalFormKey } from './candidate-approval-types';
 import { CTC_INPUT_LABELS, CTC_REQUIRED_FIELDS, DEFAULT_CTC_FORM, type CtcFieldKey } from './ctc-calculator';
 
@@ -54,7 +56,7 @@ const TABLE = "recruitment_requisitions";
 const APPROVALS = "recruitment_requisition_approvals";
 const SETTINGS = "organization_settings";
 const COLUMNS =
-  "id, approval_route, requisition_no, status, fulfilment_status, current_level, current_approver_id, level_entered_at, role_title, department, location, positions, request_type, replacing_name, " +
+  "id, form_details, approval_route, requisition_no, status, fulfilment_status, current_level, current_approver_id, level_entered_at, role_title, department, location, positions, request_type, replacing_name, " +
   "budget_min_ctc, budget_max_ctc, required_skills, good_to_have_skills, min_experience_years, max_experience_years, jd_file_name, requested_in_plan, qualification, target_joining_date, justification, reporting_manager, internal_mobility, structure_note, role_is_new, in_plan, needs_director, " +
   "hold_since, hold_reason, decided_at, decision_reason, position_id, raised_by, raised_by_name, submitted_at, created_at, updated_at";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -515,6 +517,12 @@ export async function mayConfigureRaisers(client: SupabaseClient, userId: string
     .some((r) => r.is_active === true && RAISER_SETTINGS_ROLES.includes((r.role ?? "").toLowerCase()));
 }
 
+export async function managementDirector(client: SupabaseClient, orgId: string, userId: string) {
+  const {data,error} = await client.rpc("requisition_management_reviewers",{p_org:orgId,p_user:userId});
+  if(error) fail("verify Management department",error);
+  return Boolean(data?.length);
+}
+
 /** The person's active roles here: their organisation roles, and their roles on its properties. */
 export async function rolesOf(client: SupabaseClient, userId: string, orgId: string): Promise<string[]> {
   const {data,error} = await client.rpc("recruitment_internal_roles",{p_org:orgId,p_user:userId});
@@ -646,8 +654,8 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
     };
     check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "an active HR or Tech user");
     check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "an active HR or Tech user");
-    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "an active Director, HR or Tech user");
-    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "an active Director, HR or Tech user");
+    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "an active Management, Director, HR or Tech user");
+    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "an active Management, Director, HR or Tech user");
   }
   const next: RecruitmentConfig = {
     hrHead: { userId: parsed.data.hrHead?.userId === undefined ? current.hrHead.userId : parsed.data.hrHead.userId, backupUserId: parsed.data.hrHead?.backupUserId === undefined ? current.hrHead.backupUserId : parsed.data.hrHead.backupUserId },
@@ -753,12 +761,14 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
   const internal = roles.some(r => !/tenant|vendor|^(resident|client)$/.test(r)) || (await rolesOf(client, userId, orgId)).length > 0;
   const headOf = internal ? departmentsHeadedBy(config, userId) : [];
   // Owner 2026-11-24: a department head decides first on their departments' requests.
+  const directorEligible = canApproveRequisitionAtLevel(facts,"director") || (internal && await managementDirector(client,orgId,userId));
+  const eligibleAt = (level: string) => level === "director" ? directorEligible : canApproveRequisitionAtLevel(facts,level);
   const approverLevels: RequisitionLevel[] = [...(headOf.length && internal ? ["hod" as const] : []),
-    ...APPROVAL_LEVELS.filter((level) => canApproveRequisitionAtLevel(facts, level) && approversAt(config, level).includes(userId))];
+    ...APPROVAL_LEVELS.filter((level) => eligibleAt(level) && approversAt(config, level).includes(userId))];
   const picked = await canRaiseRequisitions(client, userId, orgId, config);
   const member = isMaster || internal;
   const canRaise = internal && picked;
-  const eligibleLevels = (["manager", "hod", ...APPROVAL_LEVELS] as const).filter(level => level === "manager" || level === "hod" ? internal : canApproveRequisitionAtLevel(facts, level));
+  const eligibleLevels = (["manager", "hod", ...APPROVAL_LEVELS] as const).filter(level => level === "manager" || level === "hod" ? internal : eligibleAt(level));
   // Someone picked to raise requests, or a department head, counts as a member even with only property roles.
   return { canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, eligibleLevels, configured: configured(config), canRaise, headOf, userId, config, member };
 }
@@ -851,6 +861,7 @@ function toRequisition(row: Record<string, unknown>, names: Map<string, string |
     structureNote: (row.structure_note as string | null | undefined) ?? null,
     roleIsNew: row.role_is_new === true,
     inPlan: (row.in_plan as boolean | null) ?? null,
+    formDetails: row.form_details as RequestDetails | null,
     needsDirector: Boolean(row.needs_director),
     holdSince: isoOrNull(row.hold_since),
     holdReason: (row.hold_reason as string | null) ?? null,
@@ -962,6 +973,8 @@ export async function getRequisition(client: SupabaseClient, orgId: string, id: 
 const text = (max: number) => z.string().trim().max(max);
 const rupeesYear = z.number().min(0).max(1_000_000_000).nullable().optional();
 const FormInput = z.object({
+  propertyId: z.uuid().nullable().optional(), managerId: z.uuid().nullable().optional(),
+  industry: text(120).nullable().optional(), nomineeIds: z.array(z.uuid()).max(500).optional(),
   roleTitle: text(120).min(1, "Give the role a title."),
   department: text(80).nullable().optional(),
   location: text(80).nullable().optional(),
@@ -990,11 +1003,21 @@ const FormInput = z.object({
 });
 export type RequisitionFormInput = z.infer<typeof FormInput>;
 
-function formColumns(input: RequisitionFormInput, partial: boolean): Record<string, unknown> {
-  if (input.budgetMinCtc != null && input.budgetMaxCtc != null && input.budgetMinCtc > input.budgetMaxCtc) throw new CandidateActionError(400, "The budget band's minimum is above its maximum.");
-  if ((input.requestType === "replacement" || (!partial && input.requestType === undefined)) && input.requestType === "replacement" && !input.replacingName?.trim()) {
-    throw new CandidateActionError(400, "Say who is being replaced.");
+function visibleFormInput<T extends Partial<RequisitionFormInput>>(input: T, context?: FormContext): T {
+  if (!context) return input;
+  const result = { ...input };
+  const aliases: Partial<Record<FormContext['settings']['fields'][number]['key'], (keyof RequisitionFormInput)[]>> = {
+    property: ['propertyId'], reportingManager: ['managerId', 'reportingManager'], budgetMin: ['budgetMinCtc'],
+    budgetMax: ['budgetMaxCtc'], experience: ['minExperienceYears', 'maxExperienceYears'], jd: ['jdText', 'removeJd'],
+    nominees: ['nomineeIds'],
+  };
+  for (const field of context.settings.fields) {
+    if (!field.visible) for (const key of aliases[field.key] ?? [field.key as keyof RequisitionFormInput]) delete result[key];
   }
+  return result;
+}
+
+function formColumns(input: Partial<RequisitionFormInput>, partial: boolean): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   // An edit (partial) leaves every field it did not send alone; a create stores what the form sent, blanks and all.
   const set = (key: string, value: unknown) => { if (value !== undefined || !partial) out[key] = value ?? null; };
@@ -1052,6 +1075,7 @@ export type RequisitionEvent =
   | { kind: "still_needed"; requisition: Requisition; approverId: string | null; note: string | null };
 export type RequisitionNotifier = (event: RequisitionEvent) => Promise<void>;
 export interface RequisitionDeps {
+  formContext?: FormContext;
   notify?: RequisitionNotifier;
   now?: () => Date;
   sourceMailId?: string;
@@ -1071,7 +1095,9 @@ function validateRequesterDepartment(dept: string | null | undefined, selected: 
   }
 }
 
-function checkExperience(row: Record<string, unknown>): void {
+function checkRanges(row: Record<string, unknown>): void {
+  const low = num(row.budget_min_ctc), high = num(row.budget_max_ctc);
+  if (low !== null && high !== null && low > high) throw new CandidateActionError(400, "The budget band's minimum is above its maximum.");
   const min = num(row.min_experience_years);
   const max = num(row.max_experience_years);
   if (min !== null && max !== null && min > max) throw new CandidateActionError(400, "Maximum experience must be at least the minimum.");
@@ -1128,16 +1154,24 @@ export async function createRequisition(client: SupabaseClient, orgId: string, b
   const parsed = FormInput.safeParse(b);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Those details are not valid.");
   validateRequesterDepartment(deps.requesterDepartment, parsed.data.department);
-  const columns = formColumns(parsed.data, false);
+  const input = visibleFormInput(parsed.data, deps.formContext);
+  const jd = deps.formContext?.settings.fields.some(f => f.key === 'jd' && !f.visible) ? undefined : deps.jd;
+  const columns = { ...formColumns(input, false), ...jdColumns(jd, input.removeJd, input.jdText) };
   if (deps.requesterDepartment) columns.department = deps.requesterDepartment;
-  checkExperience(columns);
-  if (b.submit === true) {
-    const planEnabled = (await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled;
-    const problem = readyToSubmit(columns, !planEnabled) ?? checkAgainstHierarchy(deps.hierarchy, columns, Boolean(deps.requesterDepartment));
+  checkRanges(columns);
+  const submitting = b.submit === true;
+  const planEnabled = submitting && (await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled;
+  if (deps.formContext) {
+    const details = resolveFormDetails(deps.formContext, columns, input, submitting, planEnabled);
+    columns.form_details = details;
+    columns.reporting_manager = details.manager?.name ?? null;
+  }
+  if (submitting) {
+    const problem = (deps.formContext ? null : readyToSubmit(columns, !planEnabled)) ?? checkAgainstHierarchy(deps.hierarchy, columns, Boolean(deps.requesterDepartment));
     if (problem) throw new CandidateActionError(400, problem);
   }
   const now = (deps.now ?? (() => new Date()))().toISOString();
-  const { data, error } = await client.from(TABLE).insert({ organization_id: orgId, ...columns, ...jdColumns(deps.jd, parsed.data.removeJd, parsed.data.jdText), status: "draft", raised_by: by.id, raised_by_name: by.name, created_at: now, updated_at: now, ...(deps.sourceMailId ? { source_mail_id: deps.sourceMailId } : {}) }).select("id").single();
+  const { data, error } = await client.from(TABLE).insert({ organization_id: orgId, ...columns, status: "draft", raised_by: by.id, raised_by_name: by.name, created_at: now, updated_at: now, ...(deps.sourceMailId ? { source_mail_id: deps.sourceMailId } : {}) }).select("id").single();
   if (error) fail("save the request", error);
   const id = (data as { id: string }).id;
   if (b.submit === true) return submitRequisition(client, orgId, by, id, deps);
@@ -1154,9 +1188,17 @@ export async function updateRequisition(client: SupabaseClient, orgId: string, b
   const parsed = FormInput.partial().safeParse(b);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Those details are not valid.");
   validateRequesterDepartment(deps.requesterDepartment, parsed.data.department ?? row.department);
-  const columns = { ...formColumns(parsed.data as RequisitionFormInput, true), ...jdColumns(deps.jd, parsed.data.removeJd, parsed.data.jdText) };
+  const input = visibleFormInput(parsed.data, deps.formContext);
+  const jd = deps.formContext?.settings.fields.some(f => f.key === 'jd' && !f.visible) ? undefined : deps.jd;
+  const columns = { ...formColumns(input, true), ...jdColumns(jd, input.removeJd, input.jdText) };
   if (deps.requesterDepartment) columns.department = deps.requesterDepartment;
-  checkExperience({ ...row, ...columns });
+  if (deps.formContext) {
+    const automatic = b.submit === true && (await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled;
+    const details = resolveFormDetails(deps.formContext, {...row,...columns}, input, b.submit === true, automatic);
+    columns.form_details = details;
+    columns.reporting_manager = details.manager?.name ?? null;
+  }
+  checkRanges({ ...row, ...columns });
   if (Object.keys(columns).length) {
     await guardedUpdate(client, orgId, row, undefined, { ...columns, updated_by: by.id, updated_at: new Date().toISOString() }, "save the request");
   }
@@ -1193,7 +1235,8 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
   const config = await loadRecruitmentConfig(client, orgId);
   const plan = await checkHeadcountPlan(client, orgId, id, config);
   if (plan) row.requested_in_plan = plan.inPlan;
-  const problem = readyToSubmit(row, !config.outreach.headcountPlan.enabled) ?? checkAgainstHierarchy(deps.hierarchy, row, Boolean(deps.requesterDepartment));
+  if (deps.formContext) resolveFormDetails(deps.formContext, row, {}, true, config.outreach.headcountPlan.enabled);
+  const problem = (deps.formContext ? null : readyToSubmit(row, !config.outreach.headcountPlan.enabled)) ?? checkAgainstHierarchy(deps.hierarchy, row, Boolean(deps.requesterDepartment));
   if (problem) throw new CandidateActionError(400, problem);
   const line = await client.rpc("recruitment_reporting_line", { p_org: orgId, p_user: by.id });
   if (line.error) fail("load the reporting manager", line.error);
@@ -1305,7 +1348,7 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   const facts = await candidateRoleFacts(by.id, orgId, client);
   const eligible = (acting === "manager" || acting === "hod") && facts
     ? (await rolesOf(client, by.id, orgId)).length > 0
-    : canApproveRequisitionAtLevel(facts, acting);
+    : canApproveRequisitionAtLevel(facts, acting) || (acting === "director" && !!facts && await managementDirector(client,orgId,by.id));
   if (!eligible) {
     throw new CandidateActionError(403, `Your active organisation role cannot approve as ${APPROVAL_LEVEL_LABELS[acting]}. Ask Tech to check your organisation role and HR Configs, or use an authorised approver account.`);
   }
@@ -1429,6 +1472,7 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
   const preferredSkills = Array.isArray(row.good_to_have_skills) ? (row.good_to_have_skills as string[]) : [];
   const approval = approvedPositionInputs(row);
   const title = row.role_title as string;
+  const details = row.form_details as RequestDetails | null;
   const location = row.location as string | null;
   const expMin = num(row.min_experience_years), expMax = num(row.max_experience_years);
   const inferred = parsed?.aiParsed ? parsed.draft : emptyDraft();
@@ -1449,6 +1493,9 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
   const summary = [
     `Opened from requisition ${row.requisition_no ?? ""} raised by ${row.raised_by_name ?? "a manager"}.`,
     band[0] || band[1] ? `Budget band ${band[0] ?? "—"} to ${band[1] ?? "—"} (CTC).` : null,
+    details?.property ? `Property: ${details.property.name}.` : null,
+    details?.industry ? `Industry experience: ${details.industry}.` : null,
+    details?.manager ? `Reports to ${details.manager.name}.` : null,
     row.target_joining_date ? `Target joining ${day(row.target_joining_date)}.` : null,
     row.request_type === "replacement" ? `Replacement for ${row.replacing_name ?? "an employee"}.` : "New position.",
     row.justification ? `Justification: ${String(row.justification).slice(0, 1200)}` : null,
@@ -1456,7 +1503,7 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
   ].filter(Boolean).join(" ").slice(0, 2000);
   const position = await createPosition(client, orgId, by, {
     title, department: row.department ?? null, location: location ?? null, openings: approval.openings,
-    education: draft.education, hiringManager: row.raised_by_name ?? null, targetDays: config.targetDays, summary,
+    education: draft.education, hiringManager: details?.manager?.name ?? row.raised_by_name ?? null, targetDays: config.targetDays, summary,
     jdText, jdFileName: fileName ?? undefined,
     designation: draft.designation, employmentType: draft.employmentType,
     budgetMinInhand: draft.budgetMinInhand, budgetMaxInhand: draft.budgetMaxInhand,

@@ -54,5 +54,13 @@ export async function taskManagerPeople(): Promise<{ id: string; name: string; d
 /** The HR Head and Director pools (approverPools), from the Task Manager's people and the organisation's roles. */
 export async function loadApproverPools(client: SupabaseClient, orgId: string, eligibleRole = canApproveRequisitionAtLevel): Promise<{ hr: PickablePerson[]; directors: PickablePerson[] }> {
   const [people, { roles, names }] = await Promise.all([taskManagerPeople(), activeRoles(client, orgId)]);
-  return approverPools(people, roles, names, eligibleRole);
+  const pools = approverPools(people, roles, names, eligibleRole);
+  if (eligibleRole === canApproveRequisitionAtLevel) {
+    const {data,error} = await client.rpc("requisition_management_reviewers",{p_org:orgId,p_user:null});
+    if(error) throw error;
+    const ids=new Set(pools.directors.map(p=>p.id));
+    for(const person of data ?? []) if(!ids.has(person.id)) pools.directors.push({...person,role:null});
+    pools.directors.sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  return pools;
 }

@@ -1,3 +1,4 @@
+import { loadFormContext } from '@/backend/lib/candidates/request-form-data';
 import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
@@ -86,7 +87,8 @@ export async function PATCH(request: Request, { params }: Params) {
       employeeDepartment(auth.admin, auth.orgId, auth.user.id),
       readRequisitionJd(input.file),
     ]);
-    const deps = { notify, hierarchy, requesterDepartment, jd };
+    const formContext = await loadFormContext(auth.admin,auth.orgId,auth.user.id,requesterDepartment);
+    const deps = { notify, hierarchy, requesterDepartment, jd, formContext };
     if (fields.action === "submit") return NextResponse.json({ requisition: await submitRequisition(auth.admin, auth.orgId, by, id, deps) });
     delete fields.action;
     return NextResponse.json({ requisition: await updateRequisition(auth.admin, auth.orgId, by, id, fields, deps) });

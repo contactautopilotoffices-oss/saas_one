@@ -1212,6 +1212,7 @@ export interface RequisitionHierarchy {
 }
 
 export interface Requisition {
+  formDetails?: import("./request-form").RequestDetails | null;
   fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
@@ -1310,6 +1311,7 @@ export interface RequisitionAccess {
 }
 
 export interface RequisitionListResponse {
+  formContext?: import("./request-form").FormContext;
   requisitions: Requisition[];
   access: RequisitionAccess;
   /** Owner 2026-11-21: the departments that have a head (the form suggests them, so the head sees the request). */

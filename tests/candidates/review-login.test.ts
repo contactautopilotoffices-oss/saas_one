@@ -62,7 +62,7 @@ test('internal review links preserve the form through login and require the assi
           contents: args.path === 'middleware' ? 'export const createServerClient = () => ({auth:{getUser:async()=>({data:{user:{id:"someone-else"}}})}});' : args.path.endsWith('/server')
             ? 'export let user = null; export function setUser(value) { user = value; } export const createClient = async () => ({auth:{getUser: async () => ({data:{user}})}});'
             : args.path.endsWith('/requisitions')
-              ? 'export const rolesOf = async (_,user,org) => { if (org === "unavailable") throw Error("lookup failed"); return org === "property" && user === "reviewer" ? ["staff"] : []; };'
+              ? 'export const managementDirector = async () => false; export const rolesOf = async (_,user,org) => { if (org === "unavailable") throw Error("lookup failed"); return org === "property" && user === "reviewer" ? ["staff"] : []; };'
               : 'export const getCandidatesAdmin = () => ({}); export const candidateRoleFacts = async (_,org) => org === "unavailable" ? null : ({ orgRoles: org === "org" ? ["hr"] : [] }); export const canActAtApprovalLevel = () => true;',
         }));
       },
