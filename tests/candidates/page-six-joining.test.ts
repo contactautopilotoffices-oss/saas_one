@@ -73,7 +73,7 @@ it("changes joining dates atomically, tracks real responses, opens onboarding on
     await logContact(client, org, by, first.id, "Tried again", "no_response");
     subjects.length = 0;
     await runOfferJobs(client, org, deps, now);
-    assert.ok(subjects.some(s => s.startsWith("Candidate silent for 10 days")), "new attempts do not hide candidate silence");
+    assert.ok(subjects.some(s => s.startsWith("Candidate response overdue")), "new attempts do not hide candidate silence");
     await logContact(client, org, by, first.id, "Candidate confirmed joining", "reached");
     assert.equal((await db.query<{ unanswered_since: null }>("select unanswered_since from recruitment_offers where id=$1", [first.id])).rows[0].unanswered_since, null);
     now = new Date("2026-12-05T09:00:00+05:30");
