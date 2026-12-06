@@ -75,6 +75,7 @@ export interface Position {
   summary: string | null;
   /** Owner 2026-11-21: who recruits for it (null: nobody assigned yet; a role opened from a hiring request starts so). */
   recruiterId?: string | null;
+  recruiterIds?: string[];
   /** The recruiter's name (the person who saved it, unless changed); null when unknown. */
   recruiterName: string | null;
   createdAt: string;
@@ -1122,7 +1123,7 @@ export type ScorecardInterview = Pick<Interview, "positionId" | "positionTitle" 
 
 /** What scheduling sent, for the form to say. */
 export interface InterviewSend {
-  to: "candidate" | "interviewer";
+  to: "candidate" | "interviewer" | "manager";
   channel: "whatsapp" | "email";
   name: string;
   ok: boolean;
@@ -1212,12 +1213,13 @@ export interface RequisitionHierarchy {
 }
 
 export interface Requisition {
+  formDetails?: import("./request-form").RequestDetails | null;
   fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
   canDecide?: boolean;
-  approvalRoute?: { hrReviewerIds?: string[]; manager: string | null; hod: string | null; hrHead: RecruitmentConfig["hrHead"]; director: RecruitmentConfig["director"] } | null;
+  approvalRoute?: { reviewedBy?: Partial<Record<RequisitionLevel,string>>; hrReviewerIds?: string[]; manager: string | null; hod: string | null; hrHead: RecruitmentConfig["hrHead"]; director: RecruitmentConfig["director"] } | null;
   currentLevel: RequisitionLevel | null;
   currentApproverId: string | null;
   currentApproverName: string | null;
@@ -1280,7 +1282,7 @@ export interface RequisitionApproval {
    * "endorsed" by a department head and "still_needed" (the raiser, while on hold) need migration 20261121000001;
    * "escalated" (the department head did not decide in 48 h, so it passed to the HR Head) needs 20261124000001.
    */
-  action: "submitted" | "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn" | "position_opened" | "endorsed" | "still_needed" | "escalated";
+  action: "edited" | "submitted" | "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn" | "position_opened" | "endorsed" | "still_needed" | "escalated";
   inPlan: boolean | null;
   reason: string | null;
   byName: string | null;
@@ -1292,6 +1294,7 @@ export interface RequisitionApproval {
 export interface RequisitionAccess {
   headcountPlanEnabled?: boolean;
   canOpenPosition?: boolean;
+  canContactMatches?: boolean;
   holidays?: string[];
   hodDecisionHours?: number;
   /** HR roles and admins: see every request. */
@@ -1310,6 +1313,7 @@ export interface RequisitionAccess {
 }
 
 export interface RequisitionListResponse {
+  formContext?: import("./request-form").FormContext;
   requisitions: Requisition[];
   access: RequisitionAccess;
   /** Owner 2026-11-21: the departments that have a head (the form suggests them, so the head sees the request). */
@@ -1325,6 +1329,7 @@ export interface RequisitionResponse {
   /** The signed-in person may decide on it now (it waits at their level, and they did not raise it). */
   canDecide: boolean;
   canEdit: boolean;
+  departmentEditor?: {context: import("./request-form").FormContext; hierarchy:RequisitionHierarchy};
   /** Owner 2026-11-20: only the person who raised it may withdraw it, while it is still open (HR only follows it). */
   canWithdraw?: boolean;
   /** Owner 2026-11-21: the caller heads the request's department, it waits on the approvers, and they have not endorsed it. */

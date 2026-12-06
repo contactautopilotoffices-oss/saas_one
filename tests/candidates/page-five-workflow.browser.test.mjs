@@ -101,7 +101,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     if (req.searchParams.get('view') === 'letter') return route.fulfill({ json: { letter: 'Dear Candidate, your start date is {{joining_date}}.', joiningDate: '2026-12-15',
                         approvalId: 'request', draftId: approval.packet.salaryDraft.id, annexure: { earnings: [['Basic pay', 11632]], deductions: [['Employee PF', 1892]],
                             benefits: [['Employer PF', 22704]], bonuses: [['Performance bonus', 30000], ['Joining bonus (one-time)', 10000]],
-                            gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 29496, annualCtc: 429496 } } });
+                            gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 200000, annualCtc: 600000 } } });
                     if (route.request().method() === 'GET') return route.fulfill({ json: workflow });
                     saved = route.request().postDataJSON();
                     if (saved.action === 'request' && saved.target === 'tech') approval.testReviews = [{ id: 'test-request', reviewer_name: 'Tech Reviewer',
@@ -140,9 +140,9 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 if (route.request().method() !== 'GET') {
                     saved = route.request().postDataJSON();
                     if (new URL(route.request().url()).pathname.endsWith('/candidates/interviews')) {
-                        return route.fulfill({ json: { interview: { round: saved.round }, sent: [], screeningNoteMissing: true } });
+                        return route.fulfill({ json: { interview: { round: saved.round }, sent: [] } });
                     }
-                    return route.fulfill({ json: { ok: true, position: { id: 'position' }, screeningNoteMissing: saved.decision === 'select' } });
+                    return route.fulfill({ json: { ok: true, position: { id: 'position' } } });
                 }
                 if (route.request().url().includes('slots=1')) return route.fulfill({ json: { slots: ['2026-12-01T11:00'] } });
                 if (route.request().url().includes('/candidates/offers')) return route.fulfill({ json: { offers: [], canManageOffers: true } });
@@ -253,7 +253,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.equal(await page.locator('input[type="datetime-local"]').inputValue(), '2026-12-01T11:00');
             assert.equal(await page.getByRole('combobox', { name: /^Round/ }).inputValue(), 'Manager');
             await page.getByRole('button', { name: 'Schedule interview', exact: true }).click();
-            await page.getByText('Screening note missing', { exact: true }).waitFor();
+            await page.getByText(/Interview scheduled: Manager/).waitFor();
             await page.goto(`${base}/manager`);
             await page.locator('summary').click();
             await page.getByRole('button', { name: 'Record review' }).click();
@@ -270,7 +270,6 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await select.click();
             await page.getByRole('dialog').waitFor({ state: 'hidden' });
             assert.equal(saved.proposedCtc, 650000);
-            await page.getByRole('status').getByText('Candidate moved forward. Screening note hasn’t been saved.', { exact: true }).waitFor();
             await page.goto(`${base}/offer`);
             await page.getByText(/HR can send the approval request/).waitFor();
             assert.equal(await page.getByRole('button', { name: 'Select and make an offer' }).count(), 0);
@@ -412,7 +411,13 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.equal(saved.compensation.inputs.esi, 'auto');
             assert.deepEqual([await pf.inputValue(), await esi.inputValue(), await pt.inputValue(), await other.inputValue()], ['1700', '50', '125', '500']);
             await calculator.getByRole('button', { name: 'Cancel' }).click();
-            await summary.getByRole('button', { name: 'Schedule salary discussion' }).click();
+            const share = summary.getByRole('button', { name: 'Schedule salary discussion' });
+            assert.equal(await share.isDisabled(), true, 'a mismatched saved draft blocks sharing');
+            // Simulate the corrected payroll draft returned by the server on refresh.
+            approval.packet.salaryDraft.lines = { 'Basic pay': 30000, 'Employee PF': 1892, 'Professional tax': 200,
+                'Employer PF': 29496, 'Other benefits': 170504, 'Performance bonus': 30000, 'Joining bonus (one-time)': 10000 };
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+            await share.click();
             const sharePopup = page.getByRole('dialog', { name: 'Schedule salary discussion' });
             await sharePopup.getByLabel('Meeting date and time (IST)').fill('2026-12-15T11:30');
             const schedule = sharePopup.getByRole('button', { name: 'Schedule meeting' });

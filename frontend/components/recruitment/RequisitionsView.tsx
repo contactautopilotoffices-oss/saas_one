@@ -1,7 +1,10 @@
 'use client';
 
+import { defaultForm, missingFields, sections, sectionKeys, type FieldKey, type FormContext } from '@/backend/lib/candidates/request-form';
 import LastChanged from '@/frontend/components/candidates/LastChanged';
-import React, { useEffect, useState } from 'react';
+import RequestMatches from './RequestMatches';
+import { HiringInterviews,type HiringInterview } from './HiringInterviews';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Briefcase, Check, CircleCheck, ClipboardList, FileText, Hourglass, Plus, Send, ThumbsUp, X } from 'lucide-react';
 import {
     APPROVAL_LEVEL_LABELS, REQUISITION_STATUS_LABELS, experienceText,
@@ -14,7 +17,7 @@ import { Dialog, Drawer, Spinner, useUi } from '@/frontend/components/candidates
 import { DetailTile, DrawerHead, IconTile, Timeline, TimelineItem, type TimelineTone } from '@/frontend/components/candidates/drawer-kit';
 import {
     EmptyBlock, FormGroup, K_AREA, K_BTN, K_BTN_DANGER, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_CARD_BASE, K_FIELD, K_FORM_LABEL, K_LABEL, K_SECTION_TITLE, K_TABLE, K_TABLE_WRAP, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
-    Loading, PageHeader, type PillTone, SearchBox, Segmented, SelectPill, StatusPill,
+    Loading, type PillTone, SearchBox, Segmented, SelectPill, StatusPill,
 } from '@/frontend/components/candidates/page-kit';
 
 /*
@@ -58,12 +61,15 @@ function writeDraft(key: string, f: FormState | null) {
 }
 
 interface FormState {
+    propertyId:string; managerId:string; industry:string; nomineeIds:string[];
     roleTitle: string; location: string; positions: string; requestType: 'new' | 'replacement'; replacingName: string;
     budgetMin: string; budgetMax: string; requiredSkills: string; goodToHaveSkills: string; jdText: string; minExperience: string; maxExperience: string; qualification: string; targetJoiningDate: string; justification: string; reportingManager: string;
     roleIsNew: boolean; internalMobility: '' | 'yes' | 'no'; requestedInPlan: '' | 'yes' | 'no'; removeJd: boolean;
 }
-const EMPTY_FORM: FormState = { roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', goodToHaveSkills: '', jdText: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
+const EMPTY_FORM: FormState = { propertyId:'',managerId:'',industry:'',nomineeIds:[], roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', goodToHaveSkills: '', jdText: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
 const toForm = (r: Requisition): FormState => ({
+    propertyId:r.formDetails?.property?.id ?? '', managerId:r.formDetails?.manager?.id ?? '', industry:r.formDetails?.industry ?? '',
+    nomineeIds:r.formDetails?.nominees.map(p=>p.id) ?? [],
     roleTitle: r.roleTitle, location: r.location ?? '', positions: String(r.positions), requestType: r.requestType, replacingName: r.replacingName ?? '',
     budgetMin: toLakhs(r.budgetMinCtc), budgetMax: toLakhs(r.budgetMaxCtc), requiredSkills: r.requiredSkills.join(', '), minExperience: r.minExperienceYears === null ? '' : String(r.minExperienceYears),
     goodToHaveSkills: r.goodToHaveSkills?.join(', ') ?? '', jdText: r.jdText ?? '',
@@ -73,6 +79,7 @@ const toForm = (r: Requisition): FormState => ({
     requestedInPlan: r.requestedInPlan === true ? 'yes' : r.requestedInPlan === false ? 'no' : '', removeJd: false,
 });
 const toBody = (f: FormState) => ({
+    propertyId:f.propertyId || null, managerId:f.managerId || null, industry:f.industry || null, nomineeIds:f.internalMobility==='yes' ? f.nomineeIds : [],
     roleTitle: f.roleTitle.trim(), location: f.location.trim() || null, positions: num(f.positions) ?? 1, requestType: f.requestType,
     replacingName: f.replacingName.trim() || null, budgetMinCtc: fromLakhs(f.budgetMin), budgetMaxCtc: fromLakhs(f.budgetMax),
     requiredSkills: f.requiredSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean), minExperienceYears: num(f.minExperience), maxExperienceYears: num(f.maxExperience), qualification: f.qualification.trim() || null,
@@ -87,14 +94,22 @@ const OTHER_ROLE = '__other__';
 export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allowCreate = false }: { orgId: string; mode: 'hr' | 'manager'; refreshVersion?: number; allowCreate?: boolean }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionListResponse | null>(null);
+    const [history,setHistory]=useState<HiringInterview[]>([]);
+    const [historyPage,setHistoryPage]=useState(0);
+    const [moreHistory,setMoreHistory]=useState(false);
+    const [historyError,setHistoryError]=useState('');
     const [nonce, setNonce] = useState(0);
     const [filter, setFilter] = useState<'open' | 'all' | 'mine'>('open');
     const [dept, setDept] = useState('');
     const [loc, setLoc] = useState('');
     const [status, setStatus] = useState<RequisitionStatus | ''>('');
     const [query, setQuery] = useState('');
-    const [form, setForm] = useState<{ open: boolean; requisition: Requisition | null }>({ open: false, requisition: null });
+    const [form, setForm] = useState<{ open: boolean; requisition: Requisition | null; editor?:RequisitionResponse["departmentEditor"] }>({ open: false, requisition: null });
     const [openId, setOpenId] = useState<string | null>(null);
+    useEffect(() => {
+        const id = new URLSearchParams(window.location.search).get('request');
+        if (id) setOpenId(id);
+    }, [orgId]);
     useEffect(() => {
         const ctrl = new AbortController();
         void api<RequisitionListResponse>(`/api/recruitment/requisitions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
@@ -104,11 +119,26 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
         });
         return () => ctrl.abort();
     }, [orgId, nonce, refreshVersion, notify, reportError]);
+    useEffect(() => {
+        const ctrl = new AbortController();
+        const load = (query: Record<string,string | number>) => api<{interviews: HiringInterview[]}>(
+            '/api/recruitment/interview-history' + qs({orgId,...query}), {signal:ctrl.signal});
+        const interview = !historyPage && new URLSearchParams(window.location.search).get('interview');
+        void Promise.all([load({page:historyPage}), interview ? load({interview}) : null]).then(([page, linked]) => {
+            if (ctrl.signal.aborted) return;
+            if (!page.ok) { setHistoryError(page.error); return; }
+            setHistoryError(linked && !linked.ok ? linked.error : '');
+            setHistory(current => [...new Map([...(historyPage ? current : []), ...page.data.interviews,
+                ...(linked?.ok ? linked.data.interviews : [])].map(i => [i.card_id,i])).values()]);
+            setMoreHistory(page.data.interviews.length === 100);
+        });
+        return () => ctrl.abort();
+    }, [orgId, historyPage, refreshVersion, nonce]);
     const refresh = () => setNonce(n => n + 1);
     const access = state?.access;
     const all = state?.requisitions ?? [];
     // Owner 2026-11-24: a department head's requests are the ones waiting on them by name.
-    const waitingOnMe = (r: Requisition) => r.canDecide === true;
+    const waitingOnMe = (r: Requisition) => r.canDecide === true || (!!access?.canRaise && r.status === 'sent_back' && !r.currentLevel && r.raisedBy === access.userId);
     const norm = (v: string | null) => (v ?? '').trim().toLowerCase();
     const shown = all
         .filter(r => filter === 'all' ? true : filter === 'mine' ? waitingOnMe(r) : ['draft', 'submitted', 'on_hold', 'sent_back'].includes(r.status))
@@ -128,26 +158,33 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const statusChoices = [...new Set(all.map(r => r.status))];
     const headOf = access?.headOf ?? [];
     const priorities = [
-        { label: 'Waiting for your decision', count: forMe, icon: ClipboardList, color: 'bg-amber-500/15 text-amber-800 dark:text-amber-300', selected: filter === 'mine', run: () => { setFilter('mine'); setStatus(''); } },
+        { label: 'Waiting on you', count: forMe, icon: ClipboardList, color: 'bg-amber-500/15 text-amber-800 dark:text-amber-300', selected: filter === 'mine', run: () => { setFilter('mine'); setStatus(''); } },
         { label: 'Requests in progress', count: openCount, icon: Hourglass, color: 'bg-primary/10 text-primary-dark', selected: filter === 'open', run: () => { setFilter('open'); setStatus(''); } },
         { label: 'Approved for hiring', count: approvedCount, icon: CircleCheck, color: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300', selected: status === 'approved', run: () => { setFilter('all'); setStatus('approved'); } },
     ];
 
     return (
         <div className="space-y-5">
-            <RequisitionForm planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={state?.requesterDepartment ?? null} hierarchy={state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
+            <RequisitionForm departmentEdit={!!form.editor} context={form.editor?.context ?? state?.formContext} planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={form.editor ? form.requisition?.department ?? null : state?.requesterDepartment ?? null} hierarchy={form.editor?.hierarchy.departments ?? state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
                 onSaved={r => {
                     setForm({ open: false, requisition: null });
                     setState(current => current && ({ ...current, requisitions: [r, ...current.requisitions.filter(item => item.id !== r.id)] }));
-                    if (r.status === 'draft') setOpenId(r.id);
+                    window.dispatchEvent(new Event('hiring-permissions-changed'));
+                    if (r.status === 'draft' || form.editor) setOpenId(r.id);
+                    if (form.editor) refresh();
                 }} />
             <RequisitionDrawer orgId={orgId} id={openId} onClose={() => setOpenId(null)} onChanged={refresh}
-                onEdit={r => { setOpenId(null); setForm({ open: true, requisition: r }); }} />
+                onEdit={(r,editor) => { setOpenId(null); setForm({ open: true, requisition: r,editor }); }} />
 
-            <PageHeader title={mode === 'hr' ? 'Requisitions' : 'My requests'}
-                sub={state ? `${all.length} ${all.length === 1 ? 'request' : 'requests'} · ${openCount} open · ${approvedCount} approved${forMe ? ` · ${forMe} waiting on you` : ''}` : 'Loading'}
-                actions={(mode === 'manager' || allowCreate) && access?.canRaise ? <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button> : undefined} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-medium text-text-secondary">{state ? `${all.length} ${all.length === 1 ? 'request' : 'requests'} · ${openCount} open · ${approvedCount} approved${forMe ? ` · ${forMe} waiting on you` : ''}` : 'Loading requests…'}</p>
+                {(mode === 'manager' || allowCreate) && access?.canRaise && <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button>}
+            </div>
 
+            {historyError && <p role="alert">{historyError}</p>}
+            <HiringInterviews orgId={orgId} interviews={history} requests={all} onRequest={setOpenId}/>
+            {moreHistory && <button className={K_BTN} onClick={()=>setHistoryPage(v=>v+1)}>Load older interviews</button>}
+            {(mode==='hr' || !!all.length || access?.canRaise || !history.length) && <>
             <div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Request priorities">
                 {priorities.map(({ label, count, icon: Icon, color, selected, run }) => (
                     <button key={label} type="button" aria-pressed={selected} onClick={run} className={`${K_CARD} grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary/50 ring-1 ring-primary/25' : ''}`}>
@@ -201,7 +238,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                         {shown.map(r => <li key={r.id} className="px-4 py-4">
                             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{r.roleTitle}</h3><StatusPill tone={STATUS_TONE[r.status]}>{REQUISITION_STATUS_LABELS[r.status]}</StatusPill></div>
                             <p className="mt-2 text-sm text-text-secondary">{r.department} · {r.location} · {r.positions} seats</p>
-                            <p className="mt-2 text-sm text-text-secondary">{r.currentLevel ? `Waiting on ${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : 'No pending approval'} · {r.ageDays} days</p>
+                            <p className="mt-2 text-sm text-text-secondary">{r.currentLevel ? `Waiting on ${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : r.status === 'sent_back' ? 'Pending with '+(r.raisedByName ?? 'requester') : 'No pending approval'} · {r.ageDays} days</p>
                             <button type="button" className={`${waitingOnMe(r) ? K_BTN_PRIMARY : K_BTN} mt-3`} onClick={() => setOpenId(r.id)}>{waitingOnMe(r) ? 'Review request' : 'Open request'}</button>
                         </li>)}
                     </ul>
@@ -244,12 +281,12 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                                                 </span>
                                             </td>
                                             <td className={`${K_TD} max-w-[200px]`}>
-                                                <p className="truncate font-medium text-text-primary">{r.currentLevel ? `${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : <span className="font-normal text-text-tertiary">—</span>}</p>
+                                                <p className="truncate font-medium text-text-primary">{r.currentLevel ? `${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : <span className="font-normal text-text-tertiary">{r.status === 'sent_back' ? r.raisedByName ?? 'Requester' : '—'}</span>}</p>
                                                 {r.currentLevel && <p className="truncate text-xs text-text-tertiary" title={r.needsDirector ? 'Out of plan or above the CTC level' : undefined}>{APPROVAL_LEVEL_LABELS[r.currentLevel]}{r.needsDirector ? ' · out of plan or above the CTC level' : ''}</p>}
                                             </td>
                                             <td className={`${K_TD} text-right font-medium tabular-nums text-text-primary`} title={r.positionId ? 'Candidates in the position opened from this request' : 'Counted once the request is approved and its position opens'}>{r.pipelineCount ?? <span className="font-normal text-text-tertiary">—</span>}</td>
                                             <td className={`${K_TD} whitespace-nowrap text-right font-medium tabular-nums ${late ? 'text-red-700 dark:text-red-400' : 'text-text-primary'}`}>
-                                                {r.submittedAt ? <>{r.ageDays} <span className="text-xs font-normal text-text-tertiary">{r.ageDays === 1 ? 'day' : 'days'}{r.status === 'submitted' || r.status === 'on_hold' ? '' : ' taken'}</span></> : <span className="font-normal text-text-tertiary">—</span>}
+                                                {r.submittedAt ? <>{r.ageDays} <span className="text-xs font-normal text-text-tertiary">{r.ageDays === 1 ? 'day' : 'days'}{r.status === 'submitted' || r.status === 'on_hold' ? '' : ' taken'}</span></> : <span className="font-normal text-text-tertiary">{r.status === 'sent_back' ? r.raisedByName ?? 'Requester' : '—'}</span>}
                                             </td>
                                             <td className={`${K_TD} text-right`}>
                                                 <button type="button" onClick={() => setOpenId(r.id)} className={mine ? K_BTN_PRIMARY : K_BTN} aria-label={`${mine ? 'Decide on' : 'Open'} ${r.roleTitle}`}>{mine ? 'Decide' : 'Open'}</button>
@@ -262,20 +299,40 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                     </div>
                     </>
                 )}
-            </section>
+            </section></>}
         </div>
     );
 }
 
 /** Stage 1: the requisition form. Save as draft, or submit for approval. */
-function RequisitionForm({ planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
+function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { departmentEdit:boolean; context?: FormContext; planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
     const { notify, reportError } = useUi();
     const [f, setF] = useState<FormState>(EMPTY_FORM);
     const [jd, setJd] = useState<File | null>(null);
+    const pdfRequest = useRef<AbortController | null>(null);
+    const [readingPdf, setReadingPdf] = useState(false);
+    useEffect(() => { if (!open) { pdfRequest.current?.abort(); setReadingPdf(false); } return () => pdfRequest.current?.abort(); }, [open]);
+    async function attachPdf(file: File) {
+        pdfRequest.current?.abort();
+        setReadingPdf(false);
+        setJd(file);
+        set('removeJd', false);
+        if (f.jdText.trim()) return;
+        const controller = new AbortController();
+        pdfRequest.current = controller;
+        setReadingPdf(true);
+        const payload = new FormData();
+        payload.set('jd', file);
+        const res = await api<{text:string}>('/api/recruitment/requisitions/read-jd' + qs({orgId, id:requisition?.id}), {method:'POST',form:payload,signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setReadingPdf(false);
+        if (res.ok && res.data.text) setF(current => current.jdText.trim() ? current : {...current,jdText:res.data.text});
+        else notify(res.ok ? 'No readable text in this PDF. Paste the job description before submitting.' : res.error, 'error');
+    }
     const [busy, setBusy] = useState<'draft' | 'submit' | null>(null);
     const [restored, setRestored] = useState(false);
     const [seenOpen, setSeenOpen] = useState(open);
-    const key = draftKey(orgId, requisition?.id ?? null);
+    const key = draftKey(orgId, requisition?.id ? requisition.id + (departmentEdit ? '-review-'+requisition.updatedAt : '') : null);
     const base = requisition ? toForm(requisition) : EMPTY_FORM;
     if (open !== seenOpen) {
         setSeenOpen(open);
@@ -305,19 +362,25 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
     // A role saved before the list existed (or not in it) shows as "Others", with its title kept.
     const roleIsOther = f.roleIsNew || (!!f.roleTitle.trim() && designations.length > 0 && !designations.some(d => sameText(d, f.roleTitle)));
     const pickRole = (value: string) => setF(s => (value === OTHER_ROLE ? { ...s, roleIsNew: true, roleTitle: s.roleIsNew ? s.roleTitle : '' } : { ...s, roleIsNew: false, roleTitle: value }));
-    // Phase 4 (owner 2026-11-30): what still stops "Submit for approval", said in words beside the button. The same
-    // conditions as before; a disabled button with no reason was the complaint.
-    const missing = [
-        !department && 'a department on your profile', !f.roleTitle.trim() && 'the role', fromLakhs(f.budgetMax) === null && 'the maximum budget',
-        !f.justification.trim() && 'the justification', !planAutomatic && !f.requestedInPlan && 'the headcount plan status', !f.internalMobility && 'internal mobility',
-        f.requestType === 'replacement' && !f.replacingName.trim() && 'who is being replaced',
-    ].filter((m): m is string => typeof m === 'string');
-    const canSubmit = missing.length === 0;
+    const settings = context?.settings ?? defaultForm;
+    const options = new Map(settings.fields.map(rule=>[rule.key,rule]));
+    const sites = context?.sites ?? [];
+    const citySites = sites.filter(site=>site.city===f.location);
+    const visible = (key:FieldKey) => options.get(key)?.visible;
+    const bodyValues = toBody(f);
+    const missing = missingFields(settings, {
+        ...f, department, location:citySites.length ? f.location : null, property:citySites.find(p=>p.id===f.propertyId), reportingManager:context?.managers.find(p=>p.id===f.managerId),
+        experience:f.minExperience.trim() && f.maxExperience.trim(), jd:jd || f.jdText.trim() || (!f.removeJd && requisition?.jdFileName) || null,
+        requestedInPlan:f.requestedInPlan || null, internalMobility:f.internalMobility ? f.internalMobility === 'yes' : null,
+        nominees:(context?.nominees ?? []).filter(p=>f.nomineeIds.includes(p.id)), requiredSkills:bodyValues.requiredSkills, goodToHaveSkills:bodyValues.goodToHaveSkills,
+        qualification:settings.qualification.includes(f.qualification) ? f.qualification:null, industry:settings.industry.includes(f.industry) ? f.industry:null,
+    },planAutomatic);
+    const canSubmit = !!context && missing.length === 0 && (!jd || !!f.jdText.trim());
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
-        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit,
-            jdText: f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
+        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit:departmentEdit ? false : submit, ...(departmentEdit && {action:"department_edit", expectedUpdatedAt:requisition?.updatedAt}),
+            jdText: jd || f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
         if (body.budgetMinCtc !== null && body.budgetMaxCtc !== null && body.budgetMinCtc > body.budgetMaxCtc) { notify("The budget band's minimum is above its maximum.", 'error'); return; }
         if (body.minExperienceYears !== null && body.maxExperienceYears !== null && body.minExperienceYears > body.maxExperienceYears) { notify('Maximum experience must be at least the minimum.', 'error'); return; }
         const payload = jd ? new FormData() : null;
@@ -330,7 +393,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         writeDraft(key, null);
         setRestored(false);
-        notify(submit ? `${res.data.requisition.requisitionNo} submitted to the ${res.data.requisition.currentLevel ? APPROVAL_LEVEL_LABELS[res.data.requisition.currentLevel] : 'approvers'}` : 'Saved as a draft', 'success');
+        notify(departmentEdit ? 'Department changes saved' : submit ? `${res.data.requisition.requisitionNo} submitted to the ${res.data.requisition.currentLevel ? APPROVAL_LEVEL_LABELS[res.data.requisition.currentLevel] : 'approvers'}` : 'Saved as a draft', 'success');
         onSaved(res.data.requisition);
     };
 
@@ -348,6 +411,7 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
         else notify(res.error, 'error');
     }
 
+    if (!open) return null;
     // Revamp (owner 2026-11-30): small uppercase labels over 10 px fields, the requirement block on a light well.
     const field = (label: string, id: string, input: React.ReactNode, hint?: string) => (
         <div className="min-w-0">
@@ -355,15 +419,84 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
             <div className="mt-1.5">{input}</div>
         </div>
     );
+    const label = (key:FieldKey) => (options.get(key)?.label ?? key) + (options.get(key)?.required ? ' *' : '');
+    const select = (key:FieldKey, id:string, value:string, choices:{id:string;name:string}[], change:(value:string)=>void, disabled=false) =>
+        field(label(key),id,<select id={id} className={INPUT} value={value} disabled={disabled} onChange={e=>change(e.target.value)}>
+            <option value="">Select {options.get(key)?.label.toLowerCase()}…</option>
+            {choices.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>);
+    const strings = (list:string[]) => list.map(name=>({id:name,name}));
+
+    const controls: Record<FieldKey,React.ReactNode> = {
+        department:field(label('department'), 'req-dept', <input id="req-dept" value={department ?? ''} placeholder="No department assigned" readOnly className={`${INPUT} bg-surface-elevated`} />, 'from your employee profile'),
+        roleTitle:<>{field(label('roleTitle'), 'req-role', designations.length ? (
+                        <select id="req-role" value={roleIsOther ? OTHER_ROLE : (designations.find(d => sameText(d, f.roleTitle)) ?? '')} onChange={e => pickRole(e.target.value)} className={INPUT} autoFocus>
+                            <option value="">Pick the role…</option>
+                            {designations.map(d => <option key={d} value={d}>{d}</option>)}
+                            <option value={OTHER_ROLE}>Others (a new designation)…</option>
+                        </select>
+                    ) : <input id="req-role" value={f.roleTitle} onChange={e => setF(s => ({ ...s, roleTitle: e.target.value, roleIsNew: true }))} maxLength={120} disabled={!department} placeholder="Type the role" className={INPUT} autoFocus />)}
+                    {designations.length > 0 && roleIsOther && field('New designation', 'req-role-new', <input id="req-role-new" value={f.roleTitle} onChange={e => set('roleTitle', e.target.value)} maxLength={120} placeholder="e.g. Community Lead" className={INPUT} />, 'HR reviews this title')}</>,
+        location:select('location','req-loc',f.location,strings([...new Set(sites.map(p=>p.city))].sort()),city=>setF(prev=>({...prev,location:city,propertyId:''}))),
+        property:visible('location') && select('property','req-property',f.propertyId,citySites,id=>set('propertyId',id),!f.location),
+        reportingManager:select('reportingManager','req-rm',f.managerId,context?.managers ?? [],id=>set('managerId',id)),
+        qualification:select('qualification','req-qual',f.qualification,strings(settings.qualification),v=>set('qualification',v)),
+        industry:select('industry','req-industry',f.industry,strings(settings.industry),v=>set('industry',v)),
+        positions:field(label('positions'), 'req-n', <input id="req-n" type="number" min={1} max={500} value={f.positions} onChange={e => set('positions', e.target.value)} className={INPUT} />),
+        requestType:field(label('requestType'), 'req-type', (
+                        <select id="req-type" value={f.requestType} onChange={e => set('requestType', e.target.value as 'new' | 'replacement')} className={INPUT}>
+                            <option value="new">New position</option>
+                            <option value="replacement">Replacement</option>
+                        </select>
+                    )),
+        replacingName:visible('requestType') && f.requestType === 'replacement' && field(label('replacingName'), 'req-rep', <input id="req-rep" value={f.replacingName} onChange={e => set('replacingName', e.target.value)} maxLength={120} className={INPUT} />),
+        budgetMin:field(label('budgetMin'), 'req-bmin', <input id="req-bmin" type="number" min={0} step={0.5} value={f.budgetMin} onChange={e => set('budgetMin', e.target.value)} placeholder="e.g. 4" className={INPUT} />, 'LPA, CTC'),
+        budgetMax:field(label('budgetMax'), 'req-bmax', <input id="req-bmax" type="number" min={0} step={0.5} value={f.budgetMax} onChange={e => set('budgetMax', e.target.value)} placeholder="e.g. 6" className={INPUT} />, 'LPA, CTC'),
+        requiredSkills:field(label('requiredSkills'), 'req-skills', <input id="req-skills" value={f.requiredSkills} onChange={e => set('requiredSkills', e.target.value)} placeholder="MEP, BMS, HVAC" className={INPUT} />, 'comma-separated'),
+        goodToHaveSkills:field(label('goodToHaveSkills'), 'req-preferred-skills', <input id="req-preferred-skills" value={f.goodToHaveSkills} onChange={e => set('goodToHaveSkills', e.target.value)} placeholder="Excel, vendor management" className={INPUT} />, 'comma-separated'),
+        targetJoiningDate:field(label('targetJoiningDate'), 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />),
+        justification:field(label('justification'), 'req-why', <textarea id="req-why" rows={4} value={f.justification} onChange={e => set('justification', e.target.value)} maxLength={4000} placeholder="Why the role is needed now: the work, the site, what happens without it" className={`${K_AREA} min-h-[100px]`} />),
+        requestedInPlan:planAutomatic ? <p className="text-sm text-text-secondary">Plan status is calculated from the headcount plan.</p> : field(label('requestedInPlan'), 'req-plan', <select id="req-plan" value={f.requestedInPlan} onChange={e => set('requestedInPlan', e.target.value as FormState['requestedInPlan'])} className={INPUT}><option value="">Choose plan status…</option><option value="yes">In plan</option><option value="no">Out of plan</option></select>),
+        internalMobility:field(label('internalMobility'), 'req-mobility', (
+                    <select id="req-mobility" value={f.internalMobility} onChange={e => set('internalMobility', e.target.value as FormState['internalMobility'])} className={`${INPUT} sm:max-w-md`}>
+                        <option value="">Could someone already in the company fill it?</option>
+                        <option value="yes">Yes: someone internal may be eligible</option>
+                        <option value="no">No: hire from outside</option>
+                    </select>
+                )),
+        experience:<fieldset className="grid min-w-0 grid-cols-2 gap-2"><legend className={K_LABEL}>{label('experience')}</legend>
+                        {field('Minimum', 'req-exp', <input id="req-exp" type="number" min={0} max={50} step={0.5} value={f.minExperience} onChange={e => set('minExperience', e.target.value)} placeholder="0" className={INPUT} />)}
+                        {field('Maximum', 'req-exp-max', <input id="req-exp-max" type="number" min={0} max={50} step={0.5} value={f.maxExperience} onChange={e => set('maxExperience', e.target.value)} placeholder="1" className={INPUT} />)}
+                    </fieldset>,
+        jd:<div className="space-y-3">{field(label('jd'), 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
+                    <button type="button" className={K_BTN} disabled={!!busy || readingPdf || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
+                    <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
+                    <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
+                    <p className="mt-1 text-xs text-text-secondary">Candidates are matched using the JD text above. Attaching a PDF fills an empty text box. You can edit it before submitting.</p>
+                    <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
+                        const selected = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!selected) return;
+                        if (selected.size > MAX_REQUISITION_JD_BYTES || !/\.pdf$/i.test(selected.name)) { notify('Choose a PDF up to 4 MB.', 'error'); return; }
+                        void attachPdf(selected);
+                    }} />
+                    {readingPdf && <p role="status">Reading the PDF…</p>}
+                    {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { pdfRequest.current?.abort(); setReadingPdf(false); setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
+                </div></div>,
+        nominees:visible('internalMobility') && f.internalMobility==='yes' && <fieldset className="rounded-xl border border-border p-3"><legend className={K_FORM_LABEL}>{label('nominees')}</legend>
+            <div className="grid max-h-48 gap-1 overflow-auto sm:grid-cols-2">{context?.nominees.map(p=><label key={p.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-elevated">
+                <input type="checkbox" checked={f.nomineeIds.includes(p.id)} onChange={e=>set('nomineeIds',e.target.checked?[...f.nomineeIds,p.id]:f.nomineeIds.filter(id=>id!==p.id))}/>{p.name}</label>)}</div>
+            {!context?.nominees.length && <p className="text-sm">No active employees in this department.</p>}</fieldset>,
+    };
     return (
         <Dialog open={open} onClose={() => { if (!busy && !generating) onClose(); }} labelId="req-form-title" size="xl"
             title={editing ? `Edit request${requisition.requisitionNo ? ` · ${requisition.requisitionNo}` : ''}` : 'Raise a hiring request'}
-            description="Reviewed by the department head, then the HR Head. Out-of-plan roles, or ones above the CTC level, also go to the Director."
+            description="Reviewed through your reporting chain and then by HR. Out-of-plan roles, or ones above the CTC level, also go to the Director."
             footer={<>
                 {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
-                <button type="button" onClick={cancel} disabled={!!busy || generating} className={K_BTN_GHOST}>Cancel</button>
-                <button type="button" onClick={() => void save(false)} disabled={!!busy || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>
-                <button type="button" onClick={() => void save(true)} disabled={!!busy || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}Submit for approval</button>
+                <button type="button" onClick={cancel} disabled={!!busy || readingPdf || generating} className={K_BTN_GHOST}>Cancel</button>
+                {!departmentEdit && <button type="button" onClick={() => void save(false)} disabled={!!busy || readingPdf || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>}
+                <button type="button" onClick={() => void save(true)} disabled={!!busy || readingPdf || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}{departmentEdit ? "Save changes" : "Submit for approval"}</button>
             </>}
         >
             <div className="space-y-5">
@@ -374,74 +507,20 @@ function RequisitionForm({ planAutomatic, orgId, open, requisition, department, 
                         <button type="button" onClick={discardTyped} className="rounded font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Start over</button>
                     </p>
                 )}
-                {/* Phase 4 (owner 2026-11-30): four named groups (Role · Requirements · Job description · Why this role), so a manager sees how far along they are. */}
-                <FormGroup step={1} title="Role" hint="who, where and how many"><div className="grid gap-4 sm:grid-cols-2">
-                    {field('Department', 'req-dept', <input id="req-dept" value={department ?? ''} placeholder="No department assigned" readOnly className={`${INPUT} bg-surface-elevated`} />, 'from your employee profile')}
-                    {field('Role title', 'req-role', designations.length ? (
-                        <select id="req-role" value={roleIsOther ? OTHER_ROLE : (designations.find(d => sameText(d, f.roleTitle)) ?? '')} onChange={e => pickRole(e.target.value)} className={INPUT} autoFocus>
-                            <option value="">Pick the role…</option>
-                            {designations.map(d => <option key={d} value={d}>{d}</option>)}
-                            <option value={OTHER_ROLE}>Others (a new designation)…</option>
-                        </select>
-                    ) : <input id="req-role" value={f.roleTitle} onChange={e => setF(s => ({ ...s, roleTitle: e.target.value, roleIsNew: true }))} maxLength={120} disabled={!department} placeholder="Type the role" className={INPUT} autoFocus />)}
-                    {designations.length > 0 && roleIsOther && field('New designation', 'req-role-new', <input id="req-role-new" value={f.roleTitle} onChange={e => set('roleTitle', e.target.value)} maxLength={120} placeholder="e.g. Community Lead" className={INPUT} />, 'HR reviews this title')}
-                    {field('Location', 'req-loc', <input id="req-loc" value={f.location} onChange={e => set('location', e.target.value)} maxLength={80} placeholder="City or site" className={INPUT} />)}
-                    {field('Number of positions', 'req-n', <input id="req-n" type="number" min={1} max={500} value={f.positions} onChange={e => set('positions', e.target.value)} className={INPUT} />)}
-                    {field('Replacement or new', 'req-type', (
-                        <select id="req-type" value={f.requestType} onChange={e => set('requestType', e.target.value as 'new' | 'replacement')} className={INPUT}>
-                            <option value="new">New position</option>
-                            <option value="replacement">Replacement</option>
-                        </select>
-                    ))}
-                    {f.requestType === 'replacement' && field('Employee being replaced', 'req-rep', <input id="req-rep" value={f.replacingName} onChange={e => set('replacingName', e.target.value)} maxLength={120} className={INPUT} />)}
-                    {field('Reporting manager', 'req-rm', <input id="req-rm" value={f.reportingManager} onChange={e => set('reportingManager', e.target.value)} maxLength={120} className={INPUT} />)}
-                </div></FormGroup>
-                <FormGroup step={2} title="Requirements" hint="budget, skills and experience"><div className="grid gap-4 sm:grid-cols-2">
-                    {field('Budget band, minimum', 'req-bmin', <input id="req-bmin" type="number" min={0} step={0.5} value={f.budgetMin} onChange={e => set('budgetMin', e.target.value)} placeholder="e.g. 4" className={INPUT} />, 'LPA, CTC')}
-                    {field('Budget band, maximum', 'req-bmax', <input id="req-bmax" type="number" min={0} step={0.5} value={f.budgetMax} onChange={e => set('budgetMax', e.target.value)} placeholder="e.g. 6" className={INPUT} />, 'LPA, CTC · required')}
-                    {field('Required skills', 'req-skills', <input id="req-skills" value={f.requiredSkills} onChange={e => set('requiredSkills', e.target.value)} placeholder="MEP, BMS, HVAC" className={INPUT} />, 'comma-separated')}
-                    {field('Good-to-have skills', 'req-preferred-skills', <input id="req-preferred-skills" value={f.goodToHaveSkills} onChange={e => set('goodToHaveSkills', e.target.value)} placeholder="Excel, vendor management" className={INPUT} />, 'comma-separated')}
-                    <fieldset className="grid min-w-0 grid-cols-2 gap-2"><legend className={K_LABEL}>Experience (years)</legend>
-                        {field('Minimum', 'req-exp', <input id="req-exp" type="number" min={0} max={50} step={0.5} value={f.minExperience} onChange={e => set('minExperience', e.target.value)} placeholder="0" className={INPUT} />)}
-                        {field('Maximum', 'req-exp-max', <input id="req-exp-max" type="number" min={0} max={50} step={0.5} value={f.maxExperience} onChange={e => set('maxExperience', e.target.value)} placeholder="1" className={INPUT} />)}
-                    </fieldset>
-                    {field('Qualification', 'req-qual', <input id="req-qual" value={f.qualification} onChange={e => set('qualification', e.target.value)} maxLength={200} placeholder="e.g. B.E. Electrical" className={INPUT} />)}
-                    {field('Target joining date', 'req-date', <input id="req-date" type="date" value={f.targetJoiningDate} onChange={e => set('targetJoiningDate', e.target.value)} className={INPUT} />)}
-                </div></FormGroup>
-                <FormGroup step={3} title="Job description"><div className="space-y-3">
-                    {field('Job description text', 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
-                    <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
-                    <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
-                    <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
-                    <p className="mt-1 text-xs text-text-secondary">Optional, up to 4 MB. The PDF is saved with this request.</p>
-                    <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
-                        const selected = e.target.files?.[0];
-                        e.target.value = '';
-                        if (!selected) return;
-                        if (selected.size > MAX_REQUISITION_JD_BYTES || !/\.pdf$/i.test(selected.name)) { notify('Choose a PDF up to 4 MB.', 'error'); return; }
-                        setJd(selected);
-                        set('removeJd', false);
-                    }} />
-                    {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
-                </div></div></FormGroup>
-                <FormGroup step={4} title="Why this role" hint="what the approvers read first"><div className="grid gap-4">
-                {field('Justification', 'req-why', <textarea id="req-why" rows={4} value={f.justification} onChange={e => set('justification', e.target.value)} maxLength={4000} placeholder="Why the role is needed now: the work, the site, what happens without it" className={`${K_AREA} min-h-[100px]`} />, 'required to submit')}
-                {planAutomatic ? <p className="text-sm text-text-secondary">Plan status is calculated automatically from the configured headcount plan when submitted and checked again on approval.</p> : field('Headcount plan', 'req-plan', <select id="req-plan" value={f.requestedInPlan} onChange={e => set('requestedInPlan', e.target.value as FormState['requestedInPlan'])} className={INPUT}><option value="">Choose plan status…</option><option value="yes">In plan</option><option value="no">Out of plan</option></select>, 'required to submit')}
-                {field('Internal mobility', 'req-mobility', (
-                    <select id="req-mobility" value={f.internalMobility} onChange={e => set('internalMobility', e.target.value as FormState['internalMobility'])} className={`${INPUT} sm:max-w-md`}>
-                        <option value="">Could someone already in the company fill it?</option>
-                        <option value="yes">Yes: someone internal may be eligible</option>
-                        <option value="no">No: hire from outside</option>
-                    </select>
-                ), 'required to submit')}
-                </div></FormGroup>
+                {editing && !requisition?.formDetails && (requisition?.location || requisition?.reportingManager) && <p className={K_WELL + ' p-3 text-sm'}>Previously saved location: {requisition?.location || '—'} · Reporting manager: {requisition?.reportingManager || '—'}. Select the current directory entries below.</p>}
+                {sections.map((title,i) => {
+                    const fields = settings.fields.filter(rule => rule.visible && sectionKeys[i].includes(rule.key) && controls[rule.key]);
+                    return fields.length > 0 && <FormGroup key={title} step={i+1} title={title}><div className="grid gap-4 sm:grid-cols-2">
+                        {fields.map(rule => <div key={rule.key} className={['jd','nominees','justification'].includes(rule.key) ? 'sm:col-span-2' : 'min-w-0'}>{controls[rule.key]}</div>)}
+                    </div></FormGroup>;
+                })}
             </div>
         </Dialog>
     );
 }
 
 /** One request: the details, the history, and (for its approver) the decision. */
-export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initialDecision = null }: { orgId: string; id: string | null; onClose: () => void; onChanged: () => void; onEdit?: (r: Requisition) => void; initialDecision?: RequisitionDecision | null }) {
+export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initialDecision = null }: { orgId: string; id: string | null; onClose: () => void; onChanged: () => void; onEdit?: (r: Requisition, editor?: RequisitionResponse["departmentEditor"]) => void; initialDecision?: RequisitionDecision | null }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionResponse | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -476,6 +555,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         notify(done, 'success');
         setDecision(null); setReason(''); setInPlan(null); setConfirmWithdraw(false); setEndorseNote('');
         setNonce(n => n + 1);
+        window.dispatchEvent(new Event('hiring-permissions-changed'));
         onChanged();
     };
     // Takes the decision directly when given (Resume sends at once; reading it back from state in the same click would
@@ -488,7 +568,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         if (needsReason && !reason.trim()) { notify(chosen === 'reject' ? 'Give the reason for rejecting.' : chosen === 'hold' ? 'Give the reason for putting it on hold.' : 'Say what needs to change.', 'error'); return; }
         if (chosen === 'approve' && actingLevel === 'hr_head' && inPlan === null) { notify('Tick whether the role is in the approved plan.', 'error'); return; }
         const label = { approve: 'Approved', reject: 'Rejected', send_back: 'Sent back for changes', hold: 'Put on hold', resume: 'Resumed' }[chosen];
-        void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}/decide`, { decision: chosen, expectedLevel:r.currentLevel, reason: reason.trim() || undefined, ...(chosen === 'approve' && actingLevel === 'hr_head' ? { inPlan } : {}) }, label);
+        void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}/decide`, { decision: chosen, expectedLevel:r.currentLevel, expectedUpdatedAt:r.updatedAt, reason: reason.trim() || undefined, ...(chosen === 'approve' && actingLevel === 'hr_head' ? { inPlan } : {}) }, label);
     };
 
     // Revamp (owner 2026-11-30): the four facts everyone looks for first sit as tiles under the title; the rest list below.
@@ -504,7 +584,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         ['Job description PDF', r.jdFileName && <a className="break-all font-semibold text-primary underline" href={`/api/recruitment/requisitions/${r.id}${qs({ orgId, jd: true })}`}>{r.jdFileName}</a>],
         ['Job description', r.jdText && <details><summary className="cursor-pointer font-semibold text-primary">Read job description</summary><p className="mt-2 whitespace-pre-wrap break-words">{r.jdText}</p></details>],
         ['Good-to-have skills', r.goodToHaveSkills?.join(', ')],
-        ['Qualification', r.qualification], ['Target joining', r.targetJoiningDate ? formatDate(r.targetJoiningDate) : null], ['Reporting manager', r.reportingManager],
+        ['Property', r.formDetails?.property?.name], ['Industry experience', r.formDetails?.industry], ['Internal nominees', r.formDetails?.nominees.map(p=>p.name).join(', ')], ['Qualification', r.qualification], ['Target joining', r.targetJoiningDate ? formatDate(r.targetJoiningDate) : null], ['Reporting manager', r.reportingManager],
         ['Internal mobility', r.internalMobility === true ? 'Yes: someone internal may be eligible' : r.internalMobility === false ? 'No: hire from outside' : null],
         ...(r.roleIsNew ? [['New designation', <StatusPill key="new" tone="amber">Raised under “Others”</StatusPill>] as [string, React.ReactNode]] : []),
         ['Requester’s plan status', r.requestedInPlan == null ? null : r.requestedInPlan ? 'In plan' : 'Out of plan'],
@@ -529,6 +609,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                 />
             )}
             footer={r && s ? <>
+                {s.departmentEditor && onEdit && <button type="button" onClick={()=>onEdit(r,s.departmentEditor)} disabled={busy} className={K_BTN}>Edit requisition details</button>}
                 {s.canEdit && onEdit && <button type="button" onClick={() => onEdit?.(r)} disabled={busy} className={K_BTN}>Edit</button>}
                 {s.canEdit && onEdit && r.status === 'draft' && (s.access.headcountPlanEnabled || r.requestedInPlan != null) && r.department && <button type="button" onClick={() => void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}`, { action: 'submit' }, 'Submitted for approval')} disabled={busy} className={K_BTN_PRIMARY}><Send className="h-4 w-4" />Submit for approval</button>}
                 {s.canEdit && onEdit && r.status === 'sent_back' && <button type="button" onClick={() => onEdit?.(r)} disabled={busy} className={K_BTN_PRIMARY}>Change and resubmit</button>}
@@ -549,14 +630,14 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                             <p className="text-sm font-semibold text-text-primary">Your decision as {APPROVAL_LEVEL_LABELS[actingLevel!]}</p>
                             <p className="mt-0.5 text-xs text-text-secondary">
                                 {r.currentLevel === 'hod' && actingLevel === 'hr_head' ? 'The department head has not decided in 48 hours, so you can decide in their place. ' : ''}
-                                {r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes this request to the next approver in the reporting chain.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
+                                {r.status === 'sent_back' ? 'Pass this correction back to the previous person in the approval chain.' : r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes this request to the next approver in the reporting chain.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
                             </p>
                             {r.status === 'on_hold' ? (
                                 <div className="mt-3 flex justify-end"><button type="button" onClick={() => { setDecision('resume'); decide('resume'); }} disabled={busy} className={K_BTN_PRIMARY}>Resume</button></div>
                             ) : (
                                 <>
                                     <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                                        {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).map(([d, label]) => (
+                                        {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).filter(([d])=>r.status !== "sent_back" || d==="send_back").map(([d, label]) => (
                                             <button key={d} type="button" onClick={() => setDecision(d)} aria-pressed={decision === d}
                                                 className={`h-10 rounded-lg px-3 text-sm font-semibold ring-1 ring-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${decision === d ? (d === 'reject' ? 'bg-red-50 text-red-800 ring-red-600 dark:bg-red-500/15 dark:text-red-300' : 'bg-primary/10 text-primary-dark ring-primary dark:text-primary-light') : 'bg-surface text-text-primary ring-border hover:bg-surface-elevated'}`}>{label}</button>
                                         ))}
@@ -601,10 +682,11 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                     {r.status === 'sent_back' && r.decisionReason && <div role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/15 dark:text-amber-100 dark:ring-amber-500/30"><span className="font-semibold">Sent back:</span> {r.decisionReason}</div>}
                     {r.status === 'rejected' && r.decisionReason && <div role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-inset ring-red-200 dark:bg-red-500/15 dark:text-red-100 dark:ring-red-500/30"><span className="font-semibold">Rejected:</span> {r.decisionReason}</div>}
                     {r.status === 'on_hold' && <div role="status" className={`${K_WELL} px-4 py-3 text-sm text-text-primary`}><span className="font-semibold">On hold</span>{r.holdSince ? ` since ${formatDate(r.holdSince)}` : ''}{r.holdReason ? `: ${r.holdReason}` : ''}</div>}
-                    {r.status === 'approved' && <div role="status" className="rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900 ring-1 ring-inset ring-green-200 dark:bg-green-500/15 dark:text-green-100 dark:ring-green-500/30"><span className="font-semibold">Approved</span>{r.decidedAt ? ` on ${formatDate(r.decidedAt)}` : ''}. {r.positionId ? 'The role is open under Recruitment → Positions.' : 'HR opens the position from here.'}</div>}
+                    {r.status === 'approved' && <div role="status" className="rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900 ring-1 ring-inset ring-green-200 dark:bg-green-500/15 dark:text-green-100 dark:ring-green-500/30"><span className="font-semibold">Approved</span>{r.decidedAt ? ` on ${formatDate(r.decidedAt)}` : ''}. {r.positionId ? 'The role is open under Recruitment → Positions.' : 'The position is being opened automatically.'}</div>}
                     {r.submittedAt && <p role={r.approvalOverdue ? 'alert' : undefined} className={`text-sm ${r.approvalOverdue ? 'text-error' : 'text-text-secondary'}`}>
                         Overall approval target: {r.approvalSlaDays ?? 3} working days from submission, across all approvers.{r.approvalOverdue ? ' This request is overdue.' : ''}
                     </p>}
+                    {r.status==='approved' && s.access.canContactMatches && <RequestMatches key={r.id} org={orgId} id={r.id}/>}
                     {r.status === 'approved' && !r.positionId && s.access.canOpenPosition && <button type="button" disabled={busy} className={K_BTN_PRIMARY} onClick={async () => {
                         setBusy(true);
                         const result = await api('/api/candidates/positions', { json: { orgId, requisitionId: r.id } });
@@ -651,7 +733,7 @@ const APPROVAL_TONE: Partial<Record<RequisitionApproval['action'], TimelineTone>
 };
 
 function ApprovalLine({ a }: { a: RequisitionApproval }) {
-    const what = { submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back for changes', on_hold: 'Put on hold', resumed: 'Resumed', withdrawn: 'Withdrawn', position_opened: 'Position opened', endorsed: 'Endorsed by the department head', still_needed: 'Confirmed still needed', escalated: 'Passed on (no decision in 48 hours)' }[a.action];
+    const what = { edited:'Department edited the request', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back for changes', on_hold: 'Put on hold', resumed: 'Resumed', withdrawn: 'Withdrawn', position_opened: 'Position opened', endorsed: 'Endorsed by the department head', still_needed: 'Confirmed still needed', escalated: 'Passed on (no decision in 48 hours)' }[a.action];
     return (
         <TimelineItem tone={APPROVAL_TONE[a.action] ?? 'neutral'} title={`${what}${a.level && a.action !== 'submitted' ? ` · ${APPROVAL_LEVEL_LABELS[a.level]}` : ''}`}
             when={`${formatDate(a.at)}${a.byName ? ` · ${a.byName}` : ''}${a.via === 'link' ? ' · from the link' : ''}`} quote={a.reason}>

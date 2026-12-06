@@ -22,7 +22,7 @@ import {DEFAULT_OUTREACH, APPLICATION_TARGETS, PLACEHOLDERS} from './backend/lib
 import ResumesView from './frontend/components/candidates/ResumesView';
 import OffersView from './frontend/components/candidates/OffersView';
 import ApplyPage from './app/apply/[token]/page';
-const candidateParams = Promise.resolve({token:'candidate-docs'});
+const candidateParams = Promise.resolve({token:location.pathname === '/documents' ? 'candidate-docs' : 'personal-invite'});
 window.screeningMetadata = {settings:DEFAULT_OUTREACH, targets:APPLICATION_TARGETS, placeholders:PLACEHOLDERS};
 function Harness(){
  const [panel, setPanel] = useState('');
@@ -30,7 +30,7 @@ function Harness(){
  if(location.pathname === '/resumes') return <ResumesView {...common} importRequest={1}/>;
  if(location.pathname === '/pipeline') return <PipelineView {...common} dataVersion={0} onDataChanged={()=>{}}/>;
  if(location.pathname === '/offers') return <OffersView {...common}/>;
- if(location.pathname === '/documents') return <ApplyPage params={candidateParams}/>;
+ if(['/documents','/referral'].includes(location.pathname)) return <ApplyPage params={candidateParams}/>;
  if(location.pathname === '/position-create') return <PositionForm {...common} open onClose={()=>{}} onSaved={()=>{}}/>;
  if(location.pathname === '/applications') return <OutreachView {...common}/>;
  if(location.pathname === '/screening') return <ScreeningPanel {...common} record={{id:'record-1',candidateId:'person-1',fullName:'Asha Rao'}}/>;
@@ -68,7 +68,6 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         const requests = [];
         let duplicatesCleared = false;
         let candidateReads = 0;
-        let uploadedPhoto = false;
         let savedFeedback;
         let offerStatus = 'rejected';
         let letterFileName = null;
@@ -123,20 +122,9 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
                 letterFileName = 'Offer letter.pdf';
                 json = { offer:{ ...offer, status:offerStatus, letterFileName } };
             }
-            if (path === '/api/public/apply/candidate-docs') {
-                if (method === 'POST') {
-                    uploadedPhoto = true;
-                    json = { thanks:'Replacement received.' };
-                } else json = { companyName:'Example', kind:'documents', role:'Engineer', form:{
-                    title:'Your documents', intro:'Add or replace requested documents.', consentText:'I agree to send these files.', fields:[
-                        { id:'doc_1', label:'PAN card', type:'file', required:false },
-                        { id:'doc_2', label:'Payslip', type:'file', required:false },
-                    ],
-                }, documents: {
-                    doc_1: uploadedPhoto ? { fileName:'clear.png', status:'uploaded' } : { fileName:'old.jpg', status:'rejected', reviewNote:'Please send a clearer photo.' },
-                    doc_2: { fileName:'pay.pdf', status:'verified' },
-                } };
-            }
+            if (path === '/api/public/apply/candidate-docs') return route.fulfill({status:404,json:{error:'This application link is no longer open.'}});
+            if (path === '/api/public/apply/personal-invite') json = {companyName:'Example',kind:'personal',role:position.title,firstName:'Asha',
+                referralUrl:'/apply/shareable-link',form:{...form,title:'Job application',consentText:'I agree',intro:'Apply for this role.'}};
             if (path === '/outreach/settings') json = { settings: { offer:{ earnings:['Basic'], deductions:[], benefits:[] }, rejectionEmailTemplateId:'email_rejection', templates: [{ id:'wa_job_opening', channel:'whatsapp' }, { id:'email_job_opening', channel:'email' }] } };
             if (path === '/outreach/settings' && screeningMetadata) {
                 if (method === 'PATCH') screeningMetadata.settings = body.settings;
@@ -144,7 +132,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             }
             if (path === '/screening') {
                 if (method === 'POST') { screeningSent = true; json = {result:{status:'sent',note:null}}; }
-                else json = {questions:[{id:'experience',label:'Describe your experience'}],views:[{positionId:position.id,positionTitle:position.title,jd:'Maintain office equipment.',screening:screeningSent ? {id:'screening-1',status:'sent'} : null}]};
+                else json = {questions:[{id:'experience',label:'Describe your experience'}],views:[{positionId:position.id,positionTitle:position.title,stage:'screening_pending',jd:'Maintain office equipment.',screening:screeningSent ? {id:'screening-1',status:'sent'} : null}]};
             }
             if (path === '/outreach/campaigns') json = method === 'POST'
                 ? { done: true, campaign: { status:'done', counts:{ sent:1, failed:0, skipped:0, queued:0, sending:0, unknown:0 } } }
@@ -175,7 +163,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
                 else if (link || searchParams.has('candidateId')) json = { files: [], total: 0 };
                 else json = { files: [file], total: 1 };
             }
-            if (path === '/applications') json = { applications: [application], total: 1, form };
+            if (path === '/applications') {
+                if(method==='POST' && body.action==='mark-read') application.read=true;
+                json = method==='POST' ? {ok:true} : {applications:[application],total:1,form};
+            }
             if (path === '/record-1' || path === '/person-1') {
                 candidateReads += 1;
                 json = { record: candidate };
@@ -185,6 +176,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
                     remark:body.note.note, meta:{ kind:'feedback', round:body.note.round, rating:body.note.rating, recommendation:body.note.recommendation }, byName:'Recruiter', at:'2026-11-26' };
                 json = { actions: [savedFeedback, { id:'note', action:'remark', remark:'42inhand', meta:{bullets:[{label:'Current Salary', value:'₹42,000/month (in-hand)'}]}, byName:'Recruiter', at:'2026-11-25' }].filter(Boolean) };
             }
+            if (path.endsWith('/enrichment')) json = {fields:{},sources:[],conflicts:[],resumes:[]};
             if (path === '/calls') json = { calls: [] };
             if (path === '/messages') json = { messages: [] };
             return route.fulfill({ json });
@@ -258,9 +250,14 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         assert.equal(await profile.getByRole('tab', { name:'Overview', exact:true }).getAttribute('aria-selected'), 'true');
 
         await page.goto(`${base}/applications`);
-        await page.getByRole('button', { name:'Applications', exact:true }).click();
+        await page.getByRole('button', { name:'Applications received', exact:true }).click();
         await page.getByRole('button', { name: /Asha Rao/ }).click();
         const drawer = page.getByRole('dialog', { name: 'Asha Rao' });
+        await drawer.getByRole('button',{name:'Mark as read',exact:true}).click();
+        await drawer.getByRole('button',{name:'Mark as read',exact:true}).waitFor({state:'hidden'});
+        assert.equal(application.read,true);
+        await drawer.getByRole('button',{name:'Add to position',exact:true}).click();
+        assert.ok(requests.some(r => r.body?.action==='add-to-position' && r.body.id===application.id));
         await drawer.getByRole('button', { name: 'Copy email address' }).waitFor();
         await drawer.getByRole('button', { name: 'Copy phone number' }).waitFor();
         await drawer.getByRole('button', { name: 'Open candidate profile' }).click();
@@ -320,7 +317,7 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
             await page.getByText('Describe your experience', {exact:true}).waitFor();
             await page.getByRole('button', {name:'Show the job description'}).click();
             await page.getByText('Maintain office equipment.', {exact:true}).waitFor();
-            await page.getByRole('button', {name:'Send the questions on WhatsApp'}).click();
+            await page.getByRole('button', {name:'Send screening questions'}).click();
             await page.getByText('Waiting for answers', {exact:true}).waitFor();
         }
         await page.setViewportSize({width:1150,height:850});
@@ -330,17 +327,10 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         await create.locator('#pos-title').fill('Facilities coordinator');
         assert.equal(await create.getByRole('button', {name:'Save position'}).isEnabled(), true);
         await page.goto(`${base}/documents`);
-        await page.getByText('Please send a clearer photo.', { exact: true }).waitFor();
-        assert.equal(await page.locator('#f-doc_2').count(), 0);
-        const photo = page.locator('#f-doc_1');
-        assert.match(await photo.getAttribute('accept'), /image\/png/);
-        await photo.setInputFiles({ name:'clear.png', mimeType:'image/png', buffer:Buffer.from('test upload') });
-        await page.getByRole('checkbox').check();
-        await page.getByRole('button', { name:'Upload documents', exact:true }).click();
-        await page.getByText('Replacement received.', { exact:true }).waitFor();
-        await page.getByText(/Waiting for review · clear.png/).waitFor();
-        assert.ok(requests.some(request => request.pathname === '/api/public/apply/candidate-docs' && request.method === 'POST' && request.body.includes('clear.png')));
-
+        await page.getByText('This application link is no longer open.',{exact:true}).waitFor();
+        await page.goto(base + '/referral');
+        await page.getByRole('button',{name:'Refer someone',exact:true}).click();
+        assert.equal(await page.getByLabel('Share this application link').inputValue(),base+'/apply/shareable-link');
         await page.goto(`${base}/offers`);
         await page.getByRole('button', { name:'All', exact:true }).click();
         await page.getByRole('button', { name:'Revise offer', exact:true }).click();

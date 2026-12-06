@@ -1,3 +1,4 @@
+import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { it } from "node:test";
@@ -9,7 +10,7 @@ import { overdueInterviewRounds } from "../../backend/lib/candidates/interview-p
 import { requireInterviewSlot, suggestInterviewSlots } from "../../backend/lib/candidates/interview-availability";
 import { saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { runRecruitmentFollowups } from "../../backend/lib/candidates/recruitment-followups";
-import { freshDb } from "./db-stub";
+import { freshDb, installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const org = "11111111-1111-4111-8111-111111111111";
@@ -33,6 +34,7 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
       await db.query("insert into users(id,full_name,email) values ($1,$2,$3)", [id, role, `${role}@example.test`]);
       await db.query("insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)", [org,id,role]);
     }
+    await installScreeningWorkflow(db);
     const client = pgliteSupabase(db);
     await saveRecruitmentConfig(client, org, { hrHead: { userId: head }, director: { userId: director } });
     const position = await createPosition(client, org, actor, { title: "Engineer", interviewRounds: ["Manager", "HR"] });
@@ -42,6 +44,8 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
     const { record } = await createRecord(client, org, manager, { fullName: "Candidate" });
     await addMembers(client, org, actor, position.id, [record.id]);
     const [member] = await listMembers(client, org, position.id);
+    await moveMember(client, org, actor, position.id, member.id, "screening_pending", null);
+    await completeScreeningReview(client,org,actor,member.id,{note:"Screening complete"});
     await moveMember(client, org, actor, position.id, member.id, "final_select", null);
     const subjects: string[] = [];
     const deps: FlowDeps = { appUrl: "https://app.test", now: () => now, async sendEmail(_to, subject) { subjects.push(subject); }, async scorecardLink() { return null; } };
@@ -67,7 +71,7 @@ it("enforces the round plan, panel feedback and manager selection, supports Hold
     assert.equal(view.candidates[0].canDecide, true);
     assert.equal(view.candidates[0].reviewStage, "final_select");
     await assert.rejects(recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold", proposedCtc: undefined }), /annual CTC/);
-    assert.equal((await recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold" })).screeningNoteMissing, true);
+    assert.equal((await recordHiringManagerDecision(client, org, actor, { ...review, expectedStage: "on_hold" })).screeningNoteMissing, false);
     assert.equal((await listMembers(client, org, position.id))[0].stage, "pending_approval");
     await assert.rejects(recordHiringManagerDecision(client, org, actor, review), /stage changed/);
     assert.equal((await db.query("select id from recruitment_offers")).rows.length, 0);

@@ -40,7 +40,7 @@ const ExitWorkspace = lazy(() => import('@/frontend/components/hr/ExitWorkspace'
  */
 
 type WorkspaceView = 'home' | 'exit-management' | RecruitmentView;
-import { useHiringRequestsPermission } from '../HiringRequestsNavLink';
+import { useHiringRequestsStatus } from '../HiringRequestsNavLink';
 
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean };
 const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
@@ -55,7 +55,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
         { id: 'resumes', label: 'Resumes', icon: FileText },
     ] },
     { title: 'Hire', items: [
-        { id: 'requisitions', label: 'Requests', icon: ClipboardList },
+        { id: 'requisitions', label: 'Hiring', icon: ClipboardList },
         { id: 'positions', label: 'Positions', icon: FolderKanban },
         { id: 'pipeline', label: 'Pipeline', icon: Layers },
         { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
@@ -74,7 +74,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
 ];
 
 const TITLES: Record<WorkspaceView, string> = {
-    home: 'Recruitment', search: 'Search', requisitions: 'Hiring requests', positions: 'Positions', pipeline: 'Pipeline',
+    home: 'Recruitment', search: 'Search', requisitions: 'Hiring', positions: 'Positions', pipeline: 'Pipeline',
     offers: 'Offers', onboarding: 'Onboarding', 'exit-management': 'Exit Management', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
     dashboard: 'Reports', settings: 'Settings',
 };
@@ -82,7 +82,7 @@ const TITLES: Record<WorkspaceView, string> = {
 const DESCRIPTIONS: Record<WorkspaceView, string> = {
     home: 'Your hiring day, at a glance.',
     search: 'Find the right people across your talent pool.',
-    requisitions: 'Turn hiring needs into approved opportunities.',
+    requisitions: 'Hiring requests, interviews and feedback.',
     positions: 'Every open role. One clear next step.',
     pipeline: 'Keep candidates moving, from application to offer.',
     offers: 'Manage approvals, offers and the journey to joining.',
@@ -162,8 +162,24 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     }, [orgId, userId, accessAttempt]);
 
     const viewParam = searchParams?.get('view') ?? null;
-    const canRaise = useHiringRequestsPermission(orgId,userId ?? undefined);
+    const {canRaise,pending} = useHiringRequestsStatus(orgId,userId ?? undefined);
     const currentAccess = accessState?.orgId === orgId && accessState.userId === userId ? accessState : null;
+    const hrAccess = !!currentAccess?.access?.hr;
+    const [unread,setUnread] = useState(0);
+    useEffect(() => {
+        setUnread(0);
+        if (!hrAccess) return;
+        const ctrl = new AbortController();
+        const refresh = async () => {
+            const res = await api<{count:number}>(`/api/candidates/applications${qs({orgId,unread:1})}`, {signal:ctrl.signal});
+            if (!ctrl.signal.aborted && res.ok) setUnread(res.data.count);
+        };
+        void refresh();
+        window.addEventListener('recruitment-applications-read',refresh);
+        window.addEventListener('focus',refresh);
+        const timer = window.setInterval(refresh,60000);
+        return () => {ctrl.abort();window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('recruitment-applications-read',refresh);};
+    },[orgId,hrAccess]);
     const exitView = viewParam === 'exit-management';
     // Property-only assignees can open exit links under the exit API's own access checks.
     const access = currentAccess?.access ?? (exitView && currentAccess?.status === 403 ? EXIT_ONLY : null);
@@ -232,7 +248,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
     const shown: WorkspaceView = section === 'audit' ? 'home' : section;
     const hireItems: RailItem[] = [];
-    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: canRaise ? 'Hiring requests' : 'Request reviews', icon: ClipboardList });
+    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring', icon: ClipboardList });
     if (exitView || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(role) || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(membership?.org_role ?? '')) hireItems.push(EXIT_NAV);
     const railGroups: typeof RAIL_GROUPS = restricted
         ? [
@@ -240,6 +256,8 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             ...(access.reports ? [{ title: 'Insight', items: [{ id: 'dashboard' as const, label: 'Reports', icon: BarChart3 }, { id: 'offers' as const, label: 'Offer approvals', icon: BadgeIndianRupee }] }] : []),
         ]
         : RAIL_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
+    if (unread) for (const group of railGroups) group.items = group.items.map(item => item.id === 'outreach' ? {...item,label:'Outreach ('+unread+')'} : item);
+    if (pending) for(const group of railGroups) group.items = group.items.map(item => item.id === 'requisitions' ? {...item,label:`${item.label} (${pending})`} : item);
     const title = section === 'audit' ? 'Recruitment' : TITLES[shown];
     const description = section === 'audit' ? 'Your recruitment activity.' : shown === 'home' ? today : DESCRIPTIONS[shown];
     const exitTab = searchParams?.get('exitTab') ?? undefined;
@@ -390,7 +408,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <Suspense fallback={<Spinner />}>
                         {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
                         {section === 'offers' && <OffersView orgId={orgId} />}
-                        {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} allowCreate={canRaise} /><HiringManagerCandidates orgId={orgId} /></>}
+                        {section === 'requisitions' && <><RequisitionsView key={orgId} orgId={orgId} mode={access.reports ? 'hr' : 'manager'} allowCreate={canRaise} /><HiringManagerCandidates orgId={orgId} /></>}
                         {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p className="text-sm text-text-secondary">No recruitment workspace is assigned to this account.</p>)}
                         </Suspense>
                     </Activity>

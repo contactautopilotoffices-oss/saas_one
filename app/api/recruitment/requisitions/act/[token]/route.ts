@@ -3,8 +3,8 @@ import { after, NextRequest, NextResponse } from "next/server";
 import { canApproveRequisitionAtLevel, getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { escapeReviewText as esc, reviewPage, reviewNotice } from "@/backend/lib/candidates/review-page";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
-import { defaultNotifyDeps, mobilityText, requisitionNotifier, type LinkSummary } from "@/backend/lib/candidates/requisition-notify";
-import { decideRequisition } from "@/backend/lib/candidates/requisitions";
+import { defaultNotifyDeps, linkSummary, mobilityText, requisitionNotifier, type LinkSummary } from "@/backend/lib/candidates/requisition-notify";
+import { decideRequisition, getRequisition } from "@/backend/lib/candidates/requisitions";
 import { APPROVAL_LEVEL_LABELS, experienceText, type RequisitionLevel as ApprovalLevel } from "@/backend/lib/candidates/types";
 import { consumeEmailActionToken, peekEmailActionToken, recordTokenResult } from "@/backend/lib/emailActions/tokens";
 import { requireAssignedReviewer } from "../../../_lib/reviewer";
@@ -35,6 +35,7 @@ function decisionPage(summary: LinkSummary, level: ApprovalLevel, error: string 
     ...(summary.jdText ? [["Job description preview", summary.jdText] as [string, string]] : []),
     ["Qualification", summary.qualification ?? "—"],
     ["Target joining", summary.targetJoiningDate ?? "—"],
+    ...(summary.formDetails ? [["Property",summary.formDetails.property?.name],["Industry experience",summary.formDetails.industry],["Reports to",summary.reportingManager],["Internal nominees",summary.formDetails.nominees.map(p=>p.name).join(", ")]].filter((row): row is [string,string] => !!row[1]) : []),
     ["Raised by", summary.raisedByName ?? "—"],
     ...(summary.internalMobility !== undefined ? [["Internal mobility", mobilityText(summary.internalMobility)] as [string, string]] : []),
     ...(summary.roleIsNew ? [["New designation", "Raised under “Others”"] as [string, string]] : []),
@@ -48,9 +49,9 @@ ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
 </section><section class="rf-card"><h2>Request details</h2><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
 <p class="muted">Justification</p><div class="just">${esc(summary.justification ?? "—")}</div>
 ${summary.structureNote ? `<p class="muted">Place in the current structure</p><div class="just">${esc(summary.structureNote)}</div>` : ""}
-</section><section class="rf-card"><form method="POST" action=""><fieldset><legend>Your decision</legend>
+</section><section class="rf-card"><form method="POST" action=""><input type="hidden" name="updatedAt" value="${esc(summary.updatedAt ?? '')}"><fieldset><legend>Your decision</legend>
 ${choice("approve", "Approve", level === "manager" ? "It goes to the next approver in the reporting chain." : level === "hod" ? "It goes on to the HR Head." : level === "hr_head" ? "In plan: the role opens. Out of plan or above the CTC level: it goes to the Director." : "The role opens.")}
-${choice("send_back", "Send back for change", "The manager changes the request and submits it again. Say what needs to change.")}
+${choice("send_back", "Send back for change", "It goes back through the people who approved it. Say what needs to change.")}
 ${choice("hold", "Put on hold", "It waits until an approver resumes it. Give the reason.")}
 ${choice("reject", "Reject", "Final. Give the reason.")}
 ${level === "hr_head" && summary.headcountAutomatic ? `<p class="muted">Plan status is checked automatically against the configured headcount plan when you approve.</p>` : level === "hr_head" ? `<div class="plan"><input type="checkbox" name="in_plan" value="1" id="in_plan" ${inPlan ? "checked" : ""}><label for="in_plan"><b>This role is in the approved headcount plan</b><br><small class="muted">Check the plan status before approving. Out-of-plan requests go to the Director.</small></label></div>` : ""}
@@ -72,9 +73,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   if (!peek || !summary || !level) {
     return html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
-  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
+  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel, true);
   if (denied) return denied;
-  return html(decisionPage(summary, level, null, "", ""));
+  const {requisition} = await getRequisition(getCandidatesAdmin(),peek.organizationId,peek.entityId);
+  if (requisition.status !== 'submitted' || requisition.currentLevel !== level) return html(reviewNotice({kind:'error',title:'This review has moved on',message:'Open Hiring requests to see the current owner.'}),409);
+  return html(decisionPage(linkSummary(requisition), level, null, "", ""));
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
@@ -84,21 +87,27 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!peek || !summary || !level) {
     return html(reviewNotice({ kind: "error", title: "This link is not valid or has been used", message: "It may have expired, or the request was already decided. Open the app under Hiring requests to see it." }), 410);
   }
-  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel);
+  const denied = await requireAssignedReviewer(request, peek, level, canApproveRequisitionAtLevel, true);
   if (denied) return denied;
   // Read and check the answer before the link is burned: a missing reason costs a re-render, not the link.
   let decision = "";
   let reason = "";
   let inPlan = false;
+  let expectedUpdatedAt: string | undefined;
   try {
     const form = await request.formData();
+    expectedUpdatedAt = String(form.get("updatedAt") || summary.updatedAt || "");
     decision = String(form.get("decision") ?? "").trim();
     reason = String(form.get("reason") ?? "").trim().slice(0, 2000);
     inPlan = form.get("in_plan") === "1";
   } catch { /* an empty form reads as no decision */ }
-  if (!["approve", "reject", "send_back", "hold"].includes(decision)) return html(decisionPage(summary, level, "Choose one of the four.", decision, reason, inPlan), 400);
+  const {requisition: current} = await getRequisition(getCandidatesAdmin(),peek.organizationId,peek.entityId);
+  if (current.status !== 'submitted' || current.currentLevel !== level) return html(reviewNotice({kind:'error',title:'This review has moved on',message:'Open Hiring requests to see the current owner.'}),409);
+  const latest = linkSummary(current);
+  if (expectedUpdatedAt !== current.updatedAt) return html(decisionPage(latest, level, "These details changed. Review them before confirming.", "", ""),409);
+  if (!["approve", "reject", "send_back", "hold"].includes(decision)) return html(decisionPage(latest, level, "Choose one of the four.", decision, reason, inPlan), 400);
   if ((decision === "reject" || decision === "send_back" || decision === "hold") && !reason) {
-    return html(decisionPage(summary, level, decision === "reject" ? "Give the reason for rejecting." : decision === "hold" ? "Give the reason for putting it on hold." : "Say what needs to change.", decision, reason, inPlan), 400);
+    return html(decisionPage(latest, level, decision === "reject" ? "Give the reason for rejecting." : decision === "hold" ? "Give the reason for putting it on hold." : "Say what needs to change.", decision, reason, inPlan), 400);
   }
 
   const claim = await consumeEmailActionToken(token);
@@ -111,12 +120,12 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   try {
     const { data: user } = await admin.from("users").select("full_name").eq("id", t.user_id).maybeSingle();
     const by = { id: t.user_id, name: ((user as { full_name?: string | null } | null)?.full_name ?? "").trim() || null };
-    const requisition = await decideRequisition(admin, t.organization_id, by, t.entity_id, { decision, expectedLevel:level, reason: reason || undefined, ...(level === "hr_head" ? { inPlan } : {}) }, { notify: requisitionNotifier(admin, t.organization_id, { ...defaultNotifyDeps(t.organization_id), deferDelivery: after }), via: "link" });
+    const requisition = await decideRequisition(admin, t.organization_id, by, t.entity_id, { decision, expectedLevel:level, expectedUpdatedAt, reason: reason || undefined, ...(level === "hr_head" ? { inPlan } : {}) }, { notify: requisitionNotifier(admin, t.organization_id, { ...defaultNotifyDeps(t.organization_id), deferDelivery: after }), via: "link" });
     // The other links for this request were revoked by the notifier before it issued the next level's link (revoking
     // here, after the decision, would also kill the Director's fresh link).
     await recordTokenResult(t.id, "ok", ip);
     const what = { approved: "approved", rejected: "rejected", sent_back: "sent back for changes", on_hold: "put on hold", submitted: `passed to the ${requisition.currentLevel ? APPROVAL_LEVEL_LABELS[requisition.currentLevel] : "next approver"}` }[requisition.status as string] ?? requisition.status;
-    return html(reviewNotice({ kind: "success", title: `Request ${summary.requisitionNo ?? ""} ${what}`, message: requisition.status === "approved" ? "The role is now open in Recruitment → Positions." : "The manager has been told. Thank you." }));
+    return html(reviewNotice({ kind: "success", title: `Request ${summary.requisitionNo ?? ""} ${what}`, message: requisition.status === "approved" ? "The role is now open in Recruitment → Positions." : "Open Hiring requests to see the current owner." }));
   } catch (error) {
     const message = error instanceof CandidateActionError ? error.message : "Something went wrong. Open the app under Hiring requests and decide there.";
     await recordTokenResult(t.id, message, ip);

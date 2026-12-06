@@ -1,15 +1,24 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdir, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { tsImport } from 'tsx/esm/api';
 import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 
 test('hiring request form and Otto on desktop and mobile widths', { timeout: 60_000 }, async () => {
     const root = process.cwd();
+    const { defaultForm } = await tsImport('../../backend/lib/candidates/request-form.ts', import.meta.url);
+    const formContext = {settings:defaultForm,
+        sites:[{id:'lower-parel',name:'Lower Parel Centre',city:'Mumbai'},{id:'ss-plaza',name:'SS Plaza',city:'Bangalore'}],
+        managers:[{id:'roohi',name:'Roohi Idrishi'},{id:'sanil',name:'Sanil Parab'}],
+        nominees:[{id:'ravi',name:'Ravi Kumar'},{id:'naina',name:'Naina Paul'}]};
+    const screenshotDir = process.env.REQUISITION_SCREENSHOTS;
+    if (screenshotDir) await mkdir(screenshotDir,{recursive:true});
     const bundle = await build({
         stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
 import HiringRequests from './frontend/components/recruitment/HiringRequestsPage';
@@ -35,14 +44,12 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             builder.onLoad({ filter: /.*/, namespace: 'test' }, ({ path }) => ({ loader: 'jsx', resolveDir: root, contents: mocks[path] ?? mocks[path.split('/').at(-1)] ?? 'export default ()=>null;' }));
         } }],
     });
-    const css = (await postcss([tailwind()]).process(`@import "tailwindcss" source(none);
-@source "./frontend/components/recruitment";
-@source "./frontend/components/hr-assistant/HrAssistantBot.tsx";
-@source "./frontend/components/candidates/page-kit.tsx";
-@source "./frontend/components/candidates/ui.tsx";`, { from: resolve('hiring-requests-test.css') })).css;
+    const styles = (await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";',
+        '@import "tailwindcss" source(none);\n@source "../frontend/components/recruitment";\n@source "../frontend/components/hr-assistant/HrAssistantBot.tsx";\n@source "../frontend/components/candidates";');
+    const css = (await postcss([tailwind()]).process(styles,{from:resolve('app/globals.css')})).css;
     const server = createServer((_request, response) => {
         response.setHeader('Content-Type', 'text/html');
-        response.end(`<style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+        response.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
     });
     await new Promise(done => server.listen(0, '127.0.0.1', done));
     let browser;
@@ -56,6 +63,8 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await page.route('**/api/**', route => {
                 const { pathname } = new URL(route.request().url());
                 if (pathname === '/api/hr-assistant') return route.fulfill({ json: { canUse: true, isAdmin: false } });
+                if (pathname.endsWith('/interview-history')) return route.fulfill({json:{interviews:[]}});
+                if (pathname.endsWith('/read-jd')) return route.fulfill({json:{text:'Requirements from the attached PDF.'}});
                 if (pathname.endsWith('/hiring-manager')) return route.fulfill({ json: { positions: [] } });
                 if (pathname.endsWith('/generate-jd')) return route.fulfill({ json: { jdText: 'Draft duties for the Facility Executive.' } });
                 if (route.request().method() === 'POST') {
@@ -63,10 +72,10 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
                     return route.fulfill({ json: { requisition: { id: 'request', requisitionNo: 'REQ-001', status: 'submitted', currentLevel: 'hr_head', roleTitle: 'Facility Executive', department: 'Operations', positions: 1, ageDays: 0, budgetMinCtc: null, budgetMaxCtc: 600000, requiredSkills: [] } } });
                 }
                 requestReads++;
-                return route.fulfill({ json: { requisitions: [], access: { configured: true, userId: 'tester', approverLevels: [], canRaise: true }, requesterDepartment: 'Operations', hierarchy: { departments: [{ department: 'Operations', designations: ['Facility Executive'] }, { department: 'Tech', designations: ['Developer'] }] } } });
+                return route.fulfill({ json: { requisitions: [], formContext, access: { configured: true, userId: 'tester', approverLevels: [], canRaise: true }, requesterDepartment: 'Operations', hierarchy: { departments: [{ department: 'Operations', designations: ['Facility Executive'] }, { department: 'Tech', designations: ['Developer'] }] } } });
             });
             await page.goto(`http://127.0.0.1:${server.address().port}/hiring-requests`);
-            await page.getByRole('heading', { name: 'Hiring requests', exact: true }).waitFor();
+            await page.getByRole('heading', { name: 'Hiring', exact: true }).waitFor();
             assert.equal(await page.getByText('Staff Dashboard', { exact: true }).count(), 0);
             assert.equal(await page.getByRole('link', { name: 'Back to dashboard' }).getAttribute('href'), '/org/dashboard');
             await page.getByRole('button', { name: 'Raise a request' }).waitFor();
@@ -87,41 +96,76 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             assert.equal(await form.getByLabel(/^Department/).getAttribute('readonly'), '');
             assert.deepEqual(await form.getByLabel('Role title').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'Facility Executive', '__other__']);
             await form.getByLabel('Role title').selectOption('Facility Executive');
+            const city = form.getByLabel(/^City/), property = form.getByLabel(/^Property/);
+            assert.equal(await property.isDisabled(), true);
+            await city.selectOption('Mumbai');
+            assert.deepEqual(await property.locator('option').allTextContents(),['Select property…','Lower Parel Centre']);
+            await property.selectOption('lower-parel');
+            await city.selectOption('Bangalore');
+            assert.equal(await property.inputValue(),'');
+            assert.deepEqual(await property.locator('option').allTextContents(),['Select property…','SS Plaza']);
+            await property.selectOption('ss-plaza');
+            await form.getByLabel(/^New hire’s reporting manager/).selectOption('sanil');
+            if(screenshotDir && width===1440) await page.screenshot({path:resolve(screenshotDir,'03-hiring-request.png')});
+            await form.getByLabel(/^Required skills/).fill('HVAC');
+            await form.getByLabel(/^Qualification/).selectOption('B.Tech/B.E.');
+            await form.getByLabel(/^Industry experience/).selectOption('Facility Management Services');
+            await form.getByLabel(/^Target joining date/).fill('2027-01-20');
+            await form.getByLabel(/^Minimum budget/).fill('4');
+            if (screenshotDir && width===1440) {
+                await form.locator('#req-qual').evaluate(el=>el.scrollIntoView({block:'center'}));
+                await page.screenshot({path:resolve(screenshotDir,'05-requirements.png')});
+            }
             await form.getByLabel(/^Good-to-have skills/).fill('Vendor management');
             await form.getByRole('button', { name: 'Generate JD with AI' }).click();
-            const jdText = form.getByLabel('Job description text');
+            const jdText = form.locator('#req-jd-text');
             await page.waitForFunction(() => document.getElementById('req-jd-text')?.value === 'Draft duties for the Facility Executive.');
+            await jdText.fill('');
+            await form.getByLabel('Job description PDF').setInputFiles({ name:'source.pdf', mimeType:'application/pdf', buffer:Buffer.from('%PDF-fixture') });
+            await page.waitForFunction(() => document.getElementById('req-jd-text')?.value === 'Requirements from the attached PDF.');
             await jdText.fill('Edited JD for the Facility Executive.');
-            await form.getByLabel(/Budget band, maximum/).fill('6');
+            await form.getByLabel(/^Maximum budget/).fill('6');
             await form.getByLabel('Minimum', { exact: true }).fill('0');
             await form.getByLabel('Maximum', { exact: true }).fill('1');
-            await form.getByLabel(/^Justification/).fill('Training role');
-            await form.getByLabel(/^Internal mobility/).selectOption('no');
+            await form.getByLabel(/^Business justification/).fill('Training role');
+            await form.getByLabel(/^Internal mobility/).selectOption('yes');
             assert.equal(await form.getByRole('button', { name: 'Submit for approval' }).isEnabled(), false);
             await form.getByLabel(/^Headcount plan/).selectOption('no');
+            assert.equal(await form.getByRole('button',{name:'Submit for approval'}).isEnabled(),false);
+            await form.getByLabel('Ravi Kumar').check();
+            await form.getByLabel('Naina Paul').check();
             await form.getByLabel('Job description PDF').setInputFiles({ name: 'training.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-fixture') });
+            assert.equal(await jdText.inputValue(), 'Edited JD for the Facility Executive.');
             await form.getByRole('button', { name: 'Submit for approval' }).click();
             await form.waitFor({ state: 'hidden' });
             await page.getByText('Facility Executive', { exact: true }).filter({ visible: true }).waitFor();
             assert.match(submitted, /"minExperienceYears":0,"maxExperienceYears":1/);
+            assert.match(submitted, /"propertyId":"ss-plaza"/);
+            assert.match(submitted, /"nomineeIds":\["ravi","naina"\]/);
+            assert.match(submitted, /"managerId":"sanil"/);
             assert.match(submitted, /"requestedInPlan":false/);
             assert.match(submitted, /filename="training.pdf"/);
             assert.match(submitted, /"goodToHaveSkills":\["Vendor management"\]/);
             assert.match(submitted, /"jdText":"Edited JD for the Facility Executive\."/);
             await page.goto(`http://127.0.0.1:${server.address().port}/hiring-requests?tracker=1`);
-            await page.getByRole('heading', { name: 'Requisitions', exact: true }).waitFor();
+            await page.getByRole('region', { name: 'Requisition tracker', exact: true }).waitFor();
             assert.equal(await page.getByRole('button', { name: 'Raise a request' }).count(), 0);
             assert.ok(await page.getByRole('group', { name: 'Request priorities' }).evaluate(el => el.scrollWidth <= el.clientWidth));
             await page.goto(`http://127.0.0.1:${server.address().port}/hr-tickets`);
             await otto.waitFor();
             const start = await otto.boundingBox();
             assert.ok(start.x > width / 2);
-            await page.mouse.move(start.x + 32, start.y + 32);
+            await otto.hover();
             await page.mouse.down();
             await page.mouse.move(30, 250, { steps: 5 });
             await page.mouse.up();
+            await page.waitForFunction(() => JSON.parse(localStorage.getItem('hr-assistant-dock:tester') || '{}').side === 'left', undefined, {timeout:6000});
+            await page.waitForFunction(() => {
+                const box = document.querySelector('button[aria-label="Open Otto, the HR assistant"]')?.getBoundingClientRect();
+                return box && box.x < 50 && box.y < 300;
+            });
             const docked = await otto.boundingBox();
-            assert.ok(docked.x < 50 && docked.y < 300, `Otto docks at the left edge at ${width}px`);
+            assert.ok(docked.x < 50 && docked.y < 300, `Otto docks at the left edge at ${width}px: ${JSON.stringify(docked)}`);
             assert.equal(await otto.getAttribute('aria-expanded'), 'false');
             await page.waitForFunction(() => localStorage.getItem('hr-assistant-dock:tester'));
             await page.reload();

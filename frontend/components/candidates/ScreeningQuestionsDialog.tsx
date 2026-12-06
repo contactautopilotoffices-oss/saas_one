@@ -19,26 +19,30 @@ const TYPES: { id: ApplicationField['type']; label: string }[] = [
 ];
 const newId = (taken: string[]) => { let n = taken.length + 1; while (taken.includes(`q_custom_${n}`)) n += 1; return `q_custom_${n}`; };
 
-export default function ScreeningQuestionsDialog({ orgId, positionId, positionTitle, onClose }: { orgId: string; positionId: string; positionTitle: string; onClose: () => void }) {
+export default function ScreeningQuestionsDialog({ orgId, positionId, positionTitle, initial, onSaved, onClose }: { orgId: string; positionId: string; positionTitle: string; initial?: PositionScreening; onSaved?: () => void; onClose: () => void }) {
     const { notify } = useUi();
-    const [data, setData] = useState<PositionScreening | null>(null);
-    const [own, setOwn] = useState<ApplicationField[]>([]);
+    const [data, setData] = useState<PositionScreening | null>(initial ?? null);
+    const [own, setOwn] = useState<ApplicationField[]>(initial?.fields ?? []);
     const [count, setCount] = useState(8);
     const [drafting, setDrafting] = useState(false);
     const [saving, setSaving] = useState(false);
     const [dirty, setDirty] = useState(false);
+    const [error,setError] = useState(false);
+    const [attempt,setAttempt] = useState(0);
     useEffect(() => {
+        if(initial) return;
+        setError(false);
         const ctrl = new AbortController();
         void api<PositionScreening>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
-            if (!res.ok) { notify(res.error, 'error'); return; }
+            if (!res.ok) { setError(true); notify(res.error, 'error'); return; }
             setData(res.data);
-            setOwn(res.data.own);
+            setOwn(res.data.fields ?? (res.data.own.length ? [...res.data.standard,...res.data.own] : res.data.fallback));
         });
         return () => ctrl.abort();
-    }, [orgId, positionId, notify]);
+    }, [orgId, positionId, notify, initial, attempt]);
 
-    const total = (data?.standard.length ?? 0) + own.length;
+    const total = own.length;
     const room = data ? data.max - total : 0;
     const change = (next: ApplicationField[]) => { setOwn(next); setDirty(true); };
     const setField = (i: number, patch: Partial<ApplicationField>) => change(own.map((f, j) => (j === i ? { ...f, ...patch } : f)));
@@ -46,7 +50,7 @@ export default function ScreeningQuestionsDialog({ orgId, positionId, positionTi
 
     const suggest = async () => {
         setDrafting(true);
-        const res = await api<{ questions: ApplicationField[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions`, { json: { orgId, count, existing: own } });
+        const res = await api<{ questions: ApplicationField[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions`, { json: { orgId, count, existing: own, fullList:true } });
         setDrafting(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         if (!res.data.questions.length) { notify('No new questions this time. Try again, or add your own.', 'info'); return; }
@@ -57,35 +61,30 @@ export default function ScreeningQuestionsDialog({ orgId, positionId, positionTi
         const blank = own.findIndex(f => !f.label.trim());
         if (blank >= 0) { notify(`Question ${blank + 1} has no text.`, 'error'); return; }
         setSaving(true);
-        const res = await api<{ own: ApplicationField[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions`, { method: 'PUT', json: { orgId, fields: own } });
+        const res = await api<{ own: ApplicationField[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions`, { method: 'PUT', json: { orgId, fields: own, fullList:true } });
         setSaving(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         notify(res.data.own.length ? `Saved: candidates for ${positionTitle} get these questions` : 'Saved: this position uses the standard questions', 'success');
         setDirty(false);
+        onSaved?.();
         onClose();
     };
 
     return (
         <Dialog open onClose={onClose} title={`Screening questions: ${positionTitle}`} labelId={`screening-q-${positionId}`} size="xl"
-            description="The AI drafts questions from this position's job description. Edit, remove or add your own, then save. Candidates see nothing until you save."
+            description="Edit the questions for future screening invitations for this role. You can also draft questions from its job description. Invitations already sent keep their original questions."
             footer={<>
                 <span className={`mr-auto text-sm ${room < 0 ? 'text-error' : 'text-text-secondary'}`}>{data ? `${total} of ${data.max} questions` : ''}</span>
                 <button type="button" onClick={onClose} className={BTN_GHOST}>Cancel</button>
-                <button type="button" onClick={() => void save()} disabled={saving || !data || !dirty || room < 0} className={BTN_PRIMARY}>{saving && <Spinner />}Save</button>
+                <button type="button" onClick={() => void save()} disabled={saving || !data || !dirty || !total || room < 0} className={BTN_PRIMARY}>{saving && <Spinner />}Save</button>
             </>}>
-            {!data ? <div className="flex justify-center py-8"><Spinner /></div> : (
+            {error ? <button className={BTN_SECONDARY} onClick={()=>setAttempt(n=>n+1)}>Retry loading questions</button> : !data ? <div className="flex justify-center py-8"><Spinner /></div> : (
                 <div className="space-y-4">
-                    <section>
-                        <p className={LABEL}>Always asked first (Recruitment → Outreach → Screening &amp; interviews)</p>
-                        <ol className="mt-1 flex flex-wrap gap-1.5">{data.standard.map(f => <li key={f.id}><Tag tone="neutral">{f.label}</Tag></li>)}</ol>
-                        {!own.length && <p className="mt-2 text-xs text-text-tertiary">With no questions of its own, this position asks the standard list: {data.fallback.filter(f => !f.target).map(f => `"${f.label}"`).join(', ') || 'nothing more'}.</p>}
-                    </section>
-
                     <section className={`${WELL} flex flex-wrap items-end gap-2 px-3 py-3`}>
                         <label className="block"><span className={LABEL}>How many to suggest</span>
                             <input type="number" min={1} max={Math.max(1, Math.min(20, room))} value={count} onChange={e => setCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} className={`${INPUT} mt-1 h-9 w-24`} /></label>
                         <button type="button" onClick={() => void suggest()} disabled={drafting || !data.hasJd || room <= 0} className={`${BTN_SECONDARY} h-9`} title={!data.hasJd ? 'Add the job description to the position first' : room <= 0 ? 'The list is full' : undefined}>
-                            {drafting ? <Spinner /> : <Sparkles className="h-4 w-4" />}{own.length ? 'Suggest more' : 'Suggest questions from the JD'}
+                            {drafting ? <Spinner /> : <Sparkles className="h-4 w-4" />}Suggest questions from the JD
                         </button>
                         <p className="text-xs text-text-tertiary">{!data.hasJd ? 'This position has no job description yet: add it on the position first.' : room <= 0 ? 'The list is at the most allowed. Remove some, or raise the limit in Outreach.' : `Room for ${room} more. New suggestions never repeat what is already here.`}</p>
                     </section>
@@ -93,7 +92,7 @@ export default function ScreeningQuestionsDialog({ orgId, positionId, positionTi
                     <ol className="space-y-2">
                         {own.map((f, i) => (
                             <li key={f.id} className={`${WELL} grid gap-2 px-3 py-3 md:grid-cols-[minmax(0,3fr)_minmax(0,1fr)_auto] md:items-end`}>
-                                <label className="block"><span className={LABEL}>Question {data.standard.length + i + 1}</span><input value={f.label} onChange={e => setField(i, { label: e.target.value })} maxLength={200} className={`${INPUT} mt-1 h-9`} /></label>
+                                <label className="block"><span className={LABEL}>Question {i + 1}</span><input value={f.label} onChange={e => setField(i, { label: e.target.value })} maxLength={200} className={`${INPUT} mt-1 h-9`} /></label>
                                 <label className="block"><span className={LABEL}>Answer type</span>
                                     <select value={f.type} onChange={e => setField(i, { type: e.target.value as ApplicationField['type'], ...(e.target.value === 'select' && !f.options?.length ? { options: ['Yes', 'No'] } : {}) })} className={`${INPUT} mt-1 h-9`}>
                                         {TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}

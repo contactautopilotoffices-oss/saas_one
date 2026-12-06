@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, textHtml } from './workflow-email';
 import {z} from 'zod';
 import type {SupabaseClient} from '@supabase/supabase-js';
@@ -25,18 +26,20 @@ export async function checkIntegrationHealth(client:SupabaseClient,orgId:string,
 }
 async function alertFailures(client:SupabaseClient,orgId:string,deps:FlowDeps,now:Date){
  const day=indiaDay(now),stamp=now.toISOString();
+ const config=await loadRecruitmentConfig(client,orgId);
+ if(!channelEnabled(config.outreach,'integration_alert','email') && !channelEnabled(config.outreach,'integration_alert','app'))return;
  const claim=await client.from('recruitment_integration_health').update({alerted_at:stamp}).eq('organization_id',orgId).eq('checked_on',day).eq('status','failed').is('alerted_at',null).select('system,detail');if(claim.error)throw claim.error;if(!claim.data?.length)return;
  try{
- const config=await loadRecruitmentConfig(client,orgId);const ids=[config.hrHead.userId,config.hrHead.backupUserId].filter((id):id is string=>!!id);
+ const ids=[config.hrHead.userId,config.hrHead.backupUserId].filter((id):id is string=>!!id);
  const developers=await client.from('organization_memberships').select('user_id').eq('organization_id',orgId).eq('is_active',true).in('role',['tech','system_admin']);if(developers.error)throw developers.error;
  const recipients=[...new Set([...ids,...(developers.data??[]).map(d=>d.user_id)])];
  const configured=(process.env.RECRUITMENT_DEVELOPER_ALERT_EMAILS??'').split(',').map(s=>s.trim()).filter(Boolean);
  if(configured.some(email=>!z.email().safeParse(email).success))throw new Error('RECRUITMENT_DEVELOPER_ALERT_EMAILS contains an invalid email.');
  if(!developers.data?.length&&!configured.length)throw new Error('Configure a Tech membership or RECRUITMENT_DEVELOPER_ALERT_EMAILS for developer alerts.');
  const users=await client.from('users').select('email').in('id',recipients);if(users.error)throw users.error;
- const message=claim.data.map(c=>`${c.system}: ${c.detail}`).join('\n');await deps.notifyInApp?.(recipients,{organizationId:orgId,title:'Recruitment integration check failed',message});
+ const message=claim.data.map(c=>`${c.system}: ${c.detail}`).join('\n');if(channelEnabled(config.outreach,'integration_alert','app'))await deps.notifyInApp?.(recipients,{organizationId:orgId,title:'Recruitment integration check failed',message});
  const mail = workflowEmail(config.outreach, 'integration_alert', 'Recruitment integration check failed', textHtml(message),
    { url: `${deps.appUrl}/${orgId}/recruitment?view=settings`, label: 'Review recruitment settings' });
- for(const email of new Set([...configured,...(users.data??[]).flatMap(u=>u.email?[u.email]:[])]))await deps.sendEmail(email,mail.subject,mail.html);
+ if(channelEnabled(config.outreach,'integration_alert','email')) for(const email of new Set([...configured,...(users.data??[]).flatMap(u=>u.email?[u.email]:[])]))await deps.sendEmail(email,mail.subject,mail.html);
  }catch(error){await client.from('recruitment_integration_health').update({alerted_at:null}).eq('organization_id',orgId).eq('checked_on',day).eq('alerted_at',stamp);throw error;}
 }

@@ -1,3 +1,5 @@
+import { channelEnabled } from "./hrms-notifications";
+import { loadRecruitmentConfig } from "./requisitions";
 /**
  * Candidate outreach on WhatsApp (owner 2026-11-16, mockup board 7; migration 20261116000003).
  *
@@ -305,6 +307,8 @@ export async function previewOutreach(client: SupabaseClient, orgId: string, inp
  */
 export async function sendOutreach(client: SupabaseClient, orgId: string, by: Actor, input: unknown, deps: { send?: OutreachSender; now?: () => Date } = {}): Promise<OutreachRecord> {
   const preview = await previewOutreach(client, orgId, input, deps.now?.() ?? new Date());
+  const { outreach } = await loadRecruitmentConfig(client,orgId);
+  if (!channelEnabled(outreach,preview.kind,'whatsapp')) throw new CandidateActionError(409,'This WhatsApp notification is disabled in HR Configs.');
   if (!preview.canSend || !preview.phone) throw new CandidateActionError(409, preview.blockedBy ?? "This message cannot be sent.");
   const update = preview.stageUpdate ?? null;
   if (update) {

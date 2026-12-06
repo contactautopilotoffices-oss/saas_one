@@ -4,7 +4,7 @@ import { recordAction, type Actor } from "./actions";
 import { allRows } from "./paged-rows";
 import { CandidateActionError } from "./records";
 
-const ReviewInput = z.object({ note: z.string().trim().min(1, "Enter a screening note.").max(4000) });
+const ReviewInput = z.object({ note: z.string().trim().max(4000) });
 export type ScreeningReview = z.infer<typeof ReviewInput> & { memberId: string; at: string; byName: string | null };
 
 export async function screeningReviews(client: SupabaseClient, orgId: string, positionId?: string, candidateId?: string) {
@@ -21,23 +21,15 @@ export async function screeningReviews(client: SupabaseClient, orgId: string, po
   return reviews;
 }
 
-export async function screeningNoteMissing(client: SupabaseClient, orgId: string, positionId: string, candidateId: string, memberId: string) {
-  try {
-    return !(await screeningReviews(client, orgId, positionId, candidateId)).has(memberId);
-  } catch (error) {
-    console.error("[candidates] could not check for a screening note", error);
-    return false;
-  }
-}
-
 export async function completeScreeningReview(client: SupabaseClient, orgId: string, by: Actor, memberId: string, body: unknown) {
   const input = ReviewInput.safeParse(body);
   if (!input.success) throw new CandidateActionError(400, input.error.issues[0].message);
-  const { data: member, error } = await client.from("candidate_position_members").select("candidate_id, application_id, position_id")
+  const { data: member, error } = await client.from("candidate_position_members").select("candidate_id, application_id, position_id, stage")
     .eq("organization_id", orgId).eq("id", memberId).is("deleted_at", null).maybeSingle();
   if (error) throw new CandidateActionError(500, "Couldn't load the candidate's position.");
   if (!member) throw new CandidateActionError(404, "This person is no longer in that position.");
+  if (!["screening","screening_pending"].includes(member.stage)) throw new CandidateActionError(409,"Move the candidate to Screening Pending first.");
   await recordAction(client, orgId, by, { candidateId: member.candidate_id, applicationId: member.application_id,
-    positionId: member.position_id, action: "remark", remark: input.data.note,
+    positionId: member.position_id, action: "remark", remark: input.data.note || "Screening complete",
     meta: { kind: "screening_review", memberId } });
 }

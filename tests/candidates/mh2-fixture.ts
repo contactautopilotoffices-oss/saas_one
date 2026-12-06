@@ -5,7 +5,7 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 const sql = (name: string) => readFileSync('supabase/migrations/' + name, 'utf8');
 export const fixtureConnection = () => new PGlite({ extensions: { pgcrypto } });
 export async function database(connection = fixtureConnection()) {
-  const db = await freshDb({}, connection);
+  const db = await freshDb({ hrmsReview: false }, connection);
   // The production key is protected by Supabase Vault. Local databases use a synthetic test secret.
   await db.exec(
     "create schema vault; create view vault.decrypted_secrets as select 'mh2_salary_v1'::text name,'synthetic-test-key-only'::text decrypted_secret;",
@@ -25,6 +25,7 @@ export async function database(connection = fixtureConnection()) {
       '20261205000003_recruitment_salary_onboarding.sql',
       '20261206000002_onboarding_activation_requires_offer.sql',
       ...readdirSync('supabase/migrations').filter((n) => /^20261206\d+_mh2_/.test(n)).sort(),
+      '20261206000012_hrms_review_workflow.sql',
     ]
   ) await db.exec(sql(file));
   return db;

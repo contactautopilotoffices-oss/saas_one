@@ -2919,7 +2919,7 @@ export const WhatsAppEventProcessor = {
         const ticketNo = effectiveTicket?.ticket_number || payload.ticket_number;
 
         await this.dispatch({
-            featureKey: 'hr_ticket_sla_warning',
+            featureKey: 'hr_grievance_sla_breached',
             templateEventKey: 'hr_ticket_sla_warning',
             organizationId: orgId,
             entityId: ticketId,

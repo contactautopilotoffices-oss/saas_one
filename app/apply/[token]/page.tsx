@@ -16,6 +16,8 @@ const INPUT = 'mt-1.5 block w-full rounded-xl border border-slate-300 bg-white p
 export default function ApplyPage({ params }: { params: Promise<{ token: string }> }) {
     const { token } = use(params);
     const [form, setForm] = useState<PublicForm | null>(null);
+    const [showReferral,setShowReferral]=useState(false);
+    const referral=form?.referralUrl && <div className="mt-3"><button type="button" className="rf-secondary" onClick={()=>setShowReferral(v=>!v)}>Refer someone</button>{showReferral && <label className="block mt-2">Share this application link<input className={INPUT} readOnly value={new URL(form.referralUrl, window.location.origin).href} onFocus={e=>e.currentTarget.select()}/></label>}</div>;
     const [loadError, setLoadError] = useState<string | null>(null);
     const [answers, setAnswers] = useState<Record<string, string | string[]>>({});
     const [file, setFile] = useState<File | null>(null);
@@ -136,7 +138,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                 )}
                 {form && thanks && (
                     <div className="rf-status" role="status">
-                        <h1 className="text-xl font-bold">{form.kind === 'assignment' ? 'Assignment submitted' : form.kind === 'screening' ? 'Answers sent' : 'Application sent'}</h1>
+                        <h1 className="text-xl font-bold">{form.kind === 'assignment' ? 'Assignment submitted' : form.kind === 'screening' ? 'Answers sent' : 'Application sent'}</h1>{referral}
                         <p className="mt-2 text-[15px] text-slate-700">{thanks}</p>
                         {editResponse && <button type="button" className="rf-secondary mt-3" onClick={() => {
                             setAnswers(Object.fromEntries(form.form.fields.map(field => {
@@ -160,6 +162,7 @@ export default function ApplyPage({ params }: { params: Promise<{ token: string 
                             <h1>{form.role || form.form.title}</h1>
                             {form.location && <p className="rf-sub flex items-center gap-1.5 text-sm"><MapPin size={15} aria-hidden />{form.location}</p>}
                             <FormDocument text={`${form.firstName ? `Hello ${form.firstName}. ` : ''}${form.form.intro}`} />
+                            {referral}
                             {form.companyProfileUrl && <a href={form.companyProfileUrl} target="_blank" rel="noopener noreferrer" className="rf-link mt-3 inline-block text-sm">About {form.companyName}</a>}
                         </header>
                         {form.assignment && (

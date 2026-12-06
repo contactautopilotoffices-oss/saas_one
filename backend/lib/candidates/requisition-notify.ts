@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 /** Recruitment stage notifications use the company's saved recipient and delivery rules. */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -39,11 +40,8 @@ export interface NotifyDeps {
   decisionLink: (orgId: string, requisition: Requisition, approverId: string, level: RequisitionLevel) => Promise<string | null>;
   /** Stops every unused decision link for this request (before new ones are issued). Optional: tests leave it out. */
   revokeLinks?: (requisitionId: string) => Promise<void>;
-  /**
-   * Owner 2026-11-24: an approved request opened a role: match the database and queue the job opening to the matches
-   * (when HR switched automatic outreach on). Optional: tests leave it out.
-   */
-  autoOutreach?: (orgId: string, requisition: Requisition) => Promise<void>;
+  /** Start the first background ranking batch after the approval response. */
+  startMatching?: (orgId: string, requisition: Requisition) => Promise<void>;
   /** Deliver an organisation-scoped inbox notification. */
   notifyInApp?: (orgId: string, userIds: string[], note: { title: string; message: string; deepLink: string }) => Promise<void>;
   /** Extra recipients from the Omnichannel matrix for an event key. */
@@ -56,6 +54,8 @@ const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").r
 
 /** What the one-time decision page shows (kept on the token, so the page needs no id to render). */
 export interface LinkSummary {
+  updatedAt?:string;
+  formDetails?: Requisition["formDetails"]; reportingManager?: string|null;
   headcountAutomatic?: boolean;
   requisitionNo: string | null; roleTitle: string; department: string | null; location: string | null; positions: number; requestType: string; replacingName: string | null;
   budgetMinCtc: number | null; budgetMaxCtc: number | null; minExperienceYears: number | null; qualification: string | null; targetJoiningDate: string | null; justification: string | null;
@@ -66,7 +66,7 @@ export interface LinkSummary {
   requiredSkills?: string[]; goodToHaveSkills?: string[]; jdText?: string | null;
 }
 export const linkSummary = (r: Requisition): LinkSummary => ({
-  headcountAutomatic: !!r.headcountCheck,
+  updatedAt:r.updatedAt, formDetails:r.formDetails, reportingManager:r.reportingManager, headcountAutomatic: !!r.headcountCheck,
   requisitionNo: r.requisitionNo, roleTitle: r.roleTitle, department: r.department, location: r.location, positions: r.positions, requestType: r.requestType, replacingName: r.replacingName,
   budgetMinCtc: r.budgetMinCtc, budgetMaxCtc: r.budgetMaxCtc, minExperienceYears: r.minExperienceYears, qualification: r.qualification, targetJoiningDate: r.targetJoiningDate,
   justification: r.justification ? r.justification.slice(0, 1500) : null, raisedByName: r.raisedByName,
@@ -78,6 +78,19 @@ export const linkSummary = (r: Requisition): LinkSummary => ({
 export const mobilityText = (v: boolean | null | undefined) => (v === true ? "Yes: someone in the company may fill it" : v === false ? "No" : "—");
 
 /** The real senders (the routes and the cron). */
+export async function sendRecruitmentInbox(orgId: string, users: string[], note: {title:string; message:string; deepLink:string}, type: string) {
+  if (!users.length) return;
+  const { getCandidatesAdmin } = await import("./access");
+  const db = getCandidatesAdmin();
+  const property = await db.from("properties").select("id").eq("organization_id",orgId).order("id").limit(1).maybeSingle();
+  if (property.error) throw property.error;
+  const { error } = await db.from("notifications").insert(users.map(user_id => ({
+    organization_id: orgId, property_id: property.data?.id ?? null, user_id, notification_type: type,
+    title: note.title, message: note.message, deep_link: note.deepLink, is_read: false,
+  })));
+  if (error) throw error;
+}
+
 export function defaultNotifyDeps(mailOrgId?: string): NotifyDeps {
   return {
     async sendEmail(to, subject, html) {
@@ -104,32 +117,15 @@ export function defaultNotifyDeps(mailOrgId?: string): NotifyDeps {
       const { revokeTokensForEntity } = await import("@/backend/lib/emailActions/tokens");
       await revokeTokensForEntity(TOKEN_ENTITY, requisitionId);
     },
-    async autoOutreach(orgId, requisition) {
-      const [{ getCandidatesAdmin }, campaigns] = await Promise.all([import("./access"), import("./outreach-campaigns")]);
-      const admin = getCandidatesAdmin();
-      const campaign = await campaigns.createAutoCampaign(admin, orgId, requisition);
-      if (!campaign) return;
-      // The first batch goes after the approver's page has its answer; the hourly job sends the rest.
-      const run = () => campaigns.processCampaign(admin, orgId, campaign.id, campaigns.defaultCampaignSenders(admin, orgId)).then(() => undefined, (e) => console.error("[candidates] auto outreach first batch failed", e));
-      try {
-        const { after } = await import("next/server");
-        after(run);
-      } catch {
-        await run();
-      }
+    async startMatching(_orgId, requisition) {
+      const run=async()=>{
+        const [{getCandidatesAdmin},{rankMatchBatch}]=await Promise.all([import('./access'),import('./request-matches')]);
+        await rankMatchBatch(getCandidatesAdmin(),requisition.id);
+      };
+      const {after}=await import('next/server');
+      after(run);
     },
-    async notifyInApp(orgId, userIds, note) {
-      if (!userIds.length) return;
-      const { getCandidatesAdmin } = await import("./access");
-      const db = getCandidatesAdmin();
-      const property = await db.from("properties").select("id").eq("organization_id",orgId).order("id").limit(1).maybeSingle();
-      if (property.error) throw property.error;
-      const {error} = await db.from("notifications").insert(userIds.map(user_id => ({
-        organization_id:orgId, property_id:property.data?.id ?? null, user_id, notification_type:IN_APP_TYPE,
-        title:note.title, message:note.message, deep_link:note.deepLink, is_read:false,
-      })));
-      if (error) throw error;
-    },
+    notifyInApp: (orgId, users, note) => sendRecruitmentInbox(orgId, users, note, IN_APP_TYPE),
     async matrixRecipients(orgId, eventKey, contextual) {
       const [{ EmailRecipientResolver }, { WhatsAppRecipientResolver }] = await Promise.all([
         import("@/backend/services/EmailRecipientResolver"),
@@ -180,6 +176,7 @@ function summaryHtml(r: Requisition): string {
     ...(r.jdFileName ? [["Job description PDF", `${r.jdFileName} (in Hiring requests)`] as [string, string]] : []),
     ["Qualification", r.qualification ?? "—"],
     ["Target joining", r.targetJoiningDate ?? "—"],
+    ...(r.formDetails ? [["Property",r.formDetails.property?.name],["Industry experience",r.formDetails.industry],["Reports to",r.reportingManager],["Internal nominees",r.formDetails.nominees.map(p=>p.name).join(", ")]].filter((row): row is [string,string] => !!row[1]) : []),
     ["Raised by", r.raisedByName ?? "—"],
     ["Justification", r.justification ?? "—"],
     ...(r.structureNote ? [["Place in the structure", r.structureNote] as [string, string]] : []),
@@ -194,6 +191,7 @@ async function note(client: SupabaseClient, orgId: string, requisitionId: string
 }
 
 type WorkflowNotice = {
+  settingsKey?: string;
   stage: Stage;
   kind: string;
   title: string;
@@ -242,15 +240,11 @@ async function sendWorkflowNotice(
   const level = r.currentLevel,
     approver = r.currentApproverId;
   const eligibleHr = new Set(staff.filter((p) => p.hr_eligible && p.login_active).map((p) => p.user_id));
-  const assigned = new Set(
-    (level === "hr_head" && r.approvalRoute?.hrReviewerIds ? r.approvalRoute.hrReviewerIds : [approver]).filter(
-      (id): id is string =>
-        !!id &&
-        id !== r.raisedBy &&
-        active.has(id) &&
-        (!r.approvalRoute?.hrReviewerIds || level !== "hr_head" || eligibleHr.has(id)),
-    ),
-  );
+  const reviewers = level === 'hr_head' && r.status !== 'sent_back'
+    ? r.approvalRoute?.hrReviewerIds ?? [r.approvalRoute?.hrHead.userId ?? config.hrHead.userId,r.approvalRoute?.hrHead.backupUserId ?? config.hrHead.backupUserId]
+    : [approver];
+  const assigned = new Set(reviewers.filter((id): id is string => !!id && active.has(id) &&
+    (id !== r.raisedBy || r.status === 'sent_back') && (!r.approvalRoute?.hrReviewerIds || level !== 'hr_head' || eligibleHr.has(id))));
   const destinations = channelRecipients(rules, notice.stage, {
     director: directors,
     hr: [
@@ -265,8 +259,14 @@ async function sendWorkflowNotice(
     approver: notice.reviewerId ? [notice.reviewerId] : [...assigned],
   });
   for (const ids of Object.values(destinations)) for (const id of ids) if (!active.has(id)) ids.delete(id);
-  const who = await people(client, [...destinations.email, ...destinations.whatsapp]);
-  const appPath = `/${orgId}/recruitment?view=requisitions`;
+  const enabled = (channel: "app" | "email" | "whatsapp") => channelEnabled(config.outreach, 'request_' + (notice.settingsKey ?? notice.kind), channel);
+  for (const channel of ['app','email','whatsapp'] as const) if (!enabled(channel)) destinations[channel].clear();
+  const who = await people(client, [...destinations.email, ...destinations.whatsapp, ...assigned]);
+  if (notice.needsDecision && level) {
+    const owners = [...assigned].map(id => who.get(id)?.name).filter(Boolean).join(' or ');
+    notice = {...notice,details:notice.details + ' · Pending with ' + (owners || r.currentApproverName || APPROVAL_LEVEL_LABELS[level])};
+  }
+  const appPath = `/${orgId}/recruitment?view=requisitions&request=${encodeURIComponent(r.id)}`;
   const links = new Map<string, string | null>();
   if (notice.needsDecision && level)
     await Promise.all(
@@ -306,7 +306,7 @@ async function sendWorkflowNotice(
       }
     };
     const emails = new Map<string, string>();
-    for (const mail of extra.emails) emails.set(mail.toLowerCase(), "");
+    for (const mail of enabled("email") ? extra.emails : []) emails.set(mail.toLowerCase(), "");
     for (const id of destinations.email) {
       const email = who.get(id)?.email;
       if (email) emails.set(email.toLowerCase(), id);
@@ -339,7 +339,7 @@ async function sendWorkflowNotice(
       });
     }
     const phones = new Map<string, Person>();
-    for (const person of [...extra.users, ...[...destinations.whatsapp].flatMap((id) => who.get(id) ?? [])]) {
+    for (const person of [...(enabled("whatsapp") ? extra.users : []), ...[...destinations.whatsapp].flatMap((id) => who.get(id) ?? [])]) {
       const phone = digits(person.phone);
       if (phone) phones.set(phone, person);
     }
@@ -373,7 +373,7 @@ async function sendWorkflowNotice(
         await deps.sendWhatsApp(phone, campaign, params, person.name ?? undefined);
       });
     }
-    for (const id of directors) if (!delivered.has(id)) destinations.app.add(id);
+    for (const id of directors) if (enabled("app") && !delivered.has(id)) destinations.app.add(id);
     if (deps.notifyInApp && destinations.app.size) {
       const ids = [...destinations.app];
       let failure: string | null = null;
@@ -410,6 +410,7 @@ export async function notifyRecruiterAssigned(client: SupabaseClient, orgId: str
   if (!recruiter?.email) return;
   try {
     const { outreach } = await loadRecruitmentConfig(client, orgId);
+    if (!channelEnabled(outreach, 'recruiter_assigned', 'email')) return;
     const mail = workflowEmail(outreach, 'recruiter_assigned', `You are the recruiter for ${position.title}`, `<p>Hello ${esc(firstName(recruiter.name))},</p>
       <p>${esc(byName ?? "HR")} made you the recruiter for <strong>${esc(position.title)}</strong>. You will find it under Recruitment → Positions.</p>`,
       { url: `${deps.appUrl}/${orgId}/recruitment?view=positions`, label: 'Open positions' }, { role: position.title });
@@ -449,9 +450,10 @@ export function requisitionNotifier(
       const details = event.initial ? "New hiring request" : (event.progress ?? "Request advanced");
       notice = {
         stage: event.initial ? "raised" : "review",
-        kind: event.initial ? "raised" : "awaiting",
+        settingsKey: event.approvedBy && event.approvedBy + "_approved",
+        kind: event.initial ? "raised" : event.resubmitted ? "resubmitted" : "awaiting",
         title: details + " · " + r.roleTitle,
-        details: details + " · awaiting " + APPROVAL_LEVEL_LABELS[event.level],
+        details,
         needsDecision: true,
       };
     } else if (event.kind === "decided") {
@@ -459,9 +461,9 @@ export function requisitionNotifier(
       notice = {
         stage: ["approved", "rejected"].includes(event.decision) ? "decided" : "changes",
         kind: event.decision,
-        reviewerId: event.decision === "withdrawn" ? null : event.byId,
-        title: `For your information: hiring request ${r.requisitionNo ?? ""} ${decision}`,
-        details: [event.byName, decision, event.reason].filter(Boolean).join(" · "),
+        reviewerId: event.decision === "sent_back" ? r.currentApproverId : event.decision === "withdrawn" ? null : event.byId,
+        title: event.decision === "sent_back" ? `Hiring request ${r.requisitionNo ?? ""} sent back · ${r.roleTitle}` : `For your information: hiring request ${r.requisitionNo ?? ""} ${decision}`,
+        details: [event.byName, decision, event.reason, event.decision === "sent_back" ? "Pending with " + (r.currentApproverName || r.raisedByName || "requester") : null].filter(Boolean).join(" · "),
       };
     } else if (event.kind === "role_opened") {
       notice = {
@@ -481,7 +483,7 @@ export function requisitionNotifier(
     try {
       await sendWorkflowNotice(client, orgId, deps, r, notice);
     } finally {
-      if (event.kind === "role_opened" && deps.autoOutreach) await deps.autoOutreach(orgId, r);
+      if (event.kind === "role_opened" && deps.startMatching) await deps.startMatching(orgId, r);
     }
   };
 }

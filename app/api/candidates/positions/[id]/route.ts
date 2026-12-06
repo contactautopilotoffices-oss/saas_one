@@ -1,12 +1,11 @@
 import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { canActAtApprovalLevel, resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { linkPositionJd } from "@/backend/lib/candidates/jd-library";
 import { deletePosition, getPosition, memberScores, updatePosition } from "@/backend/lib/candidates/positions";
 import { notifyRecruiterAssigned } from "@/backend/lib/candidates/requisition-notify";
 
-import { loadApproverPools } from "../../../recruitment/_lib/people";
+import { recruiterChoices } from "../../../recruitment/_lib/people";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../../_lib/auth";
 
@@ -54,19 +53,24 @@ export async function PATCH(request: Request, { params }: Params) {
   delete fields.jdLibrary;
   try {
     await requirePositionOwner(auth, id);
-    if (Object.hasOwn(fields, "recruiterId") && !resolveCandidateAccess(auth.roles, "configure")) {
-      return NextResponse.json({ error: "Only the HR Head can assign a recruiter." }, { status: 403 });
+    let added: string[] = [];
+    if ('recruiterId' in fields || 'recruiterIds' in fields) {
+      const { permitted, people } = await recruiterChoices(auth.admin, auth.orgId, auth.user.id, auth.roles);
+      if (!permitted) return NextResponse.json({ error: "HR approval access is required to assign recruiters." }, { status: 403 });
+      const ids = 'recruiterIds' in fields ? fields.recruiterIds : fields.recruiterId === null ? [] : [fields.recruiterId];
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string' || !UUID.test(id))) return NextResponse.json({ error: 'Choose recruiters from the HR team.' }, { status: 400 });
+      const before = await getPosition(auth.admin, auth.orgId, id);
+      if (before.status !== 'open') return NextResponse.json({ error: 'This position is closed.' }, { status: 409 });
+      added = [...new Set<string>(ids)].filter(id => !before.recruiterIds?.includes(id));
+      if (added.some(id => !people.some(p => p.id === id))) return NextResponse.json({ error: 'Choose active members of this HR team.' }, { status: 400 });
+      fields.recruiterIds = ids;
+      if (fields.expectedUpdatedAt !== undefined && fields.expectedUpdatedAt !== before.updatedAt) return NextResponse.json({error:'The position changed. Reload before assigning recruiters.'},{status:409});
+      fields.expectedUpdatedAt = before.updatedAt;
+      delete fields.recruiterId;
     }
-    let assigned: string | null = null;
-    if (typeof fields.recruiterId === "string") {
-      const [before, { hr }] = await Promise.all([getPosition(auth.admin, auth.orgId, id), loadApproverPools(auth.admin, auth.orgId, canActAtApprovalLevel)]);
-      if (before.recruiterId !== fields.recruiterId) {
-        if (!hr.some((p) => p.id === fields.recruiterId)) return NextResponse.json({ error: "The recruiter must be someone in the HR team." }, { status: 400 });
-        assigned = fields.recruiterId;
-      }
-    }
-    const position = await updatePosition(auth.admin, auth.orgId, id, fields, await actorFor(auth.admin, auth.user));
-    if (assigned && assigned !== auth.user.id) await notifyRecruiterAssigned(auth.admin, auth.orgId, { id: position.id, title: position.title }, assigned, (await actorFor(auth.admin, auth.user)).name);
+    const by = await actorFor(auth.admin, auth.user);
+    const position = await updatePosition(auth.admin, auth.orgId, id, fields, by);
+    await Promise.all(added.filter(id => id !== auth.user.id).map(id => notifyRecruiterAssigned(auth.admin, auth.orgId, position, id, by.name)));
     if (jdLibrary === undefined) return NextResponse.json({ position });
     const link = await linkPositionJd(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), {
       id: position.id, title: position.title, department: position.department,

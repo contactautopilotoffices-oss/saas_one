@@ -33,7 +33,7 @@ import {
 
 type Section = 'sends' | 'applications' | 'form' | 'screening' | 'invitation' | 'offer' | 'sources' | 'headcount' | 'deadlines' | 'templates' | 'auto' | 'integrations';
 const SECTIONS: { id: Section; label: string }[] = [
-    { id: 'sends', label: 'Sends' }, { id: 'applications', label: 'Applications' }, { id: 'form', label: 'Application form' },
+    { id: 'sends', label: 'Sends' }, { id: 'applications', label: 'Applications received' }, { id: 'form', label: 'Application form' },
     { id: 'screening', label: 'Screening & interviews' }, { id: 'invitation', label: 'Interview invitation' }, { id: 'offer', label: 'Assignment & offer' }, { id: 'templates', label: 'Templates' }, { id: 'auto', label: 'Automatic' },
     { id: 'deadlines', label: 'Deadlines' },
     { id: 'sources', label: 'Sources' },
@@ -52,7 +52,7 @@ export default function OutreachView({ orgId, onSearch }: { orgId: string; onSea
     const [section, setSection] = useState<Section>('sends');
     return (
         <div className="space-y-5">
-            <PageHeader title="Outreach" sub="Bulk and automatic sends, applications, the application form and the message templates" />
+            <PageHeader title="Outreach" sub="Candidate outreach, applications and message templates" />
             <div className="recruitment-workbench">
             <nav className="recruitment-section-nav" aria-label="Outreach sections">
                 {SECTIONS.map(item => <button key={item.id} type="button" aria-pressed={section === item.id} onClick={() => setSection(item.id)}>{item.label}</button>)}
@@ -94,7 +94,7 @@ function SendsPanel({ orgId }: { orgId: string }) {
                 <button type="button" onClick={() => setNonce(n => n + 1)} className={`${K_BTN} ml-auto`}><RotateCcw className="h-4 w-4" aria-hidden />Refresh</button>
             </div>
             {!list ? <div className="px-5"><Loading /></div>
-                : !list.length ? <EmptyBlock icon={Send} title="Nothing sent yet">Bulk WhatsApp and email sends, and the automatic ones after a hiring request is approved, appear here.</EmptyBlock>
+                : !list.length ? <EmptyBlock icon={Send} title="Nothing sent yet">WhatsApp and email sends appear here, including matches contacted from an approved hiring request.</EmptyBlock>
                     : (
                         <ul className="divide-y divide-border">
                             {list.map(c => (
@@ -205,6 +205,17 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
         if (!res.ok) { tab?.close(); notify(res.error, 'error'); return; }
         if (tab) tab.location.href = res.data.url;
     };
+    const [working, setWorking] = useState(false);
+    const handleApplication = async (entry: ApplicationEntry, action: 'mark-read' | 'add-to-position') => {
+        setWorking(true);
+        const res = await api('/api/candidates/applications', { json: {orgId, id:entry.id, action} });
+        setWorking(false);
+        if (!res.ok) { notify(res.error,'error'); return; }
+        if (action === 'mark-read') {
+            setData(prev => prev && {...prev, applications:prev.applications.map(a => a.id===entry.id ? {...a,read:true} : a)});
+            window.dispatchEvent(new Event('recruitment-applications-read'));
+        } else notify('Candidate is in this position’s pipeline.','success');
+    };
     const current = data?.applications.find(a => a.id === openId) ?? null;
     const openProfile = async (entry: ApplicationEntry) => {
         const id = entry.applicationId ?? entry.candidateId;
@@ -219,7 +230,7 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
         <div className="space-y-4">
             <section className={`${K_CARD} px-4 py-4 sm:px-5`} aria-label="Link for job postings">
                 <h2 className={H}>A link for job postings</h2>
-                <p className="mt-0.5 text-sm text-text-secondary">One link per position, to paste in a LinkedIn or portal post. Everyone who applies through it lands in that position&apos;s pipeline. (WhatsApp and email outreach give each person their own link.)</p>
+                <p className="mt-0.5 text-sm text-text-secondary">One link per position, to paste in a LinkedIn or portal post. Applications appear here for HR to review and add to the position. (WhatsApp and email outreach give each person their own link.)</p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">
                     <SelectPill label="Position for the link" value={linkFor} onChange={v => { setLinkFor(v); setLink(null); }} className="min-w-[220px] max-w-full">
                         <option value="">General (no position)</option>
@@ -251,6 +262,7 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
                                     <li key={a.id}>
                                         <button type="button" onClick={() => setOpenId(a.id)} className="flex min-h-[52px] w-full flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-left transition-colors hover:bg-surface-elevated focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:px-5">
                                             <span className="min-w-0 flex-1 basis-56"><span className="font-semibold text-text-primary">{a.name}</span><span className="block truncate text-xs text-text-tertiary">{[a.positionTitle ?? 'General', a.email, a.phone].filter(Boolean).join(' · ')}</span></span>
+                                            {!a.read && <StatusPill tone="teal">Unread</StatusPill>}{a.source && <span className="text-xs">{a.source}{a.referrer && ' · '+a.referrer}</span>}
                                             {a.hasResume && <StatusPill tone="grey">Resume</StatusPill>}
                                             <span className="text-xs text-text-tertiary">{formatDate(a.createdAt)}</span>
                                         </button>
@@ -267,6 +279,8 @@ function ApplicationsPanel({ orgId }: { orgId: string }) {
             </section>
             <Drawer open={!!current} onClose={() => { if (!openingProfile) setOpenId(null); }} labelId="application-title" title={current?.name ?? 'Application'} subtitle={current ? `${current.positionTitle ?? 'General'} · ${formatDate(current.createdAt)}` : undefined}
                 footer={current && <div className="flex flex-wrap justify-end gap-2">
+                    {!current.read && <button disabled={working} className={K_BTN} onClick={() => void handleApplication(current,'mark-read')}>Mark as read</button>}
+                    {current.positionId && current.applicationId && <button disabled={working} className={K_BTN} onClick={() => void handleApplication(current,'add-to-position')}>Add to position</button>}
                     {current.hasResume && <button type="button" onClick={() => void openResume(current.id)} className={K_BTN}><FileText className="h-4 w-4" />Open the resume</button>}
                     {(current.applicationId || current.candidateId) && <button type="button" onClick={() => void openProfile(current)} disabled={openingProfile} className={K_BTN_PRIMARY}>
                         {openingProfile ? <Spinner /> : <PanelRightOpen className="h-4 w-4" />}Open candidate profile
@@ -538,26 +552,19 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
     const iv = value.interview;
     const setS = (patch: Partial<OutreachSettings['screening']>) => onChange({ ...value, screening: { ...s, ...patch } });
     const setI = (patch: Partial<OutreachSettings['interview']>) => onChange({ ...value, interview: { ...iv, ...patch } });
-    const [stages, setStages] = useState<{ key: string; name: string }[]>([]);
-    useEffect(() => {
-        const ctrl = new AbortController();
-        void api<{ stages: { key: string; name: string; hidden?: boolean }[] }>(`/api/candidates/stages${qs({ orgId })}`, { signal: ctrl.signal }).then(res => { if (!ctrl.signal.aborted && res.ok) setStages(res.data.stages.filter(x => !x.hidden)); });
-        return () => ctrl.abort();
-    }, [orgId]);
     const wa = value.templates.filter(t => t.channel === 'whatsapp');
     const em = value.templates.filter(t => t.channel === 'email' && !WORKFLOW_EMAILS.some(workflow => workflow.id === t.id));
-    const stageOptions = (current: string) => [...stages, ...(current && !stages.some(x => x.key === current) ? [{ key: current, name: current }] : [])];
     return (
         <div className="space-y-4">
             <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Screening">
                 <div>
                     <h2 className={H}>Screening questions</h2>
-                    <p className="mt-0.5 text-sm text-text-secondary">When someone moves to the screening stage, they get a WhatsApp from the person who moved them, with their own link to these questions. Their answers fill their record and show on their Calls tab, beside the job description, for the screening call. No answer: a reminder at 24 h and 48 h, then &quot;No response&quot;.</p>
+                    <p className="mt-0.5 text-sm text-text-secondary">When someone moves to the screening stage, they get a WhatsApp from the person who moved them, with their own link to these questions. Their answers are saved with this screening on their Calls tab, beside the job description, for the screening call. No answer: a reminder at 24 h and 48 h, then &quot;No response&quot;.</p>
                 </div>
                 <label className="inline-flex items-center gap-2 text-sm font-semibold text-text-primary"><input type="checkbox" checked={s.enabled} onChange={e => setS({ enabled: e.target.checked })} className={CHECK} />Send the screening questions on the move</label>
                 <div className="grid gap-3 sm:grid-cols-2">
                     <label className="block"><span className={K_LABEL}>The stage that sends them</span>
-                        <select value={s.stageKey} onChange={e => setS({ stageKey: e.target.value })} className={`${INPUT} mt-1`}>{stageOptions(s.stageKey).map(x => <option key={x.key} value={x.key}>{x.name}</option>)}</select>
+                        <span className="mt-1 block font-semibold">Screening Pending</span>
                     </label>
                     <label className="block"><span className={K_LABEL}>WhatsApp template</span>
                         <select value={s.whatsappTemplateId} onChange={e => setS({ whatsappTemplateId: e.target.value })} className={`${INPUT} mt-1`}>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
@@ -742,32 +749,15 @@ function TemplatesEditor({ value, placeholders, onChange }: { value: OutreachTem
 function AutoEditor({ value, onChange }: { value: OutreachSettings; onChange: (v: OutreachSettings) => void }) {
     const a = value.auto;
     const set = (patch: Partial<OutreachSettings['auto']>) => onChange({ ...value, auto: { ...a, ...patch } });
-    const wa = value.templates.filter(t => t.channel === 'whatsapp');
-    const em = value.templates.filter(t => t.channel === 'email' && !WORKFLOW_EMAILS.some(workflow => workflow.id === t.id));
-    return (
-        <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Automatic outreach">
-            <div>
-                <h2 className={H}>When a hiring request is approved</h2>
-                <p className="mt-0.5 text-sm text-text-secondary">Search the database for the new position (its skills and experience{a.matchLocation ? ', and its location' : ''}) and send the matches the job opening with their own application link. Blacklisted people, and anyone messaged about a job lately, are left out. Messages go between 9 am and 7 pm IST, Monday to Saturday.</p>
-            </div>
-            <label className="inline-flex items-center gap-2 text-sm font-semibold text-text-primary"><input type="checkbox" checked={a.enabled} onChange={e => set({ enabled: e.target.checked })} className={CHECK} />Contact matching candidates automatically</label>
-            <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block"><span className={K_LABEL}>WhatsApp template</span>
-                    <select value={a.whatsappTemplateId ?? ''} onChange={e => set({ whatsappTemplateId: e.target.value || null })} className={`${INPUT} mt-1`}>
-                        <option value="">No WhatsApp</option>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                </label>
-                <label className="block"><span className={K_LABEL}>Email template (needs Zoho Mail connected)</span>
-                    <select value={a.emailTemplateId ?? ''} onChange={e => set({ emailTemplateId: e.target.value || null })} className={`${INPUT} mt-1`}>
-                        <option value="">No email</option>{em.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                    </select>
-                </label>
-                <label className="block"><span className={K_LABEL}>At most this many people per request</span><input type="number" min={1} max={500} value={a.maxPerRequest} onChange={e => set({ maxPerRequest: Math.max(1, Math.min(500, Number(e.target.value) || 1)) })} className={`${INPUT} mt-1`} /></label>
-                <label className="block"><span className={K_LABEL}>Skip anyone messaged in the last (days)</span><input type="number" min={0} max={365} value={a.skipContactedDays} onChange={e => set({ skipContactedDays: Math.max(0, Math.min(365, Number(e.target.value) || 0)) })} className={`${INPUT} mt-1`} /></label>
-            </div>
-            <label className="inline-flex items-center gap-2 text-sm text-text-primary"><input type="checkbox" checked={a.matchLocation} onChange={e => set({ matchLocation: e.target.checked })} className={CHECK} />Only people in the role&apos;s location (or willing to move there)</label>
-        </section>
-    );
+    const wa = value.templates.filter(t => t.channel === 'whatsapp' && t.params?.includes('application_link'));
+    return <section className={K_CARD+' space-y-4 p-5'} aria-label="Requisition outreach">
+        <h2 className={H}>Approved requisitions</h2>
+        <p className="text-sm text-text-secondary">Candidates are ranked in the background. HR can open the approved request in Hiring and send one WhatsApp invitation to each match at 80% or higher.</p>
+        <label className="block"><span className={K_LABEL}>Job opening WhatsApp template</span>
+          <select value={a.whatsappTemplateId ?? ''} onChange={e=>set({whatsappTemplateId:e.target.value || null})} className={INPUT+' mt-1'}>
+            <option value="">Choose a template</option>{wa.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
+          </select></label>
+    </section>;
 }
 
 /** The bulk send dialog's data, loaded once per opening. */

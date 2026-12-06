@@ -154,7 +154,7 @@ describe("manpower requisitions", () => {
     );
     assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Tech Person"]);
     assert.deepEqual(pools.directors.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Sunil Mehta", "Tech Person"]);
-    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /Director must be an active Director, HR or Tech user/);
+    await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /Director must be an active Management, Director, HR or Tech user/);
     await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /HR Head must be an active HR or Tech user/);
 
     const previous = await saveRecruitmentConfig(client, ORG, { directorCtcLevel: 1_500_000, targetDays: 21 }, by(ADMIN, "Org Admin"));
@@ -273,7 +273,7 @@ describe("manpower requisitions", () => {
 
   it("Stage 1: the form is checked, the request gets its ID on submission, and the last request for the same role is shown", async () => {
     await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, budgetMinCtc: 700_000 }), /minimum is above/);
-    await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, requestType: "replacement" }), /who is being replaced/);
+    await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, requestType: "replacement", submit: true }), /who is being replaced/);
     await assert.rejects(createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, justification: "", submit: true }), /justification/);
 
     const first = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true }, { notify });
@@ -644,6 +644,10 @@ describe("manpower requisitions", () => {
     await assert.rejects(submitRequisition(client, ORG, manager, draft.id, { requesterDepartment: "Finance" }), /own department/);
     assert.deepEqual([draft.minExperienceYears, draft.maxExperienceYears, draft.requestedInPlan, draft.jdFileName], [0, 1, false, "JD.pdf"]);
     assert.deepEqual(await requisitionJdPdf(client, ORG, draft.id), new Uint8Array(pdf));
+    const both = await createRequisition(client,ORG,manager,{...FORM,jdText:'Confirmed responsibilities from the department.'},
+      {...department,jd:{fileName:'Reference.pdf',text:'An older description.',pdfBase64:pdf.toString('base64')}});
+    assert.equal((await getRequisition(client,ORG,both.id)).requisition.jdText,'Confirmed responsibilities from the department.');
+    assert.deepEqual(await requisitionJdPdf(client,ORG,both.id),new Uint8Array(pdf));
     const submitted = await submitRequisition(client, ORG, manager, draft.id, department);
     const reviewed = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), submitted.id, { decision: "approve", inPlan: true }, {
       jdCaller: async () => { throw new Error("Position reader unavailable"); },

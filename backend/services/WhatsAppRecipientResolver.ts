@@ -1,3 +1,4 @@
+import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 export interface FeatureWhatsAppConfig {
@@ -220,7 +221,7 @@ export const WhatsAppRecipientResolver = {
         // 1. Fetch organization settings
         const { data: orgData, error: settingsError } = await supabaseAdmin
             .from('organization_settings')
-            .select('notification_matrix, whatsapp_service_config')
+            .select('notification_matrix, whatsapp_service_config, hrms_disabled_notifications')
             .eq('organization_id', organizationId)
             .maybeSingle();
 
@@ -230,6 +231,12 @@ export const WhatsAppRecipientResolver = {
 
         // Find matrix rule for this featureKey across all modules, prioritizing canonical v2 key
         const canonicalKey = ALIAS_MAP[featureKey] || featureKey;
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            const settingsKey = featureKey === 'hr_grievance_sla_breached' ? 'hr_ticket_sla_breached' : canonicalKey;
+            if (settingsError) throw settingsError;
+            if (!allowsChannel((orgData as {hrms_disabled_notifications?: DisabledNotifications} | null)?.hrms_disabled_notifications,settingsKey,'whatsapp'))
+                return { enabled: false, users: [], config: {enabled:false} };
+        }
         const searchKeys = Array.from(new Set([canonicalKey, featureKey].filter(Boolean)));
         let matrixRule: any = null;
         for (const key of searchKeys) {

@@ -1,7 +1,9 @@
+import { channelEnabled } from "./hrms-notifications";
+import { assignedRecruiters } from "./assigned-recruiters";
 import { workflowEmail, emailLayout, textHtml } from './workflow-email';
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
-import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
+import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, approvedPayIssue, ctcSnapshot, ctcTotals } from "./ctc-calculator";
 /**
  * The hiring flow after an interview is booked (owner 2026-11-21, "go on with all the steps"; migration
  * 20261121000003). The Recruitment Module spec, followed as written where the owner did not decide otherwise:
@@ -175,6 +177,7 @@ async function send(client: SupabaseClient, orgId: string, deps: FlowDeps, event
   let rendered: ReturnType<typeof workflowEmail>;
   try {
     const { outreach } = await loadRecruitmentConfig(client, orgId);
+    if (!channelEnabled(outreach, event, "email")) return 0;
     rendered = workflowEmail(outreach, event, subject, html, { url: `${deps.appUrl}/${orgId}/recruitment`, label: 'Open recruitment' }, values);
   } catch (error) {
     console.error('[candidates] could not prepare the hiring email', error);
@@ -279,11 +282,13 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
 }
 
 const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional(),
-  scorecardChannel: z.enum(["email", "whatsapp"]).default("email") });
+  scorecardChannel: z.enum(["email", "whatsapp"]).default("email"),
+  scorecardChannels: z.array(z.enum(["email", "whatsapp"])).min(1).max(2).optional() });
 
 async function scorecardWhatsAppDelivery(client: SupabaseClient, orgId: string, deps: FlowDeps) {
   const { outreach } = await loadRecruitmentConfig(client, orgId);
   const template = outreach.templates.filter(isScorecardWhatsAppTemplate).find(t => t.id === outreach.interview.scorecardTemplateId);
+  if (!channelEnabled(outreach, 'scorecard_request','whatsapp')) throw new CandidateActionError(409, 'Scorecard WhatsApp notifications are disabled in HR Configs.');
   if (!template || !deps.sendWhatsApp) throw new CandidateActionError(409, "Set up the scorecard WhatsApp template in Outreach, or choose Email.");
   return { template, companyName: outreach.companyName, send: deps.sendWhatsApp };
 }
@@ -295,10 +300,11 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
   const parsed = StatusInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Pick done, no-show or cancelled.");
   const row = await loadInterview(client, orgId, id);
-  const { status, scorecardChannel } = parsed.data;
+  const { status } = parsed.data;
+  const channels = [...new Set(parsed.data.scorecardChannels ?? [parsed.data.scorecardChannel])];
   if (row.status === status) return { status, told: 0 };
   if (row.status !== "scheduled") throw new CandidateActionError(409, "This interview is already closed. Refresh to see its status.");
-  const whatsapp = status === "done" && scorecardChannel === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
+  const whatsapp = status === "done" && channels.length === 1 && channels[0] === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
   const reason = parsed.data.reason || null;
   const now = (deps.now?.() ?? new Date()).toISOString();
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id, status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now })
@@ -316,7 +322,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
       console.error("[candidates] completed interview scorecards could not be loaded", { code: cardsError.code });
       return { status, told: 0, scorecardWarning: "Scorecards could not be loaded for delivery. Reopen the interview to send them manually." };
     }
-    const delivered = await Promise.allSettled((cards ?? []).map(card => shareScorecard(client, orgId, card.id, scorecardChannel, deps, whatsapp)));
+    const delivered = await Promise.allSettled((cards ?? []).flatMap(card => channels.map(channel => shareScorecard(client, orgId, card.id, channel, deps, whatsapp))));
     const told = delivered.filter(delivery => delivery.status === "fulfilled").length;
     const failed = delivered.length - told;
     return { status, told, ...(failed ? { scorecardWarning: `${failed} scorecard message${failed === 1 ? "" : "s"} could not be sent. Use the resend buttons next to the pending scorecards.` } : {}) };
@@ -478,7 +484,10 @@ export async function scorecardContext(client: SupabaseClient, token: { entityId
   if (!candidate) return null;
   const position = interview.position_id ? await client.from("candidate_positions").select("title").eq("organization_id", orgId)
     .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : null;
+  const {interviewFeedback}=await import('./interview-feedback');
+  const {notes}=await interviewFeedback(client,orgId,interview.candidate_id,card.interviewId,false);
   return {
+    notes, positionId:interview.position_id, interviewId:card.interviewId, candidateId:interview.candidate_id, orgId, reviewer:{userId:card.panelUserId,profileId:card.panelProfileId},
     candidate: candidate.full_name as string, role: (position?.data?.title ?? null) as string | null,
     round: interview.round, when: istText(new Date(interview.at)), panelName: card.panelName,
   };
@@ -524,7 +533,7 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
   }
   if (!email) return { url: link };
   const sent = await send(client, orgId, deps, 'scorecard_request', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [email], `Interview scorecard: ${ctx.candidate.name} · ${row.round ?? "Interview"} · ${when}`,
-    mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Feedback is optional. This link is personal to you."));
+    mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Submit your feedback so HR can move the candidate forward. This link is personal to you."));
   if (!sent) throw new CandidateActionError(502, "Could not send the scorecard email. Retry or copy the link.");
   return { email };
 }
@@ -670,6 +679,7 @@ async function whatsappReminders(client: SupabaseClient, orgId: string, deps: Fl
   const soon = rows.filter((r) => { const until = new Date(r.at).getTime() - now.getTime(); return until > HOUR && until <= DAY; });
   if (!soon.length) return 0;
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
+  if (!channelEnabled(settings,'interview_reminder','whatsapp')) return 0;
   const t = settings.interview.reminderTemplateId ? settings.templates.find((x) => x.id === settings.interview.reminderTemplateId && x.channel === "whatsapp") : undefined;
   if (!t) return 0;
   const { data, error } = await client.from(INTERVIEWS).select("id, public_token, wa_reminded_at, rsvp").in("id", soon.map((r) => r.id));
@@ -1134,6 +1144,7 @@ export async function sendFinalOfferEmail(client: SupabaseClient, orgId: string,
   const breakup = row.breakup as Record<string, number> | null;
   const annexure = breakup && ctcSnapshot(breakup) ? breakupHtml(breakup, CTC_ROWS) : '';
   const config = await loadRecruitmentConfig(client, orgId);
+  if (!channelEnabled(config.outreach,'final_offer','email')) throw new CandidateActionError(409,'Final offer emails are disabled in HR Configs.');
   const action = config.outreach.templates.find(t => t.id === 'email_final_offer');
   const contact = row.public_token ? null : (await emailsOf(client, [by.id])).get(by.id)?.email;
   const html = emailLayout(config.outreach.companyName, subject, textHtml(message) + (annexure ? `<h2>Salary annexure</h2>${annexure}` : ''),
@@ -1189,9 +1200,20 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   if ((person as { blacklisted_at?: string | null } | null)?.blacklisted_at) throw new CandidateActionError(409, "This person is blacklisted. No message goes to them, so the letter cannot be released.");
   if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check contact restrictions before releasing the letter.");
   const email = (person as { email?: string | null } | null)?.email;
-  if ((!channels || channels.email) && !email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
-  const offer = (await toOffers(client, orgId, [row]))[0];
   const config = await loadRecruitmentConfig(client, orgId);
+  if (row.candidate_approval_id) {
+    const packet = await client.from('recruitment_candidate_approvals').select('details,state').eq('organization_id', orgId).eq('id',row.candidate_approval_id).maybeSingle();
+    if (packet.error) fail('read the approved salary',packet.error);
+    if (packet.data?.state !== 'approved') throw new CandidateActionError(409,'Candidate salary approval is required.');
+    const amounts = breakupGroups((row.breakup ?? {}) as Record<string,number>,config.outreach.offer);
+    const issue = approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc});
+    if (issue || Number(row.proposed_ctc) !== Number(packet.data.details.proposedCtc)) throw new CandidateActionError(409,issue || 'The LOI must match the approved annual CTC.');
+  }
+  const legacyRelease = !channels;
+  channels = {email:(channels?.email ?? true) && channelEnabled(config.outreach,'loi','email'), whatsapp:(channels?.whatsapp ?? true) && channelEnabled(config.outreach,'loi','whatsapp')};
+  if (!channels.email && !channels.whatsapp) throw new CandidateActionError(409,'The selected LOI channels are disabled in HR Configs.');
+  if (channels.email && !email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
+  const offer = (await toOffers(client, orgId, [row]))[0];
   if (releaseInProgress(row)) throw new CandidateActionError(409, "This offer is already being released.");
   const claim = "letter_release_started_at" in row ? new Date().toISOString() : null;
   if (claim) {
@@ -1237,7 +1259,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
       await logMessage(client, orgId, { candidateId: row.candidate_id as string, channel: "email", kind: "offer_letter", recipient: email!, subject,templateId:`offer_letter_revision_${row.approval_revision}`,content:html,senderId:by.id, ok: delivered, error: delivered ? null : "The email could not be sent", by: by.name });
       if (!delivered) warnings?.push("LOI email could not be sent.");
     }
-    if (channels?.whatsapp) {
+    if ((!legacyRelease || !channels.email) && channels.whatsapp) {
       if (await whatsapp()) delivered = true;
       else warnings?.push("LOI WhatsApp could not be sent. Check the configured template and the candidate’s number.");
     }
@@ -1257,7 +1279,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
       if (error) console.error("[candidates] offer release claim could not be cleared", error);
     }
   }
-  if (!channels) await whatsapp();
+  if (legacyRelease && channels.email && channels.whatsapp) await whatsapp();
   await event(client, orgId, row.id as string, by, "released", null, null);
   await recordAction(client, orgId, by, { candidateId: row.candidate_id as string, applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null, action: "remark", toValue: row.candidate_approval_id ? "LOI sent" : "Offer letter released", remark: null, meta: { kind: "offer_released", offerId: row.id } });
   if (!row.candidate_approval_id) await moveTo(client, orgId, by, row, "offer", null);
@@ -1419,7 +1441,7 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
       `${p.full_name ?? "The candidate"} accepted the offer for ${q.title ?? "the role"}. Their details are ready under Recruitment → Onboarding.`,
       [["Joining", snapshot.joiningDate ?? "—"], ["Department", q.department ?? "—"]], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
     try {
-      await deps.notifyInApp?.(ids, { organizationId: orgId, title: `Ready for onboarding: ${p.full_name ?? "a candidate"}`, message: `Accepted the offer for ${q.title ?? "the role"}; joining ${snapshot.joiningDate ?? "date to confirm"}.` });
+      if (channelEnabled(config.outreach,'onboarding_ready','app')) await deps.notifyInApp?.(ids, { organizationId: orgId, title: `Ready for onboarding: ${p.full_name ?? "a candidate"}`, message: `Accepted the offer for ${q.title ?? "the role"}; joining ${snapshot.joiningDate ?? "date to confirm"}.` });
     } catch (e) {
       console.error("[candidates] handover in-app alert failed", e);
     }
@@ -1629,7 +1651,7 @@ export async function recordJoining(client: SupabaseClient, orgId: string, by: A
     const config = await loadRecruitmentConfig(client, orgId);
     const people = await emailsOf(client, [...hrHeads(config), ...directors(config)]);
     const offer = (await toOffers(client, orgId, [row]))[0];
-    await deps.notifyInApp?.([...people.keys()],{organizationId:orgId,title:`Candidate dropped: ${offer.candidateName}`,message:reason??"Candidate did not join"});
+    if (channelEnabled(config.outreach,'joining_dropped','app')) await deps.notifyInApp?.([...people.keys()],{organizationId:orgId,title:`Candidate dropped: ${offer.candidateName}`,message:reason??"Candidate did not join"});
     await send(client, orgId, deps, 'joining_dropped', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Dropped before joining: ${offer.candidateName} · ${offer.positionTitle ?? ""}`, mail(`${offer.candidateName} accepted the offer for ${offer.positionTitle ?? "the role"} but will not join.`, [["Reason", reason ?? "—"], ["Was joining", offer.joiningDate ?? "—"]], null, "The position is open again."));
   }
   return one(client, orgId, row.id as string, by.id);
@@ -1676,8 +1698,8 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
         await mark(`release_escalation_${row.approval_revision}`);
       }
       if (ageH(approved?.created_at ?? row.updated_at) >= offerRelease * 24 && !notices[key]) {
-        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).eq("organization_id", orgId).maybeSingle() : { data: null };
-        const people = await emailsOf(client, [pos?.recruiter_id ?? row.created_by as string | null]);
+        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_ids, recruiter_id").eq("id", offer.positionId).eq("organization_id", orgId).maybeSingle() : { data: null };
+        const people = await emailsOf(client, pos?.recruiter_id ? assignedRecruiters(pos) : [row.created_by as string | null]);
         const delivered = await send(client, orgId, deps, 'release_reminder', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map(p => p.email), `Approved LOI waiting for release: ${offer.candidateName}`, mail(
           `An approved LOI has been waiting for release for ${offerRelease} working day(s).`,
           [["Candidate", offer.candidateName], ["Role", offer.positionTitle ?? "—"]],
@@ -1699,19 +1721,19 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
         }
       }
       if (h >= config.outreach.requisitionTiming.offerResponseEscalationDays*24 && !notices.day4) {
-        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
-        const people = await emailsOf(client, [(pos as { recruiter_id?: string | null } | null)?.recruiter_id, ...hrHeads(config)]);
+        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_ids, recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
+        const people = await emailsOf(client, [...assignedRecruiters(pos), ...hrHeads(config)]);
         await send(client, orgId, deps, 'offer_unanswered', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `No answer for 4 days: offer to ${offer.candidateName}`, mail(`${offer.candidateName} has not answered the offer released on ${String(row.released_at).slice(0, 10)}. Please call them.`, [], null, null));
         await mark("day4");
       }
     } else if (row.status === "accepted") {
       try { await handOver(client, orgId, row, deps); if (await openOnboardingCase(client, orgId, row.id as string, now, deps)) sent += 1; }
       catch (error) { console.error("[candidates] onboarding handover retry failed", error); }
-      const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
-      const recruiterId = (pos as { recruiter_id?: string | null } | null)?.recruiter_id ?? (row.created_by as string | null);
+      const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_ids, recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
+      const recruiterIds = pos?.recruiter_id ? assignedRecruiters(pos) : [row.created_by as string | null];
       const weekKey = `week_${Math.floor(now.getTime() / (7 * DAY))}`;
       if (row.last_contact_at && +now - +new Date(iso(row.last_contact_at) ?? now) >= config.outreach.requisitionTiming.contactReminderDays * DAY && !notices[weekKey]) {
-        const people = await emailsOf(client, [recruiterId]);
+        const people = await emailsOf(client, recruiterIds);
         await send(client, orgId, deps, 'joining_followup', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Pre-joining follow-up for ${offer.candidateName} (joining ${offer.joiningDate ?? "soon"})`, mail(`It has been a week since anyone spoke to ${offer.candidateName}, who joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate ?? "—"}.`, [], null, "Log the call on the offer (Recruitment → Offers) so the reminder stops."));
         await mark(weekKey);
       }
@@ -1734,7 +1756,7 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
           await mark("week_before");
         }
         if (days <= -1 && !notices.joining_passed) {
-          const people = await emailsOf(client, [recruiterId]);
+          const people = await emailsOf(client, recruiterIds);
           await send(client, orgId, deps, 'joining_confirm', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Joining confirmation requested for ${offer.candidateName}`, mail(`${offer.candidateName}'s joining date (${offer.joiningDate}) has passed. Mark them joined or dropped under Recruitment → Offers.`, [], null, null));
           await mark("joining_passed");
         }

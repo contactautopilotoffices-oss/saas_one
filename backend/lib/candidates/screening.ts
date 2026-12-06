@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { candidateFlowMessage } from "./flow-message";
 import { defaultFlowDeps,type FlowDeps } from "./hiring";
 /**
@@ -24,7 +25,7 @@ import { canContactCandidate } from "./candidate-consent";
 import { withinSendingHours } from "./outreach";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
-import { questionsFor } from "./screening-questions";
+import { positionScreening, questionsFor } from "./screening-questions";
 import { screeningReviews, type ScreeningReview } from "./screening-review";
 
 const SCREENINGS = "recruitment_screenings";
@@ -54,7 +55,8 @@ async function context(client: SupabaseClient, orgId: string, candidateId: strin
   return { fullName: (p?.full_name ?? "").trim(), phoneKey: parsePhone(p?.phone ?? "").key, blacklisted: !contactAllowed, role: q?.title ?? null, location: q?.location ?? null };
 }
 
-async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender): Promise<{ ok: boolean; note: string | null; uncertain?: boolean;templateId?:string;content?:string;recipient?:string }> {
+async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender, event = "screening"): Promise<{ ok: boolean; note: string | null; uncertain?: boolean;templateId?:string;content?:string;recipient?:string }> {
+  if (!channelEnabled(settings,event,'whatsapp')) return {ok:false,note:'WhatsApp disabled in HR Configs.'};
   const t = settings.templates.find((x) => x.id === settings.screening.whatsappTemplateId && x.channel === "whatsapp");
   if (!t) return { ok: false, note: "The screening WhatsApp template is missing (Outreach → Screening)." };
   if (!ctx.phoneKey) return { ok: false, note: "No valid Indian mobile number on record." };
@@ -76,44 +78,62 @@ async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderN
  * Sends the screening questions to the person in this position, once. Called when HR moves someone to the screening
  * stage (and from the Calls tab's "Send"). Returns what happened, in words for HR; never throws for a send problem.
  */
-export async function startScreening(client: SupabaseClient, orgId: string, by: Actor, a: { positionId: string; candidateId: string; applicationId: string | null; memberId?: string | null }, send: ScreeningSender = defaultScreeningSender, sendEmail:FlowDeps["sendEmail"]|undefined=send===defaultScreeningSender?defaultFlowDeps(orgId).sendEmail:undefined): Promise<ScreeningResult> {
+export async function startScreening(client: SupabaseClient, orgId: string, by: Actor, a: { positionId: string; candidateId: string; applicationId: string | null; memberId?: string | null; resend?: boolean; manual?: boolean }, send: ScreeningSender = defaultScreeningSender, sendEmail:FlowDeps["sendEmail"]|undefined=send===defaultScreeningSender?defaultFlowDeps(orgId).sendEmail:undefined): Promise<ScreeningResult> {
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
-  if (!settings.screening.enabled) return { status: "skipped", note: "Screening messages are switched off in Outreach settings." };
-  const { data: member, error: memberError } = await client.from("candidate_position_members").select("id, application_id").eq("organization_id", orgId).eq("position_id", a.positionId).eq("candidate_id", a.candidateId).is("deleted_at", null).maybeSingle();
+  if (!settings.screening.enabled && !a.manual) return { status: "skipped", note: "Screening messages are switched off in Outreach settings." };
+  const { data: member, error: memberError } = await client.from("candidate_position_members").select("id, application_id, stage, screening_completed_at").eq("organization_id", orgId).eq("position_id", a.positionId).eq("candidate_id", a.candidateId).is("deleted_at", null).maybeSingle();
   if (memberError) throw new CandidateActionError(500, "Couldn't check the candidate's position.");
   if (!member || (a.memberId && member.id !== a.memberId)) throw new CandidateActionError(400, "This person is not in that position.");
+  if (member.stage !== "screening_pending" && member.stage !== "screening") throw new CandidateActionError(409,"Move the candidate to Screening Pending first.");
+  if (member.screening_completed_at) throw new CandidateActionError(409,"Screening is already complete.");
   const ctx = await context(client, orgId, a.candidateId, a.positionId);
   if (ctx.blacklisted) return { status: "skipped", note: "Candidate contact is blocked. Check consent and contact restrictions." };
 
-  // Claim the screening first (one per person and position), so a double move sends once.
-  const { data: claimed, error } = await client.from(SCREENINGS).insert({
-    organization_id: orgId, candidate_id: a.candidateId, application_id: member.application_id, position_id: a.positionId, member_id: member.id,
-    status: "sending", sent_by: by.id ?? null, sent_by_name: by.name,
-  }).select("id").single();
-  if (error) {
-    if ((error as { code?: string }).code === "23505") return { status: "skipped", note: "The screening questions were already sent for this position." };
-    if (missing(error)) return { status: "skipped", note: SCREENING_MIGRATION_MESSAGE };
-    console.error("[candidates] screening: could not start", error);
-    return { status: "failed", note: "The screening could not be started. Try again." };
-  }
-  const id = (claimed as { id: string }).id;
+  let id: string;
   let linkUrl: string;
-  try {
-    const link = await screeningLink(client, orgId, { candidateId: a.candidateId, applicationId: member.application_id, positionId: a.positionId, createdBy: by.id ?? null });
-    const { error: linkError } = await client.from(SCREENINGS).update({ link_id: link.id }).eq("organization_id", orgId).eq("id", id);
-    if (linkError) throw new Error("Couldn't save the screening link.");
-    linkUrl = link.url;
-  } catch (e) {
-    await client.from(SCREENINGS).update({ status: "failed", error: "The screening link could not be made." }).eq("id", id);
-    if (e instanceof CandidateActionError && e.status === 503) return { status: "skipped", note: SCREENING_MIGRATION_MESSAGE };
-    return { status: "failed", note: "The screening link could not be made. Try again." };
+  if (a.resend) {
+    const existing = await client.from(SCREENINGS).select("id,link_id,status,sent_at").eq("organization_id",orgId).eq("member_id",member.id).order("created_at",{ascending:false}).limit(1).maybeSingle();
+    if (existing.error) throw existing.error;
+    const row = existing.data;
+    if (!row || !row.link_id || !["sent","no_response","failed"].includes(row.status)) throw new CandidateActionError(409,"Only unanswered questions can be resent.");
+    const link = await client.from("recruitment_application_links").select("token").eq("organization_id",orgId).eq("id",row.link_id).is("disabled_at",null).single();
+    if (link.error) throw link.error;
+    const claim = await client.from(SCREENINGS).update({status:"sending"}).eq("id",row.id).eq("status",row.status).select("id").maybeSingle();
+    if (claim.error) throw claim.error;
+    if (!claim.data) throw new CandidateActionError(409,"The screening changed. Refresh before resending.");
+    id = row.id;
+    linkUrl = (await import("./applications")).applicationUrl(link.data.token);
+  } else {
+    // Claim the screening first (one per person and position), so a double move sends once.
+    const { data: claimed, error } = await client.from(SCREENINGS).insert({
+      organization_id: orgId, candidate_id: a.candidateId, application_id: member.application_id, position_id: a.positionId, member_id: member.id,
+      question_snapshot: (await positionScreening(client,orgId,a.positionId)).fields,
+      status: "sending", sent_by: by.id ?? null, sent_by_name: by.name,
+    }).select("id").single();
+    if (error) {
+      if ((error as { code?: string }).code === "23505") return { status: "skipped", note: "The screening questions were already sent for this position." };
+      if (missing(error)) return { status: "skipped", note: SCREENING_MIGRATION_MESSAGE };
+      console.error("[candidates] screening: could not start", error);
+      return { status: "failed", note: "The screening could not be started. Try again." };
+    }
+    id = (claimed as { id: string }).id;
+    try {
+      const link = await screeningLink(client, orgId, { candidateId: a.candidateId, applicationId: member.application_id, positionId: a.positionId, createdBy: by.id ?? null });
+      const { error: linkError } = await client.from(SCREENINGS).update({ link_id: link.id }).eq("organization_id", orgId).eq("id", id);
+      if (linkError) throw new Error("Couldn't save the screening link.");
+      linkUrl = link.url;
+    } catch (e) {
+      await client.from(SCREENINGS).update({ status: "failed", error: "The screening link could not be made." }).eq("id", id);
+      if (e instanceof CandidateActionError && e.status === 503) return { status: "skipped", note: SCREENING_MIGRATION_MESSAGE };
+      return { status: "failed", note: "The screening link could not be made. Try again." };
+    }
   }
   const sent = await sendQuestions(settings, ctx, by.name, linkUrl, send);
   const now = new Date().toISOString();
   // Uncertain delivery keeps the claim: another click must not send the same message again.
-  const { error: savedError } = await client.from(SCREENINGS).update(sent.ok ? { status: "sent", sent_at: now, error: null } : { status: sent.uncertain ? "sending" : "failed", error: sent.note }).eq("organization_id", orgId).eq("id", id);
+  const { error: savedError } = await client.from(SCREENINGS).update(sent.ok ? { status: "sent", sent_at: now, error: null } : { status: sent.uncertain ? "sending" : "failed", error: sent.note }).eq("organization_id", orgId).eq("id", id).eq("status","sending");
   if (savedError) throw new CandidateActionError(500, "Check WhatsApp delivery before retrying: the screening status could not be saved.");
-  await logMessage(client,orgId,{candidateId:a.candidateId,channel:'whatsapp',kind:'screening',sourceRef:`q-${id}`,by:by.name,senderId:by.id,...sent});
+  await logMessage(client,orgId,{candidateId:a.candidateId,channel:'whatsapp',kind:'screening',sourceRef:a.resend ? undefined : `q-${id}`,by:by.name,senderId:by.id,...sent});
   if (sent.ok) {
     await markContacted(client, orgId, a.candidateId);
     await recordAction(client, orgId, by, {
@@ -128,7 +148,7 @@ export async function startScreening(client: SupabaseClient, orgId: string, by: 
 /** The screening's place in the pipeline: when someone moves to HR's screening stage, the questions go (if switched on). */
 export async function onStageMove(client: SupabaseClient, orgId: string, by: Actor, positionId: string, member: { id: string; candidateId: string; applicationId: string | null; stage: string }, send?: ScreeningSender): Promise<ScreeningResult | null> {
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach.screening;
-  if (!settings.enabled || member.stage !== settings.stageKey) return null;
+  if (!settings.enabled || !["screening_pending","screening"].includes(member.stage)) return null;
   return startScreening(client, orgId, by, { positionId, candidateId: member.candidateId, applicationId: member.applicationId, memberId: member.id }, send);
 }
 
@@ -153,7 +173,7 @@ export async function runScreeningJobs(client: SupabaseClient, orgId: string, se
       client.from("candidate_position_members").select("stage").eq("organization_id", orgId).eq("id", row.member_id).is("deleted_at", null).maybeSingle(),
       client.from("recruitment_application_links").select("token, disabled_at").eq("organization_id", orgId).eq("id", row.link_id).maybeSingle(),
     ]);
-    if (member?.stage !== settings.screening.stageKey || !link || link.disabled_at) continue;
+    if (!["screening","screening_pending"].includes(member?.stage) || !link || link.disabled_at) continue;
     const hours = workingHoursBetween(new Date(row.sent_at), now, settings.holidays);
     if (hours >= settings.screening.noResponseAfterHours) {
       const { data: claimed } = await client.from(SCREENINGS).update({ status: "no_response", no_response_at: now.toISOString() }).eq("id", row.id).eq("status", "sent").select("id");
@@ -175,7 +195,7 @@ export async function runScreeningJobs(client: SupabaseClient, orgId: string, se
     const { data: stamped } = await client.from(SCREENINGS).update({ [step]: now.toISOString(), ...(step === "chased_48_at" && !row.chased_24_at ? { chased_24_at: now.toISOString() } : {}) }).eq("id", row.id).is(step, null).select("id");
     if (!(stamped ?? []).length) continue;
     const { applicationUrl } = await import("./applications");
-    const r = await sendQuestions(settings, ctx, row.sent_by_name, applicationUrl(token), send);
+    const r = await sendQuestions(settings, ctx, row.sent_by_name, applicationUrl(token), send, "screening_reminder");
     await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'whatsapp',kind:'screening_reminder',by:row.sent_by_name,senderId:row.sent_by,...r});
     if (r.ok) chased += 1;
   }
@@ -193,6 +213,7 @@ export async function organisationsWithScreenings(client: SupabaseClient): Promi
 
 export type ScreeningStatus = "sending" | "sent" | "failed" | "answered" | "no_response";
 export interface ScreeningView {
+  editor?: import("./screening-questions").PositionScreening;
   review?: ScreeningReview | null;
   positionId: string; positionTitle: string; location: string | null; stage: string | null; jd: string | null;
   /** Owner 2026-11-25: the questions for this position (its own after the standard ones, when it has any). */
@@ -212,21 +233,23 @@ export async function screeningViews(client: SupabaseClient, orgId: string, cand
   const ms = (members ?? []) as { id: string; position_id: string; stage: string | null }[];
   if (!ms.length) return { questions: screeningForm(settings).fields, views: [] };
   const [{ data: positions }, screenings, reviews] = await Promise.all([
-    client.from("candidate_positions").select("id, title, location, summary, jd_text, screening_fields").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id))
+    client.from("candidate_positions").select("id, title, location, summary, jd_text, screening_fields, screening_questionnaire").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id))
       .then((r) => (r.error ? client.from("candidate_positions").select("id, title, location, summary, jd_text").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id)) : r)),
-    client.from(SCREENINGS).select("id, position_id, status, error, sent_at, sent_by_name, answered_at, answers, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }),
+    client.from(SCREENINGS).select("id, position_id, status, error, sent_at, sent_by_name, answered_at, answers, question_snapshot, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }),
     screeningReviews(client, orgId, undefined, candidateId),
   ]);
-  const rows = (screenings.error ? [] : (screenings.data ?? [])) as { id: string; position_id: string; status: ScreeningStatus; error: string | null; sent_at: string | null; sent_by_name: string | null; answered_at: string | null; answers: Record<string, string | number | null> | null }[];
+  const rows = (screenings.error ? [] : (screenings.data ?? [])) as { id: string; position_id: string; status: ScreeningStatus; question_snapshot?: ApplicationField[]; error: string | null; sent_at: string | null; sent_by_name: string | null; answered_at: string | null; answers: Record<string, string | number | null> | null }[];
   const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : typeof v === "string" ? v : null);
-  const views = ((positions ?? []) as { id: string; title: string; location: string | null; summary: string | null; jd_text: string | null; screening_fields?: ApplicationField[] | null }[]).map((p) => {
+  const views = ((positions ?? []) as { id: string; title: string; location: string | null; summary: string | null; jd_text: string | null; screening_fields?: ApplicationField[] | null; screening_questionnaire?: ApplicationField[] | null }[]).map((p) => {
     const s = rows.find((r) => r.position_id === p.id) ?? null;
     return {
       positionId: p.id, positionTitle: p.title, location: p.location, stage: ms.find((m) => m.position_id === p.id)?.stage ?? null,
       review: reviews.get(ms.find(m => m.position_id === p.id)!.id) ?? null,
       jd: [p.summary, p.jd_text].filter((x): x is string => Boolean(x && x.trim())).join("\n\n").slice(0, 20_000) || null,
       // Owner 2026-11-25: this position's questions (its own after the standard ones, when it has any).
-      questions: questionsFor(settings, Array.isArray(p.screening_fields) && p.screening_fields.length ? p.screening_fields : null),
+      editor: {standard:settings.screening.fields.filter(f=>f.target),fallback:settings.screening.fields,own:p.screening_fields ?? [],
+        fields:p.screening_questionnaire ?? questionsFor(settings,p.screening_fields ?? null),max:settings.screening.maxQuestions,hasJd:!!(p.jd_text || p.summary)},
+      questions: s?.question_snapshot ?? p.screening_questionnaire ?? questionsFor(settings, Array.isArray(p.screening_fields) && p.screening_fields.length ? p.screening_fields : null),
       screening: s ? { id: s.id, status: s.status, error: s.error, sentAt: iso(s.sent_at), sentByName: s.sent_by_name, answeredAt: iso(s.answered_at), answers: s.answers } : null,
     };
   });

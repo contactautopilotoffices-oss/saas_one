@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 /**
  * The assignment stage (owner 2026-11-24, from the 23 Nov HR meeting; migration
  * 20261124000004):
@@ -46,6 +47,7 @@ async function person(client: SupabaseClient, orgId: string, candidateId: string
 }
 
 async function whatsapp(settings: OutreachSettings, templateId: string, p: Person, values: Record<string, string | null>, send: Sender): Promise<{ ok: boolean; note: string | null;templateId?:string;content?:string;recipient?:string }> {
+  if (!channelEnabled(settings,'assignment','whatsapp')) return {ok:false,note:'Assignment WhatsApp notifications are disabled in HR Configs.'};
   const t = settings.templates.find((x) => x.id === templateId && x.channel === "whatsapp");
   if (!t) return { ok: false, note: "The WhatsApp template is missing (Recruitment → Outreach)." };
   if (!p.phoneKey) return { ok: false, note: "No valid Indian mobile number on record." };

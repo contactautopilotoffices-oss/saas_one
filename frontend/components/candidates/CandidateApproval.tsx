@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { AlertTriangle, CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
 import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
-import { CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
+import { approvedPayIssue, ctcTotals, CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
 import type { approvalLetter } from '@/backend/lib/candidates/candidate-approval';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
 import { useReviewerAccess } from './useReviewerAccess';
@@ -90,6 +90,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
         {data && position && [position].map(p => {
             const packet = p.packet;
             const savedDraft = packet?.salaryDraft;
+            const payIssue = savedDraft ? approvedPayIssue(packet.details, ctcTotals(savedDraft.lines)) : '';
             const canEdit = packet?.state === 'approved' && ['approval_granted', 'salary_pending', 'salary_completed'].includes(p.stage)
                 && (!p.loi || !['released', 'accepted', 'joined'].includes(p.loi.status));
             const upcomingMeetingAt = packet?.meetingAt && Date.parse(packet.meetingAt) > readAt ? packet.meetingAt : null;
@@ -132,6 +133,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                     {packet.meetingAt && <span>{meetingTime(packet.meetingAt)} IST</span>}
                     <a href={packet.meetingUrl} className={BTN_PRIMARY} target="_blank" rel="noreferrer">Join salary discussion</a>
                 </p>}
+                {payIssue && <p role="alert" className="text-sm text-error">{payIssue} Edit the salary draft to continue.</p>}
                 {savedDraft ? <div className="space-y-2">
                     <p className="text-sm font-medium">Salary draft saved · {formatDateTime(savedDraft.savedAt)}</p><SalaryTotals lines={savedDraft.lines} />
                 </div> : packet?.breakup && ctcSnapshot(packet.breakup) && <SalaryTotals lines={packet.breakup} />}
@@ -152,9 +154,9 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                 {sharedLink?.memberId === p.memberId && p.stage === 'approval_granted' && <p className="flex flex-wrap items-center gap-2 break-all text-sm"><a href={sharedLink.url} className="text-primary underline" target="_blank" rel="noreferrer">Open the salary discussion link</a><CopyButton value={sharedLink.url} label="Copy salary discussion link" /></p>}
                 <div className="flex flex-wrap gap-2">
                     {canEdit && <button type="button" className={action ? BTN_SECONDARY : BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: 'calculate' })}>{savedDraft ? 'Edit salary draft' : 'Open CTC calculator'}</button>}
-                    {action && !(action === 'request' && needsChanges) && <button type="button" className={BTN_PRIMARY} disabled={action === 'share' && !savedDraft || action === 'loi' && !savedDraft && !packet?.breakup}
+                    {action && !(action === 'request' && needsChanges) && <button type="button" className={BTN_PRIMARY} disabled={!!payIssue && (action === 'share' || action === 'loi') || action === 'share' && !savedDraft || action === 'loi' && !savedDraft && !packet?.breakup}
                         onClick={() => setOpen({ memberId: p.memberId, step: action })}>{actionLabel}</button>}
-                    {p.stage === 'salary_pending' && packet?.salaryResponse === 'agreed' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
+                    {p.stage === 'salary_pending' && packet?.salaryResponse === 'agreed' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null || !!payIssue} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
                 </div>
                 {open?.memberId === p.memberId && (open.step === action || open.step === 'calculate' && canEdit) && <WorkflowForm key={`${p.memberId}:${open.step}:${open.testReview?.id ?? packet?.id}`} orgId={orgId} record={record}
                     position={p} fields={data.fields ?? DEFAULT_APPROVAL_FORM} ctcFields={data.ctcFields ?? DEFAULT_CTC_FORM} step={open.step} testReview={open.testReview}

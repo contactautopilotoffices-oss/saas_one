@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowCopy } from './workflow-email';
 import { loadRecruitmentConfig } from './requisitions';
 import { randomUUID } from 'node:crypto';
@@ -48,6 +49,8 @@ export async function sendAssessment(db: SupabaseClient, orgId: string, by: Acto
   if (!test) throw new CandidateActionError(404, 'This assessment is unavailable. Choose an active assessment from your organisation.');
   if (await loadBlacklist(db, orgId, record.candidateId)) throw new CandidateActionError(409, 'This candidate is blacklisted. No invitation will be sent.');
   const phone = parsePhone(record.phone).key;
+  const { outreach } = await loadRecruitmentConfig(db, orgId);
+  if (!channelEnabled(outreach,'assessment',s.channel)) throw new CandidateActionError(409,'This assessment channel is disabled in HR Configs.');
   const recipient = s.channel === 'email' ? record.email : phone ? `91${phone}` : null;
   if (!recipient || (s.channel === 'email' && !z.string().email().safeParse(recipient).success)) throw new CandidateActionError(400, s.channel === 'email' ? 'Add a valid candidate email first.' : 'Add a valid Indian mobile number first.');
   if (s.channel === 'email' && !s.connectionId) throw new CandidateActionError(400, 'Choose a connected recruitment mailbox.');
@@ -75,7 +78,6 @@ export async function sendAssessment(db: SupabaseClient, orgId: string, by: Acto
   let error: string | null = null;
   try {
     if (s.channel === 'email') {
-      const { outreach } = await loadRecruitmentConfig(db, orgId);
       const copy = workflowCopy(outreach, 'email_assessment', { event_subject: `Assessment: ${test.title}`,
         event_details: assessmentMessage(record.fullName, test), candidate_name: record.fullName, role: record.role, action_link: test.url });
       const result = await senders.email({ id: mailId!, connectionId: s.connectionId!, candidateId: record.candidateId,

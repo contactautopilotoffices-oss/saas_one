@@ -121,7 +121,6 @@ export async function recordHiringManagerDecision(client: SupabaseClient, orgId:
   if (input.proposedCtc && (input.decision !== "select" || reviewStage !== "final_select")) {
     throw new CandidateActionError(400, "Propose CTC when recording final selection.");
   }
-  let screeningNoteMissing = false;
   if (input.decision !== "feedback") {
     const target = input.decision === "hold" && managerTargets(reviewStage) ? "on_hold" : managerTargets(reviewStage)?.[input.decision as "select" | "reject"];
     if (!target) throw new CandidateActionError(409, "This stage is not waiting for a hiring manager decision.");
@@ -135,15 +134,14 @@ export async function recordHiringManagerDecision(client: SupabaseClient, orgId:
         await requireCompletedInterviews(client, orgId, input.positionId, m.candidate_id);
       }
     }
-    const moved = await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
-    screeningNoteMissing = Boolean(moved.screeningNoteMissing);
+    await moveMember(client, orgId, by, input.positionId, input.memberId, target, input.note || null, input.expectedStage);
   }
   await recordAction(client, orgId, by, {
     candidateId: m.candidate_id, applicationId: m.application_id, positionId: input.positionId, action: "remark",
     toValue: input.proposedCtc ? `Hiring manager proposed ₹${input.proposedCtc.toLocaleString("en-IN")} annual CTC` : "Hiring manager review",
     remark: input.note || null, meta: { kind: "hiring_manager_review", memberId: m.id, reviewStage, decision: input.decision, proposedCtc: input.proposedCtc ?? null },
   });
-  return { screeningNoteMissing };
+  return { screeningNoteMissing: false };
 }
 
 export async function departmentHiringSummary(client: SupabaseClient, orgId: string, userId: string) {

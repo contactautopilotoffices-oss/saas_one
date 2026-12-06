@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
@@ -13,7 +13,10 @@ test('Tech can preview, discard and save a company directory and its notificatio
     stdin: {
       contents: `import React from 'react';import {createRoot} from 'react-dom/client';
       import Settings from './frontend/components/admin/HrWorkflowSettings';
-      createRoot(document.querySelector('main')).render(<Settings orgId="company" />);`,
+      import Approvals from './frontend/components/candidates/ApprovalSettings';
+      import { defaultForm } from './backend/lib/candidates/request-form';
+      window.defaultForm = defaultForm;
+      createRoot(document.querySelector('main')).render(<Settings orgId="company" approvalSettings={<Approvals orgId="company"/>}/>);`,
       loader: 'tsx',
       resolveDir: process.cwd(),
     },
@@ -25,7 +28,7 @@ test('Tech can preview, discard and save a company directory and its notificatio
   });
   const styles = (await readFile('app/globals.css', 'utf8')).replace(
     '@import "tailwindcss";',
-    '@import "tailwindcss" source(none);\n@source "../frontend/components/admin";\n@source "../frontend/components/recruitment/workspace";',
+    '@import "tailwindcss" source(none);\n@source "../frontend/components/admin";\n@source "../frontend/components/candidates";\n@source "../frontend/components/recruitment/workspace";',
   );
   const { css } = await postcss([tailwind()]).process(styles, { from: resolve('app/globals.css') });
   const browser = await chromium.launch({
@@ -35,6 +38,9 @@ test('Tech can preview, discard and save a company directory and its notificatio
   });
   try {
     const page = await browser.newPage();
+    const out = process.env.REQUISITION_SCREENSHOTS;
+    if (out) await mkdir(out, {recursive:true});
+    const snap = async (file) => { if (out) await page.screenshot({path:resolve(out,file),fullPage:true}); };
     const errors = [];
     page.on('pageerror', (err) => errors.push(err.message));
     const people = Array.from({ length: 250 }, (_, i) => ({
@@ -52,7 +58,32 @@ test('Tech can preview, discard and save a company directory and its notificatio
     }));
     let snapshot = { people, revision: 'a'.repeat(32), grants: [], hrReviewerIds: ['u8'], heads: [], rules: null },
       writes = 0;
+    let formSnapshot, formWrites = 0;
+    let channelSnapshot = {settings:{},version:0};
+    const directors = ['Saniel Golechha','Rushabh Shah'].map((name,i)=>({id:'director'+i,name,role:'staff',department:'Management'}));
     await page.route('http://app.test/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if(path === '/api/recruitment/settings') return route.fulfill({json:{canConfigure:true,
+        config:{hrHead:{userId:null,backupUserId:null},director:{userId:null,backupUserId:null},directorCtcLevel:1200000,targetDays:21},
+        pools:{hr:[],directors}}});
+      if (path === '/api/recruitment/notification-settings') {
+        if (route.request().method() === 'PATCH') {
+          const body = route.request().postDataJSON();
+          assert.equal(body.version, channelSnapshot.version);
+          channelSnapshot = {settings:body.settings,version:body.version+1};
+        }
+        return route.fulfill({json:channelSnapshot});
+      }
+      if (path === '/api/recruitment/form-settings') {
+        if (!formSnapshot) formSnapshot={settings:await page.evaluate(()=>window.defaultForm),version:0};
+        if (route.request().method()==='PATCH'){
+          const body=route.request().postDataJSON();
+          assert.equal(body.version,formSnapshot.version);
+          formSnapshot={settings:body.settings,version:body.version+1};
+          formWrites++;
+        }
+        return route.fulfill({json:formSnapshot});
+      }
       if (route.request().url().includes('/api/recruitment/org-workflow')) {
         if (route.request().method() === 'PATCH') {
           const { changes } = route.request().postDataJSON();
@@ -103,7 +134,7 @@ test('Tech can preview, discard and save a company directory and its notificatio
     assert.equal(await page.getByRole('checkbox', { name: 'Directors In-app', exact: true }).isDisabled(), true);
     assert.equal(writes, 0);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await page.getByText('All changes saved', { exact: true }).waitFor();
+    await page.getByRole('status').filter({hasText:'All changes saved'}).waitFor();
     assert.equal(writes, 1);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Organisation', exact: true }).click();
@@ -111,6 +142,48 @@ test('Tech can preview, discard and save a company directory and its notificatio
     await page.getByRole('heading', { name: 'Employee 12', exact: true }).waitFor();
     assert.equal(await grant.isChecked(), true);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({width:1440,height:940});
+    await page.getByRole('button',{name:'Form settings',exact:true}).click();
+    const editor=page.getByRole('region',{name:'Requisition form settings'});
+    const label=editor.getByRole('textbox',{name:'Label for location'});
+    await label.waitFor();
+    await snap('01-form-settings.png');
+    await label.fill('Work city');
+    await editor.getByRole('button',{name:'Discard'}).click();
+    assert.equal(await label.inputValue(),'City');
+    await label.fill('Work city');
+    await editor.getByRole('button',{name:'Move Work city up'}).click();
+    await editor.getByRole('button',{name:'Industry',exact:true}).click();
+    await editor.getByLabel('Paste options').fill('Retail\nCommercial Property Services\nWorkplace Operations\nworkplace operations');
+    await editor.getByText('2 to add',{exact:true}).waitFor();
+    assert.equal(formWrites,0);
+    await snap('02-dropdown-import.png');
+    await editor.getByRole('button',{name:'Save',exact:true}).click();
+    await editor.getByText('All changes saved',{exact:true}).waitFor();
+    assert.equal(formWrites,1);
+    assert.deepEqual(formSnapshot.settings.industry.slice(-2),['Commercial Property Services','Workplace Operations']);
+    assert.equal(formSnapshot.settings.fields[1].label,'Work city');
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.setViewportSize({width:1440,height:940});
+    await page.getByRole('button',{name:'Notifications',exact:true}).click();
+    const channels = page.getByRole('region',{name:'HRMS notification channels'});
+    const toggle = channels.getByRole('switch',{name:'Sent back for changes Email',exact:true});
+    await toggle.click();
+    assert.equal(channelSnapshot.version,0);
+    await channels.getByRole('button',{name:'Discard',exact:true}).click();
+    assert.equal(await toggle.getAttribute('aria-checked'),'true');
+    await toggle.click();
+    await channels.getByRole('button',{name:'Save channels'}).click();
+    await channels.getByText('Channel settings saved').waitFor();
+    assert.deepEqual(channelSnapshot.settings,{request_sent_back:['email']});
+    if(out) await channels.screenshot({path:resolve(out,'hrms-notification-channels.png')});
+    const primary=page.locator('#appr-director-userId'), backup=page.locator('#appr-director-backupUserId');
+    await primary.selectOption('director0');
+    await backup.selectOption('director1');
+    await primary.scrollIntoViewIfNeeded();
+    const directorCard=primary.locator('xpath=ancestor::*[.//select[@id="appr-director-backupUserId"]][1]/..');
+    if(out)await directorCard.screenshot({path:resolve(out,'04-director-picker.png')});
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

@@ -20,7 +20,7 @@ export async function GET(request: Request, { params }: Params) {
   const limited = rateLimited("calls", auth.user.id, CALL_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ call: await getCall(auth.admin, auth.orgId, id) });
+    return NextResponse.json({ call: await getCall(auth.admin, auth.orgId, id,undefined,auth.user.id) });
   } catch (error) {
     return errorResponse(error, "Couldn't load the call");
   }
@@ -53,7 +53,7 @@ export async function PATCH(request: Request, { params }: Params) {
   const limited = rateLimited("calls", auth.user.id, CALL_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ call: await setCallRound(auth.admin, auth.orgId, id, body.round) });
+    return NextResponse.json({ call: await setCallRound(auth.admin, auth.orgId, id, body.round, auth.user.id) });
   } catch (error) {
     return errorResponse(error, "Couldn't change the round");
   }

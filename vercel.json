@@ -4,6 +4,10 @@
   },
   "crons": [
     {
+      "path": "/api/cron/recruitment-matching",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/hr-exit-management",
       "schedule": "* * * * *"
     },

@@ -1,3 +1,4 @@
+import { assignedRecruiters } from "./assigned-recruiters";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { loadRecruitmentConfig } from "./requisitions";
 import { allRows } from "./paged-rows";
@@ -55,7 +56,7 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
   const byPosition = <T extends { eq(column: string, value: string): T }>(query: T) => positionId ? query.eq("position_id", positionId) : query;
   const [positions, entries, offers, requests, interviews, cards, moves, requestEvents, offerEvents, { stages }] = await Promise.all([
     allRows<Position>((a, b) => {
-      let q = select("candidate_positions", "id, title, department, location, recruiter_id, created_at, closed_at, target_days").is("deleted_at", null).lt("created_at", end);
+      let q = select("candidate_positions", "id, title, department, location, recruiter_ids, recruiter_id, created_at, closed_at, target_days").is("deleted_at", null).lt("created_at", end);
       if (positionId) q = q.eq("id", positionId);
       return q.order("id").range(a, b);
     }),
@@ -73,7 +74,7 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
       .in("action", ["proposed", "resubmitted", "breakup_edited", "approved", "dropped"]).lt("created_at", end).order("id").range(a, b)),
     loadStages(client, orgId),
   ]);
-  const userIds = [...new Set(positions.flatMap(p => p.recruiter_id ? [p.recruiter_id] : []))];
+  const userIds = [...new Set(positions.flatMap(assignedRecruiters))];
   const names = new Map<string, string>();
   for (let i = 0; i < userIds.length; i += 100) {
     const { data, error } = await client.from("users").select("id, full_name").in("id", userIds.slice(i, i + 100));
@@ -81,7 +82,7 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
     for (const user of data ?? []) if (user.full_name) names.set(user.id, user.full_name);
   }
   const positionOf = new Map(positions.map(p => [p.id, p]));
-  const recruiterOf = (p: Position | undefined) => p?.recruiter_id ? names.get(p.recruiter_id) ?? NOT_RECORDED : UNASSIGNED;
+  const recruiterOf = (p: Position | undefined) => p?.recruiter_id ? assignedRecruiters(p).map(id => names.get(id) ?? NOT_RECORDED).join(", ") : UNASSIGNED;
   const approved = new Map(requests.map(r => [r.id, r]));
   const approvedPosition = new Map(requests.filter(r => r.position_id).sort((a, b) => Date.parse(a.decided_at) - Date.parse(b.decided_at)).map(r => [r.position_id, r]));
   const orderedEntries = new Map<string, Entry[]>();
@@ -243,6 +244,10 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
       return (last ? stageOf(last) : firstStage(stages))?.kind === "progress";
     }).length,
   })).sort((a, b) => b.workingDaysOpen - a.workingDaysOpen);
+  const workloads = openRoles.flatMap(role => {
+    const recruiters = assignedRecruiters(positionOf.get(role.id) ?? null);
+    return (recruiters.length ? recruiters.map(id=>names.get(id) ?? NOT_RECORDED) : [UNASSIGNED]).map(recruiter => ({role,recruiter}));
+  });
   return {
     from: start, to: end, openRoles, funnel,
     positions: positions.filter(p => !wasBeforeEnd(p.closed_at) || pipelines.has(p.id))
@@ -266,7 +271,7 @@ export async function recruitmentReport(client: SupabaseClient, orgId: string, f
       approvalTurnaround: { requisitionHours: avg(reqApprovals.map(r => r.hours)), requisitions: reqApprovals.length, offerHours: avg(offerApprovals.map(r => r.hours)), offers: offerApprovals.length },
       approvalByApprover: grouped([...reqApprovals, ...offerApprovals], ({ kind, approver }) => ({ kind, approver }), r => r.hours)
         .map(g => ({ ...g.label, hours: avg(g.values), count: g.values.length })),
-      recruiterLoad: [...new Set(openRoles.map(r => r.recruiter))].map(recruiter => { const rows = openRoles.filter(r => r.recruiter === recruiter); return {
+      recruiterLoad: [...new Set(workloads.map(r => r.recruiter))].map(recruiter => { const rows = workloads.filter(r => r.recruiter === recruiter).map(r=>r.role); return {
         recruiter, openRoles: rows.length, inPipeline: rows.reduce((n, r) => n + r.candidates, 0), ageing: rows.filter(r => r.workingDaysOpen > r.targetDays).length,
       }; }).sort((a, b) => b.inPipeline - a.inPipeline),
     },

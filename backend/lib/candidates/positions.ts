@@ -13,6 +13,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
+import { assignedRecruiters } from "./assigned-recruiters";
 import { cleanRemark, namesOf, recordAction, type Actor } from "./actions";
 import { MAX_JD_LENGTH } from "./config";
 import { parseFilters } from "./filter-search";
@@ -25,7 +26,6 @@ import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
 import { loadStages } from "./stages";
-import { screeningNoteMissing } from "./screening-review";
 import { loadRecruitmentConfig } from "./requisitions";
 import { workingDaysBetween } from "./workdays";
 import {
@@ -36,7 +36,7 @@ import {
 // The Position / PositionMember shapes are in types.ts (pure, shared with the client).
 export { type Position, type PositionMember, type Stage } from "./types";
 
-const POSITION_COLUMNS = "id, title, department, location, jd_file_name, filters, prefer, status, target_days, recruiter_id, created_at, updated_at, closed_at";
+const POSITION_COLUMNS = "id, title, department, location, jd_file_name, filters, prefer, status, target_days, recruiter_id, recruiter_ids, created_at, updated_at, closed_at";
 /** The job's details (migration 20261116000005, owner 2026-11-16); read and written only once the migration is applied. */
 const DETAIL_COLUMNS = ", designation, employment_type, openings, hiring_manager, priority, education, budget_min_inhand, budget_max_inhand, summary, interview_rounds";
 const DETAIL_KEYS = ["designation", "employment_type", "openings", "hiring_manager", "priority", "education", "budget_min_inhand", "budget_max_inhand", "summary"];
@@ -66,7 +66,8 @@ const emptyCounts = (): Record<Stage, number> => ({});
 function toPosition(row: Record<string, unknown>, counts: Record<Stage, number>, withText = false, names: Map<string, string | null> = new Map(), holidays: readonly string[] = []): Position {
   return {
     recruiterId: (row.recruiter_id as string | null) ?? null,
-    recruiterName: row.recruiter_id ? (names.get(row.recruiter_id as string) ?? null) : null,
+    recruiterIds: assignedRecruiters(row),
+    recruiterName: assignedRecruiters(row).map(id => names.get(id)).filter(Boolean).join(", ") || null,
     id: row.id as string,
     title: row.title as string,
     department: (row.department as string | null) ?? null,
@@ -132,7 +133,7 @@ export async function listPositions(client: SupabaseClient, orgId: string, statu
   const query = (columns: string) => {
     let q = client.from("candidate_positions").select(columns).eq("organization_id", orgId).is("deleted_at", null);
     if (status !== "all") q = q.eq("status", status);
-    if (ownerId) q = q.or(`recruiter_id.eq.${ownerId},and(recruiter_id.is.null,created_by.eq.${ownerId})`);
+    if (ownerId) q = q.or(`recruiter_ids.cs.{${ownerId}},and(recruiter_id.is.null,created_by.eq.${ownerId})`);
     return q.order("status", { ascending: true }).order("created_at", { ascending: false }).order("id");
   };
   const read = async (columns: string) => {
@@ -152,7 +153,7 @@ export async function listPositions(client: SupabaseClient, orgId: string, statu
     const ids = batch.map(r => r.id as string);
     const [activity, names, jds] = await Promise.all([
       includeActivity ? positionActivity(client, orgId, ids) : null,
-      namesOf(client, batch.map(r => r.recruiter_id as string).filter(Boolean)),
+      namesOf(client, batch.flatMap(assignedRecruiters)),
       jdLinksFor(client, orgId, ids),
     ]);
     positions.push(...batch.map(row => ({
@@ -193,7 +194,7 @@ export async function getPosition(client: SupabaseClient, orgId: string, id: str
     .select("role_title, department, location, positions, qualification, required_skills, good_to_have_skills, min_experience_years, max_experience_years, budget_min_ctc, budget_max_ctc")
     .eq("organization_id", orgId).eq("status", "approved").is("deleted_at", null);
   const [counts, names, jds, request] = await Promise.all([
-    countsFor(client, orgId, [id]), namesOf(client, [row.recruiter_id as string].filter(Boolean)), jdLinksFor(client, orgId, [id]),
+    countsFor(client, orgId, [id]), namesOf(client, assignedRecruiters(row)), jdLinksFor(client, orgId, [id]),
     (row.requisition_id ? approved.eq("id", row.requisition_id) : approved.eq("position_id", id).order("decided_at", { ascending: false, nullsFirst: false }).limit(1)).maybeSingle(),
   ]);
   if (request.error && (row.requisition_id || !missingRelation(request.error))) fail("read the approved hiring request", request.error);
@@ -206,6 +207,7 @@ export async function getPosition(client: SupabaseClient, orgId: string, id: str
 const text = (max: number) => z.string().trim().max(max);
 const nullableText = (max: number) => text(max).nullable().optional();
 const rupees = z.number().int().min(0).max(10_000_000).nullable().optional();
+const recruiterId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "Pick the recruiter from the list.");
 const PositionInput = z.object({
   title: text(120).min(1, "Give the position a title."),
   department: text(80).nullable().optional(),
@@ -227,7 +229,8 @@ const PositionInput = z.object({
   summary: nullableText(2000),
   interviewRounds: z.array(text(60).min(1)).max(12).refine(xs => new Set(xs.map(x => x.toLowerCase())).size === xs.length, "Keep each interview round once.").optional(),
   // Owner 2026-11-21: who recruits for it (null: nobody yet). The route checks the person is in the HR team.
-  recruiterId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, "Pick the recruiter from the list.").nullable().optional(),
+  recruiterIds: z.array(recruiterId).optional(),
+  recruiterId: recruiterId.nullable().optional(),
 });
 
 function positionColumns(input: z.infer<typeof PositionInput>, partial: boolean): Record<string, unknown> {
@@ -256,6 +259,7 @@ function positionColumns(input: z.infer<typeof PositionInput>, partial: boolean)
   if (input.budgetMinInhand !== undefined) out.budget_min_inhand = input.budgetMinInhand;
   if (input.budgetMaxInhand !== undefined) out.budget_max_inhand = input.budgetMaxInhand;
   if (input.summary !== undefined) out.summary = input.summary || null;
+  if (input.recruiterIds !== undefined) out.recruiter_ids = [...new Set(input.recruiterIds)];
   if (input.recruiterId !== undefined) out.recruiter_id = input.recruiterId;
   return out;
 }
@@ -297,14 +301,18 @@ export async function updatePosition(client: SupabaseClient, orgId: string, id: 
   if (b.status === "closed") { columns.status = "closed"; columns.closed_at = now; }
   else if (b.status === "open") { columns.status = "open"; columns.closed_at = null; }
   else if (b.status !== undefined) throw new CandidateActionError(400, "A position is open or closed.");
-  const run = (values: Record<string, unknown>, select: string) =>
-    client.from("candidate_positions").update({ updated_by: by?.id ?? null, ...values, updated_at: now }).eq("organization_id", orgId).eq("id", id).is("deleted_at", null).select(select).maybeSingle();
+  const run = (values: Record<string, unknown>, select: string) => {
+    let query = client.from("candidate_positions").update({ updated_by: by?.id ?? null, ...values, updated_at: now }).eq("organization_id", orgId).eq("id", id).is("deleted_at", null);
+    if (b.expectedUpdatedAt && parsed.data.recruiterIds) query = query.eq("updated_at", b.expectedUpdatedAt).eq("status", "open");
+    return query.select(select).maybeSingle();
+  };
   let { data, error } = await run(columns, POSITION_COLUMNS + DETAIL_COLUMNS);
   if (error && detailsMissing(error)) ({ data, error } = await run(withoutDetails(columns), POSITION_COLUMNS));
   if (error) fail("save the position", error);
+  if (!data && b.expectedUpdatedAt) throw new CandidateActionError(409, "The position changed. Reload before assigning recruiters.");
   if (!data) throw new CandidateActionError(404, "That position no longer exists.");
   const row = data as unknown as Record<string, unknown>;
-  const [counts, names] = await Promise.all([countsFor(client, orgId, [id]), namesOf(client, [row.recruiter_id as string].filter(Boolean))]);
+  const [counts, names] = await Promise.all([countsFor(client, orgId, [id]), namesOf(client, assignedRecruiters(row))]);
   return toPosition(row, counts.get(id) ?? emptyCounts(), false, names, outreach.holidays);
 }
 
@@ -543,19 +551,6 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
   }
   const [row] = applicationId ? await getRecordRows(client, orgId, [applicationId]) : [];
   const member = toMember(data as Record<string, unknown>, row ? toRecord(row) : null, new Map([[by.id, by.name]]));
-  if (changed && target.kind === "progress" && why !== "back") {
-    try {
-      const config = await loadRecruitmentConfig(client, orgId);
-      const screening = findStage(stages, config.outreach.screening.stageKey) ?? findStage(stages, "screening");
-      const boundary = screening ? stages.indexOf(screening) : -1;
-      if (stages.indexOf(target) > Math.max(0, boundary) && target.column !== screening?.column &&
-          await screeningNoteMissing(client, orgId, positionId, candidateId, memberId)) {
-        member.screeningNoteMissing = true;
-      }
-    } catch (error) {
-      console.error("[candidates] could not check the screening stage for a warning", error);
-    }
-  }
   return member;
 }
 

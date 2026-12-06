@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail } from './workflow-email';
 /**
  * The interview page (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000003): /interview/<token>.
@@ -141,6 +142,7 @@ export async function rsvpInterview(client: SupabaseClient, token: string, input
     if (email) {
       try {
         const { outreach } = await loadRecruitmentConfig(client, row.organization_id);
+        if (!channelEnabled(outreach,'rsvp_declined','email')) return answer;
         const mail = workflowEmail(outreach, 'rsvp_declined', `${name} cannot attend the ${row.round ?? ""} interview · ${istWhen(new Date(row.at))}`.replace(/\s+/g, " "),
           `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p><strong>${esc(name)}</strong> said they cannot attend the ${esc(row.round ?? "")} interview on ${esc(istWhen(new Date(row.at)))}.</p>${note ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px">${esc(note)}</p>` : ""}<p>Open the candidate's Interviews tab in Recruitment to reschedule or cancel it.</p></div>`,
           { url: `${APP_URL || deps.appUrl}/${row.organization_id}/recruitment?view=interviews`, label: 'Open interviews' }, { candidate_name: name, round: row.round });

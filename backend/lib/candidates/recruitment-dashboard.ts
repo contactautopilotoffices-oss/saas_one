@@ -1,3 +1,4 @@
+import { assignedRecruiters } from "./assigned-recruiters";
 /**
  * The recruitment dashboard (owner 2026-11-21; spec "Dashboard views": Today for the recruiter, Roles for the HR Head
  * and Director, Funnel for the HR Head). Counts come straight from the records, so they match them exactly (scenario 25).
@@ -57,7 +58,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
   const columnOf = new Map(columns.flatMap((c, i) => c.stages.map((s) => [s.key, i] as const)));
   const byId = new Map(positions.map(p => [p.id, p]));
   const titleOf = new Map(positions.map((p) => [p.id, p.title]));
-  const positionIds = positions.filter(p => !workOnly || !viewer || p.recruiterId === viewer.userId).map(p => p.id);
+  const positionIds = positions.filter(p => !workOnly || !viewer || p.recruiterIds?.includes(viewer.userId)).map(p => p.id);
 
   // Today in India: midnight to midnight IST.
   const ist = new Date(now.getTime() + 5.5 * 3_600_000);
@@ -222,7 +223,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     sources,
   };
   if(viewer){
-    const ownPositions=new Set(positions.filter(p=>p.recruiterId===viewer.userId).map(p=>p.id));
+    const ownPositions=new Set(positions.filter(p=>p.recruiterIds?.includes(viewer.userId)).map(p=>p.id));
     const ownInterviews=new Set(weekRows.filter(r=>r.interviewer_ids.includes(viewer.userId)).map(r=>r.id));
     const ownCards=new Set(cardRows.filter(c=>c.panel_user_id===viewer.userId).map(c=>c.id));
     const ownOffers=new Set(offerRows.filter(o=>o.status==='released'?!!o.position_id&&ownPositions.has(o.position_id):
@@ -262,7 +263,7 @@ export async function interviewsBetween(client: SupabaseClient, orgId: string, f
     for (const p of (people ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
   }
   const [positions, cards, reviewerNames] = await Promise.all([
-    positionIds.length ? client.from("candidate_positions").select("id, title, recruiter_id, created_by, deleted_at").eq("organization_id", orgId).in("id", positionIds) : Promise.resolve({ data: [], error: null }),
+    positionIds.length ? client.from("candidate_positions").select("id, title, recruiter_ids, recruiter_id, created_by, deleted_at").eq("organization_id", orgId).in("id", positionIds) : Promise.resolve({ data: [], error: null }),
     client.from("recruitment_scorecards").select("interview_id, panel_user_id, panel_profile_id, panel_name").eq("organization_id", orgId).in("interview_id", rows.map((r) => r.id)),
     namesOf(client,[...new Set(rows.flatMap(iv=>iv.interviewer_ids))]),
   ]);
@@ -278,7 +279,7 @@ export async function interviewsBetween(client: SupabaseClient, orgId: string, f
     id: r.id, candidateId: r.candidate_id, applicationId: r.application_id, joinPath: /^\/(?:meet\/[a-f0-9-]{36}|guest\/[\w-]{32})$/i.test(r.join_path ?? "") ? r.join_path : null, candidateName: names.get(r.candidate_id) ?? "Candidate",
     positionTitle: position?.title ?? null, round: r.round, at: new Date(r.at).toISOString(),
     mode: r.mode, venue: r.venue, status: r.status, panel: panel.get(r.id) ?? [],
-    ...(manager ? { canManage: manager.all || !!position && !position.deleted_at && (position.recruiter_id ?? position.created_by) === manager.userId } : {}),
+    ...(manager ? { canManage: manager.all || !!position && !position.deleted_at && (position.recruiter_id ? assignedRecruiters(position).includes(manager.userId) : position.created_by === manager.userId) } : {}),
     };
   });
 }

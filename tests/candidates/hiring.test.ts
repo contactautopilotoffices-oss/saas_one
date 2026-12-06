@@ -22,7 +22,7 @@ import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings
 import { loadRecruitmentConfig, saveDepartmentHeads, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { addWorkingDays, DAY, indiaWeekday } from "../../backend/lib/candidates/workdays";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -51,6 +51,7 @@ describe("the hiring flow after booking", () => {
 
   before(async () => {
     db = await freshDb();
+    await installScreeningWorkflow(db);
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     for (const [id, name, email, role] of [[RECRUITER, "Roohi", "roohi@example.com", "hr"], [HR_HEAD, "Anita Verma", "anita@example.com", "hr_head"], [DIRECTOR, "Sunil Mehta", "sunil@example.com", "director"], [PANEL, "Priya Shah", "priya@example.com", "manager"], [PANEL2, "Kunal Rao", "kunal@example.com", "manager"]] as const) {
       await db.query("insert into auth.users (id) values ($1)", [id]);
@@ -63,6 +64,7 @@ describe("the hiring flow after booking", () => {
     const { record } = await createRecord(client, ORG, RECRUITER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accounts Executive" });
     farah = { id: record.id, candidateId: record.candidateId };
     await addMembers(client, ORG, ME, positionId, [farah.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,farah.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", farah.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     // The position came from a hiring request with a budget band of 3 to 4 LPA.
     await db.query("insert into public.recruitment_requisitions (organization_id, role_title, status, budget_min_ctc, budget_max_ctc, position_id, requisition_no) values ($1, 'Accounts Executive', 'approved', 300000, 400000, $2, 'REQ-2026-0009')", [ORG, positionId]);
@@ -226,6 +228,7 @@ describe("the hiring flow after booking", () => {
     await db.query("update public.candidate_positions set status = 'open', openings=2, closed_at = null where id = $1", [positionId]);
     const { record } = await createRecord(client, ORG, RECRUITER, { fullName: "Imran Shaikh", phone: "9876500003", email: "imran@example.com", role: "Accounts Executive" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     // Within-band offers use the HR Head only by default.
     await saveOutreachSettings(client, ORG, DEFAULT_OUTREACH);
@@ -312,7 +315,7 @@ describe("the hiring flow after booking", () => {
       interview: { ...outreach.interview, scorecardTemplateId: templateId },
     });
     await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), /Mark the interview Done/);
-    assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, status, whatsapp), { status: 'done', told: 1 });
+    assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, { status:'done', scorecardChannels:['email','whatsapp'] }, whatsapp), { status: 'done', told: 2 });
     const sentScorecard = ['919876500024', 'hr_interview_scorecard_v1', 'Priya', 'L1', 'Accounts Executive', `https://app.test/score/${cards.get(PANEL)}`];
     assert.deepEqual(messages, [sentScorecard]);
     await assert.rejects(shareScorecard(client, PANEL, cards.get(PANEL), 'whatsapp', whatsapp), /no longer there/);
@@ -322,7 +325,7 @@ describe("the hiring flow after booking", () => {
     await db.query('update users set phone=null where id=$1', [PANEL]);
     await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), /no valid mobile number/);
     assert.equal(messages.length, 2);
-    assert.equal(sent.length, 0);
+    assert.deepEqual(sent.map(message=>message.to),['priya@example.com']);
   });
 });
 import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

@@ -1,3 +1,4 @@
+import { assignedRecruiters } from "./assigned-recruiters";
 import { createHash } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
@@ -70,8 +71,8 @@ export async function analyseMail(db:SupabaseClient,orgId:string,id:unknown,call
   if(message.candidate_id&&!t.owner_locked&&!t.owner_id) {
     const members=await db.from('candidate_position_members').select('position_id').eq('organization_id',orgId).eq('candidate_id',message.candidate_id).is('deleted_at',null);emailDb(members.error);
     if(members.data?.length) {
-      const positions=await db.from('candidate_positions').select('recruiter_id').eq('organization_id',orgId).in('id',members.data.map(m=>m.position_id)).eq('status','open').is('deleted_at',null);emailDb(positions.error);
-      const owners=[...new Set(positions.data?.flatMap(p=>p.recruiter_id?[p.recruiter_id as string]:[]))];
+      const positions=await db.from('candidate_positions').select('recruiter_ids,recruiter_id').eq('organization_id',orgId).in('id',members.data.map(m=>m.position_id)).eq('status','open').is('deleted_at',null);emailDb(positions.error);
+      const owners=[...new Set(positions.data?.flatMap(assignedRecruiters))];
       if(owners.length===1&&await canManageRecruitmentIntegration(owners[0],orgId,db)) {
         const assigned=await db.from('recruitment_mail_tasks').update({owner_id:owners[0]}).eq('organization_id',orgId).eq('id',t.id).eq('version',t.version).eq('owner_locked',false);emailDb(assigned.error);
       }

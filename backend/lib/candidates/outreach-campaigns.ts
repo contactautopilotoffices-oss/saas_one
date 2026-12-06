@@ -1,12 +1,11 @@
+import { channelEnabled } from "./hrms-notifications";
 import { emailLayout, textHtml } from './workflow-email';
 import {logMessage} from "./audit";
 /**
  * Bulk and automatic outreach (owner 2026-11-24, from the 23 Nov HR meeting; migration 20261124000002):
  *   - "Bulk WhatsApp and email sending is needed, with separate templates for each channel": HR ticks candidates in
  *     Search, picks the channel(s) and the templates (Recruitment → Outreach), sees a preview, and sends.
- *   - "Once a requisition is approved, the database should be matched against the JD and matching candidates contacted
- *     automatically" (when HR switched it on): the approved request's position is searched (its skills and experience,
- *     and its location), and the matches get the job opening with their own application form link.
+ *   - Approved requisitions are ranked in the background. Only an HR send action queues an invitation.
  *
  * A campaign is queued first (one row per candidate and channel, unique), then sent in small batches: by the page that
  * started it, and by the hourly job for anything left. Each send is claimed before the provider is called, so no
@@ -22,16 +21,14 @@ import { z } from "zod";
 import { recordAction, type Actor } from "./actions";
 import { markContacted } from "./audit";
 import { personalLink, systemActor } from "./applications";
-import { filterRecords, parseFilters, searchMatchArgs } from "./filter-search";
+import { parseFilters, searchMatchArgs } from "./filter-search";
 import { matchingPage } from "./match-query";
 import { allRows } from "./paged-rows";
-import { EMPTY_FILTERS, type SearchFilters } from "./filters";
 import { parseEmail, parsePhone } from "./normalize";
 import { fillTemplate, whatsappParams, type OutreachSettings, type OutreachTemplate, type PlaceholderValues, SELECTION_EMAIL } from "./outreach-settings";
 import { withinSendingHours } from "./outreach";
 import { CandidateActionError, getRecordRows } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
-import type { Requisition } from "./types";
 
 const CAMPAIGNS = "recruitment_outreach_campaigns";
 const SENDS = "recruitment_outreach_sends";
@@ -146,7 +143,7 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
 
   const channels = [...(wa ? ["whatsapp" as const] : []), ...(em ? ["email" as const] : [])];
   const values = {
-    organization_id: orgId, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
+    organization_id: orgId, stage_update: !!input.expectedStage, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
     whatsapp_template: wa, email_template: em, mail_connection_id: mailConnectionId, status: "queued",
     created_by: by.id ?? null, created_by_name: by.name,
   };
@@ -193,10 +190,10 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
 interface SendRow { id: string; candidate_id: string; application_id: string | null; channel: "whatsapp" | "email" }
 interface CampaignRow {
   id: string; organization_id: string; source: "manual" | "auto"; channels: ("whatsapp" | "email")[]; position_id: string | null; requisition_id: string | null;
-  whatsapp_template: OutreachTemplate | null; email_template: OutreachTemplate | null; mail_connection_id: string | null; status: CampaignSummary["status"];
+  stage_update: boolean; whatsapp_template: OutreachTemplate | null; email_template: OutreachTemplate | null; mail_connection_id: string | null; status: CampaignSummary["status"];
   total: number; created_by: string | null; created_by_name: string | null; created_at: string; finished_at: string | null;
 }
-const CAMPAIGN_COLUMNS = "id, organization_id, source, channels, position_id, requisition_id, whatsapp_template, email_template, mail_connection_id, status, total, created_by, created_by_name, created_at, finished_at";
+const CAMPAIGN_COLUMNS = "id, organization_id, stage_update, source, channels, position_id, requisition_id, whatsapp_template, email_template, mail_connection_id, status, total, created_by, created_by_name, created_at, finished_at";
 
 async function loadCampaign(client: SupabaseClient, orgId: string, id: unknown): Promise<CampaignRow> {
   if (typeof id !== "string" || !UUID.test(id)) throw new CandidateActionError(404, "That send no longer exists.");
@@ -250,6 +247,7 @@ export async function processCampaign(client: SupabaseClient, orgId: string, cam
 
 async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, settings: OutreachSettings, row: SendRow, position: { title?: string; location?: string | null } | null, senders: CampaignSenders, now: Date): Promise<void> {
   const skip = (reason: string) => finish(client, row.id, { status: "skipped", skip_reason: reason.slice(0, 300) });
+  if (!channelEnabled(settings, c.stage_update ? 'stage_update' : 'campaign_' + c.source, row.channel)) return skip('Delivery disabled in HR Configs.');
   const { data: person, error } = await client.from("candidates").select("full_name, email, phone, location, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id).maybeSingle();
   if (error || !person) return skip("This person is no longer in the database.");
   const p = person as { full_name: string | null; email: string | null; phone: string | null; location: string | null; blacklisted_at: string | null };
@@ -429,56 +427,6 @@ export async function previewCampaign(client: SupabaseClient, orgId: string, bod
 }
 
 // Automatic outreach when a hiring request is approved ---------------------------------------------------------------------
-
-/**
- * The approved request's position, searched as HR's Search would: its skills (any of them) and minimum experience, and
- * (when set) its location, among people not blacklisted and not messaged about a job lately. Queues the job opening to
- * the first matches (up to the cap). Returns null when automatic outreach is off or nobody matches.
- */
-export async function createAutoCampaign(client: SupabaseClient, orgId: string, requisition: Pick<Requisition, "id" | "positionId" | "location" | "roleTitle">, now = new Date()): Promise<CampaignSummary | null> {
-  const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
-  const auto = settings.auto;
-  if (!auto.enabled || !requisition.positionId) return null;
-  const { data: pos, error } = await client.from("candidate_positions").select("id, title, location, filters").eq("organization_id", orgId).eq("id", requisition.positionId).maybeSingle();
-  if (error || !pos) return null;
-  const p = pos as { id: string; title: string; location: string | null; filters: Partial<SearchFilters> | null };
-  const location = (p.location ?? requisition.location ?? "").trim();
-  const filters: SearchFilters = {
-    ...EMPTY_FILTERS, ...(p.filters ?? {}),
-    ...(auto.matchLocation && location ? { locations: [location], relocate: true } : {}),
-    includeBlank: false, showBlacklisted: false, sort: "updated",
-  };
-  // Leave out people messaged about a job lately.
-  const since = new Date(now.getTime() - auto.skipContactedDays * 86_400_000).toISOString();
-  const { data: recent } = auto.skipContactedDays > 0
-    ? await client.from(SENDS).select("candidate_id").eq("organization_id", orgId).eq("status", "sent").gte("sent_at", since)
-    : { data: [] };
-  const skip = new Set(((recent ?? []) as { candidate_id: string }[]).map((r) => r.candidate_id));
-  const picked: string[] = [];
-  const seen = new Set<string>();
-  for (let page = 1; picked.length < auto.maxPerRequest && page <= 10; page += 1) {
-    const res = await filterRecords(client, orgId, filters, page, 100,undefined,true);
-    for (const r of res.records) {
-      if (picked.length >= auto.maxPerRequest) break;
-      if (seen.has(r.candidateId) || skip.has(r.candidateId)) continue;
-      seen.add(r.candidateId);
-      picked.push(r.id);
-    }
-    if (res.records.length < 100) break;
-  }
-  if (!picked.length) return null;
-  const mailboxes = auto.emailTemplateId ? await sendingMailboxes(client, orgId) : [];
-  const useEmail = Boolean(auto.emailTemplateId && mailboxes.length);
-  if (!auto.whatsappTemplateId && !useEmail) return null;
-  try {
-    return await createCampaign(client, orgId, systemActor("Automatic outreach"), {
-      applicationIds: picked, positionId: p.id, whatsappTemplateId: auto.whatsappTemplateId, emailTemplateId: useEmail ? auto.emailTemplateId : null, mailConnectionId: useEmail ? mailboxes[0].id : null,
-    }, { source: "auto", requisitionId: requisition.id });
-  } catch (e) {
-    if (e instanceof CandidateActionError && e.status === 409) return null;
-    throw e;
-  }
-}
 
 /** For the hourly job: every unfinished campaign of this organisation gets a batch, within the time given. */
 export async function processOpenCampaigns(client: SupabaseClient, orgId: string, senders: CampaignSenders, deadline: number): Promise<number> {
