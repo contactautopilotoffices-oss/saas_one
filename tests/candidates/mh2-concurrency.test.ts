@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { type AddressInfo, createServer } from 'node:net';
 import { test } from 'node:test';
+import { installMh6 } from '../hr/mh6-fixture';
 import { database, fixtureConnection } from './mh2-fixture';
 
 const bin = process.env.MH2_TEST_PG_BIN || 'C:/Program Files/PostgreSQL/18/bin';
@@ -79,6 +80,7 @@ test('PostgreSQL sessions serialize offer admission and actual joining, and the 
     };
     try {
       await database(recorder);
+      await installMh6(recorder);
     } finally {
       await recorder.close();
     }
@@ -145,6 +147,17 @@ test('PostgreSQL sessions serialize offer admission and actual joining, and the 
       sql(`set role authenticated; select mh2_command('${org}','${ops}','${id}',0,'{}');`),
       /permission denied/,
     );
+    const employeeLogin = randomUUID();
+    await sql(
+      `insert into auth.users values('${employeeLogin}');insert into users(id,full_name,email) values('${employeeLogin}','Employee','native@example.test');
+      insert into organization_memberships(organization_id,user_id,role) values('${org}','${employeeLogin}','staff');
+      update employee_profiles set user_id='${employeeLogin}' where organization_id='${org}'`,
+    );
+    const references = await race(
+      `select mh6_command('${org}','${employeeLogin}',null,null,jsonb_build_object('action','start','route','resignation','reason','Leaving','date',current_date+30))`,
+    );
+    assert.equal(new Set(references).size, 1);
+    assert.equal(await sql('select count(*) from mh6_flow'), '1');
     const backup = join(scratch, 'synthetic.dump');
     await run('pg_dump', ['-Fc', '-f', backup, 'postgres']);
     await sql('create database mh2_restored');
@@ -154,6 +167,7 @@ test('PostgreSQL sessions serialize offer admission and actual joining, and the 
       'E001/2025-01-02',
     );
     assert.equal(await sql("select count(*) from mh2_history where event='joined'", 'mh2_restored'), '1');
+    assert.equal(await sql('select case_id from mh6_flow', 'mh2_restored'), references[0]);
   } finally {
     if (started) await run('pg_ctl', ['-D', cluster, '-m', 'fast', '-w', 'stop']);
     if (dirname(resolve(scratch)) === resolve(tmpdir()) && basename(scratch).startsWith('mh2-native-')) {

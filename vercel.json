@@ -5,7 +5,7 @@
   "crons": [
     {
       "path": "/api/cron/hr-exit-management",
-      "schedule": "*/15 * * * *"
+      "schedule": "* * * * *"
     },
     {
       "path": "/api/cron/check-sop-reminders",

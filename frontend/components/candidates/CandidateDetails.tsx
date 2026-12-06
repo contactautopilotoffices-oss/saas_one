@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ExitRehireStatus } from './ExitRehireStatus';
 import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
@@ -315,6 +316,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             visual={<span className="shrink-0 [&>span]:h-[72px] [&>span]:w-[72px] [&>span]:text-2xl"><RoundAvatar name={r.fullName} size="xl" /></span>}
             title={r.fullName}
             pills={<>
+                        {open && orgId && <ExitRehireStatus org={orgId} candidate={r.candidateId} />}
                         <button type="button" onClick={openStatus} aria-expanded={statusOpen} aria-label={`Status: ${STATUS_LABELS[r.status]}. Change status`} title="Change status"
                             className={`inline-flex h-7 items-center gap-x-1.5 rounded-full px-2.5 text-xs font-semibold transition-[filter] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1 ${statusPill(r.status)}`}>
                             <span className={`h-2 w-2 rounded-full ${STATUS_DOT[r.status]}`} aria-hidden />{STATUS_LABELS[r.status]}<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />

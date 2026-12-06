@@ -26,6 +26,7 @@ const AuditLog = lazy(() => import('@/frontend/components/candidates/PrivacyCont
 const HiringManagerCandidates = lazy(() => import('../HiringManagerCandidates'));
 const RequisitionsView = lazy(() => import('../RequisitionsView'));
 const ExitManagement = lazy(() => import('@/frontend/components/hr/ExitManagement'));
+const ExitWorkspace = lazy(() => import('@/frontend/components/hr/ExitWorkspace'));
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
@@ -184,6 +185,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         if (next !== 'exit-management') {
             url.searchParams.delete('exitTab');
             url.searchParams.delete('exitCase');
+            url.searchParams.delete('case');
         }
         if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
         if (url.href !== window.location.href) window.history.replaceState(null, '', url);
@@ -379,7 +381,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
                 {exitView && <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
                     <Suspense fallback={<Spinner />}>
-                        <ExitManagement key={`${orgId}:${exitTab ?? ''}:${exitCase ?? ''}`} orgId={orgId} initialTab={exitTab} initialCase={exitCase} />
+                        {exitTab || exitCase ? <ExitManagement key={`${orgId}:${exitTab}:${exitCase}`} orgId={orgId} initialTab={exitTab} initialCase={exitCase} /> : <ExitWorkspace key={orgId} org={orgId} initialCase={searchParams?.get('case') ?? undefined} />}
                     </Suspense>
                 </Activity>}
                 {restricted ? (
