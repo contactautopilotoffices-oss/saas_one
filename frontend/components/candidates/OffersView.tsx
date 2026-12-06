@@ -157,7 +157,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
     );
 }
 
-function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: { orgId: string; offer: Offer; canManage: boolean; onChanged: () => void; compact?: boolean }) {
+export function OfferCard({ orgId, offer: o, canManage, onChanged, compact = false }: { orgId: string; offer: Offer; canManage: boolean; onChanged: () => void; compact?: boolean }) {
     const { notify } = useUi();
     const [busy, setBusy] = useState(false);
     const [step, setStep] = useState<null | 'reject' | 'revise' | 'letter' | 'declined' | 'accepted' | 'dropped' | 'contact' | 'joining_date'>(null);

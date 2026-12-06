@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import VendorJobAccess from './VendorJobAccess';
 import { POSTING_CHANNELS, type JobPosting, type PositionSourcing } from '@/backend/lib/candidates/sourcing-types';
 import type { FilterResponse } from '@/backend/lib/candidates/filters';
 import type { Position } from '@/backend/lib/candidates/types';
@@ -98,6 +99,7 @@ export default function SourcingDialog({ orgId, position, onClose, onAdded }: {
                     </ul> : <p className="text-sm text-text-secondary">No candidates match these filters. You can continue sourcing externally.</p>)}
                 </section>
 
+                <VendorJobAccess orgId={orgId} id={position.id} canShare={!!state.searchedAt && writable}/>
                 <section className={`${WELL} space-y-3 p-4`} aria-label="Job posting">
                     <div><h3 className="font-semibold">Job posting</h3><p className="text-sm text-text-secondary">{statusText[state.postingStatus]} · {state.postingDueAt ? `Deadline ${date(state.postingDueAt)} IST` : `Target ${state.postingDays} working days from approval`}</p></div>
                     {!state.searchedAt && <p className="text-sm text-text-secondary">Search the candidate database above before preparing an external job post.</p>}

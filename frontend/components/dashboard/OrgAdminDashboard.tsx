@@ -4,6 +4,7 @@ import { resolveOrgDashboardTab, pushDashboardNavigation, type OrgDashboardTab }
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
+import { DirectorApprovalBadge } from '@/frontend/components/recruitment/DirectorApprovalBadge';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     LayoutDashboard, Building2, Users, UserPlus, Ticket, Settings, UserCircle,
@@ -1037,6 +1038,7 @@ const OrgAdminDashboard = () => {
                     { id: 'escalation', label: 'Escalation', group: 'people', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
                     { id: 'rooms', label: 'Meeting Rooms', group: 'ops', icon: DoorOpen, active: activeTab === 'rooms', onSelect: () => handleTabChange('rooms') },
                     { id: 'crm', label: 'Business Development', group: 'work', icon: TrendingUp, onSelect: () => router.push(`/${org?.id}/crm`) },
+                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, onSelect: () => router.push(`/${org.id}/recruitment?view=director`) }] : []),
                     { id: 'tasks', label: 'Task Manager', group: 'work', icon: ClipboardList, active: activeTab === 'tasks', onSelect: () => handleTabChange('tasks') },
                     { id: 'ai_tickets', label: 'AI Automation', group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
                     { id: 'grievance', label: 'HR & Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },

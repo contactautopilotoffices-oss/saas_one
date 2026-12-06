@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
+import { verifyDirectorVendor } from './director-vendor.browser.mjs';
 
 async function verifyHiring(browser, port, screenshots) {
  const access = { userId:'user', canRaise:true, canContactMatches:true, canOpenPosition:true, configured:true, seesAll:true, approverLevels:[] };
@@ -91,31 +92,38 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
  const bundle = await build({
   stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {usePathname} from 'next/navigation';
    import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace';
+   import VendorPortal from './frontend/components/recruitment/VendorPortal';
+   import SignIn from './app/(auth)/login/page';
    import {ThemeProvider} from './frontend/context/ThemeContext';
    import LegacyRequests from './app/(dashboard)/[orgId]/hiring-requests/page';
    import HrTickets from './app/(dashboard)/[orgId]/hr-tickets/page';
    const params=Promise.resolve({orgId:'test-org'});
    function App() {
     const path=usePathname();
+    if(path==='/login') return <SignIn/>;
+    if(path==='/recruitment-vendor') return <VendorPortal/>;
     if(path.endsWith('/hiring-requests')) return <LegacyRequests/>;
     if(path.endsWith('/hr-tickets')) return <HrTickets params={params}/>;
     return <Workspace orgId="test-org"/>;
    }
    createRoot(document.getElementById('root')).render(<ThemeProvider><App/></ThemeProvider>);`, loader:'tsx', resolveDir:root },
-  bundle:true, write:false, format:'iife', platform:'browser', tsconfig:resolve('tsconfig.json'), define:{'process.env.NODE_ENV':'"development"','process.env':'{}'},
+  bundle:true, write:false, format:'iife', platform:'browser', tsconfig:resolve('tsconfig.json'), define:{'process.env.NODE_ENV':'"development"','process.env.NEXT_PUBLIC_SUPABASE_URL':'"https://test.invalid"','process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY':'"browser-test"','process.env':'{}'},
   plugins:[{name:'test-host', setup(b){
    b.onResolve({filter:/^(next\/navigation|next\/link|.*\/context\/AuthContext|.*\/layout\/DashboardSidebar|.*\/hr\/HRTicketsContent)$/}, args=>({path:args.path,namespace:'host'}));
    b.onLoad({filter:/.*/,namespace:'host'}, args=>({loader:'jsx',resolveDir:root,contents:
-    args.path.includes('AuthContext') ? `export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role:'hr'}},membership:{},loading:false});` :
-    args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr']; export const EXIT_MANAGEMENT_SIDEBAR_ROLES=['manager_executive'];` :
+    args.path.includes('AuthContext') ? `const role=new URLSearchParams(location.search).get('view')==='director'?'org_super_admin':'hr'; export const useAuth=()=>({user:{id:'user',email:'recruiter@example.com',user_metadata:{full_name:'Aditi Rao',role}},membership:{org_role:role},loading:false});` :
+    args.path.includes('DashboardSidebar') ? `export const HR_SIDEBAR_ROLES=['hr']; export const EXIT_MANAGEMENT_SIDEBAR_ROLES=['manager_executive','org_super_admin'];` :
     args.path.includes('HRTicketsContent') ? `import React from 'react'; export default function Tickets(){return <h1>HR Helpdesk</h1>;}` :
     args.path==='next/link' ? `import React from 'react'; export default function Link(p){return <a {...p}/>}` :
     `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>useSyncExternalStore(sub,()=>location.pathname); export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   }}]
  });
- const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components";'),{from:resolve('app/globals.css')})).css;
+ const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components";\n@source "./(auth)/login/page.tsx";'),{from:resolve('app/globals.css')})).css;
  const manrope=await readFile('public/fonts/manrope/Manrope-Variable.ttf');
+ const logo=await readFile('public/autopilot-logo-new.png');
  const server=createServer((req,res)=>{
+  const url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/autopilot-logo-new.png'||(url.pathname==='/_next/image'&&url.searchParams.get('url')==='/autopilot-logo-new.png')) { res.setHeader('content-type','image/png');res.end(logo);return; }
   if(req.url==='/fonts/manrope/Manrope-Variable.ttf') { res.setHeader('content-type','font/ttf');res.end(manrope);return; }
   res.setHeader('content-type','text/html');res.end(`<style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}</script>`);
  });
@@ -124,6 +132,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
  try {
   browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || ['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
   const screenshots = process.env.RECRUITMENT_SCREENSHOTS;
+  await verifyDirectorVendor(browser,server.address().port,process.env.DIRECTOR_VENDOR_SCREENSHOTS);
+  if(process.env.DIRECTOR_VENDOR_ONLY) return;
   if (screenshots) await mkdir(screenshots,{recursive:true});
   await verifyHiring(browser, server.address().port, screenshots);
   if (process.env.HIRING_WORKFLOW_ONLY) return;

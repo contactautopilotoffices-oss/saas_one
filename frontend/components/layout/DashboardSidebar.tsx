@@ -264,8 +264,9 @@ export default function DashboardSidebar({
         // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
         add({ id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         if (orgId && (isOrgSuperAdmin || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(userRole))) {
+            const director = ['director', 'org_super_admin'].includes(membership?.org_role || userRole);
             add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch,
-                href: `/${orgId}/recruitment?view=exit-management`, active: !!pathname?.endsWith('/recruitment') });
+                href: `/${orgId}/recruitment?view=${director ? 'director' : 'exit-management'}`, beta: director, active: !!pathname?.endsWith('/recruitment') });
         }
 
         // HR and CRM teams book meeting rooms here, without credits

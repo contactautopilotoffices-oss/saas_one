@@ -21,6 +21,7 @@ import { BTN_SECONDARY, EASE_PATIENT, Spinner } from '@/frontend/components/cand
 const RecruitmentHub = lazy(() => import('./RecruitmentHub'));
 const HubTabs = lazy(() => import('./RecruitmentHub').then(m => ({ default: m.HubTabs })));
 const RecruitmentDashboardView = lazy(() => import('@/frontend/components/candidates/RecruitmentDashboardView'));
+const DirectorDashboard = lazy(() => import('../DirectorDashboard'));
 const OffersView = lazy(() => import('@/frontend/components/candidates/OffersView'));
 const AuditLog = lazy(() => import('@/frontend/components/candidates/PrivacyControls').then(m => ({ default: m.AuditLog })));
 const HiringManagerCandidates = lazy(() => import('../HiringManagerCandidates'));
@@ -39,10 +40,10 @@ const ExitWorkspace = lazy(() => import('@/frontend/components/hr/ExitWorkspace'
  * button (remembered in this browser). "Search people or roles" lives at its top, with Ctrl+K as a shortcut.
  */
 
-type WorkspaceView = 'home' | 'exit-management' | RecruitmentView;
+type WorkspaceView = 'home' | 'director' | 'exit-management' | RecruitmentView;
 import { useHiringRequestsStatus } from '../HiringRequestsNavLink';
 
-type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean };
+type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean; director?: boolean };
 const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
 
 interface RailItem { id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }
@@ -74,12 +75,14 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
 ];
 
 const TITLES: Record<WorkspaceView, string> = {
+    director: 'Overview',
     home: 'Recruitment', search: 'Search', requisitions: 'Hiring', positions: 'Positions', pipeline: 'Pipeline',
     offers: 'Offers', onboarding: 'Onboarding', 'exit-management': 'Exit Management', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
     dashboard: 'Reports', settings: 'Settings',
 };
 
 const DESCRIPTIONS: Record<WorkspaceView, string> = {
+    director: 'Hiring decisions and company-wide recruitment.',
     home: 'Your hiring day, at a glance.',
     search: 'Find the right people across your talent pool.',
     requisitions: 'Hiring requests, interviews and feedback.',
@@ -126,6 +129,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const { theme, toggleTheme } = useTheme();
     const [accessAttempt, setAccessAttempt] = useState(0);
     const [refreshingView, setRefreshingView] = useState<WorkspaceView | null>(null);
+    const [directorRefresh, setDirectorRefresh] = useState(0);
     const [importRefreshes, setImportRefreshes] = useState({ resumes: 0, sheets: 0 });
     const [accessState, setAccessState] = useState<{ orgId: string; userId: string; access: Access | null; error: string; status: number } | null>(null);
     const collapsed = useSyncExternalStore(subscribeRail, readCollapsed, () => false);
@@ -184,6 +188,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     // Property-only assignees can open exit links under the exit API's own access checks.
     const access = currentAccess?.access ?? (exitView && currentAccess?.status === 403 ? EXIT_ONLY : null);
     const view: WorkspaceView = exitView ? 'exit-management'
+        : access?.director && (viewParam === 'director' || (!viewParam && !access.hr)) ? 'director'
         : isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
     useEffect(() => {
         if (!refreshingView) return;
@@ -191,6 +196,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         return () => cancelAnimationFrame(frame);
     }, [refreshingView]);
     const refreshTab = () => {
+        if (view === 'director') { setDirectorRefresh(n => n + 1); return; }
         if (access?.hr && (view === 'resumes' || view === 'sheets')) setImportRefreshes(current => ({ ...current, [view]: current[view] + 1 }));
         else setRefreshingView(view);
     };
@@ -243,11 +249,13 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     // sidebar and header as HR, with only the screens their access allows: the hiring requests, and for the people
     // who see reports, the reports and offer approvals. The screens themselves are the ones they had before.
     const restricted = !access.hr;
-    const section: WorkspaceView | 'audit' = !restricted || exitView ? view
+    const section: WorkspaceView | 'audit' = !restricted || exitView || view === 'director' ? view
         : view === 'offers' && access.reports ? 'offers' : view === 'requisitions' && (access.requests || access.reports)
             ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
     const shown: WorkspaceView = section === 'audit' ? 'home' : section;
     const hireItems: RailItem[] = [];
+    const overview: RailItem = { id: 'director', label: TITLES.director, icon: LayoutDashboard };
+    if (access.director) hireItems.push(overview);
     if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring', icon: ClipboardList });
     if (exitView || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(role) || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(membership?.org_role ?? '')) hireItems.push(EXIT_NAV);
     const railGroups: typeof RAIL_GROUPS = restricted
@@ -255,7 +263,9 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             ...(hireItems.length ? [{ title: 'Hire', items: hireItems }] : []),
             ...(access.reports ? [{ title: 'Insight', items: [{ id: 'dashboard' as const, label: 'Reports', icon: BarChart3 }, { id: 'offers' as const, label: 'Offer approvals', icon: BadgeIndianRupee }] }] : []),
         ]
-        : RAIL_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
+        : RAIL_GROUPS.map(group => ({ ...group, items: !group.title && access.director
+            ? [...group.items, overview]
+            : group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
     if (unread) for (const group of railGroups) group.items = group.items.map(item => item.id === 'outreach' ? {...item,label:'Outreach ('+unread+')'} : item);
     if (pending) for(const group of railGroups) group.items = group.items.map(item => item.id === 'requisitions' ? {...item,label:`${item.label} (${pending})`} : item);
     const title = section === 'audit' ? 'Recruitment' : TITLES[shown];
@@ -284,16 +294,9 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                 className="relative z-20 flex shrink-0 gap-1 overflow-x-auto border-b border-border bg-surface px-3 py-2 md:h-full md:w-[var(--rail-w)] md:flex-col md:gap-0 md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:px-3 md:py-4 md:transition-[width] md:duration-300 md:ease-[var(--w-ease-patient)] motion-reduce:transition-none"
             >
                 {/* Brand and the collapse button */}
-                <div className="relative mb-4 hidden h-10 items-center gap-2.5 pl-1 md:flex">
-                    <span
-                        aria-hidden
-                        className={`h-9 w-9 shrink-0 bg-black transition-opacity duration-200 dark:bg-white ${collapsed ? 'opacity-0' : ''}`}
-                        style={{ mask: "url('/autopilot-recruitment-mark.png') center / contain no-repeat" }}
-                    />
-                    <span className={`flex min-w-0 flex-col leading-tight transition-opacity duration-200 ${collapsed ? 'pointer-events-none opacity-0' : ''}`}>
-                        <span className="truncate text-[15px] font-bold tracking-[-0.01em]">Autopilot</span>
-                        <span className="truncate text-xs text-text-secondary">Recruitment</span>
-                    </span>
+                <div className={`relative flex shrink-0 items-center justify-center pr-2 md:mb-4 md:flex-col md:gap-1 md:pr-0 ${collapsed ? 'md:pt-10' : 'md:pt-3'}`}>
+                    <img src="/autopilot-logo-new.png" alt="Autopilot" className={`h-auto w-24 object-contain dark:invert ${collapsed ? 'md:w-12' : 'md:h-10 md:w-auto'}`} />
+                    {!collapsed && <span className="hidden text-[10px] font-black uppercase tracking-[0.2em] text-text-tertiary md:block">Recruitment</span>}
                     <button
                         type="button"
                         onClick={toggleRail}
@@ -301,7 +304,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                         title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                         style={{ left: collapsed ? 4 : 186 }}
-                        className="absolute top-0.5 z-10 flex h-9 w-9 items-center justify-center rounded-[11px] border border-border bg-surface text-text-secondary transition-[left,background-color,color,box-shadow] duration-300 ease-[var(--w-ease-patient)] hover:bg-primary/10 hover:text-primary-dark hover:shadow-[var(--w-shadow-hover)] motion-reduce:transition-none dark:hover:text-primary"
+                        className="absolute top-0 z-10 hidden h-9 w-9 items-center justify-center rounded-[11px] border border-border bg-surface text-text-secondary transition-[left,background-color,color,box-shadow] duration-300 ease-[var(--w-ease-patient)] hover:bg-primary/10 hover:text-primary-dark hover:shadow-[var(--w-shadow-hover)] motion-reduce:transition-none md:flex dark:hover:text-primary"
                     >
                         <ChevronsLeft className={`h-[18px] w-[18px] transition-transform duration-300 ${collapsed ? 'rotate-180' : ''}`} aria-hidden />
                     </button>
@@ -402,7 +405,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         {exitTab || exitCase ? <ExitManagement key={`${orgId}:${exitTab}:${exitCase}`} orgId={orgId} initialTab={exitTab} initialCase={exitCase} /> : <ExitWorkspace key={orgId} org={orgId} initialCase={searchParams?.get('case') ?? undefined} />}
                     </Suspense>
                 </Activity>}
-                {restricted ? (
+                {section === 'director' ? <Suspense fallback={<Spinner />}><DirectorDashboard key={orgId} orgId={orgId} refreshVersion={directorRefresh} /></Suspense> : restricted ? (
                     // The screens a manager, department head or approver had before, in the same shell as HR's.
                     <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
                         <Suspense fallback={<Spinner />}>

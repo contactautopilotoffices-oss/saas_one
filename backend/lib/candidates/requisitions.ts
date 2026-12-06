@@ -818,6 +818,7 @@ export async function recruitmentWorkspaceAccess(client: SupabaseClient, userId:
   if(!requests) requests=await hasHiringFeedback(client,orgId,userId);
   return {
     hr: resolveCandidateAccess(roles, "hr"),
+    director: resolveCandidateAccess(roles, "director"),
     configure: resolveCandidateAccess(roles, "configure"),
     reports,
     audit: resolveCandidateAccess(roles, "audit"),
@@ -833,7 +834,7 @@ function reviewUserIds(row: Record<string, unknown>): string[] {
   return row.current_approver_id ? [row.current_approver_id as string] : [];
 }
 
-function toRequisition(row: Record<string, unknown>, names: Map<string, string | null>, now: Date, holidays: readonly string[] = [], approvalSlaDays = APPROVAL_SLA_WORKING_DAYS): Requisition {
+export function toRequisition(row: Record<string, unknown>, names: Map<string, string | null>, now: Date, holidays: readonly string[] = [], approvalSlaDays = APPROVAL_SLA_WORKING_DAYS): Requisition {
   const submittedAt = isoOrNull(row.submitted_at);
   return {
     id: row.id as string,
