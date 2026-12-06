@@ -39,6 +39,8 @@ const ExitManagement = lazy(() => import('@/frontend/components/hr/ExitManagemen
  */
 
 type WorkspaceView = 'home' | 'exit-management' | RecruitmentView;
+import { useHiringRequestsPermission } from '../HiringRequestsNavLink';
+
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean };
 const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
 
@@ -159,6 +161,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     }, [orgId, userId, accessAttempt]);
 
     const viewParam = searchParams?.get('view') ?? null;
+    const canRaise = useHiringRequestsPermission(orgId,userId ?? undefined);
     const currentAccess = accessState?.orgId === orgId && accessState.userId === userId ? accessState : null;
     const exitView = viewParam === 'exit-management';
     // Property-only assignees can open exit links under the exit API's own access checks.
@@ -227,7 +230,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
     const shown: WorkspaceView = section === 'audit' ? 'home' : section;
     const hireItems: RailItem[] = [];
-    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring requests', icon: ClipboardList });
+    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: canRaise ? 'Hiring requests' : 'Request reviews', icon: ClipboardList });
     if (exitView || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(role) || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(membership?.org_role ?? '')) hireItems.push(EXIT_NAV);
     const railGroups: typeof RAIL_GROUPS = restricted
         ? [
@@ -237,7 +240,6 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         : RAIL_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
     const title = section === 'audit' ? 'Recruitment' : TITLES[shown];
     const description = section === 'audit' ? 'Your recruitment activity.' : shown === 'home' ? today : DESCRIPTIONS[shown];
-    const canRaise = !restricted || access.requests || access.reports;
     const exitTab = searchParams?.get('exitTab') ?? undefined;
     const exitCase = searchParams?.get('exitCase') ?? undefined;
 
@@ -386,7 +388,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <Suspense fallback={<Spinner />}>
                         {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
                         {section === 'offers' && <OffersView orgId={orgId} />}
-                        {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} /><HiringManagerCandidates orgId={orgId} /></>}
+                        {section === 'requisitions' && <><RequisitionsView orgId={orgId} mode={access.reports ? 'hr' : 'manager'} allowCreate={canRaise} /><HiringManagerCandidates orgId={orgId} /></>}
                         {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p className="text-sm text-text-secondary">No recruitment workspace is assigned to this account.</p>)}
                         </Suspense>
                     </Activity>

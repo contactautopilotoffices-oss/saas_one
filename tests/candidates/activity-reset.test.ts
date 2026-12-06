@@ -13,7 +13,6 @@ test('clears a candidate’s recruitment activity, allows a new start, and prese
   const db = await freshDb();
   try {
     await db.exec(`create role service_role;
-      create table employee_profiles(id uuid primary key);
       create table proctor_tests(id uuid primary key);
       create table meeting_notes(id uuid primary key, purpose text, status text);`);
     for (const migration of [

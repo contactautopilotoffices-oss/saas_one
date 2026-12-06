@@ -1,32 +1,14 @@
-/**
- * Requisition alerts, reminders and escalation (owner 2026-11-17; Stage 2 of the Recruitment Module spec: "task plus
- * email and WhatsApp alert to the approver; reminder at 24 h and 48 h; escalation at 72 h").
- *
- * Who is told:
- *   - the approver the request waits on is always told (that is the point of the approval), by email, and on WhatsApp
- *     when the template is set up (AISENSY_REQUISITION_* below);
- *   - the Tech dashboard's Omnichannel matrix (module "recruitment") adds anyone else, by role or by name, per event,
- *     through the same resolvers every other module uses;
- *   - the manager who raised it is told of every decision; the Director is told when the HR Head approved in plan;
- *   - owner 2026-11-21: the department's head when a request for it goes in (they may endorse it); the HR team when an
- *     approved request opens a role (spec A03: assign a recruiter), and the HR Head when nobody is assigned after 48 h;
- *     a recruiter when they are assigned; the raiser of a request on hold at 15 and 20 days, the HR Head at 25 (spec
- *     A24), and the approver when the raiser confirms it is still needed. These go by email.
- * Every message sent is written to recruitment_requisition_notices, so a reminder goes once per level, and the
- * approver's email carries a one-time link (email_action_tokens, 7 days) that decides from a phone without a login.
- *
- * Nothing here is called from a test with the real senders: `NotifyDeps` are injected (owner rule: no WhatsApp sends in
- * tests).
- */
+/** Recruitment stage notifications use the company's saved recipient and delivery rules. */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { channelRecipients, defaultRules, ruleSchema, type OrgPerson, type Stage } from "./org-workflow";
 import { indiaDay, workingHoursBetween } from "./workdays";
-import { APPROVAL_LEVEL_LABELS, REQUISITION_STATUS_LABELS, experienceText, type Requisition, type RequisitionLevel } from "./types";
-import { activeRoles, headOfDepartment, heldRequisitions, HR_ROLES, loadHiringRequestConfig, loadRecruitmentConfig, passFromDepartmentHead, unassignedRoles, waitingRequisitions, type RequisitionEvent } from "./requisitions";
+import { APPROVAL_LEVEL_LABELS, experienceText, type Requisition, type RequisitionLevel } from "./types";
+import { headOfDepartment, heldRequisitions, HR_ROLES, loadHiringRequestConfig, loadRecruitmentConfig, passFromDepartmentHead, unassignedRoles, waitingRequisitions, type RequisitionNotifier } from "./requisitions";
 
 const NOTICES = "recruitment_requisition_notices";
 const TOKEN_ENTITY = "recruitment_requisition";
-/** The in-app notification's type (the bell; also the Omnichannel matrix key that may switch its push off). */
+/** Notification type used by the in-app bell. */
 const IN_APP_TYPE = "requisition_update";
 /** The Omnichannel matrix's event keys for the "recruitment" module (OmnichannelNotificationSettings.tsx lists the same). */
 export const REQUISITION_EVENT_KEYS = {
@@ -61,7 +43,7 @@ export interface NotifyDeps {
    * (when HR switched automatic outreach on). Optional: tests leave it out.
    */
   autoOutreach?: (orgId: string, requisition: Requisition) => Promise<void>;
-  /** Owner 2026-11-24: the in-app notification (the bell, and a push where the person allowed it). Optional: tests record it. */
+  /** Deliver an organisation-scoped inbox notification. */
   notifyInApp?: (orgId: string, userIds: string[], note: { title: string; message: string; deepLink: string }) => Promise<void>;
   /** Extra recipients from the Omnichannel matrix for an event key. */
   matrixRecipients: (orgId: string, eventKey: string, contextual: { approverId?: string | null; requesterId?: string | null }) => Promise<{ emails: string[]; users: Person[] }>;
@@ -137,8 +119,15 @@ export function defaultNotifyDeps(mailOrgId?: string): NotifyDeps {
     },
     async notifyInApp(orgId, userIds, note) {
       if (!userIds.length) return;
-      const { NotificationService } = await import("@/backend/services/NotificationService");
-      await NotificationService.sendToMany(userIds, { organizationId: orgId, type: IN_APP_TYPE, title: note.title, message: note.message, deepLink: note.deepLink });
+      const { getCandidatesAdmin } = await import("./access");
+      const db = getCandidatesAdmin();
+      const property = await db.from("properties").select("id").eq("organization_id",orgId).order("id").limit(1).maybeSingle();
+      if (property.error) throw property.error;
+      const {error} = await db.from("notifications").insert(userIds.map(user_id => ({
+        organization_id:orgId, property_id:property.data?.id ?? null, user_id, notification_type:IN_APP_TYPE,
+        title:note.title, message:note.message, deep_link:note.deepLink, is_read:false,
+      })));
+      if (error) throw error;
     },
     async matrixRecipients(orgId, eventKey, contextual) {
       const [{ EmailRecipientResolver }, { WhatsAppRecipientResolver }] = await Promise.all([
@@ -199,149 +188,204 @@ function summaryHtml(r: Requisition): string {
   return `<table style="border-collapse:collapse;font-size:14px">${rows.map(([k, v]) => `<tr><td style="padding:4px 12px 4px 0;color:#64748b;vertical-align:top">${esc(k)}</td><td style="padding:4px 0">${esc(v)}</td></tr>`).join("")}</table>`;
 }
 
-async function note(client: SupabaseClient, orgId: string, requisitionId: string, kind: string, level: RequisitionLevel | null, channel: "email" | "whatsapp", recipient: string, ok: boolean, error: string | null): Promise<void> {
+async function note(client: SupabaseClient, orgId: string, requisitionId: string, kind: string, level: RequisitionLevel | null, channel: "email" | "whatsapp" | "app", recipient: string, ok: boolean, error: string | null): Promise<void> {
   await client.from(NOTICES).insert({ organization_id: orgId, requisition_id: requisitionId, kind, level, channel, recipient, ok, error: error?.slice(0, 500) ?? null, created_at: new Date().toISOString() });
 }
 
-/** Sends one message each way it can, writing a notice per attempt. Never throws. */
-async function deliver(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, kind: string, level: RequisitionLevel | null, to: { emails: string[]; whatsapp: { person: Person; campaign: string; params: string[] }[] }, subject: string, html: string): Promise<void> {
-  if (deps.deferDelivery) {
-    deps.deferDelivery(() => deliver(client, orgId, { ...deps, deferDelivery: undefined }, r, kind, level, to, subject, html));
-    return;
-  }
-  for (const email of [...new Set(to.emails.map((e) => e.trim().toLowerCase()).filter(Boolean))]) {
-    try {
-      await deps.sendEmail(email, subject, html);
-      await note(client, orgId, r.id, kind, level, "email", email, true, null);
-    } catch (error) {
-      await note(client, orgId, r.id, kind, level, "email", email, false, error instanceof Error ? error.message : String(error));
+type WorkflowNotice = {
+  stage: Stage;
+  kind: string;
+  title: string;
+  details: string;
+  needsDecision?: boolean;
+  reviewerId?: string | null;
+};
+
+async function sendWorkflowNotice(
+  client: SupabaseClient,
+  orgId: string,
+  deps: NotifyDeps,
+  r: Requisition,
+  notice: WorkflowNotice,
+) {
+  const [settings, config, directory, memberships] = await Promise.all([
+    client
+      .from("organization_settings")
+      .select("requisition_notification_rules")
+      .eq("organization_id", orgId)
+      .maybeSingle(),
+    loadHiringRequestConfig(client, orgId),
+    client.rpc("recruitment_org_people", { p_org: orgId }),
+    client.rpc("recruitment_internal_roles", { p_org: orgId, p_user: null }),
+  ]);
+  for (const result of [settings, directory, memberships]) if (result.error) throw result.error;
+  const rules = settings.data?.requisition_notification_rules
+    ? ruleSchema.parse(settings.data.requisition_notification_rules)
+    : defaultRules();
+  const staff = (directory.data ?? []) as OrgPerson[];
+  const roles = (memberships.data ?? []) as { role: string; user_id: string }[];
+  const active = new Set([
+    ...staff.filter((p) => p.login_active).map((p) => p.user_id),
+    ...roles.map((p) => p.user_id),
+  ]);
+  const directors = [
+    ...new Set([
+      config.director.userId,
+      config.director.backupUserId,
+      ...staff.filter((p) => p.director).map((p) => p.user_id),
+      ...roles.filter((p) => p.role === "director").map((p) => p.user_id),
+    ]),
+  ].filter((id): id is string => !!id && active.has(id));
+  const requester = staff.find((p) => p.user_id === r.raisedBy);
+  const level = r.currentLevel,
+    approver = r.currentApproverId;
+  const eligibleHr = new Set(staff.filter((p) => p.hr_eligible && p.login_active).map((p) => p.user_id));
+  const assigned = new Set(
+    (level === "hr_head" && r.approvalRoute?.hrReviewerIds ? r.approvalRoute.hrReviewerIds : [approver]).filter(
+      (id): id is string =>
+        !!id &&
+        id !== r.raisedBy &&
+        active.has(id) &&
+        (!r.approvalRoute?.hrReviewerIds || level !== "hr_head" || eligibleHr.has(id)),
+    ),
+  );
+  const destinations = channelRecipients(rules, notice.stage, {
+    director: directors,
+    hr: [
+      ...(config.hrReviewerIds ?? [config.hrHead.userId, config.hrHead.backupUserId]),
+      ...roles.filter((p) => HR_ROLES.includes(p.role)).map((p) => p.user_id),
+    ],
+    manager: [
+      r.approvalRoute ? r.approvalRoute.manager : staff.find((p) => p.id === requester?.manager_id)?.user_id,
+    ],
+    hod: [r.approvalRoute ? r.approvalRoute.hod : headOfDepartment(config, r.department)],
+    requester: [r.raisedBy],
+    approver: notice.reviewerId ? [notice.reviewerId] : [...assigned],
+  });
+  for (const ids of Object.values(destinations)) for (const id of ids) if (!active.has(id)) ids.delete(id);
+  const who = await people(client, [...destinations.email, ...destinations.whatsapp]);
+  const appPath = `/${orgId}/recruitment?view=requisitions`;
+  const links = new Map<string, string | null>();
+  if (notice.needsDecision && level)
+    await Promise.all(
+      [...assigned]
+        .filter((id) => destinations.email.has(id) || destinations.whatsapp.has(id))
+        .map(async (id) => {
+          links.set(id, await deps.decisionLink(orgId, r, id, level));
+        }),
+    );
+  const message = [notice.details, r.requisitionNo, r.roleTitle].filter(Boolean).join(" · ");
+  const body = `<p>${esc(notice.details)}</p>${summaryHtml(r)}`;
+  const escalation = notice.kind === "approval_sla" || notice.kind === "escalation_72";
+  const legacyEvent = escalation
+    ? REQUISITION_EVENT_KEYS.escalation
+    : notice.needsDecision
+      ? notice.stage === "followup"
+        ? REQUISITION_EVENT_KEYS.reminder
+        : REQUISITION_EVENT_KEYS.awaiting
+      : REQUISITION_EVENT_KEYS.decided;
+  const extra = !settings.data?.requisition_notification_rules
+    ? await deps.matrixRecipients(orgId, legacyEvent, { approverId: approver, requesterId: r.raisedBy })
+    : { emails: [], users: [] };
+  const delivery = async () => {
+    const delivered = new Set<string>();
+    const recorded = async (
+      id: string,
+      channel: "email" | "whatsapp",
+      address: string,
+      send: () => Promise<void>,
+    ) => {
+      try {
+        await send();
+        delivered.add(id);
+        await note(client, orgId, r.id, notice.kind, level, channel, address, true, null);
+      } catch (error) {
+        await note(client, orgId, r.id, notice.kind, level, channel, address, false, String(error));
+      }
+    };
+    const emails = new Map<string, string>();
+    for (const mail of extra.emails) emails.set(mail.toLowerCase(), "");
+    for (const id of destinations.email) {
+      const email = who.get(id)?.email;
+      if (email) emails.set(email.toLowerCase(), id);
     }
-  }
-  const seen = new Set<string>();
-  for (const w of to.whatsapp) {
-    const phone = digits(w.person.phone);
-    if (!phone || !w.campaign || seen.has(phone)) continue;
-    seen.add(phone);
-    try {
-      await deps.sendWhatsApp(phone, w.campaign, w.params, w.person.name ?? undefined);
-      await note(client, orgId, r.id, kind, level, "whatsapp", phone, true, null);
-    } catch (error) {
-      await note(client, orgId, r.id, kind, level, "whatsapp", phone, false, error instanceof Error ? error.message : String(error));
+    for (const [mail, id] of emails) {
+      const action = assigned.has(id) && notice.needsDecision;
+      const href = (action && links.get(id)) || deps.appUrl + appPath;
+      await recorded(id, "email", mail, () =>
+        deps.sendEmail(
+          mail,
+          action && notice.stage !== "followup"
+            ? `Hiring request ${r.requisitionNo ?? ""} awaits your approval · ${r.roleTitle}`
+            : notice.title,
+          body + `<p><a href="${esc(href)}">${action ? "Review and decide" : "Open hiring requests"}</a></p>`,
+        ),
+      );
     }
-  }
-}
-
-/** The approver is told a request waits on them (on submission, and when it moves to the Director). */
-async function notifyAwaiting(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, approverId: string, level: RequisitionLevel, kind: "awaiting" | "reminder_24" | "reminder_48"): Promise<void> {
-  const [who, extra] = await Promise.all([people(client, [approverId, r.raisedBy]), deps.matrixRecipients(orgId, kind === "awaiting" ? REQUISITION_EVENT_KEYS.awaiting : REQUISITION_EVENT_KEYS.reminder, { approverId, requesterId: r.raisedBy })]);
-  const approver = who.get(approverId);
-  const link = await deps.decisionLink(orgId, r, approverId, level);
-  const reminder = kind !== "awaiting";
-  const subject = `${reminder ? "Reminder: " : ""}Hiring request ${r.requisitionNo ?? ""} awaits your approval · ${r.roleTitle}`;
-  const html = `
-    <p>Hello ${esc(firstName(approver?.name ?? null))},</p>
-    <p>${reminder ? `This hiring request has waited the configured reminder period for your decision as ${APPROVAL_LEVEL_LABELS[level]}.` : `A hiring request needs your decision as ${APPROVAL_LEVEL_LABELS[level]}.`}</p>
-    ${summaryHtml(r)}
-    ${link ? `<p style="margin-top:16px"><a href="${esc(link)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Review and decide</a></p><p style="color:#64748b;font-size:12px">The link works once, for 7 days, without signing in. You can also decide from the app under Hiring requests.</p>` : `<p>Open the app and go to Hiring requests to decide.</p>`}`;
-  const params = [firstName(approver?.name ?? null), r.requisitionNo ?? "", r.roleTitle, r.raisedByName ?? "", link ?? `${deps.appUrl}/dashboard?tab=grievance&hr=hiring`];
-  const campaign = reminder ? CAMPAIGNS.reminder : CAMPAIGNS.awaiting;
-  await deliver(client, orgId, deps, r, kind, level, {
-    emails: [approver?.email ?? "", ...extra.emails].filter(Boolean),
-    whatsapp: [...(approver ? [{ person: approver, campaign, params }] : []), ...extra.users.filter((u) => u.id !== approverId).map((person) => ({ person, campaign, params }))],
-  }, subject, html);
-}
-
-/** The manager is told of every decision; the matrix may add others. */
-async function notifyDecided(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, decision: string, reason: string | null, byName: string | null): Promise<void> {
-  const [who, extra] = await Promise.all([people(client, [r.raisedBy]), deps.matrixRecipients(orgId, REQUISITION_EVENT_KEYS.decided, { requesterId: r.raisedBy })]);
-  const manager = r.raisedBy ? who.get(r.raisedBy) : undefined;
-  const what = ({ approved: "approved", rejected: "rejected", sent_back: "sent back for changes", on_hold: "put on hold", resumed: "taken off hold" } as Record<string, string>)[decision] ?? decision;
-  const subject = `Hiring request ${r.requisitionNo ?? ""} ${what} · ${r.roleTitle}`;
-  const html = `
-    <p>Hello ${esc(firstName(manager?.name ?? null))},</p>
-    <p>Your hiring request <strong>${esc(r.requisitionNo)}</strong> for <strong>${esc(r.roleTitle)}</strong> was <strong>${esc(what)}</strong>${byName ? ` by ${esc(byName)}` : ""}.</p>
-    ${reason ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px;color:#334155">${esc(reason)}</p>` : ""}
-    ${decision === "approved" ? `<p>The role is now open: HR will find it under Positions${r.positionId ? "" : " shortly"}.</p>` : decision === "sent_back" ? `<p>Open the request under Hiring requests, make the changes, and submit it again.</p>` : ""}
-    <p style="color:#64748b;font-size:12px">Status: ${esc(REQUISITION_STATUS_LABELS[r.status])}</p>`;
-  const params = [firstName(manager?.name ?? null), r.requisitionNo ?? "", r.roleTitle, what, reason ?? "-"];
-  await deliver(client, orgId, deps, r, "decided", null, {
-    emails: [manager?.email ?? "", ...extra.emails].filter(Boolean),
-    whatsapp: [...(manager ? [{ person: manager, campaign: CAMPAIGNS.decided, params }] : []), ...extra.users.filter((u) => u.id !== r.raisedBy).map((person) => ({ person, campaign: CAMPAIGNS.decided, params }))],
-  }, subject, html);
-}
-
-/** Stage 2: in plan, the HR Head approves and the Director is notified. */
-async function notifyDirectorInformed(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, directorId: string): Promise<void> {
-  const [who, extra] = await Promise.all([people(client, [directorId]), deps.matrixRecipients(orgId, REQUISITION_EVENT_KEYS.director_informed, { approverId: directorId })]);
-  const director = who.get(directorId);
-  const subject = `For your information: hiring request ${r.requisitionNo ?? ""} approved in plan · ${r.roleTitle}`;
-  const html = `<p>Hello ${esc(firstName(director?.name ?? null))},</p><p>The HR Head approved this in-plan hiring request. No action is needed from you.</p>${summaryHtml(r)}`;
-  const params = [firstName(director?.name ?? null), r.requisitionNo ?? "", r.roleTitle, "approved in plan by the HR Head", "-"];
-  await deliver(client, orgId, deps, r, "director_informed", null, {
-    emails: [director?.email ?? "", ...extra.emails].filter(Boolean),
-    whatsapp: [...(director ? [{ person: director, campaign: CAMPAIGNS.decided, params }] : []), ...extra.users.filter((u) => u.id !== directorId).map((person) => ({ person, campaign: CAMPAIGNS.decided, params }))],
-  }, subject, html);
-}
-
-/** 72 h without a decision: the Director (at the HR Head's level) or the matrix's escalation recipients are told. */
-async function notifyEscalated(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, level: RequisitionLevel, overall = false): Promise<void> {
-  const config = await loadHiringRequestConfig(client, orgId);
-  // At the HR Head's level the Director is the escalation; at the Director's level, the Director's backup (and whoever the matrix names).
-  const escalateTo = overall ? [...new Set([config.hrHead.userId, config.hrHead.backupUserId, config.director.userId, config.director.backupUserId, r.currentApproverId])] : level === "hr_head" ? [config.director.userId, config.director.backupUserId] : [config.director.backupUserId, config.hrHead.userId];
-  const [who, extra] = await Promise.all([people(client, [...escalateTo, r.currentApproverId]), deps.matrixRecipients(orgId, REQUISITION_EVENT_KEYS.escalation, { approverId: r.currentApproverId })]);
-  const targets = escalateTo.filter((id): id is string => Boolean(id) && (overall || id !== r.currentApproverId)).map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
-  const waitingOn = r.currentApproverId ? who.get(r.currentApproverId) : undefined;
-  const subject = overall ? `Escalation: overall approval overdue: ${r.requisitionNo ?? ""} · ${r.roleTitle}` : `Escalation: hiring request ${r.requisitionNo ?? ""} needs an escalation · ${r.roleTitle}`;
-  const html = `${overall ? `<p>The whole approval chain has exceeded ${config.outreach.deadlines.requisitionApproval} working days from submission. Moving to another approver does not restart this deadline.</p>` : ""}<p>This hiring request has reached the configured escalation deadline for ${esc(waitingOn?.name ?? APPROVAL_LEVEL_LABELS[level])}'s decision as ${APPROVAL_LEVEL_LABELS[level]}.</p>${summaryHtml(r)}<p>Open the app under Hiring requests to see it.</p>`;
-  const params = [r.requisitionNo ?? "", r.roleTitle, waitingOn?.name ?? APPROVAL_LEVEL_LABELS[level], r.raisedByName ?? ""];
-  await deliver(client, orgId, deps, r, overall ? "approval_sla" : "escalation_72", overall ? null : level, {
-    emails: [...targets.map((p) => p.email ?? ""), ...extra.emails].filter(Boolean),
-    whatsapp: [...targets, ...extra.users.filter((u) => !targets.some((t) => t.id === u.id))].map((person) => ({ person, campaign: CAMPAIGNS.escalation, params })),
-  }, subject, html);
-}
-
-const button = (href: string, label: string) => `<p style="margin-top:16px"><a href="${esc(href)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">${esc(label)}</a></p>`;
-const hiringRequestsUrl = (deps: NotifyDeps, orgId: string) => `${deps.appUrl}/${orgId}/hiring-requests`;
-
-/** Owner 2026-11-21: the department's head hears of a request for it, and may endorse it. */
-async function notifyDepartmentHead(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, headId: string): Promise<void> {
-  const head = (await people(client, [headId])).get(headId);
-  const subject = `Hiring request ${r.requisitionNo ?? ""} for your department · ${r.roleTitle}`;
-  const html = `<p>Hello ${esc(firstName(head?.name ?? null))},</p>
-    <p>${esc(r.raisedByName ?? "A manager")} raised a hiring request for ${esc(r.department ?? "your department")}. It is with the ${esc(r.currentLevel ? APPROVAL_LEVEL_LABELS[r.currentLevel] : "approvers")} now.</p>
-    ${summaryHtml(r)}
-    <p>As the department head you can endorse it from Hiring requests. Endorsing tells the approvers you support it; it does not approve it.</p>
-    ${deps.appUrl ? button(hiringRequestsUrl(deps, orgId), "Open Hiring requests") : ""}`;
-  await deliver(client, orgId, deps, r, "department_head", null, { emails: [head?.email ?? ""].filter(Boolean), whatsapp: [] }, subject, html);
-}
-
-/** The HR team: the HR Head and backup, and everyone with an HR role in the organisation. */
-async function hrTeam(client: SupabaseClient, orgId: string): Promise<string[]> {
-  const [config, { roles }] = await Promise.all([loadRecruitmentConfig(client, orgId), activeRoles(client, orgId).catch(() => ({ roles: [] as { userId: string; role: string }[] }))]);
-  return [...new Set([config.hrHead.userId, config.hrHead.backupUserId, ...roles.filter((x) => HR_ROLES.includes(x.role.toLowerCase())).map((x) => x.userId)].filter((id): id is string => Boolean(id)))];
-}
-
-/** Spec A03: an approved request opened a role; the HR team assigns a recruiter. */
-async function notifyRoleOpened(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition): Promise<void> {
-  const who = await people(client, await hrTeam(client, orgId));
-  const subject = `New role open: ${r.roleTitle} (${r.requisitionNo ?? "hiring request"}) · assign a recruiter`;
-  const html = `<p>Hello,</p>
-    <p>Hiring request <strong>${esc(r.requisitionNo)}</strong> was approved, so <strong>${esc(r.roleTitle)}</strong> is now an open position. Nobody is recruiting for it yet.</p>
-    ${summaryHtml(r)}
-    <p>Open Recruitment → Positions and pick the recruiter. If nobody is assigned within 2 days, the HR Head is told.</p>`;
-  await deliver(client, orgId, deps, r, "role_opened", null, { emails: [...who.values()].map((p) => p.email ?? "").filter(Boolean), whatsapp: [] }, subject, html);
-}
-
-/** Spec A24: the raiser confirmed a request on hold is still needed; the approver it waits on is told. */
-async function notifyStillNeeded(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, approverId: string | null, noteText: string | null): Promise<void> {
-  if (!approverId) return;
-  const approver = (await people(client, [approverId])).get(approverId);
-  const subject = `Still needed: hiring request ${r.requisitionNo ?? ""} on hold · ${r.roleTitle}`;
-  const html = `<p>Hello ${esc(firstName(approver?.name ?? null))},</p>
-    <p>${esc(r.raisedByName ?? "The manager")} confirms the role <strong>${esc(r.roleTitle)}</strong> is still needed. The request has been on hold${r.holdSince ? ` since ${esc(r.holdSince.slice(0, 10))}` : ""}.</p>
-    ${noteText ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px;color:#334155">${esc(noteText)}</p>` : ""}
-    <p>Open Hiring requests to resume it, or to decide.</p>`;
-  await deliver(client, orgId, deps, r, "still_needed", r.currentLevel, { emails: [approver?.email ?? ""].filter(Boolean), whatsapp: [] }, subject, html);
+    const phones = new Map<string, Person>();
+    for (const person of [...extra.users, ...[...destinations.whatsapp].flatMap((id) => who.get(id) ?? [])]) {
+      const phone = digits(person.phone);
+      if (phone) phones.set(phone, person);
+    }
+    for (const [phone, person] of phones) {
+      const action = assigned.has(person.id) && notice.needsDecision;
+      const toRequester = person.id === r.raisedBy && notice.stage === "decided" && CAMPAIGNS.decided;
+      const campaign = action
+        ? notice.stage === "followup"
+          ? CAMPAIGNS.reminder
+          : CAMPAIGNS.awaiting
+        : toRequester
+          ? CAMPAIGNS.decided
+          : escalation && CAMPAIGNS.escalation
+            ? CAMPAIGNS.escalation
+            : CAMPAIGNS.update;
+      const params = toRequester
+        ? [firstName(person.name), r.requisitionNo ?? "-", r.roleTitle, notice.kind, notice.details]
+        : escalation && campaign === CAMPAIGNS.escalation
+          ? [r.requisitionNo ?? "-", r.roleTitle, r.currentApproverName ?? "the approver", r.raisedByName ?? "-"]
+          : action
+            ? [
+                firstName(person.name),
+                r.requisitionNo ?? "",
+                r.roleTitle,
+                r.raisedByName ?? "",
+                links.get(person.id) ?? deps.appUrl + appPath,
+              ]
+            : [r.requisitionNo ?? "", r.roleTitle, r.department ?? "-", notice.details];
+      await recorded(person.id, "whatsapp", phone, async () => {
+        if (!campaign) throw Error("WhatsApp template is not configured");
+        await deps.sendWhatsApp(phone, campaign, params, person.name ?? undefined);
+      });
+    }
+    for (const id of directors) if (!delivered.has(id)) destinations.app.add(id);
+    if (deps.notifyInApp && destinations.app.size) {
+      const ids = [...destinations.app];
+      let failure: string | null = null;
+      try {
+        await deps.notifyInApp(orgId, ids, { title: notice.title, message, deepLink: appPath });
+      } catch (error) {
+        failure = String(error);
+      }
+      const result = await client
+        .from(NOTICES)
+        .insert(
+          ids.map((recipient) => ({
+            organization_id: orgId,
+            requisition_id: r.id,
+            kind: notice.kind,
+            level,
+            channel: "app",
+            recipient,
+            ok: failure === null,
+            error: failure?.slice(0, 500) ?? null,
+          })),
+        );
+      if (result.error) throw result.error;
+      if (failure) throw new Error(failure);
+    }
+  };
+  if (deps.deferDelivery) deps.deferDelivery(delivery);
+  else await delivery();
 }
 
 /** Owner 2026-11-21: a recruiter is told when they are assigned to a position (Recruitment → Positions). */
@@ -367,102 +411,59 @@ async function revokeLinks(deps: NotifyDeps, requisitionId: string): Promise<voi
 // Everyone involved hears of it (owner 2026-11-24, 23 Nov meeting: "hiring manager, HOD, HR and directors, by mail,
 // WhatsApp and in the system") ------------------------------------------------------------------------------------------
 
-const DECISION_WORDS: Record<string, string> = { approved: "approved", rejected: "rejected", sent_back: "sent back for changes", on_hold: "put on hold", resumed: "taken off hold" };
 
-/** The department head, the HR Head and the Director of a request (the primaries), without the people in `except`. */
-async function stakeholders(client: SupabaseClient, orgId: string, r: Requisition, except: (string | null | undefined)[]): Promise<string[]> {
-  const config = await loadHiringRequestConfig(client, orgId);
-  const skip = new Set(except.filter(Boolean));
-  return [...new Set([headOfDepartment(config, r.department), config.hrHead.userId, config.director.userId].filter((id): id is string => Boolean(id) && !skip.has(id as string)))];
-}
 
-/** The in-app notification. Never throws. */
-async function inApp(deps: NotifyDeps, orgId: string, userIds: (string | null | undefined)[], title: string, message: string): Promise<void> {
-  const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
-  if (!ids.length || !deps.notifyInApp) return;
-  if (deps.deferDelivery) {
-    deps.deferDelivery(() => inApp({ ...deps, deferDelivery: undefined }, orgId, ids, title, message));
-    return;
-  }
-  try {
-    await deps.notifyInApp(orgId, ids, { title, message: message.slice(0, 500), deepLink: `/${orgId}/hiring-requests` });
-  } catch (error) {
-    console.error("[candidates] requisition in-app notice failed", error);
-  }
-}
-
-/** A request was submitted: the HR Head and the Director (and the department head when not deciding it) hear of it. */
-async function notifyRaised(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, approverId: string): Promise<void> {
-  const config = await loadRecruitmentConfig(client, orgId);
-  // The approver has the "awaiting" message; the head who is not deciding has the department_head one.
-  const ids = await stakeholders(client, orgId, r, [approverId, r.raisedBy, headOfDepartment(config, r.department)]);
-  const who = await people(client, [...ids, approverId]);
-  const waitingOn = who.get(approverId)?.name ?? (r.currentLevel ? APPROVAL_LEVEL_LABELS[r.currentLevel] : "the approvers");
-  const subject = `New hiring request ${r.requisitionNo ?? ""} · ${r.roleTitle}${r.department ? ` · ${r.department}` : ""}`;
-  const html = `<p>Hello,</p>
-    <p>${esc(r.raisedByName ?? "A manager")} raised a hiring request. It is with ${esc(waitingOn)}${r.currentLevel ? ` (${esc(APPROVAL_LEVEL_LABELS[r.currentLevel])})` : ""} now. No action is needed from you yet.</p>
-    ${summaryHtml(r)}
-    ${deps.appUrl ? button(hiringRequestsUrl(deps, orgId), "Open Hiring requests") : ""}`;
-  const targets = ids.map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
-  const params = [r.requisitionNo ?? "", r.roleTitle, r.department ?? "-", `raised by ${r.raisedByName ?? "a manager"}, now with ${waitingOn}`];
-  await deliver(client, orgId, deps, r, "raised", null, {
-    emails: targets.map((p) => p.email ?? "").filter(Boolean),
-    whatsapp: targets.map((person) => ({ person, campaign: CAMPAIGNS.update, params })),
-  }, subject, html);
-  await inApp(deps, orgId, ids, `New hiring request: ${r.roleTitle}`, `${r.requisitionNo ?? ""} raised by ${r.raisedByName ?? "a manager"}${r.department ? ` for ${r.department}` : ""}. With ${waitingOn} now.`);
-}
-
-/** A decision: besides the manager (notifyDecided), the department head, HR Head and Director hear of it, not the one who decided. */
-async function notifyDecidedOthers(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, decision: string, reason: string | null, byName: string | null, byId: string | null): Promise<void> {
-  const what = DECISION_WORDS[decision] ?? decision;
-  // Resuming is a small step: in-app only.
-  const ids = await stakeholders(client, orgId, r, [byId, r.raisedBy]);
-  const line = `${r.requisitionNo ?? ""} for ${r.roleTitle} was ${what}${byName ? ` by ${byName}` : ""}.${reason ? ` ${reason}` : ""}`;
-  await inApp(deps, orgId, [r.raisedBy, ...ids], `Hiring request ${what}: ${r.roleTitle}`, line);
-  if (decision === "resumed") return;
-  const who = await people(client, ids);
-  const targets = ids.map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
-  const subject = `For your information: hiring request ${r.requisitionNo ?? ""} ${what} · ${r.roleTitle}`;
-  const html = `<p>Hello,</p>
-    <p>Hiring request <strong>${esc(r.requisitionNo)}</strong> for <strong>${esc(r.roleTitle)}</strong>, raised by ${esc(r.raisedByName ?? "a manager")}, was <strong>${esc(what)}</strong>${byName ? ` by ${esc(byName)}` : ""}.</p>
-    ${reason ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px;color:#334155">${esc(reason)}</p>` : ""}
-    ${r.status === "submitted" && r.currentLevel ? `<p>It is now with the ${esc(APPROVAL_LEVEL_LABELS[r.currentLevel])}.</p>` : ""}
-    ${deps.appUrl ? button(hiringRequestsUrl(deps, orgId), "Open Hiring requests") : ""}`;
-  const params = [r.requisitionNo ?? "", r.roleTitle, r.department ?? "-", `${what}${byName ? ` by ${byName}` : ""}`];
-  await deliver(client, orgId, deps, r, "decided_fyi", null, {
-    emails: targets.map((p) => p.email ?? "").filter(Boolean),
-    whatsapp: targets.map((person) => ({ person, campaign: CAMPAIGNS.update, params })),
-  }, subject, html);
-}
-
-/** The routes' notifier: one event from requisitions.ts -> the messages for it. */
-export function requisitionNotifier(client: SupabaseClient, orgId: string, deps: NotifyDeps = defaultNotifyDeps(orgId)): (event: RequisitionEvent) => Promise<void> {
+/** Deliver the channels selected for this approval transition. */
+export function requisitionNotifier(
+  client: SupabaseClient,
+  orgId: string,
+  deps: NotifyDeps = defaultNotifyDeps(orgId),
+): RequisitionNotifier {
   return async (event) => {
-    // The request moved on (a new level, or a decision): earlier one-time links must stop working before new ones go out,
-    // so an old link cannot decide a resubmitted request with its old details, and the link just issued is not revoked.
-    // A resume keeps the links (the request returns to the same level and approver).
-    if (event.kind === "awaiting" || (event.kind === "decided" && event.decision !== "resumed")) await revokeLinks(deps, event.requisition.id);
+    const r = event.requisition;
+    // The approval transition already includes these informational recipients.
+    if (event.kind === "director_informed" || event.kind === "department_head" || event.kind === "raised") return;
+    if (event.kind === "awaiting" || (event.kind === "decided" && event.decision !== "resumed"))
+      await revokeLinks(deps, r.id);
+    let notice: WorkflowNotice;
     if (event.kind === "awaiting") {
-      await notifyAwaiting(client, orgId, deps, event.requisition, event.approverId, event.level, "awaiting");
-      await inApp(deps, orgId, [event.approverId], `Your decision: hiring request ${event.requisition.roleTitle}`, `${event.requisition.requisitionNo ?? ""} raised by ${event.requisition.raisedByName ?? "a manager"} waits on you as ${APPROVAL_LEVEL_LABELS[event.level]}.`);
-    } else if (event.kind === "raised") await notifyRaised(client, orgId, deps, event.requisition, event.approverId);
-    else if (event.kind === "decided") {
-      await notifyDecided(client, orgId, deps, event.requisition, event.decision, event.reason, event.byName);
-      await notifyDecidedOthers(client, orgId, deps, event.requisition, event.decision, event.reason, event.byName, event.byId ?? null);
+      const details = event.initial ? "New hiring request" : (event.progress ?? "Request advanced");
+      notice = {
+        stage: event.initial ? "raised" : "review",
+        kind: event.initial ? "raised" : "awaiting",
+        title: details + " · " + r.roleTitle,
+        details: details + " · awaiting " + APPROVAL_LEVEL_LABELS[event.level],
+        needsDecision: true,
+      };
+    } else if (event.kind === "decided") {
+      const decision = event.decision.replaceAll("_", " ");
+      notice = {
+        stage: ["approved", "rejected"].includes(event.decision) ? "decided" : "changes",
+        kind: event.decision,
+        reviewerId: event.decision === "withdrawn" ? null : event.byId,
+        title: `For your information: hiring request ${r.requisitionNo ?? ""} ${decision}`,
+        details: [event.byName, decision, event.reason].filter(Boolean).join(" · "),
+      };
+    } else if (event.kind === "role_opened") {
+      notice = {
+        stage: "opened",
+        kind: "role_opened",
+        title: "New role open: " + r.roleTitle + " · assign a recruiter",
+        details: "Approved position is open for recruiter assignment.",
+      };
+    } else {
+      notice = {
+        stage: "changes",
+        kind: "still_needed",
+        title: "Still needed · " + r.roleTitle,
+        details: event.note || "The requester confirmed this role is still needed.",
+      };
     }
-    else if (event.kind === "director_informed") await notifyDirectorInformed(client, orgId, deps, event.requisition, event.directorId);
-    else if (event.kind === "department_head") await notifyDepartmentHead(client, orgId, deps, event.requisition, event.headId);
-    else if (event.kind === "role_opened") {
-      await notifyRoleOpened(client, orgId, deps, event.requisition);
-      if (deps.autoOutreach) {
-        try {
-          await deps.autoOutreach(orgId, event.requisition);
-        } catch (error) {
-          console.error("[candidates] automatic outreach failed", error);
-        }
-      }
+    try {
+      await sendWorkflowNotice(client, orgId, deps, r, notice);
+    } finally {
+      if (event.kind === "role_opened" && deps.autoOutreach) await deps.autoOutreach(orgId, r);
     }
-    else if (event.kind === "still_needed") await notifyStillNeeded(client, orgId, deps, event.requisition, event.approverId, event.note);
   };
 }
 
@@ -480,37 +481,6 @@ async function sentSince(client: SupabaseClient, orgId: string, requisitionId: s
   return new Set(((data ?? []) as { kind: string }[]).map((n) => n.kind));
 }
 
-/** Spec A24: day 15 and day 20 to the raiser ("still needed, or withdraw?"), day 25 to the HR Head. */
-async function chaseHold(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, kind: "hold_15" | "hold_20" | "hold_25", confirmedAt: string | null): Promise<void> {
-  const config = await loadHiringRequestConfig(client, orgId);
-  const timing = config.outreach.requisitionTiming;
-  const days = kind === "hold_25" ? timing.holdEscalationDays : kind === "hold_20" ? timing.secondHoldDays : timing.firstHoldDays;
-  const ids = kind === "hold_25" ? [config.hrHead.userId, config.hrHead.backupUserId] : [r.raisedBy];
-  const who = await people(client, [...ids, r.currentApproverId]);
-  const to = ids.filter((id): id is string => Boolean(id)).map((id) => who.get(id)).filter((p): p is Person => Boolean(p));
-  const holder = r.currentApproverId ? who.get(r.currentApproverId)?.name ?? null : null;
-  const subject = kind === "hold_25"
-    ? `On hold ${days} days: hiring request ${r.requisitionNo ?? ""} · ${r.roleTitle}`
-    : `Is this role still needed? Hiring request ${r.requisitionNo ?? ""} has been on hold ${days} days`;
-  const html = kind === "hold_25"
-    ? `<p>Hiring request <strong>${esc(r.requisitionNo)}</strong> for <strong>${esc(r.roleTitle)}</strong> has been on hold for ${days} days${holder ? `, waiting on ${esc(holder)}` : ""}.${r.holdReason ? ` Reason: ${esc(r.holdReason)}.` : ""}</p>
-      <p>${confirmedAt ? `${esc(r.raisedByName ?? "The manager")} confirmed on ${esc(confirmedAt.slice(0, 10))} that it is still needed.` : `${esc(r.raisedByName ?? "The manager")} has not confirmed it is still needed.`} Please resume it or decide.</p>${summaryHtml(r)}`
-    : `<p>Hello ${esc(firstName(to[0]?.name ?? null))},</p>
-      <p>Your hiring request <strong>${esc(r.requisitionNo)}</strong> for <strong>${esc(r.roleTitle)}</strong> has been on hold for ${days} days${r.holdReason ? ` (${esc(r.holdReason)})` : ""}.</p>
-      <p>Open it under Hiring requests and either press <strong>Still needed</strong>, so the approver knows, or <strong>Withdraw</strong> it if the role is no longer needed.</p>
-      ${deps.appUrl ? button(hiringRequestsUrl(deps, orgId), "Open Hiring requests") : ""}`;
-  await deliver(client, orgId, deps, r, kind, null, { emails: to.map((p) => p.email ?? "").filter(Boolean), whatsapp: [] }, subject, html);
-}
-
-/** Spec A03's escalation: a role opened from a request still has no recruiter after 48 h; the HR Head is told, once. */
-async function notifyUnassigned(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition): Promise<void> {
-  const config = await loadRecruitmentConfig(client, orgId);
-  const who = await people(client, [config.hrHead.userId, config.hrHead.backupUserId]);
-  const subject = `No recruiter yet: ${r.roleTitle} (${r.requisitionNo ?? "hiring request"})`;
-  const html = `<p>The role <strong>${esc(r.roleTitle)}</strong>, opened when hiring request <strong>${esc(r.requisitionNo)}</strong> was approved${r.decidedAt ? ` on ${esc(r.decidedAt.slice(0, 10))}` : ""}, still has no recruiter.</p>
-    <p>Open Recruitment → Positions and pick one.</p>${summaryHtml(r)}`;
-  await deliver(client, orgId, deps, r, "unassigned_48", null, { emails: [...who.values()].map((p) => p.email ?? "").filter(Boolean), whatsapp: [] }, subject, html);
-}
 
 /**
  * The reminders job (hourly): for every request waiting at a level, a reminder at 24 h and 48 h to its approver and
@@ -521,6 +491,7 @@ async function notifyUnassigned(client: SupabaseClient, orgId: string, deps: Not
 export async function runRequisitionReminders(client: SupabaseClient, orgId: string, deps: NotifyDeps = defaultNotifyDeps(orgId), now = deps.now?.() ?? new Date()): Promise<{ reminders: number; escalations: number; holdChasers: number; unassigned: number }> {
   const { outreach } = await loadRecruitmentConfig(client, orgId);
   const timing = outreach.requisitionTiming;
+  const follow = (r: Requisition, kind: string, title: string, needsDecision=false) => sendWorkflowNotice(client,orgId,deps,r,{stage:'followup',kind,title,details:title,needsDecision});
   let reminders = 0;
   let escalations = 0;
   let holdChasers = 0;
@@ -533,7 +504,7 @@ export async function runRequisitionReminders(client: SupabaseClient, orgId: str
     let overallSent = false;
     if (overallOverdue
       && !(await sentSince(client, orgId, r.id, ["approval_sla"], r.submittedAt)).has("approval_sla")) {
-      await notifyEscalated(client, orgId, deps, r, level, true);
+      await follow(r,"approval_sla","Escalation: approval deadline exceeded");
       overallSent = true;
       escalations += 1;
     }
@@ -546,29 +517,29 @@ export async function runRequisitionReminders(client: SupabaseClient, orgId: str
     if (overallSent || (overallOverdue && hoursAtLevel >= timing.escalationHours)) continue;
     const had = await sentKinds(client, orgId, r.id, level);
     if (hoursAtLevel >= timing.escalationHours) {
-      if (!had.has("escalation_72")) { await notifyEscalated(client, orgId, deps, r, level); escalations += 1; }
+      if (!had.has("escalation_72")) { await follow(r,"escalation_72","Escalation: hiring request awaits a decision"); escalations += 1; }
       continue;
     }
     const due = ([ [timing.firstReminderHours, "reminder_24"], [timing.secondReminderHours, "reminder_48"] ] as const).filter(([hours]) => hoursAtLevel >= hours).map(([, kind]) => kind);
     // Only the latest due reminder: a request found at 50 h gets the 48 h one, not two.
     const latest = due[due.length - 1];
-    if (latest && !had.has(latest)) { await notifyAwaiting(client, orgId, deps, r, r.currentApproverId, level, latest); reminders += 1; }
+    if (latest && !had.has(latest)) { await follow(r,latest,"Reminder: hiring request awaits your approval",true); reminders += 1; }
   }
   for (const { requisition: r, daysOnHold, confirmedAt } of await heldRequisitions(client, orgId, now)) {
     const had = await sentSince(client, orgId, r.id, ["hold_15", "hold_20", "hold_25"], r.holdSince);
     if (daysOnHold >= timing.holdEscalationDays) {
-      if (!had.has("hold_25")) { await chaseHold(client, orgId, deps, r, "hold_25", confirmedAt); holdChasers += 1; }
+      if (!had.has("hold_25")) { await follow(r,"hold_25","On hold "+timing.holdEscalationDays+" days: HR review needed"); holdChasers += 1; }
       continue;
     }
     // A raiser who already confirmed it is still needed is not asked again in this hold.
     if (confirmedAt) continue;
     const due = ([ [timing.firstHoldDays, "hold_15"], [timing.secondHoldDays, "hold_20"] ] as const).filter(([days]) => daysOnHold >= days).map(([, kind]) => kind);
     const latest = due[due.length - 1];
-    if (latest && !had.has(latest)) { await chaseHold(client, orgId, deps, r, latest, null); holdChasers += 1; }
+    if (latest && !had.has(latest)) { await follow(r,latest,"Is this role still needed?"); holdChasers += 1; }
   }
   for (const r of await unassignedRoles(client, orgId, now, timing.unassignedHours)) {
     if ((await sentSince(client, orgId, r.id, ["unassigned_48"], null)).has("unassigned_48")) continue;
-    await notifyUnassigned(client, orgId, deps, r);
+    await follow(r,"unassigned_48","No recruiter yet: "+r.roleTitle);
     unassigned += 1;
   }
   return { reminders, escalations, holdChasers, unassigned };

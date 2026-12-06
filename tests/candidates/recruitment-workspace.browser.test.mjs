@@ -93,12 +93,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    ].map(iv=>({...iv,applicationId:candidate.id,positionTitle:position.title,mode:'online',status:'scheduled',joinPath:'/meet/example',panel:[],canManage:true}));
    const scheduled={id:'history-1',followUpId:'interview-1',positionId:position.id,positionTitle:position.title,round:'First round',
     at:`${today}T10:00`,mode:'online',status:'scheduled',scorecards:[],interviewerIds:[],joinUrl:'/meet/example'};
+   let hiringAllowed = false;
    let accessReads=0, summaryReads=0, pipelineReads=0, pendingDrop, applicationSend;
    let otherInterviews=[];
    await page.route('**/api/**',async route=>{
     const url=route.request().url();
     let body;
-    if(url.includes('/recruitment/access?')) {
+    if(url.includes('/recruitment/can-raise?')) body={canRaise:hiringAllowed};
+    else if(url.includes('/recruitment/access?')) {
      accessReads++;
      if (exitOnly) return route.fulfill({status:403,json:{error:'Forbidden'}});
      if (accessReads<=2 && width===1440) return route.fulfill({status:503,json:{error:'Test access failure'}});
@@ -212,7 +214,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     }
     else if(['/api/candidates/candidate-1','/api/candidates/person-1'].includes(new URL(url).pathname)) body={record:activityCleared?{...candidate,status:'new'}:candidate,canRemoveData:true};
     else if(url.includes('/sheets?')) body={sheets:[]};
-    else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
+    else if(url.includes('/requisitions?')) body={requisitions:[{id:'request-1',requisitionNo:'REQ-001',canDecide:true,status:'submitted',currentLevel:'hr_head',currentApproverName:'Aditi Rao',roleTitle:'Facility Executive',department:'Operations',location:'Mumbai',positions:2,ageDays:3,budgetMinCtc:400000,budgetMaxCtc:600000,submittedAt:'2026-11-23',requiredSkills:[]}],access:{configured:true,userId:'user',approverLevels:['hr_head'],seesAll:true,canRaise:true},departments:['Operations']};
     if(url.includes('/dashboard/briefing'))body={text:'Your recruitment briefing from current work.'};
     if(body?.today){body.myWork=body.today;body.myInterviewWeek=body.interviewWeek;body.myRoleIds=[position.id];}
     return route.fulfill({status:body?200:503,contentType:'application/json',body:JSON.stringify(body || {error:'Could not load this section. Try again.'})});
@@ -307,7 +309,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    await page.getByRole('button',{name:/Roles in this view/}).click();
    await page.getByRole('button',{name:'Senior Facility Manager',exact:true}).waitFor();
    if (screenshots) await page.screenshot({path:`${screenshots}/positions-${width}.png`,fullPage:true});
-   await page.getByRole('button',{name:'Hiring request',exact:true}).click();
+   const launchRequest = page.getByRole('button',{name:'Hiring request',exact:true});
+   assert.equal(await launchRequest.count(),0);
+   hiringAllowed = true; await page.evaluate(()=>window.dispatchEvent(new Event('hiring-permissions-changed')));
+   await launchRequest.waitFor();
+   hiringAllowed = false; await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await launchRequest.waitFor({state:'hidden'});
+   hiringAllowed = true; await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+   await launchRequest.click();
    await page.getByRole('button',{name:'Raise a request',exact:true}).waitFor();
    assert.equal(new URL(page.url()).pathname,'/test-org/recruitment');
    assert.equal(new URL(page.url()).searchParams.get('view'),'requisitions');

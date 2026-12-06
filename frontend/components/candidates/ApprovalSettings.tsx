@@ -19,7 +19,6 @@ interface Person { id: string; name: string; department: string | null; role: st
 interface Pools { hr: Person[]; directors: Person[] }
 type Slot = 'hrHead' | 'director';
 const SLOTS: { id: Slot; label: string; hint: string; pool: keyof Pools; from: string }[] = [
-    { id: 'hrHead', label: 'HR Head', hint: 'Reviews the request and checks whether the role is in the approved plan.', pool: 'hr', from: 'active HR or Tech users' },
     { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level.', pool: 'directors', from: 'active Directors, HR or Tech users' },
 ];
 const EMPTY: RecruitmentConfig = { hrHead: { userId: null, backupUserId: null }, director: { userId: null, backupUserId: null }, directorCtcLevel: null, targetDays: 21, raisers: { roles: [], userIds: [] }, departmentHeads: [], rejectionReasons: [], offerLetter: "", hierarchy: [], outreach: DEFAULT_OUTREACH };
@@ -69,7 +68,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
         setBusy(true);
         setError('');
         const res = await api<{ config: RecruitmentConfig }>('/api/recruitment/settings', {
-            method: 'PATCH', json: { orgId, hrHead: next.hrHead, director: next.director, directorCtcLevel: next.directorCtcLevel, targetDays: next.targetDays },
+            method: 'PATCH', json: { orgId, director: next.director, directorCtcLevel: next.directorCtcLevel, targetDays: next.targetDays },
         });
         setBusy(false);
         if (!res.ok) { setError(res.error); return; }
@@ -108,7 +107,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
             <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1">
                     <h2 className="font-display text-lg font-semibold text-text-primary">Hiring request approvals</h2>
-                    <p className="mt-1 max-w-[70ch] text-sm text-text-secondary">A request goes to the HR Head, then to the Director when the role is out of plan or above the CTC level. Nobody approves a request they raised: that level&rsquo;s backup takes it, or the other level does.</p>
+                    <p className="mt-1 max-w-[70ch] text-sm text-text-secondary">The reporting manager and department head review first, followed by HR. Directors receive updates at every stage and approve out-of-plan hires or budgets above the agreed CTC.</p>
                 </div>
                 {canConfigure ? (
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
@@ -120,10 +119,13 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
                     <span className="inline-flex items-center gap-x-1.5 text-xs text-text-secondary"><Lock className="h-3.5 w-3.5" aria-hidden />Only the Tech team or an admin can change these.</span>
                 )}
             </div>
-            {!saved.hrHead.userId && !saved.director.userId && <p role="status" className="mt-3 rounded-lg bg-warning/15 px-3 py-2 text-sm text-amber-900">No approvers yet: hiring requests can be drafted but not submitted until the HR Head or the Director is set.</p>}
             {error && <p role="alert" className="mt-3 text-sm font-medium text-error">{error}</p>}
 
             <div className="mt-4 grid gap-3 md:grid-cols-2">
+                <div className={`${WELL} px-4 py-3`}>
+                    <h3 className="text-sm font-semibold text-text-primary">HR review</h3>
+                    <p className="mt-2 text-sm text-text-secondary">Select employees under Organisation and enable HR requisition approver. Every selected reviewer can act on a company requisition at the HR stage. The first decision completes that review.</p>
+                </div>
                 {SLOTS.map(s => (
                     <div key={s.id} className={`${WELL} px-4 py-3`}>
                         <p className="text-sm font-semibold text-text-primary">{s.label}</p>

@@ -171,7 +171,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     const work=data?(scope==='mine'?data.myWork??EMPTY_WORK:data.today):EMPTY_WORK;
 
     const waitingOnMe = useMemo(
-        () => (reqs?.requisitions ?? []).filter(r => r.status === 'submitted' && r.raisedBy !== reqs?.access.userId && r.currentLevel !== null && (r.currentLevel === 'hod' ? !!reqs?.access.userId && r.currentApproverId === reqs.access.userId : reqs?.access.approverLevels.includes(r.currentLevel))),
+        () => (reqs?.requisitions ?? []).filter(r => r.status === 'submitted' && r.canDecide === true),
         [reqs],
     );
 
