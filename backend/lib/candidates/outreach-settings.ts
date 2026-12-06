@@ -150,9 +150,9 @@ const BASE_TEMPLATES: OutreachTemplate[] = [
     id: "wa_job_opening",
     name: "Job opening, with the application form",
     channel: "whatsapp",
-    campaign: "hr_candidate_job_opening_v1",
+    campaign: "hr_candidate_job_opening_v2",
     params: ["first_name", "role", "location", "application_link"],
-    body: "Hello {{first_name}},\n\nWe at Autopilot Offices found your profile a good fit for the {{role}} role in {{location}}.\n\nIf you are interested, please apply here: {{application_link}}\n\nAutopilot Offices Recruitment Team",
+    body: "Hello {{first_name}},\n\nWe at Autopilot Offices found your profile a good fit for the {{role}} role in {{location}}.\n\nIf you are interested, please apply here: {{application_link}}\n\nKnow someone who might be interested? Open the link and tap Refer someone to get a link you can share.\n\nAutopilot Offices Recruitment Team",
   },
   {
     id: "email_job_opening",

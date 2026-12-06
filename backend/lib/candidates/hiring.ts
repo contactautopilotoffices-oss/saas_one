@@ -3,7 +3,7 @@ import { assignedRecruiters } from "./assigned-recruiters";
 import { workflowEmail, emailLayout, textHtml } from './workflow-email';
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
-import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
+import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, approvedPayIssue, ctcSnapshot, ctcTotals } from "./ctc-calculator";
 /**
  * The hiring flow after an interview is booked (owner 2026-11-21, "go on with all the steps"; migration
  * 20261121000003). The Recruitment Module spec, followed as written where the owner did not decide otherwise:
@@ -282,7 +282,8 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
 }
 
 const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional(),
-  scorecardChannel: z.enum(["email", "whatsapp"]).default("email") });
+  scorecardChannel: z.enum(["email", "whatsapp"]).default("email"),
+  scorecardChannels: z.array(z.enum(["email", "whatsapp"])).min(1).max(2).optional() });
 
 async function scorecardWhatsAppDelivery(client: SupabaseClient, orgId: string, deps: FlowDeps) {
   const { outreach } = await loadRecruitmentConfig(client, orgId);
@@ -299,10 +300,11 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
   const parsed = StatusInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Pick done, no-show or cancelled.");
   const row = await loadInterview(client, orgId, id);
-  const { status, scorecardChannel } = parsed.data;
+  const { status } = parsed.data;
+  const channels = [...new Set(parsed.data.scorecardChannels ?? [parsed.data.scorecardChannel])];
   if (row.status === status) return { status, told: 0 };
   if (row.status !== "scheduled") throw new CandidateActionError(409, "This interview is already closed. Refresh to see its status.");
-  const whatsapp = status === "done" && scorecardChannel === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
+  const whatsapp = status === "done" && channels.length === 1 && channels[0] === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
   const reason = parsed.data.reason || null;
   const now = (deps.now?.() ?? new Date()).toISOString();
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id, status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now })
@@ -320,7 +322,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
       console.error("[candidates] completed interview scorecards could not be loaded", { code: cardsError.code });
       return { status, told: 0, scorecardWarning: "Scorecards could not be loaded for delivery. Reopen the interview to send them manually." };
     }
-    const delivered = await Promise.allSettled((cards ?? []).map(card => shareScorecard(client, orgId, card.id, scorecardChannel, deps, whatsapp)));
+    const delivered = await Promise.allSettled((cards ?? []).flatMap(card => channels.map(channel => shareScorecard(client, orgId, card.id, channel, deps, whatsapp))));
     const told = delivered.filter(delivery => delivery.status === "fulfilled").length;
     const failed = delivered.length - told;
     return { status, told, ...(failed ? { scorecardWarning: `${failed} scorecard message${failed === 1 ? "" : "s"} could not be sent. Use the resend buttons next to the pending scorecards.` } : {}) };
@@ -482,7 +484,10 @@ export async function scorecardContext(client: SupabaseClient, token: { entityId
   if (!candidate) return null;
   const position = interview.position_id ? await client.from("candidate_positions").select("title").eq("organization_id", orgId)
     .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : null;
+  const {interviewFeedback}=await import('./interview-feedback');
+  const {notes}=await interviewFeedback(client,orgId,interview.candidate_id,card.interviewId,false);
   return {
+    notes, positionId:interview.position_id, interviewId:card.interviewId, candidateId:interview.candidate_id, orgId, reviewer:{userId:card.panelUserId,profileId:card.panelProfileId},
     candidate: candidate.full_name as string, role: (position?.data?.title ?? null) as string | null,
     round: interview.round, when: istText(new Date(interview.at)), panelName: card.panelName,
   };
@@ -528,7 +533,7 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
   }
   if (!email) return { url: link };
   const sent = await send(client, orgId, deps, 'scorecard_request', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [email], `Interview scorecard: ${ctx.candidate.name} · ${row.round ?? "Interview"} · ${when}`,
-    mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Feedback is optional. This link is personal to you."));
+    mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Submit your feedback so HR can move the candidate forward. This link is personal to you."));
   if (!sent) throw new CandidateActionError(502, "Could not send the scorecard email. Retry or copy the link.");
   return { email };
 }
@@ -1196,6 +1201,14 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check contact restrictions before releasing the letter.");
   const email = (person as { email?: string | null } | null)?.email;
   const config = await loadRecruitmentConfig(client, orgId);
+  if (row.candidate_approval_id) {
+    const packet = await client.from('recruitment_candidate_approvals').select('details,state').eq('organization_id', orgId).eq('id',row.candidate_approval_id).maybeSingle();
+    if (packet.error) fail('read the approved salary',packet.error);
+    if (packet.data?.state !== 'approved') throw new CandidateActionError(409,'Candidate salary approval is required.');
+    const amounts = breakupGroups((row.breakup ?? {}) as Record<string,number>,config.outreach.offer);
+    const issue = approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc});
+    if (issue || Number(row.proposed_ctc) !== Number(packet.data.details.proposedCtc)) throw new CandidateActionError(409,issue || 'The LOI must match the approved annual CTC.');
+  }
   const legacyRelease = !channels;
   channels = {email:(channels?.email ?? true) && channelEnabled(config.outreach,'loi','email'), whatsapp:(channels?.whatsapp ?? true) && channelEnabled(config.outreach,'loi','whatsapp')};
   if (!channels.email && !channels.whatsapp) throw new CandidateActionError(409,'The selected LOI channels are disabled in HR Configs.');

@@ -384,7 +384,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
             <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
                 {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['calls', 'Calls', null, PhoneCall], ['interviews', 'Interviews', null, CalendarDays], ['work', 'Assignments', null, ClipboardList], ['approval', 'Approval & Offer', null, Handshake]] as const).map(([id, label, n, Icon]) => (
-                    <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
+                    <button key={id} type="button" role="tab" disabled={id === "calls" && (boardPipeline?.member.stage ?? activeRole?.member.stage) === "sourced"} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
                         className={`${TAB} ${tab === id ? TAB_ON : TAB_OFF}`}>
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                         {label}{n ? <span className={TAB_COUNT}>{n}</span> : null}
@@ -509,7 +509,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {/* Owner 2026-11-24: the assignment (with the AI score, HR only) and the documents after selection */}
                 {tab === 'work' && open && <AssignmentsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} onChanged={() => setHistoryNonce(n => n + 1)} />}
 
-                {tab === 'calls' && open && (
+                {tab === 'calls' && open && (boardPipeline?.member.stage ?? activeRole?.member.stage) !== 'sourced' && (
                     <CallsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r}
                         currentPositionId={pipeline?.position.id} onSendApplication={canSendApplication ? openJobApplication : undefined}
                         onLogged={() => { setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }}

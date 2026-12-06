@@ -26,7 +26,6 @@ import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
 import { loadStages } from "./stages";
-import { screeningNoteMissing } from "./screening-review";
 import { loadRecruitmentConfig } from "./requisitions";
 import { workingDaysBetween } from "./workdays";
 import {
@@ -552,19 +551,6 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
   }
   const [row] = applicationId ? await getRecordRows(client, orgId, [applicationId]) : [];
   const member = toMember(data as Record<string, unknown>, row ? toRecord(row) : null, new Map([[by.id, by.name]]));
-  if (changed && target.kind === "progress" && why !== "back") {
-    try {
-      const config = await loadRecruitmentConfig(client, orgId);
-      const screening = findStage(stages, config.outreach.screening.stageKey) ?? findStage(stages, "screening");
-      const boundary = screening ? stages.indexOf(screening) : -1;
-      if (stages.indexOf(target) > Math.max(0, boundary) && target.column !== screening?.column &&
-          await screeningNoteMissing(client, orgId, positionId, candidateId, memberId)) {
-        member.screeningNoteMissing = true;
-      }
-    } catch (error) {
-      console.error("[candidates] could not check the screening stage for a warning", error);
-    }
-  }
   return member;
 }
 

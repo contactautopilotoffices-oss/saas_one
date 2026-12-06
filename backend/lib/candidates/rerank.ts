@@ -176,8 +176,8 @@ export function deterministicScores(r: CandidateRecord, spec: SearchSpec): Parti
 
   const maxNotice = spec.must.max_notice_days ?? spec.prefer.max_notice_days;
   if (maxNotice !== undefined) {
-    const n = r.noticePeriodDays;
-    scores.notice = n === null ? UNKNOWN : n <= maxNotice ? 100 : Math.round(100 * Math.max(0, 1 - (n - maxNotice) / Math.max(maxNotice, 15)));
+    const n = r.noticePeriodDays ?? 0;
+    scores.notice = n <= maxNotice ? 100 : Math.round(100 * Math.max(0, 1 - (n - maxNotice) / Math.max(maxNotice, 15)));
   }
 
   const budget = spec.must.max_expected_inhand ?? spec.prefer.max_expected_inhand;

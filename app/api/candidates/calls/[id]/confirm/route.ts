@@ -24,7 +24,7 @@ export async function POST(request: Request, { params }: Params) {
   if (limited) return limited;
   try {
     const storage = callStorage(auth.admin);
-    const call = await confirmCall(auth.admin, storage, auth.orgId, await actorFor(auth.admin, auth.user), id);
+    const call = await confirmCall(auth.admin, storage, auth.orgId, await actorFor(auth.admin, auth.user), id, auth.user.id);
     if (call.status === "uploaded") after(() => runCallAnalysis(auth.admin, storage, auth.orgId, id));
     return NextResponse.json({ call });
   } catch (error) {

@@ -11,6 +11,9 @@ function group(name: string, channels: readonly Channel[], keys: string, prefix 
     .map((id) => ({ key: prefix + id, label: labels[id] ?? id.replaceAll('_', ' '), group: name, channels }));
 }
 const labels: Record<string, string> = {
+  director_interview_report: 'Completed interview report to directors',
+  application_unanswered: 'Job application unanswered after three hours',
+  scorecard_submitted: 'Completed interview report to HR, direct manager and HOD',
   raised: 'Request submitted',
   resubmitted: 'Corrections resubmitted',
   awaiting: 'Advanced to the next approver',
@@ -71,18 +74,20 @@ export const notificationEvents = [
   ...group(
     'Recruitment',
     email,
-    'panel_invite panel_cancelled panel_rescheduled panel_reminder interview_outcome interview_escalation scorecard_overdue scorecard_reminder rsvp_declined offer_approval offer_revision offer_approved offer_declined offer_accepted offer_approval_overdue release_escalation release_reminder offer_unanswered joining_followup contact_escalation contact_overdue joining_soon joining_confirm recruiter_assigned onboarding_checklist onboarding_document_welcome onboarding_document_reminder onboarding_document_correction mailbox_message salary_discussion final_offer joining_instructions',
+    'panel_cancelled panel_rescheduled panel_reminder interview_outcome interview_escalation scorecard_overdue scorecard_reminder rsvp_declined offer_approval offer_revision offer_approved offer_declined offer_accepted offer_approval_overdue release_escalation release_reminder offer_unanswered joining_followup contact_escalation contact_overdue joining_soon joining_confirm recruiter_assigned onboarding_checklist onboarding_document_welcome onboarding_document_reminder onboarding_document_correction mailbox_message salary_discussion final_offer joining_instructions',
   ),
   ...group(
     'Recruitment',
     both,
-    'scorecard_request candidate_approval test_approval loi interview_invite interview_reminder interview_rescheduled interview_cancelled offer_reminder assessment screening prejoining stage_update campaign_manual campaign_auto',
+    'panel_invite scorecard_request candidate_approval test_approval loi interview_invite interview_reminder interview_rescheduled interview_cancelled offer_reminder assessment screening prejoining stage_update campaign_manual campaign_auto',
   ),
   ...group(
     'Recruitment',
     mailApp,
-    'integration_alert stakeholder_update onboarding_ready joining_dropped approval_response',
+    'integration_alert onboarding_ready joining_dropped approval_response',
   ),
+  ...group('Recruitment', deliveryChannels, 'scorecard_submitted director_interview_report stakeholder_update'),
+  ...group('Recruitment',['app'],'application_unanswered'),
   ...group('Recruitment', ['whatsapp'], 'assignment shortlisted not_shortlisted screening_reminder'),
   ...group(
     'HR tickets',
@@ -105,7 +110,8 @@ export const disabledSchema = z
     'Unknown event or delivery channel.',
   );
 export const allowsChannel = (rules: DisabledNotifications | undefined, event: string, channel: Channel) =>
-  !rules?.[event]?.includes(channel);
+  !(rules?.[event] ?? defaultDisabled(event)).includes(channel);
+export const defaultDisabled = (event: string): readonly Channel[] => event === 'director_interview_report' ? deliveryChannels : [];
 
 // The runtime policy belongs to Tech's settings and must never be serialized by the outreach settings editor.
 export const notificationPolicy = Symbol('HRMS notification settings');

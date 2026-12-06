@@ -644,6 +644,10 @@ describe("manpower requisitions", () => {
     await assert.rejects(submitRequisition(client, ORG, manager, draft.id, { requesterDepartment: "Finance" }), /own department/);
     assert.deepEqual([draft.minExperienceYears, draft.maxExperienceYears, draft.requestedInPlan, draft.jdFileName], [0, 1, false, "JD.pdf"]);
     assert.deepEqual(await requisitionJdPdf(client, ORG, draft.id), new Uint8Array(pdf));
+    const both = await createRequisition(client,ORG,manager,{...FORM,jdText:'Confirmed responsibilities from the department.'},
+      {...department,jd:{fileName:'Reference.pdf',text:'An older description.',pdfBase64:pdf.toString('base64')}});
+    assert.equal((await getRequisition(client,ORG,both.id)).requisition.jdText,'Confirmed responsibilities from the department.');
+    assert.deepEqual(await requisitionJdPdf(client,ORG,both.id),new Uint8Array(pdf));
     const submitted = await submitRequisition(client, ORG, manager, draft.id, department);
     const reviewed = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), submitted.id, { decision: "approve", inPlan: true }, {
       jdCaller: async () => { throw new Error("Position reader unavailable"); },

@@ -380,8 +380,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         const saved = res.data.member;
         const record = saved.record ? { ...saved.record, hasResume: saved.record.hasResume ?? member.record?.hasResume } : null;
         setMembers(current => current?.id === position.id ? { id: current.id, list: [{ ...saved, record, score: member.score }, ...current.list.filter(m => m.id !== member.id)] } : current);
-        if (res.data.member.screeningNoteMissing) notify(`${record?.fullName ?? 'Candidate'} moved to ${stage.name}. Screening note hasn’t been saved.`, 'info');
-        else if (res.data.screening?.note) notify(res.data.screening.note, 'error');
+        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
         else notify(`${record?.fullName ?? 'Candidate'} → ${stage.name}`, 'success');
         if (res.data.notification && record && !record.blacklisted) {
             setOutreach({ record, positionId: position.id, positionTitle: position.title, stage, remark, notification: res.data.notification });

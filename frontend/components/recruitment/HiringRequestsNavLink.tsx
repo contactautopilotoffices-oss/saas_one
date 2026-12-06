@@ -8,13 +8,13 @@ import { useAuth } from '@/frontend/context/AuthContext';
 import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
 
-const empty={canRaise:false,pending:0};
+const empty={canRaise:false,canOpen:false,pending:0};
 const answers = new Map<string, Promise<typeof empty>>();
 function canRaise(orgId: string, key: string): Promise<typeof empty> {
     let p = answers.get(key);
     if (!p) {
         p = fetch(`/api/recruitment/can-raise?orgId=${encodeURIComponent(orgId)}`, { cache: 'no-store' })
-            .then(async res => { if (!res.ok) return empty; const body = await res.json(); return {canRaise:body?.canRaise === true,pending:Number(body?.pending)||0}; })
+            .then(async res => { if (!res.ok) return empty; const body = await res.json(); return {canOpen:body?.canOpen===true,canRaise:body?.canRaise === true,pending:Number(body?.pending)||0}; })
             .catch(() => { answers.delete(key); return empty; });
         answers.set(key, p);
         void p.finally(() => { if (answers.get(key) === p) answers.delete(key); });
@@ -54,9 +54,9 @@ export default function HiringRequestsNavLink({ onNavigate, compact = false, rai
     // Owner 2026-11-21: in every login but the tenant's; a property-only login (no organisation role) uses its property's organisation.
     const property = membership?.properties?.find(p => p.id === params?.propertyId);
     const org = (typeof params?.orgId === 'string' ? params.orgId : '') || property?.organization_id || membership?.org_id || membership?.properties?.find(p => p.organization_id)?.organization_id || '';
-    const {canRaise:permitted,pending} = useHiringRequestsStatus(org,user?.id);
-    if (!permitted && !pending) return null;
-    const label = permitted ? 'Hiring requests' : 'Request reviews';
+    const {canRaise:permitted,canOpen,pending} = useHiringRequestsStatus(org,user?.id);
+    if (!permitted && !canOpen && !pending) return null;
+    const label = 'Hiring';
 
     const active = !!pathname && /\/hiring-requests(\/|$)/.test(pathname);
     return (
@@ -64,7 +64,7 @@ export default function HiringRequestsNavLink({ onNavigate, compact = false, rai
             onClick={() => onNavigate?.()}
             aria-current={active ? 'page' : undefined}
             title={label}
-            href={permitted ? `/${org}/hiring-requests` : `/${org}/recruitment?view=requisitions`}
+            href={`/${org}/hiring-requests`}
             className={shell ? shellItemClass(active, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
         >
             <Briefcase className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />

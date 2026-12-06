@@ -86,8 +86,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
         const res = await api<{ member: PositionMember; notification?: StageNotification | null; screening?: { status: string; note: string | null } | null }>(`/api/candidates/positions/${encodeURIComponent(position.id)}/members/${encodeURIComponent(member.id)}`, { method: 'PATCH', json: { orgId, stage, expectedStage: member.stage, ...(why ? { remark: why } : {}) } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        if (res.data.member?.screeningNoteMissing) notify(`${record.fullName} moved to ${target.name}. Screening note hasn’t been saved.`, 'info');
-        else if (res.data.screening?.note) notify(res.data.screening.note, 'error');
+        if (res.data.screening?.note) notify(res.data.screening.note, 'error');
         else notify(`${record.fullName} → ${target.name}`, 'success');
         onHistory();
         ctx.onMoved();
@@ -190,11 +189,11 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
 
             {form?.kind === 'interview' && (
                 <ScheduleInterviewForm orgId={orgId} record={record} position={position} member={member} stages={stages} onCancel={() => setForm(null)}
-                    onSaved={(moved, noteMissing) => {
+                    onSaved={(moved) => {
                         onHistory();
                         ctx.onMoved();
                         const message = moved ? `Interview scheduled · ${first} moved to ${moved}.` : 'Interview scheduled.';
-                        notify(noteMissing ? `${message} Screening note hasn’t been saved.` : message, noteMissing ? 'info' : 'success');
+                        notify(message, 'success');
                     }} />
             )}
 

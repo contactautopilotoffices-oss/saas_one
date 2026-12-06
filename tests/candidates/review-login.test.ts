@@ -10,8 +10,14 @@ test('a guest can open and submit only the scorecard in their link without signi
   const raw = 'guest.' + 'a'.repeat(43);
   const fixture = {
     guestScorecardContext: async (_db: unknown, token: string) => token === raw
-      ? { cardId: 'card', context: { candidate: 'Candidate', role: 'Engineer', panelName: 'Interviewer' } } : null,
+      ? { cardId: 'card', context: { candidate: 'Candidate', role: 'Engineer', panelName: 'Interviewer',orgId:'org',interviewId:'interview',candidateId:'person',reviewer:{profileId:'guest'},notes:{summary:'The panel discussed shift coverage.',sections:[],decisions:[],actions:['Confirm the start date.']} } } : null,
     getCandidatesAdmin: () => ({}),
+    defaultFlowDeps: () => ({}),
+    notifySubmittedScorecard: async () => {},
+    interviewFeedback: async (_db:unknown,_org:string,_candidate:string,_interview:string,submitted:boolean) => {
+      assert.equal(submitted,true);
+      return {analysis:{summary:'A strong answer on shift coverage.'}};
+    },
     submitScorecard: async (_db: unknown, id: string, _body: unknown, _now: Date, token: string) => {
       assert.equal(id, 'card');
       assert.equal(token, raw);
@@ -22,7 +28,7 @@ test('a guest can open and submit only the scorecard in their link without signi
     entryPoints: ['app/api/candidates/scorecards/[token]/route.ts'], bundle: true, write: false,
     platform: 'node', format: 'cjs', external: ['next/server'],
     plugins: [{ name: 'guest-scorecard', setup(builder) {
-      builder.onResolve({filter: /\/(?:candidates\/(?:hiring|access|records|interviewer-directory)|_lib\/reviewer|emailActions\/tokens)$/},
+      builder.onResolve({filter: /\/(?:candidates\/(?:hiring|access|records|interviewer-directory|interview-feedback)|_lib\/reviewer|emailActions\/tokens)$/},
         () => ({path:'guest-fixture',external:true}));
     } }],
   });
@@ -34,7 +40,11 @@ test('a guest can open and submit only the scorecard in their link without signi
   const params = { params: Promise.resolve({token:raw}) };
   const page = await GET(new NextRequest(url), params);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Anyone with this link can submit this scorecard once/);
+  const initial=await page.text();
+  assert.match(initial,/The panel discussed shift coverage/);
+  assert.match(initial,/Confirm the start date/);
+  assert.doesNotMatch(initial,/A strong answer on shift coverage/);
+  assert.match(initial, /Anyone with this link can submit this scorecard once/);
   const expired = await GET(new NextRequest(url), {params:Promise.resolve({token:'guest.invalid'})});
   assert.equal(expired.status, 410);
   const notice = await expired.text();
@@ -46,6 +56,7 @@ test('a guest can open and submit only the scorecard in their link without signi
   assert.equal(result.status, 200);
   const body = await result.text();
   assert.match(body, /Your scorecard is in/);
+  assert.match(body,/A strong answer on shift coverage/);
   assert.doesNotMatch(body, /Private panel feedback/);
 });
 

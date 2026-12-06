@@ -40,11 +40,8 @@ export interface NotifyDeps {
   decisionLink: (orgId: string, requisition: Requisition, approverId: string, level: RequisitionLevel) => Promise<string | null>;
   /** Stops every unused decision link for this request (before new ones are issued). Optional: tests leave it out. */
   revokeLinks?: (requisitionId: string) => Promise<void>;
-  /**
-   * Owner 2026-11-24: an approved request opened a role: match the database and queue the job opening to the matches
-   * (when HR switched automatic outreach on). Optional: tests leave it out.
-   */
-  autoOutreach?: (orgId: string, requisition: Requisition) => Promise<void>;
+  /** Start the first background ranking batch after the approval response. */
+  startMatching?: (orgId: string, requisition: Requisition) => Promise<void>;
   /** Deliver an organisation-scoped inbox notification. */
   notifyInApp?: (orgId: string, userIds: string[], note: { title: string; message: string; deepLink: string }) => Promise<void>;
   /** Extra recipients from the Omnichannel matrix for an event key. */
@@ -81,6 +78,19 @@ export const linkSummary = (r: Requisition): LinkSummary => ({
 export const mobilityText = (v: boolean | null | undefined) => (v === true ? "Yes: someone in the company may fill it" : v === false ? "No" : "—");
 
 /** The real senders (the routes and the cron). */
+export async function sendRecruitmentInbox(orgId: string, users: string[], note: {title:string; message:string; deepLink:string}, type: string) {
+  if (!users.length) return;
+  const { getCandidatesAdmin } = await import("./access");
+  const db = getCandidatesAdmin();
+  const property = await db.from("properties").select("id").eq("organization_id",orgId).order("id").limit(1).maybeSingle();
+  if (property.error) throw property.error;
+  const { error } = await db.from("notifications").insert(users.map(user_id => ({
+    organization_id: orgId, property_id: property.data?.id ?? null, user_id, notification_type: type,
+    title: note.title, message: note.message, deep_link: note.deepLink, is_read: false,
+  })));
+  if (error) throw error;
+}
+
 export function defaultNotifyDeps(mailOrgId?: string): NotifyDeps {
   return {
     async sendEmail(to, subject, html) {
@@ -107,32 +117,15 @@ export function defaultNotifyDeps(mailOrgId?: string): NotifyDeps {
       const { revokeTokensForEntity } = await import("@/backend/lib/emailActions/tokens");
       await revokeTokensForEntity(TOKEN_ENTITY, requisitionId);
     },
-    async autoOutreach(orgId, requisition) {
-      const [{ getCandidatesAdmin }, campaigns] = await Promise.all([import("./access"), import("./outreach-campaigns")]);
-      const admin = getCandidatesAdmin();
-      const campaign = await campaigns.createAutoCampaign(admin, orgId, requisition);
-      if (!campaign) return;
-      // The first batch goes after the approver's page has its answer; the hourly job sends the rest.
-      const run = () => campaigns.processCampaign(admin, orgId, campaign.id, campaigns.defaultCampaignSenders(admin, orgId)).then(() => undefined, (e) => console.error("[candidates] auto outreach first batch failed", e));
-      try {
-        const { after } = await import("next/server");
-        after(run);
-      } catch {
-        await run();
-      }
+    async startMatching(_orgId, requisition) {
+      const run=async()=>{
+        const [{getCandidatesAdmin},{rankMatchBatch}]=await Promise.all([import('./access'),import('./request-matches')]);
+        await rankMatchBatch(getCandidatesAdmin(),requisition.id);
+      };
+      const {after}=await import('next/server');
+      after(run);
     },
-    async notifyInApp(orgId, userIds, note) {
-      if (!userIds.length) return;
-      const { getCandidatesAdmin } = await import("./access");
-      const db = getCandidatesAdmin();
-      const property = await db.from("properties").select("id").eq("organization_id",orgId).order("id").limit(1).maybeSingle();
-      if (property.error) throw property.error;
-      const {error} = await db.from("notifications").insert(userIds.map(user_id => ({
-        organization_id:orgId, property_id:property.data?.id ?? null, user_id, notification_type:IN_APP_TYPE,
-        title:note.title, message:note.message, deep_link:note.deepLink, is_read:false,
-      })));
-      if (error) throw error;
-    },
+    notifyInApp: (orgId, users, note) => sendRecruitmentInbox(orgId, users, note, IN_APP_TYPE),
     async matrixRecipients(orgId, eventKey, contextual) {
       const [{ EmailRecipientResolver }, { WhatsAppRecipientResolver }] = await Promise.all([
         import("@/backend/services/EmailRecipientResolver"),
@@ -490,7 +483,7 @@ export function requisitionNotifier(
     try {
       await sendWorkflowNotice(client, orgId, deps, r, notice);
     } finally {
-      if (event.kind === "role_opened" && deps.autoOutreach) await deps.autoOutreach(orgId, r);
+      if (event.kind === "role_opened" && deps.startMatching) await deps.startMatching(orgId, r);
     }
   };
 }

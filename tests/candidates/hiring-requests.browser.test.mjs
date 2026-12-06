@@ -63,6 +63,8 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await page.route('**/api/**', route => {
                 const { pathname } = new URL(route.request().url());
                 if (pathname === '/api/hr-assistant') return route.fulfill({ json: { canUse: true, isAdmin: false } });
+                if (pathname.endsWith('/interview-history')) return route.fulfill({json:{interviews:[]}});
+                if (pathname.endsWith('/read-jd')) return route.fulfill({json:{text:'Requirements from the attached PDF.'}});
                 if (pathname.endsWith('/hiring-manager')) return route.fulfill({ json: { positions: [] } });
                 if (pathname.endsWith('/generate-jd')) return route.fulfill({ json: { jdText: 'Draft duties for the Facility Executive.' } });
                 if (route.request().method() === 'POST') {
@@ -73,7 +75,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
                 return route.fulfill({ json: { requisitions: [], formContext, access: { configured: true, userId: 'tester', approverLevels: [], canRaise: true }, requesterDepartment: 'Operations', hierarchy: { departments: [{ department: 'Operations', designations: ['Facility Executive'] }, { department: 'Tech', designations: ['Developer'] }] } } });
             });
             await page.goto(`http://127.0.0.1:${server.address().port}/hiring-requests`);
-            await page.getByRole('heading', { name: 'Hiring requests', exact: true }).waitFor();
+            await page.getByRole('heading', { name: 'Hiring', exact: true }).waitFor();
             assert.equal(await page.getByText('Staff Dashboard', { exact: true }).count(), 0);
             assert.equal(await page.getByRole('link', { name: 'Back to dashboard' }).getAttribute('href'), '/org/dashboard');
             await page.getByRole('button', { name: 'Raise a request' }).waitFor();
@@ -118,6 +120,9 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await form.getByRole('button', { name: 'Generate JD with AI' }).click();
             const jdText = form.locator('#req-jd-text');
             await page.waitForFunction(() => document.getElementById('req-jd-text')?.value === 'Draft duties for the Facility Executive.');
+            await jdText.fill('');
+            await form.getByLabel('Job description PDF').setInputFiles({ name:'source.pdf', mimeType:'application/pdf', buffer:Buffer.from('%PDF-fixture') });
+            await page.waitForFunction(() => document.getElementById('req-jd-text')?.value === 'Requirements from the attached PDF.');
             await jdText.fill('Edited JD for the Facility Executive.');
             await form.getByLabel(/^Maximum budget/).fill('6');
             await form.getByLabel('Minimum', { exact: true }).fill('0');
@@ -130,6 +135,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await form.getByLabel('Ravi Kumar').check();
             await form.getByLabel('Naina Paul').check();
             await form.getByLabel('Job description PDF').setInputFiles({ name: 'training.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-fixture') });
+            assert.equal(await jdText.inputValue(), 'Edited JD for the Facility Executive.');
             await form.getByRole('button', { name: 'Submit for approval' }).click();
             await form.waitFor({ state: 'hidden' });
             await page.getByText('Facility Executive', { exact: true }).filter({ visible: true }).waitFor();
@@ -142,7 +148,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             assert.match(submitted, /"goodToHaveSkills":\["Vendor management"\]/);
             assert.match(submitted, /"jdText":"Edited JD for the Facility Executive\."/);
             await page.goto(`http://127.0.0.1:${server.address().port}/hiring-requests?tracker=1`);
-            await page.getByRole('heading', { name: 'Requisitions', exact: true }).waitFor();
+            await page.getByRole('region', { name: 'Requisition tracker', exact: true }).waitFor();
             assert.equal(await page.getByRole('button', { name: 'Raise a request' }).count(), 0);
             assert.ok(await page.getByRole('group', { name: 'Request priorities' }).evaluate(el => el.scrollWidth <= el.clientWidth));
             await page.goto(`http://127.0.0.1:${server.address().port}/hr-tickets`);

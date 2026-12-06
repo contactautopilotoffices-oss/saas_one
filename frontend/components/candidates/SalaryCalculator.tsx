@@ -5,7 +5,7 @@ import { Briefcase, Calculator, ChartColumnIncreasing, ChevronDown, MapPin } fro
 import type { ApprovalDetails, ApprovalPacket } from '@/backend/lib/candidates/candidate-approval-types';
 import {
     calculateCompensation, CTC_BONUSES, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, CTC_WAGES,
-    ctcRound, ctcStateFor, ctcTargetMonthly, ctcTotals, ctcWageSource, DEFAULT_CTC_FORM,
+    approvedPayIssue, ctcRound, ctcStateFor, ctcTargetMonthly, ctcTotals, ctcWageSource, DEFAULT_CTC_FORM,
     type CtcBreakup, type CtcField, type CtcInputs, type CtcScenario, type CtcSkill, type CtcState,
 } from '@/backend/lib/candidates/ctc-calculator';
 import { INPUT } from './ui';
@@ -55,7 +55,7 @@ export function salaryCalculation(draft: SalaryDraft) {
         employeePfOverride: employeePfOverride ? Number(employeePfOverride) : undefined,
         employeeEsiOverride: employeeEsiOverride ? Number(employeeEsiOverride) : undefined,
         ptOverride: ptOverride ? Number(ptOverride) : undefined };
-    const calculation = calculateCompensation(scenario, inputs);
+    const calculation = calculateCompensation(scenario, inputs, true);
     return calculation ? { ...calculation, compensation: { inputs, skill, scenario: { ...scenario, target: Number.isFinite(scenario.target) ? scenario.target : 0 } } } : null;
 }
 
@@ -107,11 +107,7 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
     const hasBonuses = Number(draft.performanceBonus) > 0 || Number(draft.joiningBonus) > 0;
     const issue = calculation?.issue;
     const paySource = state && skill ? ctcWageSource(state, skill) : 'Choose state and wage skill category';
-    const warnings = totals ? ([['Annual CTC', totals.annual, approved.proposedCtc], ['Monthly gross', totals.gross, approved.joiningGrossMonthly],
-        ['Monthly in-hand', totals.net, approved.proposedSalary]] as const).flatMap(([label, actual, baseline]) => {
-            const diff = ctcRound(actual - Number(baseline));
-            return Number(baseline) > 0 && Math.abs(diff) > 0.05 ? [`${label} is ${salaryMoney(Math.abs(diff))} ${diff > 0 ? 'above' : 'below'} the approved amount.`] : [];
-        }) : [];
+    const mismatch = totals ? approvedPayIssue(approved, totals) : '';
     const change = (patch: Partial<SalaryDraft>) => onChange({ ...draft, ...patch });
     const updateScenario = (patch: Partial<CtcScenario>) => change({ scenario: { ...scenario, ...patch } });
     const selectWage = (nextState: SalaryDraft['state'], nextSkill: SalaryDraft['skill']) => {
@@ -246,9 +242,7 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                 </p>
                 {issue ? <p role="alert" className="mt-2 text-xs font-medium text-error">{issue}</p>
                     : !totals && <p className="mt-2 text-xs text-text-secondary">Enter the pay target, work state, and wage category to calculate compensation.</p>}
-                {warnings.length > 0 && <ul role="status" className="mt-1.5 space-y-0.5 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-xs text-amber-950 dark:bg-amber-400/15 dark:text-amber-200">
-                    {warnings.map(warning => <li key={warning}>{warning}</li>)}
-                </ul>}
+                {mismatch && <p role="alert" className="mt-1.5 rounded-lg bg-error/10 px-2.5 py-1.5 text-sm text-error">{mismatch} Correct the calculator before sharing the annexure or sending the LOI.</p>}
             </aside>
         </div>
         <section aria-label="Salary breakdown" className="rounded-2xl border border-border bg-surface p-[12px]">

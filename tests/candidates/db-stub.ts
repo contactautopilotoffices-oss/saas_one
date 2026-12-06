@@ -181,12 +181,19 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     await db.exec("alter table users add column if not exists deleted_at timestamptz; alter table employee_profiles add column if not exists department_id uuid; create table if not exists properties(id uuid primary key, organization_id uuid); create table if not exists property_memberships(user_id uuid, property_id uuid, organization_id uuid, role text, is_active boolean default true)");
     await db.exec(readFileSync("supabase/migrations/20261206000001_recruitment_org_workflow.sql", "utf8").replace(/^grant execute .* to service_role;$/gm,""));
     await db.exec("create table if not exists departments(id uuid primary key default gen_random_uuid(), name text, code text, is_active boolean default true); alter table properties add column if not exists name text, add column if not exists city text, add column if not exists deleted_at timestamptz, add column if not exists is_active boolean default true");
-    await db.exec(readFileSync("supabase/migrations/20261206000005_requisition_form_settings.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
+    await db.exec(readFileSync("supabase/migrations/20261206000011_requisition_form_settings.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
     await db.exec(readFileSync("supabase/migrations/20261204000003_recruitment_removal_enrichment.sql","utf8"));
-    if (options.hrmsReview !== false) await db.exec(readFileSync("supabase/migrations/20261206000006_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
+    if (options.hrmsReview !== false) await db.exec(readFileSync("supabase/migrations/20261206000012_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
   }
   return db;
 }
 
 /** A 3-dim vector pointing mostly along `axis`, in the app's "[...]" format. */
 export const vec = (axis: number) => `[${[0, 1, 2].map((i) => (i === axis ? 1 : 0.05)).join(",")}]`;
+
+export async function installScreeningWorkflow(db:PGlite) {
+  // The smaller recruitment fixture omits job posting sources and Supabase's service role.
+  await db.exec("alter table recruitment_application_links add column if not exists posting_source text");
+  const sql=readFileSync("supabase/migrations/20261206000013_recruitment_screening_and_reports.sql","utf8");
+  await db.exec(sql.replace(/^grant execute .* to service_role;$/gm,""));
+}

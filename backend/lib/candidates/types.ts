@@ -1123,7 +1123,7 @@ export type ScorecardInterview = Pick<Interview, "positionId" | "positionTitle" 
 
 /** What scheduling sent, for the form to say. */
 export interface InterviewSend {
-  to: "candidate" | "interviewer";
+  to: "candidate" | "interviewer" | "manager";
   channel: "whatsapp" | "email";
   name: string;
   ok: boolean;
@@ -1294,6 +1294,7 @@ export interface RequisitionApproval {
 export interface RequisitionAccess {
   headcountPlanEnabled?: boolean;
   canOpenPosition?: boolean;
+  canContactMatches?: boolean;
   holidays?: string[];
   hodDecisionHours?: number;
   /** HR roles and admins: see every request. */

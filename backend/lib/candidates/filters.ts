@@ -368,7 +368,7 @@ export function blankFields(r: CandidateRecord, f: SearchFilters): string[] {
   if (f.expMin !== null || f.expMax !== null) {
     if ((f.expBasis === "total" ? r.totalExpMonths : r.relevantExpMonths) === null) out.push("experience");
   }
-  if ((f.notice.length || f.servingNotice) && r.noticePeriodDays === null) out.push("notice period");
+  if ((f.notice.length || f.servingNotice) && !f.notice.includes("15") && r.noticePeriodDays === null) out.push("notice period");
   const salary = salaryRupees(f);
   if (salary && (salary.column === "current_ctc" ? r.currentAnnualCtc : salary.column === "expected_ctc" ? r.expectedAnnualCtc : salary.column === "current_inhand" ? r.currentInhand : r.expectedInhand) === null) out.push("salary");
   if (f.role.trim() && r.role === null) out.push("role");

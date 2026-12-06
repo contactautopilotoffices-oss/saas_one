@@ -769,7 +769,7 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
   const canRaise = internal && picked;
   const eligibleLevels = (["manager", "hod", ...APPROVAL_LEVELS] as const).filter(level => level === "manager" || level === "hod" ? internal : eligibleAt(level));
   // Someone picked to raise requests, or a department head, counts as a member even with only property roles.
-  return { canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, eligibleLevels, configured: configured(config), canRaise, headOf, userId, config, member };
+  return { canContactMatches: resolveCandidateAccess(facts, "candidate_data"), canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, eligibleLevels, configured: configured(config), canRaise, headOf, userId, config, member };
 }
 
 async function approvalConfig(client: SupabaseClient, orgId: string, row: Record<string, unknown>) {
@@ -791,6 +791,13 @@ function assignedFilter(userId: string, eligible: readonly RequisitionLevel[] = 
   return filters.join(",");
 }
 
+export async function hasHiringFeedback(client:SupabaseClient,org:string,user:string){
+  const q=await client.rpc('recruitment_has_hiring_feedback',{p_org:org,p_user:user});
+  if(q.error && ['42883','PGRST202'].includes(q.error.code)) return false;
+  if(q.error) throw q.error;
+  return q.data===true;
+}
+
 /** The sidebar only needs configured request access for users who cannot already view all requests. */
 export async function recruitmentWorkspaceAccess(client: SupabaseClient, userId: string, orgId: string) {
   const roleFacts = candidateRoleFacts(userId, orgId, client);
@@ -808,6 +815,7 @@ export async function recruitmentWorkspaceAccess(client: SupabaseClient, userId:
       requests = Boolean(pending.data?.length);
     }
   }
+  if(!requests) requests=await hasHiringFeedback(client,orgId,userId);
   return {
     hr: resolveCandidateAccess(roles, "hr"),
     configure: resolveCandidateAccess(roles, "configure"),
@@ -1513,6 +1521,14 @@ export async function passFromDepartmentHead(client: SupabaseClient, orgId: stri
   return requisition;
 }
 
+export async function scanRequisitionPdf(pdf: Uint8Array, caller?: JsonCaller) {
+  const [{ pdfPageCount, scanResume }, { jobCaller }] = await Promise.all([import("./resume-scan"), import("./models")]);
+  const pages = await pdfPageCount(pdf);
+  if (pages !== null && pages > RESUME_SCAN_MAX_PAGES) return null;
+  const { text } = await scanResume(pdf, caller ?? jobCaller("candidate_parse"), 18_000);
+  return text.trim().slice(0, MAX_JD_LENGTH) || null;
+}
+
 /** Opens or recovers the single position belonging to an approved request. */
 export async function openRequisitionPosition(client: SupabaseClient, orgId: string, by: Actor, id: string, caller?: JsonCaller) {
   const row = await loadRow(client, orgId, id);
@@ -1525,11 +1541,7 @@ export async function openRequisitionPosition(client: SupabaseClient, orgId: str
     const pdf = await requisitionJdPdf(client, orgId, id);
     if (pdf) {
       try {
-        const [{ pdfPageCount, scanResume }, { jobCaller }] = await Promise.all([import("./resume-scan"), import("./models")]);
-        const pages = await pdfPageCount(pdf);
-        if (pages === null || pages <= RESUME_SCAN_MAX_PAGES) {
-          jdText = (await scanResume(pdf, caller ?? jobCaller("candidate_parse"), 18_000)).text.slice(0, MAX_JD_LENGTH) || undefined;
-        }
+        jdText = await scanRequisitionPdf(pdf, caller) || undefined;
       } catch {
         // The approval and position still stand if an attached scan could not be read.
       }

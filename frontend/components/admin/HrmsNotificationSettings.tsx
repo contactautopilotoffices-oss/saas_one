@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import {
-  allowsChannel,
+  allowsChannel, defaultDisabled,
   deliveryChannels,
   notificationEvents,
   type DisabledNotifications,
@@ -151,9 +151,9 @@ export default function HrmsNotificationSettings({ orgId }: { orgId: string }) {
                           onClick={() =>
                             setDraft((old) => {
                               const next = { ...old };
-                              const off = old[e.key] ?? [];
+                              const off = old[e.key] ?? [...defaultDisabled(e.key)];
                               next[e.key] = off.includes(c) ? off.filter((k) => k !== c) : [...off, c];
-                              if (!next[e.key].length) delete next[e.key];
+                              if (!next[e.key].length && !defaultDisabled(e.key).length) delete next[e.key];
                               return next;
                             })
                           }

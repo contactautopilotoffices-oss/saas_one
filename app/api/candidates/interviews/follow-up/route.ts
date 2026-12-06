@@ -55,7 +55,7 @@ export async function PATCH(request: Request) {
     }
     const deps = defaultFlowDeps(auth.orgId, new URL(request.url).origin);
     if (typeof body.reschedule === "string") return NextResponse.json(await rescheduleInterview(auth.admin, auth.orgId, by, id, { at: body.reschedule, reason: body.reason, notify: body.notify }, deps));
-    return NextResponse.json(await setInterviewStatus(auth.admin, auth.orgId, by, id, { status: body.status, reason: body.reason, notify: body.notify, scorecardChannel: body.scorecardChannel }, deps));
+    return NextResponse.json(await setInterviewStatus(auth.admin, auth.orgId, by, id, { status: body.status, reason: body.reason, notify: body.notify, scorecardChannel: body.scorecardChannel, scorecardChannels: body.scorecardChannels }, deps));
   } catch (error) {
     return errorResponse(error, "Couldn't update the interview");
   }

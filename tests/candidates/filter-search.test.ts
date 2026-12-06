@@ -84,6 +84,7 @@ describe("filter panel against the real schema", () => {
     assert.deepEqual(await names(f({ locations: ["Mumbai"] })), ["Asha", "Bilal"]);
     assert.deepEqual(await names(f({ expBasis: "total", expMin: 5, expMax: 9 })), ["Asha", "Chitra", "Dev"]);
     assert.deepEqual(await names(f({ expBasis: "relevant", expMin: 5 })), ["Asha", "Chitra"]);
+    assert.deepEqual(await names(f({ notice: ["15"] })), ["Dev"]);
     assert.deepEqual(await names(f({ notice: ["30"] })), ["Bilal"]);
     assert.deepEqual(await names(f({ notice: ["90", "more"] })), ["Chitra", "Esha"]);
     assert.deepEqual(await names(f({ salaryBasis: "expected", salaryUnit: "month", salaryMin: 60, salaryMax: 100 })), ["Bilal", "Chitra"]);

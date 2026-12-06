@@ -2,7 +2,9 @@
 
 import { defaultForm, missingFields, sections, sectionKeys, type FieldKey, type FormContext } from '@/backend/lib/candidates/request-form';
 import LastChanged from '@/frontend/components/candidates/LastChanged';
-import React, { useEffect, useState } from 'react';
+import RequestMatches from './RequestMatches';
+import { HiringInterviews,type HiringInterview } from './HiringInterviews';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Briefcase, Check, CircleCheck, ClipboardList, FileText, Hourglass, Plus, Send, ThumbsUp, X } from 'lucide-react';
 import {
     APPROVAL_LEVEL_LABELS, REQUISITION_STATUS_LABELS, experienceText,
@@ -15,7 +17,7 @@ import { Dialog, Drawer, Spinner, useUi } from '@/frontend/components/candidates
 import { DetailTile, DrawerHead, IconTile, Timeline, TimelineItem, type TimelineTone } from '@/frontend/components/candidates/drawer-kit';
 import {
     EmptyBlock, FormGroup, K_AREA, K_BTN, K_BTN_DANGER, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_CARD_BASE, K_FIELD, K_FORM_LABEL, K_LABEL, K_SECTION_TITLE, K_TABLE, K_TABLE_WRAP, K_TD, K_TH, K_TH_R, K_TR, K_WELL,
-    Loading, PageHeader, type PillTone, SearchBox, Segmented, SelectPill, StatusPill,
+    Loading, type PillTone, SearchBox, Segmented, SelectPill, StatusPill,
 } from '@/frontend/components/candidates/page-kit';
 
 /*
@@ -92,6 +94,10 @@ const OTHER_ROLE = '__other__';
 export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allowCreate = false }: { orgId: string; mode: 'hr' | 'manager'; refreshVersion?: number; allowCreate?: boolean }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionListResponse | null>(null);
+    const [history,setHistory]=useState<HiringInterview[]>([]);
+    const [historyPage,setHistoryPage]=useState(0);
+    const [moreHistory,setMoreHistory]=useState(false);
+    const [historyError,setHistoryError]=useState('');
     const [nonce, setNonce] = useState(0);
     const [filter, setFilter] = useState<'open' | 'all' | 'mine'>('open');
     const [dept, setDept] = useState('');
@@ -113,6 +119,21 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
         });
         return () => ctrl.abort();
     }, [orgId, nonce, refreshVersion, notify, reportError]);
+    useEffect(() => {
+        const ctrl = new AbortController();
+        const load = (query: Record<string,string | number>) => api<{interviews: HiringInterview[]}>(
+            '/api/recruitment/interview-history' + qs({orgId,...query}), {signal:ctrl.signal});
+        const interview = !historyPage && new URLSearchParams(window.location.search).get('interview');
+        void Promise.all([load({page:historyPage}), interview ? load({interview}) : null]).then(([page, linked]) => {
+            if (ctrl.signal.aborted) return;
+            if (!page.ok) { setHistoryError(page.error); return; }
+            setHistoryError(linked && !linked.ok ? linked.error : '');
+            setHistory(current => [...new Map([...(historyPage ? current : []), ...page.data.interviews,
+                ...(linked?.ok ? linked.data.interviews : [])].map(i => [i.card_id,i])).values()]);
+            setMoreHistory(page.data.interviews.length === 100);
+        });
+        return () => ctrl.abort();
+    }, [orgId, historyPage, refreshVersion, nonce]);
     const refresh = () => setNonce(n => n + 1);
     const access = state?.access;
     const all = state?.requisitions ?? [];
@@ -155,10 +176,15 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
             <RequisitionDrawer orgId={orgId} id={openId} onClose={() => setOpenId(null)} onChanged={refresh}
                 onEdit={(r,editor) => { setOpenId(null); setForm({ open: true, requisition: r,editor }); }} />
 
-            <PageHeader title={mode === 'hr' ? 'Requisitions' : 'My requests'}
-                sub={state ? `${all.length} ${all.length === 1 ? 'request' : 'requests'} · ${openCount} open · ${approvedCount} approved${forMe ? ` · ${forMe} waiting on you` : ''}` : 'Loading'}
-                actions={(mode === 'manager' || allowCreate) && access?.canRaise ? <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button> : undefined} />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <p className="text-sm font-medium text-text-secondary">{state ? `${all.length} ${all.length === 1 ? 'request' : 'requests'} · ${openCount} open · ${approvedCount} approved${forMe ? ` · ${forMe} waiting on you` : ''}` : 'Loading requests…'}</p>
+                {(mode === 'manager' || allowCreate) && access?.canRaise && <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button>}
+            </div>
 
+            {historyError && <p role="alert">{historyError}</p>}
+            <HiringInterviews orgId={orgId} interviews={history} requests={all} onRequest={setOpenId}/>
+            {moreHistory && <button className={K_BTN} onClick={()=>setHistoryPage(v=>v+1)}>Load older interviews</button>}
+            {(mode==='hr' || !!all.length || access?.canRaise || !history.length) && <>
             <div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Request priorities">
                 {priorities.map(({ label, count, icon: Icon, color, selected, run }) => (
                     <button key={label} type="button" aria-pressed={selected} onClick={run} className={`${K_CARD} grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary/50 ring-1 ring-primary/25' : ''}`}>
@@ -273,7 +299,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                     </div>
                     </>
                 )}
-            </section>
+            </section></>}
         </div>
     );
 }
@@ -283,6 +309,26 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
     const { notify, reportError } = useUi();
     const [f, setF] = useState<FormState>(EMPTY_FORM);
     const [jd, setJd] = useState<File | null>(null);
+    const pdfRequest = useRef<AbortController | null>(null);
+    const [readingPdf, setReadingPdf] = useState(false);
+    useEffect(() => { if (!open) { pdfRequest.current?.abort(); setReadingPdf(false); } return () => pdfRequest.current?.abort(); }, [open]);
+    async function attachPdf(file: File) {
+        pdfRequest.current?.abort();
+        setReadingPdf(false);
+        setJd(file);
+        set('removeJd', false);
+        if (f.jdText.trim()) return;
+        const controller = new AbortController();
+        pdfRequest.current = controller;
+        setReadingPdf(true);
+        const payload = new FormData();
+        payload.set('jd', file);
+        const res = await api<{text:string}>('/api/recruitment/requisitions/read-jd' + qs({orgId, id:requisition?.id}), {method:'POST',form:payload,signal:controller.signal});
+        if (controller.signal.aborted) return;
+        setReadingPdf(false);
+        if (res.ok && res.data.text) setF(current => current.jdText.trim() ? current : {...current,jdText:res.data.text});
+        else notify(res.ok ? 'No readable text in this PDF. Paste the job description before submitting.' : res.error, 'error');
+    }
     const [busy, setBusy] = useState<'draft' | 'submit' | null>(null);
     const [restored, setRestored] = useState(false);
     const [seenOpen, setSeenOpen] = useState(open);
@@ -329,12 +375,12 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
         nominees:(context?.nominees ?? []).filter(p=>f.nomineeIds.includes(p.id)), requiredSkills:bodyValues.requiredSkills, goodToHaveSkills:bodyValues.goodToHaveSkills,
         qualification:settings.qualification.includes(f.qualification) ? f.qualification:null, industry:settings.industry.includes(f.industry) ? f.industry:null,
     },planAutomatic);
-    const canSubmit = !!context && missing.length === 0;
+    const canSubmit = !!context && missing.length === 0 && (!jd || !!f.jdText.trim());
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
         const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit:departmentEdit ? false : submit, ...(departmentEdit && {action:"department_edit", expectedUpdatedAt:requisition?.updatedAt}),
-            jdText: f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
+            jdText: jd || f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
         if (body.budgetMinCtc !== null && body.budgetMaxCtc !== null && body.budgetMinCtc > body.budgetMaxCtc) { notify("The budget band's minimum is above its maximum.", 'error'); return; }
         if (body.minExperienceYears !== null && body.maxExperienceYears !== null && body.minExperienceYears > body.maxExperienceYears) { notify('Maximum experience must be at least the minimum.', 'error'); return; }
         const payload = jd ? new FormData() : null;
@@ -423,19 +469,19 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
                         {field('Maximum', 'req-exp-max', <input id="req-exp-max" type="number" min={0} max={50} step={0.5} value={f.maxExperience} onChange={e => set('maxExperience', e.target.value)} placeholder="1" className={INPUT} />)}
                     </fieldset>,
         jd:<div className="space-y-3">{field(label('jd'), 'req-jd-text', <textarea id="req-jd-text" value={f.jdText} onChange={e => set('jdText', e.target.value)} placeholder="Paste a job description here" maxLength={20000} rows={8} className={K_AREA} />)}
-                    <button type="button" className={K_BTN} disabled={!!busy || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
+                    <button type="button" className={K_BTN} disabled={!!busy || readingPdf || generating || !f.roleTitle.trim()} onClick={() => void generateJd()}>{generating ? 'Generating JD…' : 'Generate JD with AI'}</button>
                     <div className="rounded-2xl border border-dashed border-primary/40 bg-surface px-4 py-3.5">
                     <label htmlFor="req-jd" className="flex items-center gap-2 text-sm font-semibold"><FileText className="size-4 text-primary" aria-hidden />Job description PDF</label>
-                    <p className="mt-1 text-xs text-text-secondary">Paste, generate or attach a PDF up to 4 MB.</p>
+                    <p className="mt-1 text-xs text-text-secondary">Candidates are matched using the JD text above. Attaching a PDF fills an empty text box. You can edit it before submitting.</p>
                     <input id="req-jd" type="file" accept=".pdf,application/pdf" disabled={!!busy} className="mt-2 block w-full min-w-0 text-sm file:mr-3 file:rounded-[10px] file:border file:border-border file:bg-surface file:px-3 file:py-2 file:font-semibold file:text-text-primary" onChange={e => {
                         const selected = e.target.files?.[0];
                         e.target.value = '';
                         if (!selected) return;
                         if (selected.size > MAX_REQUISITION_JD_BYTES || !/\.pdf$/i.test(selected.name)) { notify('Choose a PDF up to 4 MB.', 'error'); return; }
-                        setJd(selected);
-                        set('removeJd', false);
+                        void attachPdf(selected);
                     }} />
-                    {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
+                    {readingPdf && <p role="status">Reading the PDF…</p>}
+                    {(jd || (!f.removeJd && requisition?.jdFileName)) && <div className="mt-2 flex flex-wrap items-center gap-2"><span className="min-w-0 break-all text-sm">{jd?.name ?? requisition?.jdFileName}</span><button type="button" className={K_BTN_GHOST} disabled={!!busy} onClick={() => { pdfRequest.current?.abort(); setReadingPdf(false); setJd(null); set('removeJd', true); }}>Remove PDF</button></div>}
                 </div></div>,
         nominees:visible('internalMobility') && f.internalMobility==='yes' && <fieldset className="rounded-xl border border-border p-3"><legend className={K_FORM_LABEL}>{label('nominees')}</legend>
             <div className="grid max-h-48 gap-1 overflow-auto sm:grid-cols-2">{context?.nominees.map(p=><label key={p.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-elevated">
@@ -448,9 +494,9 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
             description="Reviewed through your reporting chain and then by HR. Out-of-plan roles, or ones above the CTC level, also go to the Director."
             footer={<>
                 {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
-                <button type="button" onClick={cancel} disabled={!!busy || generating} className={K_BTN_GHOST}>Cancel</button>
-                {!departmentEdit && <button type="button" onClick={() => void save(false)} disabled={!!busy || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>}
-                <button type="button" onClick={() => void save(true)} disabled={!!busy || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}{departmentEdit ? "Save changes" : "Submit for approval"}</button>
+                <button type="button" onClick={cancel} disabled={!!busy || readingPdf || generating} className={K_BTN_GHOST}>Cancel</button>
+                {!departmentEdit && <button type="button" onClick={() => void save(false)} disabled={!!busy || readingPdf || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>}
+                <button type="button" onClick={() => void save(true)} disabled={!!busy || readingPdf || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}{departmentEdit ? "Save changes" : "Submit for approval"}</button>
             </>}
         >
             <div className="space-y-5">
@@ -636,10 +682,11 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                     {r.status === 'sent_back' && r.decisionReason && <div role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-900 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/15 dark:text-amber-100 dark:ring-amber-500/30"><span className="font-semibold">Sent back:</span> {r.decisionReason}</div>}
                     {r.status === 'rejected' && r.decisionReason && <div role="status" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-inset ring-red-200 dark:bg-red-500/15 dark:text-red-100 dark:ring-red-500/30"><span className="font-semibold">Rejected:</span> {r.decisionReason}</div>}
                     {r.status === 'on_hold' && <div role="status" className={`${K_WELL} px-4 py-3 text-sm text-text-primary`}><span className="font-semibold">On hold</span>{r.holdSince ? ` since ${formatDate(r.holdSince)}` : ''}{r.holdReason ? `: ${r.holdReason}` : ''}</div>}
-                    {r.status === 'approved' && <div role="status" className="rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900 ring-1 ring-inset ring-green-200 dark:bg-green-500/15 dark:text-green-100 dark:ring-green-500/30"><span className="font-semibold">Approved</span>{r.decidedAt ? ` on ${formatDate(r.decidedAt)}` : ''}. {r.positionId ? 'The role is open under Recruitment → Positions.' : 'HR opens the position from here.'}</div>}
+                    {r.status === 'approved' && <div role="status" className="rounded-xl bg-green-50 px-4 py-3 text-sm text-green-900 ring-1 ring-inset ring-green-200 dark:bg-green-500/15 dark:text-green-100 dark:ring-green-500/30"><span className="font-semibold">Approved</span>{r.decidedAt ? ` on ${formatDate(r.decidedAt)}` : ''}. {r.positionId ? 'The role is open under Recruitment → Positions.' : 'The position is being opened automatically.'}</div>}
                     {r.submittedAt && <p role={r.approvalOverdue ? 'alert' : undefined} className={`text-sm ${r.approvalOverdue ? 'text-error' : 'text-text-secondary'}`}>
                         Overall approval target: {r.approvalSlaDays ?? 3} working days from submission, across all approvers.{r.approvalOverdue ? ' This request is overdue.' : ''}
                     </p>}
+                    {r.status==='approved' && s.access.canContactMatches && <RequestMatches key={r.id} org={orgId} id={r.id}/>}
                     {r.status === 'approved' && !r.positionId && s.access.canOpenPosition && <button type="button" disabled={busy} className={K_BTN_PRIMARY} onClick={async () => {
                         setBusy(true);
                         const result = await api('/api/candidates/positions', { json: { orgId, requisitionId: r.id } });

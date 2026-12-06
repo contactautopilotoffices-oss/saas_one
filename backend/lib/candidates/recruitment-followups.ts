@@ -170,7 +170,7 @@ export async function runRecruitmentFollowups(
       lines: [`${age} working days open. Review the position and agree the next action.`], view: "dashboard",
     });
 
-    const stages = [...new Set([...NEW, config.outreach.screening.stageKey, ...SHORTLISTED, ...SELECTION])];
+    const stages = [...new Set([...NEW, "screening_pending", ...SHORTLISTED, ...SELECTION])];
     const [members, request, interviews, profiles, reviews] = await Promise.all([
       allRows<CandidateRow>((from, to) => {
         let q = client.from("recruitment_followup_candidates").select("*").eq("organization_id", orgId)
@@ -218,7 +218,7 @@ export async function runRecruitmentFollowups(
       const eligible = await eligibleCandidateIds(client, orgId, roundMembers.map(m => m.candidate_id));
       for (const member of roundMembers) {
         if (!eligible.has(member.candidate_id) || offered.some(o => o.candidate_id === member.candidate_id)) continue;
-        if (configuredStages.find(s => s.key === member.stage)?.kind !== "progress" || NEW.includes(member.stage) || AFTER_INTERVIEWS.includes(member.stage) || member.stage === config.outreach.screening.stageKey) continue;
+        if (configuredStages.find(s => s.key === member.stage)?.kind !== "progress" || NEW.includes(member.stage) || AFTER_INTERVIEWS.includes(member.stage) || member.stage === "screening_pending") continue;
         for (const due of overdueInterviewRounds(position.interview_rounds, roundInterviews.filter(i => i.candidate_id === member.candidate_id), member.stage_changed_at, now, limits.shortlist, config.outreach.holidays)) {
           notices.push({ key: `round-scheduling/${member.id}/${due.round}/${due.since}`, recipients: recruiters.length ? recruiters : heads,
             subject: `Interview round scheduling overdue: ${title} · ${due.round}`, lines: [`Schedule ${due.round} within ${limits.shortlist} working days of the previous round completing (or the candidate entering interviews).`], view: "pipeline", positionId: id });
@@ -233,7 +233,7 @@ export async function runRecruitmentFollowups(
     for (const member of members) {
       const label = `${member.full_name} · ${title}`;
       if (member.has_offer) continue;
-      if (!startsDecisionFollowup(member.stage) && (NEW.includes(member.stage) || member.stage === config.outreach.screening.stageKey)) {
+      if (!startsDecisionFollowup(member.stage) && (NEW.includes(member.stage) || member.stage === "screening_pending")) {
         if (only || reviews.has(member.id)) continue;
         const days = Math.floor(workingHoursBetween(new Date(member.received_at), now, config.outreach.holidays) / 24);
         if (days < limits.screening) continue;

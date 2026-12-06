@@ -59,7 +59,7 @@ const VIEWS: Array<{ id: View; label: string; icon: React.ComponentType<{ classN
     { id: 'dashboard', label: 'Dashboard', icon: Gauge },
     // Owner 2026-11-17: hiring requests (Stages 1 and 2 of the spec) sit before the positions they become. The tracker
     // lies with the HR team (the HR page's Recruitment tab) and the Tech dashboard; managers have no screen of their own yet.
-    { id: 'requisitions', label: 'Requisitions', icon: ClipboardList },
+    { id: 'requisitions', label: 'Hiring', icon: ClipboardList },
     { id: 'positions', label: 'Positions', icon: FolderKanban },
     { id: 'pipeline', label: 'Pipeline', icon: Layers },
     // Owner 2026-11-21: selection to joining (spec Stages 7-9).

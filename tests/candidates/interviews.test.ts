@@ -20,8 +20,10 @@ import { addMembers, createPosition, listMembers } from "../../backend/lib/candi
 import { createRecord } from "../../backend/lib/candidates/records";
 import type { CallInsights } from "../../backend/lib/candidates/types";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { guestScorecardContext, shareScorecard, submitScorecard } from "../../backend/lib/candidates/hiring";
+import { deliverInterviewReports } from '../../backend/lib/candidates/interview-feedback';
+import { fileInterview } from '../../backend/lib/candidates/hiring';
 import { SCORECARD_SKILLS } from "../../backend/lib/candidates/types";
 import { pgliteSupabase } from "./pglite-supabase";
 
@@ -63,6 +65,7 @@ describe("schedule interview", () => {
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Priya Shah', 'priya@example.com'), ($2, 'Kunal Rao', null)", [PRIYA, NOMAIL]);
     await db.query("insert into organization_memberships (organization_id,user_id,role) values ($1,$2,'member'),($1,$3,'member')", [ORG, PRIYA, NOMAIL]);
     // The Meeting Assistant's table, as far as the interviews list and automatic analysis read it.
+    await db.exec("create table public.meeting_note_tasks(meeting_id uuid, title text, position integer default 0, status text default 'draft')");
     await db.exec("create table public.meeting_notes (id uuid primary key, purpose text, status text, transcript jsonb, summary jsonb, duration_seconds integer, stt jsonb, meeting_date text, workspace text, kind text, attendee_ids uuid[] not null default '{}', scheduled_for timestamptz, created_by uuid, updated_at timestamptz, lease_until timestamptz)");
     await db.exec(readFileSync('supabase/migrations/20261126000004_interview_analysis_consent.sql', 'utf8'));
     await db.exec("create role service_role");
@@ -70,11 +73,13 @@ describe("schedule interview", () => {
     await db.exec("alter table users add column user_photo_url text; alter table candidates add column if not exists do_not_contact_at timestamptz; alter table meeting_notes add column extra_names text[] default '{}'");
     await db.exec(readFileSync('supabase/migrations/20261205000002_recruitment_employee_directory.sql', 'utf8'));
     await db.query("insert into employee_profiles(organization_id,user_id,employee_code,first_name,last_name) values ($1,$2,'P','Priya','Shah'), ($1,$3,'K','Kunal','Rao')", [ORG, PRIYA, NOMAIL]);
+    await installScreeningWorkflow(db);
     client = pgliteSupabase(db);
     positionId = (await createPosition(client, ORG, ME, { title: "Assistant Manager – Accounts", location: "Vadodara" })).id;
     const { record } = await createRecord(client, ORG, USER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accountant" });
     farah = { id: record.id, candidateId: record.candidateId };
     await addMembers(client, ORG, ME, positionId, [farah.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,farah.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", farah.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
   });
   beforeEach(() => { resetHistoryCheck(); resetInterviewAnalysisChecks(); });
@@ -96,7 +101,9 @@ describe("schedule interview", () => {
     const { deps, log } = fakes();
     const { record } = await createRecord(client, ORG, USER, { fullName: "Guest panel candidate", email: "guestpanel@example.test" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     deps.createMeeting = async (_user, input) => { log.meetings.push(input); return { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', joinPath: '/guest/other-meeting' }; };
+    await completeScreeningReview(client,ORG,ME,(await listMembers(client,ORG,positionId)).find(m=>m.candidateId===record.candidateId)!.id,{note:'Reviewed'});
     const delivery = { ...deps, now: () => new Date(), scorecardLink: async () => { throw Error('Guest has no app account'); } };
     const { interview } = await scheduleInterview(client, ORG, ME, { applicationId: record.id, positionId, round: 'Director',
       mode: 'online', at: '2027-01-12T14:00', interviewerIds: [guest], notify: { interviewers: true } }, { ...delivery, now: NOW });
@@ -200,6 +207,7 @@ describe("schedule interview", () => {
     const { deps, log } = fakes();
     const { record } = await createRecord(client, ORG, USER, { fullName: "Anu Rao", phone: "9876500011", role: "Accountant" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     const member = (await listMembers(client, ORG, positionId)).find(m => m.applicationId === record.id)!;
     await completeScreeningReview(client, ORG, ME, member.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     const meetingId = "00000000-0000-0000-0000-0000000000ab";
@@ -293,6 +301,7 @@ describe("schedule interview", () => {
   it("never messages a blacklisted person", async () => {
     const { record } = await createRecord(client, ORG, USER, { fullName: "Ganesh P", phone: "9876500003", email: "g@example.com", role: "Accountant" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await setBlacklist(client, ORG, ME, record.candidateId, { reason: "asked_not_to_contact" });
     const { deps, log } = fakes();
@@ -323,12 +332,18 @@ describe("schedule interview", () => {
   });
 
   it("shows each interview with its meeting's notes once written", async () => {
-    await db.query("insert into public.meeting_notes (id, status, summary) values ($1, 'ready', $2)", [MEETING, JSON.stringify({ summary: "Strong on GST.", decisions: ["Move to L2"], openQuestions: ["Notice period?"], notes: [] })]);
+    await db.query("insert into public.meeting_notes (id, purpose, status, summary) values ($1, 'interview', 'ready', $2)", [MEETING, JSON.stringify({ summary: "Strong on GST.", decisions: ["Move to L2"], openQuestions: ["Notice period?"], notes: [] })]);
     const list = await listInterviews(client, ORG, farah.candidateId, "https://app.example.com");
     assert.deepEqual(list.map((i) => [i.round, i.meeting?.status ?? null]), [["L2", "ready"], ["L1", "ready"]]);
     assert.equal(list[0].meeting?.summary?.summary, "Calm, clear on GST.");
     assert.deepEqual(list[1].meeting?.summary, { summary: "Strong on GST.", decisions: ["Move to L2"], openQuestions: ["Notice period?"] });
     assert.equal(list[1].positionTitle, "Assistant Manager – Accounts");
+    await db.query("insert into meeting_note_tasks(meeting_id,title) values($1,'Confirm availability')",[list[1].meetingId]);
+    const {interviewFeedback} = await import('../../backend/lib/candidates/interview-feedback');
+    const before = await interviewFeedback(client, ORG, farah.candidateId, list[1].followUpId!, false);
+    assert.equal(before.notes?.summary, 'Strong on GST.');
+    assert.deepEqual(before.notes.actions, ['Confirm availability']);
+    assert.equal(before.analysis,null);
   });
 
   it("maps interview rounds/transcripts and automatically creates one Call Insights analysis per interview meeting", async () => {
@@ -431,11 +446,58 @@ describe("schedule interview", () => {
     assert.ok(calls.some((c) => c.id === online.analysis?.id && c.fileName === "Video interview · L1"));
     assert.ok(calls.some((c) => c.id === inPerson.analysis?.id && c.fileName === "In-person interview · L2"));
   });
+  it("waits for Done and every scorecard, then routes the report once with directors opted in separately", async () => {
+    const manager = "00000000-0000-0000-0000-0000000000c1";
+    const head = "00000000-0000-0000-0000-0000000000c2";
+    const director = "00000000-0000-0000-0000-0000000000c3";
+    const hr = "00000000-0000-0000-0000-0000000000c4";
+    for (const [id,role] of [[manager,"member"],[head,"member"],[director,"director"],[hr,"hr"]]) {
+      await db.query("insert into auth.users(id) values($1)",[id]);
+      await db.query("insert into users(id,full_name,email,phone) values($1,$2,$3,'9876598111')",[id,role, id+"@example.test"]);
+      await db.query("insert into organization_memberships(organization_id,user_id,role) values($1,$2,$3)",[ORG,id,role]);
+    }
+    await db.query("insert into employee_profiles(organization_id,user_id,first_name,last_name,employee_code) values($1,$2,'Manager','Test','MGT1')",[ORG,manager]);
+    await db.query("update employee_profiles set reporting_manager_id=$1, department='Accounts' where user_id=$2",[manager,PRIYA]);
+    await db.query("insert into organization_settings(organization_id,recruitment_config) values($1,$2) on conflict(organization_id) do update set recruitment_config=excluded.recruitment_config",[ORG,JSON.stringify({departmentHeads:[{department:"Accounts",userId:head}],director:{userId:director}})]);
+    await db.query("update candidate_positions set jd_text='Check tax returns and Tally entries' where id=$1",[positionId]);
+    const interview="00000000-0000-0000-0000-0000000000c5";
+    const cards=await fileInterview(client, ORG, ME,{id:interview,candidateId:farah.candidateId,applicationId:farah.id,positionId,round:"L2",atLocal:"2026-11-21T15:00",mode:"in_person",venue:"Mumbai",interviewers:[{id:PRIYA,name:"Priya"},{id:NOMAIL,name:"Kunal"}],joinPath:null});
+    assert.equal(cards.size,2);
+    const {deps,log}=fakes();
+    const notices:string[]=[];
+    const run=()=>deliverInterviewReports(client,()=>({...deps,scorecardLink:async()=>null,notifyInApp:async ids=>{notices.push(...ids);}}),Date.now()+30000);
+    const visible=async (user:string) => (await db.query("select card_id from recruitment_hiring_interviews($1,$2,false) where interview_id=$3",[ORG,user,interview])).rows.length;
+    await db.query("update recruitment_scorecards set overall=4,comments='Clear and structured',submitted_at=now() where id=$1",[cards.get(PRIYA)]);
+    await run();
+    assert.equal(notices.length,0);
+    await db.query("update recruitment_interviews set status='done' where id=$1",[interview]);
+    await run();
+    assert.equal(notices.length,0);
+    assert.equal(await visible(manager),0);
+    await db.query("update recruitment_scorecards set overall=5,comments='Good examples',submitted_at=now() where id=$1",[cards.get(NOMAIL)]);
+    await run();
+    assert.equal(await visible(manager),2);
+    assert.equal(await visible(head),2);
+    assert.deepEqual(notices.slice().sort(),[manager,head,hr].sort());
+    assert.equal(log.emails.length,3);
+    assert.ok(log.emails.every(e=>e.html.includes('Priya') && e.html.includes('Good examples') && e.html.includes('Check tax returns') && e.html.includes(interview)));
+    assert.ok(log.whatsapp.every(w=>w.templateParams.at(-1)?.includes(interview)));
+    await db.query("update organization_settings set hrms_disabled_notifications=$2 where organization_id=$1",[ORG,JSON.stringify({director_interview_report:["app","whatsapp"]})]);
+    await db.query("update recruitment_interviews set report_due_at=date_trunc('milliseconds',now()) where id=$1",[interview]);
+    await run();
+    assert.equal(log.emails.length,4);
+    assert.equal(log.emails[3].to,director+"@example.test");
+    assert.equal(notices.length,3);
+    await run();
+    assert.equal(log.emails.length,4);
+  });
+
 });
 
 describe("interview analysis before migration 20261126000002", () => {
   it("lists interviews cleanly and ignores missing meeting_id without failing", async () => {
     const db = await freshDb({ callMeeting: false });
+    await installScreeningWorkflow(db);
     try {
       await db.query("insert into public.organizations (id) values ($1)", [ORG]);
       await db.query("insert into auth.users (id) values ($1)", [USER]);
@@ -444,6 +506,7 @@ describe("interview analysis before migration 20261126000002", () => {
       const positionId = (await createPosition(client, ORG, ME, { title: "Accountant" })).id;
       const { record } = await createRecord(client, ORG, USER, { fullName: "Mira K", phone: "9876500005", role: "Accountant" });
       await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
       const { deps } = fakes();
       await scheduleInterview(client, ORG, ME, {
@@ -464,6 +527,7 @@ describe("interview analysis before migration 20261126000002", () => {
 describe("schedule interview before migration 20261119000002", () => {
   it("still schedules, but does not send the WhatsApp invite it could not record", async () => {
     const db = await freshDb({ interviews: false });
+    await installScreeningWorkflow(db);
     try {
       await db.query("insert into public.organizations (id) values ($1)", [ORG]);
       await db.query("insert into auth.users (id) values ($1)", [USER]);
@@ -471,6 +535,7 @@ describe("schedule interview before migration 20261119000002", () => {
       const positionId = (await createPosition(client, ORG, ME, { title: "Accountant" })).id;
       const { record } = await createRecord(client, ORG, USER, { fullName: "Hina S", phone: "9876500004", role: "Accountant" });
       await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
       const { deps, log } = fakes();
       const { sent } = await scheduleInterview(client, ORG, ME, {

@@ -57,7 +57,10 @@ export async function GET(request: Request) {
     if (params.get("view") === "scorecards") {
       return NextResponse.json({ interviews: await listScorecardInterviews(auth.admin, auth.orgId, candidateId.toLowerCase()) });
     }
+    const {lockedInterviewAnalysis}=await import('@/backend/lib/candidates/interview-feedback');
+    const locked=new Set((await lockedInterviewAnalysis(auth.admin,auth.orgId,auth.user.id,candidateId.toLowerCase())).map(i=>i.meeting_id));
     const interviews = await listInterviews(auth.admin, auth.orgId, candidateId.toLowerCase(), defaultInterviewDeps(url.origin, auth.orgId).appUrl);
+    for(const iv of interviews) if(iv.meetingId && locked.has(iv.meetingId)) delete iv.analysis;
     if (!meetingLinkKnownMissing()) {
       const pending = [...new Set(interviews.flatMap(i => i.meetingId && i.meeting?.status === "ready" && (!i.analysis || i.analysis.status === "uploaded") ? [i.meetingId] : []))].slice(0, 3);
       if (pending.length) {

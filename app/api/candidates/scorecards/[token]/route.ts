@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
-import { guestScorecardContext, scorecardContext, SCORECARD_ENTITY, submitScorecard } from "@/backend/lib/candidates/hiring";
+import {  guestScorecardContext, scorecardContext, SCORECARD_ENTITY, submitScorecard } from "@/backend/lib/candidates/hiring";
+import { interviewFeedback, type InterviewFeedback } from '@/backend/lib/candidates/interview-feedback';
 import { directoryInterviewers } from "@/backend/lib/candidates/interviewer-directory";
 import { requireAssignedReviewer } from "@/app/api/recruitment/_lib/reviewer";
 import { escapeReviewText as esc, reviewPage, reviewNotice } from "@/backend/lib/candidates/review-page";
@@ -16,11 +17,29 @@ export const dynamic = "force-dynamic";
 
 const privateHeaders = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const html = (body: string, status = 200) => new NextResponse(body, { status, headers: { ...privateHeaders, "Content-Type": "text/html; charset=utf-8" } });
+function bullets(items:string[]) {
+  return items.length ? '<ul>'+items.map(v=>'<li>'+esc(v)+'</li>').join('')+'</ul>' : '';
+}
+function meetingNotes(notes:InterviewFeedback['notes']) {
+  return '<section class="rf-card"><h2>Call summary and notes</h2>'+(notes ?
+    '<p>'+esc(notes.summary)+'</p>'+notes.sections.map((s:{topic:string;points:string[]})=>'<h3>'+esc(s.topic)+'</h3>'+bullets(s.points)).join('')
+    +(notes.decisions.length ? '<h3>Decisions</h3>'+bullets(notes.decisions) : '')
+    +'<h3>Action points</h3>'+(bullets(notes.actions)||'<p>No action points recorded.</p>') : '<p>Meeting notes are not available yet.</p>')+'</section>';
+}
+type Context=NonNullable<Awaited<ReturnType<typeof scorecardContext>>>;
+async function submittedReport(p:Context) {
+  const client=getCandidatesAdmin();
+  const feedback=await interviewFeedback(client,p.orgId,p.candidateId,p.interviewId,true).catch(()=>null);
+  const ai=feedback?.analysis;
+  return '<section class="rf-card"><h2>AI interview analysis</h2>'+(ai ? '<p>'+esc(ai.summary)+'</p><p>Sentiment · '+esc(ai.overallSentiment)+'</p>'
+    +bullets((ai.concerns??[]).map(c=>c.note))+'<p>'+esc(ai.suggestedNextStep)+'</p>'+bullets(ai.nextRoundQuestions??[]) : '<p>The analysis is not available yet.</p>')+'</section>';
+}
 function form(p: NonNullable<Awaited<ReturnType<typeof scorecardContext>>>, error: string | null, values: Record<string, string>, guest: boolean): string {
   const scale = (name: string) => `<div class="stars">${[1, 2, 3, 4, 5].map((n) => `<label><input type="radio" name="${esc(name)}" value="${n}" ${values[name] === String(n) ? "checked" : ""} required><span>${n}</span></label>`).join("")}</div>`;
   return reviewPage(`Scorecard: ${p.candidate}`, `<div class="rf-card rf-hero"><p class="rf-kicker">Interview scorecard</p><h1>${esc(p.candidate)}</h1>
 <p class="muted">${esc([p.round, p.role, p.when].filter(Boolean).join(" · "))}${p.panelName ? ` · for ${esc(p.panelName)}` : ""}</p>
 </div>
+${meetingNotes(p.notes)}
 <div class="rf-card"><h2>Competency ratings</h2><p class="muted">Rate each skill from 1 (poor) to 5 (excellent).</p>
 ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
 <form method="POST" action="">
@@ -87,7 +106,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (guest) {
     try {
       await submitScorecard(admin, result.cardId, body, new Date(), token);
-      return html(reviewPage("Scorecard submitted", '<div class="rf-card"><h1>Thank you. Your scorecard is in.</h1></div>'));
+      return html(reviewPage("Scorecard submitted", '<div class="rf-card"><h1>Thank you. Your scorecard is in.</h1></div>'+await submittedReport(p)));
     } catch (error) {
       if (error instanceof CandidateActionError && error.status === 409) return gone();
       return html(reviewNotice({ kind: "error", title: "Could not save your scorecard", message: "Please try again." }), 503);
@@ -101,7 +120,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { others: rest } = await submitScorecard(admin, claim.token.entity_id, body);
     await revokeTokensForEntity(SCORECARD_ENTITY, claim.token.entity_id, claim.token.id);
     await recordTokenResult(claim.token.id, "ok", ip);
-    return html(reviewPage("Scorecard submitted", `<div class="rf-card"><h1>Thank you. Your scorecard is in.</h1><p class="muted">The other interviewers' ratings for ${esc(p.candidate)}:</p></div>${others(rest)}`));
+    return html(reviewPage("Scorecard submitted", `<div class="rf-card"><h1>Thank you. Your scorecard is in.</h1><p class="muted">The other interviewers' ratings for ${esc(p.candidate)}:</p></div>${await submittedReport(p)}${others(rest)}`));
   } catch (error) {
     const message = error instanceof CandidateActionError ? error.message : "Something went wrong.";
     await recordTokenResult(claim.token.id, message, ip);

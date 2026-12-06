@@ -46,9 +46,9 @@ export async function POST(request: Request) {
       await completeScreeningReview(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), member.id, body);
       return NextResponse.json({ result: { status: "reviewed", note: null } });
     }
-    if (body.action !== undefined) return NextResponse.json({ error: "Unknown screening action." }, { status: 400 });
+    if (body.action !== undefined && body.action !== "resend") return NextResponse.json({ error: "Unknown screening action." }, { status: 400 });
     const result = await startScreening(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), {
-      positionId: body.positionId, candidateId: record.candidateId, applicationId: record.id, memberId: (member as { id: string }).id,
+      positionId: body.positionId, candidateId: record.candidateId, applicationId: record.id, memberId: member.id, manual:true, resend: body.action === "resend",
     });
     return NextResponse.json({ result });
   } catch (error) {

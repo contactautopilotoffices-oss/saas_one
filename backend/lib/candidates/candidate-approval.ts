@@ -8,7 +8,7 @@ import { canContactCandidate, canUseCandidate, candidateConsent } from './candid
 import type { ApprovalDetails, ApprovalPacket, ApprovalPosition, DeliveryChannels } from './candidate-approval-types';
 import { DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalCompensation, type ApprovalFormField, type SalaryCtcDraft } from './candidate-approval-types';
 import { CANDIDATE_ACCESS_ROLES } from './config';
-import { calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, ctcSnapshot, ctcTotals, type CtcMode } from './ctc-calculator';
+import { approvedPayIssue, calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, ctcSnapshot, ctcTotals, type CtcMode } from './ctc-calculator';
 import { interviewCalendar } from './flow-message';
 import { breakupGroups, DEFAULT_OFFER_LETTER, instantToIst, istText, istToInstant, letterGaps, releaseOffer, type FlowDeps } from './hiring';
 import type { InterviewDeps } from './interviews';
@@ -244,7 +244,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
       throw new CandidateActionError(409, 'Open the calculator after candidate approval.');
     }
     const data = input.compensation;
-    const calculation = calculateCompensation(data.scenario, data.inputs);
+    const calculation = calculateCompensation(data.scenario, data.inputs, true);
     if (!calculation || calculation.issue || ctcTotals(calculation.lines).annual <= 0) {
       throw new CandidateActionError(400, calculation?.issue || 'Check the salary calculator inputs.');
     }
@@ -299,6 +299,12 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   }
 
   if (!packet) throw new CandidateActionError(409, 'Request candidate approval first.');
+  const lines = salaryDraft?.lines ?? (input.action === 'share' ? input.breakup : packet.breakup);
+  if (lines) {
+    const groups = breakupGroups(lines, ctcSnapshot(lines) ? CTC_ROWS : (await loadRecruitmentConfig(client, orgId)).outreach.offer);
+    const issue = approvedPayIssue(packet.details, { ...groups, annual: groups.annualCtc });
+    if (issue) throw new CandidateActionError(409, issue);
+  }
   if (input.action === 'share') {
     if (member.stage !== 'approval_granted' || packet.state !== 'approved') throw new CandidateActionError(409, 'Candidate approval is required before scheduling a salary discussion.');
     const breakup = salaryDraft?.lines ?? input.breakup;
@@ -441,7 +447,9 @@ export async function approvalLetter(client: SupabaseClient, orgId: string, memb
   const breakup = d._salaryDraft?.lines ?? row.breakup;
   if (!breakup) throw new CandidateActionError(400, 'Save the salary draft before opening the LOI.');
   const annexure = breakupGroups(breakup, ctcSnapshot(breakup) ? CTC_ROWS : config.outreach.offer);
-  const annual = d._salaryDraft ? ctcTotals(d._salaryDraft.lines).annual : Number(d.proposedCtc);
+  const annual = annexure.annualCtc;
+  const issue = approvedPayIssue(d, { ...annexure, annual });
+  if (issue) throw new CandidateActionError(409, issue);
   const values: Record<string, string | null> = { candidate_name: d.candidateName, role: d.profile, company: config.outreach.companyName, location: d.location,
     ctc: `₹${annual.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`, joining_date: null, recruiter_name: by.name };
   return { letter: Number(saved?.proposed_ctc) === annual && saved?.letter

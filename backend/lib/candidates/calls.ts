@@ -175,7 +175,7 @@ async function loadRow(client: SupabaseClient, orgId: string, id: string, column
 }
 
 /** The candidate's calls, newest first (without transcripts). */
-export async function listCalls(client: SupabaseClient, orgId: string, candidateId: string, now = new Date()): Promise<CallAnalysis[]> {
+export async function listCalls(client: SupabaseClient, orgId: string, candidateId: string, now = new Date(), viewer?:string): Promise<CallAnalysis[]> {
   const read = (cols: string) => client
     .from(CALLS_TABLE)
     .select(cols)
@@ -187,14 +187,24 @@ export async function listCalls(client: SupabaseClient, orgId: string, candidate
   let { data, error } = await read(withRound(COLUMNS));
   if (roundError(error)) { roundMissingAt = Date.now(); ({ data, error } = await read(COLUMNS)); }
   if (error) fail("load the calls", error);
-  const rows = (data ?? []) as unknown as CallRow[];
+  const locked=viewer ? await (await import('./interview-feedback')).lockedInterviewAnalysis(client,orgId,viewer,candidateId) : [];
+  const rows = ((data ?? []) as unknown as CallRow[]).filter(row=>!locked.some(l=>l.call_id===row.id));
   const titles = await positionTitles(client, orgId, rows.map((r) => r.position_id));
   return rows.map((row) => toCall(row, titles, now));
 }
 
+async function requireVisibleAnalysis(client: SupabaseClient, orgId: string, row: CallRow, viewer?: string) {
+  if (!viewer) return;
+  const { lockedInterviewAnalysis } = await import('./interview-feedback');
+  if ((await lockedInterviewAnalysis(client, orgId, viewer, row.candidate_id)).some(call => call.call_id === row.id)) {
+    throw new CandidateActionError(403, 'Submit your scorecard to unlock this interview analysis.');
+  }
+}
+
 /** One call with its transcript. */
-export async function getCall(client: SupabaseClient, orgId: string, id: string, now = new Date()): Promise<CallAnalysis> {
+export async function getCall(client: SupabaseClient, orgId: string, id: string, now = new Date(), viewer?:string): Promise<CallAnalysis> {
   const row = await loadRow(client, orgId, id, FULL_COLUMNS);
+  await requireVisibleAnalysis(client,orgId,row,viewer);
   return toCall(row, await positionTitles(client, orgId, [row.position_id]), now);
 }
 
@@ -297,8 +307,9 @@ async function logCall(client: SupabaseClient, orgId: string, by: Actor, call: {
 }
 
 /** The browser says the recording arrived: the object is looked for in storage before the row becomes 'uploaded'. */
-export async function confirmCall(client: SupabaseClient, storage: CallStorage, orgId: string, by: Actor, id: string): Promise<CallAnalysis> {
+export async function confirmCall(client: SupabaseClient, storage: CallStorage, orgId: string, by: Actor, id: string, viewer?: string): Promise<CallAnalysis> {
   const row = await loadRow(client, orgId, id);
+  await requireVisibleAnalysis(client,orgId,row,viewer);
   if (row.status !== "uploading") return toCall(row, await positionTitles(client, orgId, [row.position_id]), new Date());
   if (!row.storage_path) throw new CandidateActionError(409, "This call has no recording to confirm.");
   const objectName = row.storage_path.slice(orgId.length + 1);
@@ -329,17 +340,19 @@ export async function confirmCall(client: SupabaseClient, storage: CallStorage, 
  * Which round the call was for, changed after it was added (owner 2026-11-17). The call keeps its reading until HR
  * reads it again (the screen offers that), so a change never re-runs the model by itself.
  */
-export async function setCallRound(client: SupabaseClient, orgId: string, id: string, roundInput: unknown): Promise<CallAnalysis> {
+export async function setCallRound(client: SupabaseClient, orgId: string, id: string, roundInput: unknown, viewer?: string): Promise<CallAnalysis> {
   if (typeof roundInput !== "string" || !(CALL_ROUNDS as readonly string[]).includes(roundInput)) throw new CandidateActionError(400, "Pick the round from the list.");
   const row = await loadRow(client, orgId, id);
+  await requireVisibleAnalysis(client,orgId,row,viewer);
   const { error } = await client.from(CALLS_TABLE).update({ call_round: roundInput, updated_at: new Date().toISOString() }).eq("id", row.id).eq("organization_id", orgId);
   if (roundError(error)) { roundMissingAt = Date.now(); throw new CandidateActionError(503, "This needs a database update first: run 20261117000001_call_rounds.sql in Supabase."); }
   if (error) fail("change the round", error);
   return getCall(client, orgId, id);
 }
 
-export async function retryCall(client: SupabaseClient, orgId: string, id: string, now = new Date()): Promise<CallAnalysis> {
+export async function retryCall(client: SupabaseClient, orgId: string, id: string, now = new Date(), viewer?: string): Promise<CallAnalysis> {
   const row = await loadRow(client, orgId, id);
+  await requireVisibleAnalysis(client,orgId,row,viewer);
   if (row.candidate_id && !canUseCandidate(await candidateConsent(client, orgId, row.candidate_id))) {
     throw new CandidateActionError(409, "This candidate record is unavailable.");
   }
@@ -361,10 +374,11 @@ const ApplyInput = z.object({ keys: z.array(z.enum(CALL_FACT_KEYS)).min(1).max(C
  * Pay, notice and location go to their fields (a `field_edit` from the call in the history); the reason for change
  * has no field and is kept as a remark. A fact already applied from this call is skipped.
  */
-export async function applyCallFacts(client: SupabaseClient, orgId: string, by: Actor, id: string, input: unknown): Promise<{ call: CallAnalysis; record: CandidateRecord | null }> {
+export async function applyCallFacts(client: SupabaseClient, orgId: string, by: Actor, id: string, input: unknown, viewer?: string): Promise<{ call: CallAnalysis; record: CandidateRecord | null }> {
   const parsed = ApplyInput.safeParse(input ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Say which facts to apply.");
   const row = await loadRow(client, orgId, id);
+  await requireVisibleAnalysis(client,orgId,row,viewer);
   if (row.status !== "done" || !row.result) throw new CandidateActionError(409, "This call has not been read yet.");
   if (!row.application_id) throw new CandidateActionError(409, "This candidate's record was deleted, so the facts cannot be applied.");
   const applied = new Set((Array.isArray(row.applied_facts) ? row.applied_facts : []).map((a) => a.key));

@@ -21,7 +21,7 @@ import { createRecord, getRecord } from "../../backend/lib/candidates/records";
 import { loadRecruitmentConfig, saveOutreachSettings } from "../../backend/lib/candidates/requisitions";
 import { onStageMove, runScreeningJobs, screeningViews, startScreening, type ScreeningSender } from "../../backend/lib/candidates/screening";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -48,6 +48,7 @@ describe("screening and interview pages", () => {
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Shweta', 'shweta@example.com') on conflict do nothing", [USER]);
+    await installScreeningWorkflow(db);
     client = pgliteSupabase(db);
     await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, screening: { ...DEFAULT_OUTREACH.screening, enabled: true } });
     positionId = (await createPosition(client, ORG, ME, { title: "AI Intern", location: "Mumbai" })).id;
@@ -83,9 +84,14 @@ describe("screening and interview pages", () => {
     assert.match(sent[0].templateParams[5], /\/apply\/[A-Za-z0-9_-]{32}$/, "their own link to the questions");
     assert.equal((await onStageMove(client, ORG, ME, positionId, moved, send))?.status, "skipped", "once per person and position");
     assert.equal(sent.length, 1);
+    assert.equal((await startScreening(client,ORG,ME,{positionId,candidateId:record.candidateId,applicationId:record.id,memberId:member.id,resend:true},send)).status,'sent');
+    assert.equal(sent[1].templateParams[5],sent[0].templateParams[5]);
     const sourced = await moveMember(client, ORG, ME, positionId, member.id, "sourced", "Back for a recheck");
     assert.equal(await onStageMove(client, ORG, ME, positionId, sourced, send), null, "other stages send nothing");
 
+    await assert.rejects(startScreening(client,ORG,ME,{positionId,candidateId:record.candidateId,applicationId:record.id},send),/Screening Pending/);
+    assert.equal(await publicForm(client,sent[0].templateParams[5].split('/apply/')[1]),null);
+    await moveMember(client,ORG,ME,positionId,member.id,'screening_pending',null);
     // The questions page and the answers.
     const token = sent[0].templateParams[5].split("/apply/")[1];
     const form = await publicForm(client, token);
@@ -94,12 +100,15 @@ describe("screening and interview pages", () => {
     await assert.rejects(submitApplication(client, token, { answers: { total_exp: "2", city: "Pune", notice: "15", expected_salary: "40000" }, consent: true, resume: null, ip: null, userAgent: null }), /Why are you looking/);
     await submitApplication(client, token, { answers: { total_exp: "2", city: "Pune", notice: "15", expected_salary: "40000", reason: "Growth" }, consent: true, resume: null, ip: null, userAgent: null });
     const after = await getRecord(client, ORG, record.id);
-    assert.deepEqual([after.totalExpMonths, after.location, after.noticePeriodDays, after.expectedInhand], [24, "Pune", 15, 40000], "the answers fill the record");
+    assert.deepEqual([after.totalExpMonths, after.location, after.noticePeriodDays, after.expectedInhand], [record.totalExpMonths, record.location, record.noticePeriodDays, record.expectedInhand], "screening preserves the candidate profile");
     assert.equal(await publicForm(client, token), null, "answered: the link closes");
     const { views, questions } = await screeningViews(client, ORG, record.candidateId);
     assert.equal(views[0].screening?.status, "answered");
     assert.equal(views[0].screening?.answers?.reason, "Growth");
     assert.ok(questions.length >= 5);
+    await assert.rejects(moveMember(client,ORG,ME,positionId,member.id,'l1_pending',null),/Mark screening complete/);
+    await completeScreeningReview(client,ORG,ME,member.id,{note:''});
+    assert.equal((await moveMember(client,ORG,ME,positionId,member.id,'l1_pending',null)).stage,'l1_pending');
     assert.ok((await listActions(client, ORG, record.candidateId)).some((a) => a.meta.kind === "screening_answered"));
   });
 

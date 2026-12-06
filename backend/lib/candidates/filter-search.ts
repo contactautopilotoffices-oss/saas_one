@@ -160,6 +160,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   }
   if (f.notice.length || f.servingNotice) {
     const terms = NOTICE_BUCKETS.filter((b) => f.notice.includes(b.id)).map((b) => between("notice_period_days", b.min, b.max));
+    if (f.notice.includes("15")) terms.push("notice_period_days.is.null");
     if (f.servingNotice) terms.push("serving_notice.is.true");
     either("notice_period_days", terms);
   }

@@ -9,10 +9,10 @@ import { scheduleInterview, type InterviewDeps } from "../../backend/lib/candida
 import { runRecruitmentFollowups } from "../../backend/lib/candidates/recruitment-followups";
 import { recruitmentDashboard } from "../../backend/lib/candidates/recruitment-dashboard";
 import { saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
-import { freshDb } from "./db-stub";
+import { freshDb, installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
-it("warns about missing screening notes without blocking progress and preserves pay when saving a note", async () => {
+it("requires recruiter completion to move or schedule and preserves pay when saving feedback", async () => {
   const db = await freshDb();
   const org = "11111111-1111-4111-8111-111111111111";
   const user = "22222222-2222-4222-8222-222222222222";
@@ -25,6 +25,7 @@ it("warns about missing screening notes without blocking progress and preserves 
     await db.query("insert into auth.users(id) values ($1)", [user]);
     await db.query("insert into users(id,full_name,email) values ($1,'Recruiter','recruiter@example.test')", [user]);
     await db.query("insert into organization_memberships(organization_id,user_id,role) values ($1,$2,'hr_head')", [org, user]);
+    await installScreeningWorkflow(db);
     const client = pgliteSupabase(db);
     await saveRecruitmentConfig(client, org, { hrHead: { userId: user } });
     const position = await createPosition(client, org, by, { title: "Engineer" });
@@ -36,11 +37,8 @@ it("warns about missing screening notes without blocking progress and preserves 
     await db.query("update candidate_applications set created_at='2026-11-20T00:00:00Z' where id=$1", [record.id]);
     await db.query("update candidate_position_members set stage_changed_at='2026-11-20T00:00:00Z' where id=$1", [member.id]);
     await db.query("insert into recruitment_screenings(organization_id,candidate_id,position_id,member_id,status,answered_at) values ($1,$2,$3,$4,'answered',$5)", [org, record.candidateId, position.id, member.id, now]);
-    const advanced = await moveMember(client, org, by, position.id, member.id, "l1_pending", null);
-    assert.equal(advanced.stage, "l1_pending");
-    assert.equal(advanced.screeningNoteMissing, true);
-    assert.equal((await moveMember(client, org, by, position.id, member.id, "on_hold", "Waiting")).screeningNoteMissing, undefined);
-    assert.equal((await moveMember(client, org, by, position.id, member.id, "l1_pending", null)).screeningNoteMissing, true);
+    await assert.rejects(moveMember(client, org, by, position.id, member.id, "l1_pending", null), /Mark screening complete/);
+    assert.equal((await moveMember(client, org, by, position.id, member.id, "on_hold", "Waiting")).stage,"on_hold");
     await moveMember(client, org, by, position.id, member.id, "screening_pending", "Resume screening");
     await db.query("update candidate_position_members set stage_changed_at='2026-11-20T00:00:00Z' where id=$1", [member.id]);
     assert.equal((await recruitmentDashboard(client, org, now)).today.waiting.length, 1);
@@ -50,16 +48,13 @@ it("warns about missing screening notes without blocking progress and preserves 
       async sendWhatsApp() { assert.fail("No WhatsApp invite was requested"); },
       async sendEmail() { assert.fail("No email invite was requested"); },
     };
-    const scheduled = await scheduleInterview(client, org, by, {
+    await assert.rejects(scheduleInterview(client, org, by, {
       applicationId: record.id, positionId: position.id, round: "L1", mode: "in_person", at: "2026-11-26T10:00",
-    }, interviewDeps);
-    assert.equal(scheduled.interview.round, "L1");
-    assert.equal(scheduled.screeningNoteMissing, true);
+    }, interviewDeps), /Mark screening complete/);
     const subjects: string[] = [];
     const deps = { appUrl: "https://app.test", async sendEmail(_to: string, subject: string) { subjects.push(subject); } };
     await runRecruitmentFollowups(client, org, deps, now);
     assert.ok(subjects.some(s => s.startsWith("Screening overdue")), "an answer alone does not complete the recruiter's screening");
-    await assert.rejects(completeScreeningReview(client, org, by, member.id, { note: " " }), { status: 400 });
     await assert.rejects(completeScreeningReview(client, user, by, member.id, { note: "Reviewed" }), { status: 404 });
     await completeScreeningReview(client, org, by, member.id, { note: "Reviewed the questionnaire and phone screening" });
     const review = (await screeningViews(client, org, record.candidateId)).views[0].review!;
@@ -76,7 +71,7 @@ it("warns about missing screening notes without blocking progress and preserves 
     const other = await createPosition(client, org, by, { title: "Another role" });
     await addMembers(client, org, by, other.id, [record.id]);
     const [otherMember] = await listMembers(client, org, other.id);
-    assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "l1_pending", null)).screeningNoteMissing, true);
-    assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "screening_reject", "Not suitable", "l1_pending")).screeningNoteMissing, undefined);
+    await assert.rejects(moveMember(client, org, by, other.id, otherMember.id, "l1_pending", null),/Mark screening complete/);
+    assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "screening_reject", "Not suitable", otherMember.stage)).screeningNoteMissing, undefined);
   } finally { await db.close(); }
 });
