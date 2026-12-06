@@ -1451,10 +1451,11 @@ async function openOnboardingCase(client: SupabaseClient, orgId: string, offerId
   return true;
 }
 
-export async function listHandovers(client: SupabaseClient, orgId: string): Promise<OfferHandover[]> {
-  const { data, error } = await client.from("recruitment_handovers").select("id, offer_id, candidate_id, joining_date, status, taken_by_name, taken_at, created_at, snapshot").eq("organization_id", orgId).order("created_at", { ascending: false }).limit(200);
+export async function listHandovers(client: SupabaseClient, orgId: string, actorId?: string): Promise<OfferHandover[]> {
+  const query = actorId ? client.rpc("mh2_handover_rows",{p_org:orgId,p_actor:actorId}) : client.from("recruitment_handovers").select("id, offer_id, candidate_id, joining_date, status, taken_by_name, taken_at, created_at, snapshot").eq("organization_id",orgId);
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(200);
   if (error) fail("load the onboarding handovers", error);
-  const cases = data?.length ? await client.from("recruitment_onboarding_cases").select("id, offer_id, status, created_at").eq("organization_id", orgId).in("offer_id", data.map(r => r.offer_id)) : { data: [], error: null };
+  const cases = data?.length ? await client.from("recruitment_onboarding_cases").select("id, offer_id, status, created_at").eq("organization_id", orgId).in("offer_id", data.map((r:{offer_id:string}) => r.offer_id)) : { data: [], error: null };
   if (cases.error && !missingFlow(cases.error)) fail("load the onboarding cases", cases.error);
   return ((data ?? []) as Record<string, unknown>[]).map((r) => {
     const snap = (r.snapshot ?? {}) as { candidate?: { name?: string }; role?: string | null };

@@ -19,7 +19,8 @@ export async function deliverDocumentMail(db: SupabaseClient, send = companyEmai
       await send(db,job.orgId,job.recipient,subject,
         `<p>${detail}</p>
         <p><a href="${escapeReviewText(url)}">Open your private checklist</a></p>
-        <p>This personal link is valid for seven days. You can upload files and check feedback from HR without creating an account.</p>`);
+        <p>This personal link is valid for seven days. You can upload files and check feedback from HR without creating an account.</p>
+        <p lang="hi">यह निजी लिंक सात दिनों तक मान्य है। दस्तावेज़ अपलोड करने और एचआर की टिप्पणी देखने के लिए इसे खोलें। खाते की आवश्यकता नहीं है।</p>`);
       outcome = "sent";
     }
   } finally {
