@@ -108,7 +108,7 @@ export const HIRING_FLOW_MIGRATION = readFileSync(path.join("supabase", "migrati
 
 export const RESUME_SOURCING_MIGRATION = readFileSync(path.join("supabase", "migrations", "20261122000001_resume_sourcing.sql"), "utf8");
 
-export async function freshDb(options: { identity?: boolean; resumeSourcing?: boolean; resumeFields?: boolean; stages?: boolean; interviews?: boolean; requisitionFollowups?: boolean; trackers?: boolean; hiringFlow?: boolean; callMeeting?: boolean } = {}, db = new PGlite()): Promise<PGlite> {
+export async function freshDb(options: { identity?: boolean; resumeSourcing?: boolean; resumeFields?: boolean; stages?: boolean; interviews?: boolean; requisitionFollowups?: boolean; trackers?: boolean; hiringFlow?: boolean; callMeeting?: boolean; hrmsReview?: boolean } = {}, db = new PGlite()): Promise<PGlite> {
   await db.exec(STUBS);
   await db.exec(MIGRATION);
   await db.exec("alter table public.candidates add column updated_by uuid references auth.users(id)");
@@ -183,7 +183,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     await db.exec("create table if not exists departments(id uuid primary key default gen_random_uuid(), name text, code text, is_active boolean default true); alter table properties add column if not exists name text, add column if not exists city text, add column if not exists deleted_at timestamptz, add column if not exists is_active boolean default true");
     await db.exec(readFileSync("supabase/migrations/20261206000005_requisition_form_settings.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
     await db.exec(readFileSync("supabase/migrations/20261204000003_recruitment_removal_enrichment.sql","utf8"));
-    await db.exec(readFileSync("supabase/migrations/20261206000006_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
+    if (options.hrmsReview !== false) await db.exec(readFileSync("supabase/migrations/20261206000006_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
   }
   return db;
 }
