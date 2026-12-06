@@ -174,6 +174,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
     }
     else if(url.includes('/offers?')) body=url.includes('handovers=')?{handovers:[]}:{offers:[offer,{...offer,id:'offer-2',candidateName:'Priya Shah',canDecide:false}]};
+    else if(new URL(url).pathname==='/api/hr/exits') body=new URL(url).searchParams.has('alumni')?[]:{rows:[],risks:0,total:0,self:'self',ops:true,people:[],replacementChoices:[]};
     else if(new URL(url).pathname==='/api/hr/exit-management') {
      body=new URL(url).searchParams.has('caseId')
       ? {row:{id:'exit-1',employee_name:'Dev Joshi',employee_code:'E001',source:'administrative',status:'active',revision:0},tasks:[]}
@@ -328,7 +329,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    assert.equal(await page.locator('#recruitment-nav-onboarding + button').getAttribute('id'),'recruitment-nav-exit-management');
    await page.locator('#recruitment-nav-exit-management').click();
    await page.getByRole('heading',{name:'Exit Management',exact:true,level:1}).waitFor();
-   await page.getByRole('button',{name:'Initiate exit',exact:true}).waitFor();
+   await page.getByRole('button',{name:'Submit my resignation',exact:true}).waitFor();
    assert.equal(new URL(page.url()).searchParams.get('view'),'exit-management');
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`exit management fits ${width}px`);
    for(const id of ['search','requisitions','pipeline','offers','onboarding','candidates','resumes','email','outreach','sheets','dashboard','settings']) {

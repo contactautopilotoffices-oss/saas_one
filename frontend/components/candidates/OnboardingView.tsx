@@ -22,7 +22,7 @@ type Stage = typeof STAGES[number]['value'];
 const KIND = { form: 'Form', document: 'Document', equipment: 'Equipment' } as const;
 const ITEM_STATUS = { pending: 'Pending', received: 'Received', verified: 'Verified', rejected: 'Correction needed' } as const;
 const ITEM_TONE: Record<OnboardingItem['status'], PillTone> = { pending: 'grey', received: 'blue', verified: 'green', rejected: 'red' };
-type Queue = { rows: OnboardingRow[]; canActivate: boolean; canRemove: boolean; today: string };
+type Queue = { rows: OnboardingRow[]; canActivate: boolean; canRemove: boolean; today: string; workflowEnabled?:boolean };
 type Save = (action: OnboardingAction) => Promise<boolean>;
 
 function stageOf(row: OnboardingRow): Stage {
@@ -146,7 +146,8 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         {queue ? <>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <SearchBox value={query} onChange={setQuery} placeholder="Search by name, role or department" label="Search onboarding candidates" className="w-full max-w-sm" />
-                {stage !== 'status' && <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => setShowAdd(true)}>
+                {queue.workflowEnabled && <Link className={K_BTN_PRIMARY} href={`/${orgId}/hr-onboarding`}>Open onboarding cases</Link>}
+                {!queue.workflowEnabled && stage !== 'status' && <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => setShowAdd(true)}>
                     <Plus className="h-4 w-4" aria-hidden /> Add candidate
                 </button>}
             </div>
@@ -178,12 +179,12 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                                         <StatusPill tone={state.tone}>{state.label}</StatusPill>
                                         {progress}
                                     </td>
-                                    <td className={K_TD}><div className="flex flex-wrap gap-1.5">{stage === 'offered'
+                                    <td className={K_TD}><div className="flex flex-wrap gap-1.5">{row.managed ? <Link className={K_BTN} href={`/${orgId}/hr-onboarding?case=${row.id}`}>Open case</Link> : stage === 'offered'
                                         ? <button type="button" className={`${K_BTN_PRIMARY} whitespace-nowrap`} disabled={busy} onClick={() => void save(row.offer_id
                                             ? { action: 'start', offerId: row.offer_id } : { action: 'start', id: row.id })}>Start onboarding</button>
                                         : <button type="button" className={`${K_BTN} whitespace-nowrap`} disabled={busy} aria-pressed={row.id === selected}
                                             onClick={() => setSelected(row.id)}>{stage === 'tasks' ? 'Set up tasks' : 'Review status'}</button>}
-                                        {queue.canRemove && <button type="button" className={K_BTN_GHOST} disabled={busy} onClick={() => setRemoval(row)}
+                                        {queue.canRemove && !row.managed && <button type="button" className={K_BTN_GHOST} disabled={busy} onClick={() => setRemoval(row)}
                                             aria-label={`Remove ${row.person.name} from onboarding`}>Remove</button>}
                                     </div></td>
                                 </tr>;
@@ -201,7 +202,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                     </div>
                     {stage === 'tasks'
                         ? <Setup key={`${current.id}:${current.revision}:${current.joining_date}`} row={current} busy={busy} save={save} />
-                        : <Status key={current.id} orgId={orgId} row={current} today={queue.today} canActivate={queue.canActivate} busy={busy} save={save} reload={() => setReload(n => n+1)} />}
+                        : <Status key={current.id} orgId={orgId} row={current} today={queue.today} canActivate={queue.canActivate} workflowEnabled={queue.workflowEnabled} busy={busy} save={save} reload={() => setReload(n => n+1)} />}
                 </aside>}
             </div>
         </> : !error && <Loading>Loading onboarding</Loading>}
@@ -315,8 +316,8 @@ function Setup({ row, busy, save }: { row: OnboardingRow; busy: boolean; save: S
     </form>;
 }
 
-function Status({ orgId, row, today, canActivate, busy, save, reload }: {
-    orgId: string; row: OnboardingRow; today: string; canActivate: boolean; busy: boolean; save: Save; reload:()=>void;
+function Status({ orgId, row, today, canActivate, workflowEnabled, busy, save, reload }: {
+    orgId: string; row: OnboardingRow; today: string; canActivate: boolean; workflowEnabled?:boolean; busy: boolean; save: Save; reload:()=>void;
 }) {
     const [correction, setCorrection] = useState<OnboardingItem | null>(null);
     const [note, setNote] = useState('');
@@ -384,8 +385,8 @@ function Status({ orgId, row, today, canActivate, busy, save, reload }: {
             {!canActivate && <p className="text-xs text-text-secondary">HR Operations confirms the actual joining date.</p>}
             <div className="flex flex-wrap gap-2">
                 {owesItems && row.person.email && !row.contact_blocked && <button type="button" className={K_BTN} disabled={busy} onClick={() => setConfirm('remind')}>Send reminder</button>}
-                <button type="button" className={K_BTN_PRIMARY} disabled={busy || !canActivate || !readyToActivate(row)}
-                    onClick={() => setConfirm('activate')}>Activate employee</button>
+                {workflowEnabled ? <Link className={K_BTN_PRIMARY} href={`/${orgId}/hr-onboarding?legacy=${row.id}`}>Continue joining case</Link> : <button type="button" className={K_BTN_PRIMARY} disabled={busy || !canActivate || !readyToActivate(row)}
+                    onClick={() => setConfirm('activate')}>Activate employee</button>}
             </div>
         </>}
         {correction && <Dialog open onClose={() => { if (!busy) setCorrection(null); }} title="Request correction" labelId="onboarding-correction-title"

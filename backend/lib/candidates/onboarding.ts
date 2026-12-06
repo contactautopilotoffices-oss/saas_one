@@ -45,6 +45,7 @@ export const onboardingInput = z.discriminatedUnion("action", [
 
 export type OnboardingAction = z.infer<typeof onboardingInput>;
 export type OnboardingItem = z.infer<typeof item> & {
+  code?: string;
   status: "pending" | "received" | "verified" | "rejected";
   note?: string | null;
   hasOriginal?: boolean;
@@ -63,6 +64,7 @@ export interface OnboardingRow {
   portal_enabled: boolean;
   canReviewDocuments?: boolean;
   canReadDocuments?: boolean;
+  managed?:boolean;
   person: { name: string; email: string | null; role: string | null; department?: string | null; location?: string | null };
   checklist: OnboardingItem[];
   revision: number;
@@ -90,11 +92,12 @@ function check(error: { code?: string; message: string } | null): void {
   throw error;
 }
 
-export async function listOnboarding(client: SupabaseClient, orgId: string): Promise<OnboardingRow[]> {
+export async function listOnboarding(client: SupabaseClient, orgId: string, actorId?: string): Promise<OnboardingRow[]> {
   const rows: OnboardingRow[] = [];
   const pageSize = 200;
   for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await client.from(QUEUE).select(columns).eq("organization_id", orgId)
+    const query = actorId ? client.rpc("mh2_hr_queue",{p_org:orgId,p_actor:actorId}).select(columns) : client.from(QUEUE).select(columns).eq("organization_id", orgId);
+    const { data, error } = await query
       .order("created_at", { ascending: false }).order("id").range(offset, offset + pageSize - 1);
     check(error);
     const page = (data ?? []) as OnboardingRow[];
@@ -110,8 +113,8 @@ async function loadCase(client: SupabaseClient, orgId: string, id: string): Prom
   return data as OnboardingRow;
 }
 
-export async function removeOnboarding(client: SupabaseClient, orgId: string, actor: Actor, entryId: string) {
-  const { data, error } = await client.rpc("recruitment_remove_onboarding", { p_org: orgId, p_entry: entryId });
+export async function removeOnboarding(client: SupabaseClient, orgId: string, actor: Actor, entryId: string, scoped=false) {
+  const { data, error } = scoped ? await client.rpc("mh2_remove_scoped",{p_org:orgId,p_actor:actor.id,p_id:entryId}) : await client.rpc("recruitment_remove_onboarding", { p_org: orgId, p_entry: entryId });
   check(error);
   const removed = Number(data);
   if (removed) await audit(client, orgId, actor, { action: "onboarding", entityType: "onboarding", entityId: entryId,

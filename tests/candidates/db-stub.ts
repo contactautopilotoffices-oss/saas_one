@@ -108,8 +108,7 @@ export const HIRING_FLOW_MIGRATION = readFileSync(path.join("supabase", "migrati
 
 export const RESUME_SOURCING_MIGRATION = readFileSync(path.join("supabase", "migrations", "20261122000001_resume_sourcing.sql"), "utf8");
 
-export async function freshDb(options: { identity?: boolean; resumeSourcing?: boolean; resumeFields?: boolean; stages?: boolean; interviews?: boolean; requisitionFollowups?: boolean; trackers?: boolean; hiringFlow?: boolean; callMeeting?: boolean } = {}): Promise<PGlite> {
-  const db = new PGlite();
+export async function freshDb(options: { identity?: boolean; resumeSourcing?: boolean; resumeFields?: boolean; stages?: boolean; interviews?: boolean; requisitionFollowups?: boolean; trackers?: boolean; hiringFlow?: boolean; callMeeting?: boolean } = {}, db = new PGlite()): Promise<PGlite> {
   await db.exec(STUBS);
   await db.exec(MIGRATION);
   await db.exec("alter table public.candidates add column updated_by uuid references auth.users(id)");

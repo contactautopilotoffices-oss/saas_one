@@ -18,13 +18,14 @@ const noStore = { headers: { "Cache-Control": "private, no-store" } };
 async function scopeDocumentDetails(db: SupabaseClient, orgId:string, userId:string, rows:OnboardingRow[]) {
   if (!rows.some(r=>r.portal_enabled)) return rows;
   const allowed = new Map<string,boolean>();
+  const managed = new Set<string>();
   for (let start = 0; ; start += 200) {
     const {data,error} = await db.rpc("mh2_reviewable_cases",{p_org:orgId,p_actor:userId}).order("id").range(start,start+199);
     if (error) throw error;
-    for (const row of data ?? []) allowed.set(row.id,row.can_review);
+    for (const row of data ?? []) {allowed.set(row.id,row.can_review);if(row.managed)managed.add(row.id);}
     if ((data?.length ?? 0) < 200) break;
   }
-  return rows.map(row => ({...row,canReadDocuments:allowed.has(row.id),canReviewDocuments:allowed.get(row.id) === true,
+  return rows.map(row => ({...row,managed:managed.has(row.id),canReadDocuments:allowed.has(row.id),canReviewDocuments:allowed.get(row.id) === true,
     checklist:row.portal_enabled && !allowed.has(row.id) ? row.checklist.map(i=>({...i,note:null})) : row.checklist}));
 }
 
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
   if (params.has("caseId") || params.has("fileId")) return NextResponse.json({ error: "Document uploads are closed." }, { status: 410, ...noStore });
   try {
     return NextResponse.json({
-      rows: await scopeDocumentDetails(auth.admin,auth.orgId,auth.user.id,await listOnboarding(auth.admin, auth.orgId)), canActivate: canActivate(auth.roles.orgRoles), canRemove: canRemove(auth.roles.orgRoles), today: indiaDay(new Date()),
+      workflowEnabled:true, rows: await scopeDocumentDetails(auth.admin,auth.orgId,auth.user.id,await listOnboarding(auth.admin, auth.orgId,auth.user.id)), canActivate: canActivate(auth.roles.orgRoles), canRemove: canRemove(auth.roles.orgRoles), today: indiaDay(new Date()),
     }, noStore);
   } catch (error) {
     return errorResponse(error, "Couldn't load onboarding.");
@@ -49,13 +50,18 @@ export async function POST(request: Request) {
   if (auth.error) return auth.error;
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
+  if (body.action === "remove" || body.action === "remind") {
+    if (typeof body.id !== "string" || !UUID.test(body.id)) return NextResponse.json({error:"Choose an onboarding entry."},{status:400});
+    const guard = await auth.admin.rpc("mh2_guard_entry",{p_org:auth.orgId,p_actor:auth.user.id,p_id:body.id,p_remove:body.action==="remove"});
+    if (guard.error) return NextResponse.json({error:"Open your assigned onboarding case to continue."},{status:guard.error.code==="42501"?403:409});
+  }
   if (body.action === "remove") {
     if (!canRemove(auth.roles.orgRoles)) {
       return NextResponse.json({ error: "Only HR administrators can remove onboarding entries." }, { status: 403 });
     }
     if (typeof body.id !== "string" || !UUID.test(body.id)) return NextResponse.json({ error: "Choose an onboarding entry." }, { status: 400 });
     try {
-      const removed = await removeOnboarding(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body.id);
+      const removed = await removeOnboarding(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body.id,true);
       return NextResponse.json({ removed }, noStore);
     } catch (error) {
       return errorResponse(error, "Couldn't remove this onboarding entry.");
