@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { installMh6 } from '../hr/mh6-fixture';
 import { database } from './mh2-fixture';
 import { test } from 'node:test';
 
@@ -607,7 +608,14 @@ test('runs MH2 from an accepted LOI or manual handoff through joining, probation
       date: '2026-12-10',
       reason: 'Approved separation',
     });
+    await installMh6(db);
     await act(ops, { action: 'separate' });
+    assert.equal(
+      (await db.query<{ kind: string }>(
+        'select s.kind from mh6_sources s join mh2_lifecycle l on l.case_id::text=s.source_ref and l.exit_case_id=s.case_id',
+      )).rows[0].kind,
+      'probation',
+    );
     assert.equal((await db.query('select id from hr_exit_cases')).rows.length, 1);
     const old = randomUUID();
     await db.query(

@@ -255,6 +255,8 @@ export default function DashboardSidebar({
 
     // 4. Personal modules (internal roles): Petty Cash, Hiring requests, Book Meeting Room, Grievances, Task Manager, AI
     if (!isExternalRole) {
+        if (orgId) add({ id: 'hr-exits', label: 'Exit Management', group: 'people', icon: DoorOpen,
+            href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
         if (orgId) add({ id: 'hr-onboarding', label: 'Onboarding', group: 'people', icon: Briefcase,
             href: `/${orgId}/hr-onboarding`, active: !!pathname?.endsWith('/hr-onboarding') });
         // These two links decide on their own whether to show (capabilities / HR Configs).
