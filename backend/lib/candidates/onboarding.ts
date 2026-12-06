@@ -7,6 +7,7 @@ import type { Actor } from "./actions";
 import { audit, logMessage } from "./audit";
 import { canContactCandidate } from "./candidate-consent";
 import { companyEmail } from "./company-email";
+import { documentInvite } from "./onboarding-documents";
 import { retryHandover } from "./hiring";
 import { CandidateActionError } from "./records";
 
@@ -22,10 +23,10 @@ const person = z.object({
 const kinds = z.enum(["form", "document", "equipment"]);
 const item = z.object({
   id: z.uuid(), kind: kinds, label: z.string().trim().min(1, "Name every checklist item.").max(120), required: z.boolean(),
+  appointmentLetter: z.literal(true).optional(),
 });
 const version = { id: z.uuid(), revision: z.number().int().nonnegative() };
 export const onboardingInput = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("addToOffered"), memberId: z.uuid() }),
   z.object({ action: z.literal("add"), person, joiningDate: z.iso.date().nullable() }),
   z.object({ action: z.literal("start"), id: z.uuid().optional(), offerId: z.uuid().optional() })
     .refine(p => Boolean(p.id) !== Boolean(p.offerId), "Choose a candidate or offer."),
@@ -37,7 +38,7 @@ export const onboardingInput = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("review"), ...version, itemId: z.uuid(),
     status: z.enum(["pending", "received", "verified", "rejected"]), note: z.string().trim().max(500).optional() }),
-  z.object({ action: z.literal("activate"), ...version }),
+  z.object({ action: z.literal("activate"), ...version, actualJoiningDate: z.iso.date() }),
   z.object({ action: z.literal("remind"), ...version }),
 ]);
 
@@ -45,10 +46,11 @@ export type OnboardingAction = z.infer<typeof onboardingInput>;
 export type OnboardingItem = z.infer<typeof item> & {
   status: "pending" | "received" | "verified" | "rejected";
   note?: string | null;
+  hasOriginal?: boolean;
+  originalId?: string;
+  hasSubmission?: boolean;
 };
 export interface OnboardingRow {
-  ready_member_id: string | null;
-  salary_completed_at: string | null;
   id: string;
   case_id: string | null;
   offer_id: string | null;
@@ -56,6 +58,10 @@ export interface OnboardingRow {
   position_id: string | null;
   offer_status: string | null;
   joining_date: string | null;
+  actual_joining_date: string | null;
+  portal_enabled: boolean;
+  canReviewDocuments?: boolean;
+  canReadDocuments?: boolean;
   person: { name: string; email: string | null; role: string | null; department?: string | null; location?: string | null };
   checklist: OnboardingItem[];
   revision: number;
@@ -66,14 +72,15 @@ export interface OnboardingRow {
   cancelled: boolean;
   contact_blocked: boolean;
 }
-const QUEUE = "recruitment_onboarding_queue";
+const QUEUE = "hr_onboarding_workspace";
 const CASES = "recruitment_onboarding_cases";
-const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked, ready_member_id, salary_completed_at";
+const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, actual_joining_date, portal_enabled, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked";
 
 function check(error: { code?: string; message: string } | null): void {
   if (!error) return;
   if (error.code === "P4000") throw new CandidateActionError(400, error.message);
   if (error.code === "P4040") throw new CandidateActionError(404, error.message);
+  if (error.code === "42501") throw new CandidateActionError(403, "You do not have permission for this onboarding action.");
   if (error.code === "P4090") throw new CandidateActionError(409, error.message);
   if (error.code === "23505") throw new CandidateActionError(409, "An employee record changed. Refresh and try again.");
   if (["42P01", "42883", "PGRST202", "PGRST205"].includes(error.code ?? "")) {
@@ -127,7 +134,8 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
   check(sender.error);
   const details = `<p>Dear ${escape(row.person.name)},</p><p>Please send the following items to complete onboarding for ${escape(row.person.role || 'your new role')}.</p><ul>${pending.map(i => `<li>${escape(i.label)}${i.note ? `: ${escape(i.note)}` : ''}</li>`).join('')}</ul>`;
   const mail = workflowEmail(outreach, 'onboarding_checklist', `Your onboarding checklist · ${row.person.role || row.person.name}`, details,
-    { url: sender.data?.email ? `mailto:${sender.data.email}` : outreach.companyProfileUrl, label: sender.data?.email ? 'Contact HR' : 'View company profile' },
+    row.portal_enabled ? { url: documentInvite(orgId,row.id,recipient.data), label: 'Open your private checklist' }
+      : { url: sender.data?.email ? `mailto:${sender.data.email}` : outreach.companyProfileUrl, label: sender.data?.email ? 'Contact HR' : 'View company profile' },
     {candidate_name: row.person.name, role: row.person.role, recruiter_name: actor.name});
   const message = {
     candidateId: row.candidate_id, channel: "email" as const, kind: "onboarding_reminder",
@@ -161,9 +169,7 @@ export async function writeOnboarding(client: SupabaseClient, orgId: string, act
     if (!data) throw new CandidateActionError(404, "Onboarding entry not found. Refresh the list.");
     await retryHandover(client, orgId, input.offerId);
   }
-  const { data, error } = input.action === "addToOffered"
-    ? await client.rpc("recruitment_add_salary_onboarding", { p_org: orgId, p_member: input.memberId })
-    : await client.rpc("recruitment_write_onboarding", {
+  const { data, error } = await client.rpc("recruitment_write_onboarding", {
     p_org: orgId, p_actor: actor.id, p_name: actor.name, p_input: input,
   });
   check(error);

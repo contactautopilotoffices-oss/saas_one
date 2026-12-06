@@ -22,32 +22,32 @@ type Stage = typeof STAGES[number]['value'];
 const KIND = { form: 'Form', document: 'Document', equipment: 'Equipment' } as const;
 const ITEM_STATUS = { pending: 'Pending', received: 'Received', verified: 'Verified', rejected: 'Correction needed' } as const;
 const ITEM_TONE: Record<OnboardingItem['status'], PillTone> = { pending: 'grey', received: 'blue', verified: 'green', rejected: 'red' };
-type Queue = { rows: OnboardingRow[]; canActivate: boolean; today: string };
+type Queue = { rows: OnboardingRow[]; canActivate: boolean; canRemove: boolean; today: string };
 type Save = (action: OnboardingAction) => Promise<boolean>;
 
 function stageOf(row: OnboardingRow): Stage {
     return row.cancelled || row.finalized_at ? 'status' : row.started_at ? 'tasks' : 'offered';
 }
 
-function blockers(row: OnboardingRow, today: string) {
+function blockers(row: OnboardingRow) {
     const pending = row.checklist.filter(i => i.required && i.status !== 'verified');
     return {
         pending,
-        joining: !row.joining_date || row.joining_date > today ? 'Wait until the joining date.' : null,
-        offer: Boolean(row.offer_status && row.offer_status !== 'joined'),
+        joining: !row.joining_date ? 'Set a planned joining date.' : null,
+        offer: Boolean(row.candidate_id) && (!row.offer_id || row.offer_status !== 'joined'),
         email: !row.person.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.person.email.trim()),
     };
 }
 
-function readyToActivate(row: OnboardingRow, today: string) {
-    const needs = blockers(row, today);
+function readyToActivate(row: OnboardingRow) {
+    const needs = blockers(row);
     return !needs.pending.length && !needs.joining && !needs.offer && !needs.email;
 }
 
-function rowStatus(row: OnboardingRow, today: string): { label: string; tone: PillTone } {
+function rowStatus(row: OnboardingRow): { label: string; tone: PillTone } {
     if (row.activated_at) return { label: 'Activated', tone: 'green' };
     if (row.cancelled) return { label: 'Cancelled', tone: 'red' };
-    if (row.finalized_at) return readyToActivate(row, today) ? { label: 'Ready to activate', tone: 'green' }
+    if (row.finalized_at) return readyToActivate(row) ? { label: 'Ready to activate', tone: 'green' }
         : { label: 'In progress', tone: 'amber' };
     if (row.started_at) return { label: 'Setup in progress', tone: 'blue' };
     return { label: row.offer_id ? (row.offer_status === 'joined' ? 'Joined' : 'Offer accepted') : 'Added by HR', tone: 'grey' };
@@ -56,7 +56,7 @@ function rowStatus(row: OnboardingRow, today: string): { label: string; tone: Pi
 export default function OnboardingView({ orgId }: { orgId: string }) {
     const { notify, reportError } = useUi();
     const [queue, setQueue] = useState<Queue | null>(null);
-    const [stage, setStage] = useState<Stage>('offered');
+    const [stage, setStage] = useState<Stage>('tasks');
     const [query, setQuery] = useState('');
     const [selected, setSelected] = useState<string | null>(null);
     const [showAdd, setShowAdd] = useState(false);
@@ -69,8 +69,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
     const search = query.trim().toLowerCase();
     const matching = rows.filter(row => [row.person.name, row.person.role, row.person.department]
         .some(value => value?.toLowerCase().includes(search)));
-    const ready = matching.filter(row => row.ready_member_id);
-    const visible = matching.filter(row => !row.ready_member_id && stageOf(row) === stage);
+    const visible = matching.filter(row => stageOf(row) === stage);
     const current = visible.find(r => r.id === selected);
 
     useEffect(() => {
@@ -93,7 +92,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         setError('');
         const result = await api<{ row: OnboardingRow }>(PATH, { json: { orgId, ...action } });
         setBusy(false);
-        if (!result.ok) { setError(result.error); notify(result.error, 'error'); if (action.action === 'addToOffered') setReload(n => n + 1); return false; }
+        if (!result.ok) { setError(result.error); notify(result.error, 'error'); return false; }
         const row = result.data.row;
         if (action.action === 'start' || action.action === 'add') {
             setStage(stageOf(row));
@@ -104,12 +103,10 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         }
         setQueue(previous => previous && { ...previous, rows: [
             ...(previous.rows.some(r => r.id === row.id) ? [] : [row]),
-            ...previous.rows.filter(r => action.action !== 'addToOffered' || r.ready_member_id !== action.memberId)
-                .filter(r => action.action !== 'start' || !action.offerId || r.offer_id !== action.offerId || r.id === row.id)
+            ...previous.rows.filter(r => action.action !== 'start' || !action.offerId || r.offer_id !== action.offerId || r.id === row.id)
                 .map(r => r.id === row.id ? row : r),
         ] });
         if (action.action === 'setup') notify(action.finalize ? 'Setup finalized.' : 'Draft saved.', 'success');
-        if (action.action === 'addToOffered') notify(`${row.person.name} added to Offered.`, 'success');
         if (action.action === 'remind') notify('Reminder sent.', 'success');
         if (action.action === 'activate') notify('Employee activated in the directory.', 'success');
         return true;
@@ -149,30 +146,20 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         {queue ? <>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <SearchBox value={query} onChange={setQuery} placeholder="Search by name, role or department" label="Search onboarding candidates" className="w-full max-w-sm" />
-                {stage === 'offered' && <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => setShowAdd(true)}>
+                {stage !== 'status' && <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => setShowAdd(true)}>
                     <Plus className="h-4 w-4" aria-hidden /> Add candidate
                 </button>}
             </div>
-            {stage === 'offered' && ready.length > 0 && <section className={`${K_CARD} p-4`} aria-label="Ready for offer">
-                <h2 className="font-semibold">Ready for offer ({ready.length})</h2>
-                <ul className="divide-y divide-border">{ready.map(row => <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-                    <div><div className="font-semibold">{row.person.name}</div>
-                        <div className="text-sm text-text-secondary">{row.person.role} · Salary discussion completed {formatDate(row.salary_completed_at)}</div>
-                    </div>
-                    <button type="button" className={K_BTN_PRIMARY} disabled={busy}
-                        onClick={() => void save({ action: 'addToOffered', memberId: row.id })}>Add to Offered</button>
-                </li>)}</ul>
-            </section>}
             <div className={current ? 'grid min-w-0 items-start gap-x-4 gap-y-4 xl:grid-cols-[minmax(0,1fr)_minmax(22rem,27rem)]' : undefined}>
                 <div className={`${K_CARD} min-w-0 overflow-hidden`}>
                     {visible.length === 0 ? <EmptyBlock icon={ClipboardCheck} title={search ? 'No matching candidates' : 'No candidates in this stage'}>
-                        {search ? 'Try another name, role or department.' : stage === 'offered' ? 'Accepted offers appear here. You can also add a candidate manually.' : stage === 'tasks' ? 'Start a candidate from Offered to prepare their checklist.' : 'Finalize setup to track the candidate’s checklist here.'}
+                        {search ? 'Try another name, role or department.' : stage === 'offered' ? 'Start a manual hire here or retry a pending offer handover.' : stage === 'tasks' ? 'Accepted offers appear here for checklist setup.' : 'Finalize setup to track the candidate’s checklist here.'}
                     </EmptyBlock> : <div className={K_TABLE_WRAP}>
                         <table className={K_TABLE} aria-label={`${STAGES.find(s => s.value === stage)?.label} candidates`}>
                             <thead><tr><th scope="col" className={K_TH}>Candidate</th><th scope="col" className={`${K_TH} hidden lg:table-cell`}>Joining date</th>
                                 <th scope="col" className={`${K_TH} hidden lg:table-cell`}>Status</th><th scope="col" className={K_TH}>Next action</th></tr></thead>
                             <tbody>{visible.map(row => {
-                                const state = rowStatus(row, queue.today);
+                                const state = rowStatus(row);
                                 const documents = row.checklist.filter(i => i.kind === 'document');
                                 const progress = stage === 'status' && documents.length > 0 && <div className="mt-1 text-xs text-text-secondary">
                                     {documents.filter(i => i.status === 'verified').length} of {documents.length} documents verified
@@ -196,7 +183,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                                             ? { action: 'start', offerId: row.offer_id } : { action: 'start', id: row.id })}>Start onboarding</button>
                                         : <button type="button" className={`${K_BTN} whitespace-nowrap`} disabled={busy} aria-pressed={row.id === selected}
                                             onClick={() => setSelected(row.id)}>{stage === 'tasks' ? 'Set up tasks' : 'Review status'}</button>}
-                                        {queue.canActivate && <button type="button" className={K_BTN_GHOST} disabled={busy} onClick={() => setRemoval(row)}
+                                        {queue.canRemove && <button type="button" className={K_BTN_GHOST} disabled={busy} onClick={() => setRemoval(row)}
                                             aria-label={`Remove ${row.person.name} from onboarding`}>Remove</button>}
                                     </div></td>
                                 </tr>;
@@ -214,7 +201,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                     </div>
                     {stage === 'tasks'
                         ? <Setup key={`${current.id}:${current.revision}:${current.joining_date}`} row={current} busy={busy} save={save} />
-                        : <Status key={current.id} orgId={orgId} row={current} today={queue.today} canActivate={queue.canActivate} busy={busy} save={save} />}
+                        : <Status key={current.id} orgId={orgId} row={current} today={queue.today} canActivate={queue.canActivate} busy={busy} save={save} reload={() => setReload(n => n+1)} />}
                 </aside>}
             </div>
         </> : !error && <Loading>Loading onboarding</Loading>}
@@ -260,7 +247,7 @@ function AddCandidate({ save, busy, onClose }: { save: Save; busy: boolean; onCl
 function Setup({ row, busy, save }: { row: OnboardingRow; busy: boolean; save: Save }) {
     const [joiningDate, setDate] = useState(row.joining_date ?? '');
     const [reason, setReason] = useState('');
-    const [items, setItems] = useState(row.checklist.map(({ id, kind, label, required }) => ({ id, kind, label, required })));
+    const [items, setItems] = useState(row.checklist.map(({ id, kind, label, required, appointmentLetter }) => ({ id, kind, label, required, appointmentLetter })));
     const changedOfferDate = Boolean(row.offer_id && joiningDate !== (row.joining_date ?? ''));
     const update = (id: string, fields: Partial<typeof items[number]>) => setItems(previous => previous.map(i => i.id === id ? { ...i, ...fields } : i));
     return <form className="space-y-4" onSubmit={e => {
@@ -279,6 +266,21 @@ function Setup({ row, busy, save }: { row: OnboardingRow; busy: boolean; save: S
         </label>}
         <fieldset className="space-y-2" disabled={busy}>
             <legend className={K_FORM_LABEL}>Checklist</legend>
+            <label className="grid gap-y-1"><span className={K_LABEL}>Add documents by employment type</span>
+                <select className={K_FIELD} value="" onChange={e => {
+                    const type = e.target.value;
+                    const basics = ['Photograph','Identity and address proof','PAN','Bank proof','Signed appointment letter'];
+                    const labels = [...basics,'Educational certificates',...(type === 'intern' ? [] : ["Previous employer’s relieving letter",'Last three salary slips','Provident fund member details'])];
+                    const additions = labels.filter(label => !items.some(i => i.label === label)).map(label => ({
+                        id: crypto.randomUUID(), kind:'document' as const, label, required:type !== 'contract' || basics.includes(label),
+                        appointmentLetter:label === 'Signed appointment letter' ? true as const : undefined,
+                    }));
+                    if (items.length + additions.length <= 30) setItems([...items,...additions]);
+                }}>
+                    <option value="" disabled>Choose an employment type</option><option value="onroll">On-roll</option>
+                    <option value="intern">Intern</option><option value="contract">Contract</option>
+                </select>
+            </label>
             {items.length === 0 && <p className="text-sm text-text-secondary">Add the forms, documents and equipment this hire needs.</p>}
             {items.map((item, index) => <div key={item.id} className={`${K_WELL} space-y-2 px-3 py-2`}>
                 <div className="flex gap-x-2">
@@ -289,16 +291,20 @@ function Setup({ row, busy, save }: { row: OnboardingRow; busy: boolean; save: S
                 </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <select className={K_FIELD} aria-label={`Item ${index + 1} type`} value={item.kind}
-                        onChange={e => update(item.id, { kind: e.target.value as OnboardingItem['kind'] })}>
+                        onChange={e => update(item.id, { kind: e.target.value as OnboardingItem['kind'], appointmentLetter:undefined })}>
                         {Object.entries(KIND).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
                     </select>
                     <label className="inline-flex items-center gap-x-2 text-sm">
                         <input type="checkbox" checked={item.required} onChange={e => update(item.id, { required: e.target.checked })} />Required
                     </label>
                 </div>
+                {item.kind === 'document' && <label className="inline-flex items-center gap-x-2 text-sm">
+                    <input type="checkbox" checked={!!item.appointmentLetter} onChange={e=>update(item.id,{appointmentLetter:e.target.checked || undefined})} />
+                    HR supplies an appointment letter for signature
+                </label>}
             </div>)}
             <button type="button" className={K_BTN} disabled={items.length >= 30} onClick={() => setItems(previous => [
-                ...previous, { id: crypto.randomUUID(), kind: 'document', label: '', required: true },
+                ...previous, { id: crypto.randomUUID(), kind: 'document', label: '', required: true, appointmentLetter:undefined },
             ])}><Plus className="h-4 w-4" aria-hidden />Add item</button>
         </fieldset>
         {!joiningDate && <p className="text-xs text-text-secondary">Set a joining date to finalize setup.</p>}
@@ -309,14 +315,29 @@ function Setup({ row, busy, save }: { row: OnboardingRow; busy: boolean; save: S
     </form>;
 }
 
-function Status({ orgId, row, today, canActivate, busy, save }: {
-    orgId: string; row: OnboardingRow; today: string; canActivate: boolean; busy: boolean; save: Save;
+function Status({ orgId, row, today, canActivate, busy, save, reload }: {
+    orgId: string; row: OnboardingRow; today: string; canActivate: boolean; busy: boolean; save: Save; reload:()=>void;
 }) {
     const [correction, setCorrection] = useState<OnboardingItem | null>(null);
     const [note, setNote] = useState('');
     const [confirm, setConfirm] = useState<'activate' | 'remind' | null>(null);
-    const status = rowStatus(row, today);
-    const needs = blockers(row, today);
+    const [actualDate, setActualDate] = useState('');
+    const [fileMessage,setFileMessage] = useState('');
+    const [uploading,setUploading] = useState(false);
+    const filePath = (itemId:string) => PATH + '/documents' + qs({orgId,caseId:row.id,itemId});
+    async function uploadLetter(itemId:string,file:File) {
+        setUploading(true);
+        try {
+            if (!file.size || file.size>3*1024*1024) throw new Error('Choose a PDF up to 3 MB.');
+            const response = await fetch(filePath(itemId),{method:'PUT',body:file});
+            if (!response.ok) throw new Error((await response.json()).error || 'Upload failed.');
+            setFileMessage('Appointment letter available to the candidate.');
+            reload();
+        } catch (error) {setFileMessage(error instanceof Error ? error.message : 'Upload failed.');}
+        finally {setUploading(false);}
+    }
+    const status = rowStatus(row);
+    const needs = blockers(row);
     const closed = row.cancelled || Boolean(row.activated_at);
     const caseVersion = { id: row.id, revision: row.revision };
     const review = (itemId: string, next: OnboardingItem['status'], reviewNote?: string) =>
@@ -325,8 +346,10 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
 
     return <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <StatusPill tone={status.tone}>{status.label}</StatusPill><span className="text-sm text-text-secondary">Joining {formatDate(row.joining_date)}</span>
+            <StatusPill tone={status.tone}>{status.label}</StatusPill><span className="text-sm text-text-secondary">Planned joining {formatDate(row.joining_date)}</span>
+            {row.actual_joining_date && <span className="text-sm text-text-secondary">Joined {formatDate(row.actual_joining_date)}</span>}
         </div>
+        {fileMessage && <p role="status">{fileMessage}</p>}
         {row.checklist.length > 0 && <ul className="space-y-2" aria-label="Onboarding checklist">{row.checklist.map(item => <li key={item.id} className={`${K_WELL} space-y-2 px-3 py-2.5`}>
             <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
                 <div className="min-w-0"><p className="break-words text-sm font-semibold">{item.label}</p>
@@ -334,7 +357,14 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
                 <StatusPill tone={ITEM_TONE[item.status]}>{item.kind === 'equipment' && item.status === 'verified' ? 'Ready' : ITEM_STATUS[item.status]}</StatusPill>
             </div>
             {item.note && <p className="break-words text-sm text-text-secondary">{item.note}</p>}
-            {!closed && <div className="flex flex-wrap gap-2">
+            {item.hasSubmission && row.canReadDocuments && <a className={K_BTN} href={filePath(item.id)} download>Download submission</a>}
+            {!closed && row.canReviewDocuments && item.appointmentLetter && ['pending','rejected'].includes(item.status) && <label className="grid gap-y-1">
+                <span className={K_LABEL}>{item.hasOriginal ? 'Replace appointment PDF' : 'Supply appointment PDF for signature'}</span>
+                <input type="file" accept="application/pdf" disabled={uploading || busy} onChange={e=>{
+                    const file = e.currentTarget.files?.[0]; e.currentTarget.value=''; if (file) void uploadLetter(item.id,file);
+                }} />
+            </label>}
+            {!closed && (!row.portal_enabled || item.kind !== 'document' || (row.canReviewDocuments && item.hasSubmission && item.status !== 'rejected')) && <div className="flex flex-wrap gap-2">
                 {item.kind === 'equipment' ? <button type="button" className={K_BTN} disabled={busy}
                     onClick={() => void review(item.id, item.status === 'verified' ? 'pending' : 'verified')}>{item.status === 'verified' ? 'Mark pending' : 'Mark ready'}</button>
                     : item.status === 'pending' || item.status === 'rejected' ? <button type="button" className={K_BTN} disabled={busy}
@@ -345,16 +375,16 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
             </div>}
         </li>)}</ul>}
         {!closed && <>
-            {!readyToActivate(row, today) && <ul className="space-y-1 text-sm text-text-secondary" aria-label="Activation requirements">
+            {!readyToActivate(row) && <ul className="space-y-1 text-sm text-text-secondary" aria-label="Activation requirements">
                 {needs.pending.length > 0 && <li>Still required: {needs.pending.map(i => i.label).join(', ')}.</li>}
                 {needs.joining && <li>{needs.joining}</li>}
                 {needs.offer && <li>Record the joining outcome in <Link className="font-medium text-primary underline" href={`/${orgId}/recruitment?view=offers`}>Offers</Link>.</li>}
                 {needs.email && <li>Add a valid email to the candidate record.</li>}
             </ul>}
-            {!canActivate && <p className="text-xs text-text-secondary">An HR administrator must activate the employee.</p>}
+            {!canActivate && <p className="text-xs text-text-secondary">HR Operations confirms the actual joining date.</p>}
             <div className="flex flex-wrap gap-2">
                 {owesItems && row.person.email && !row.contact_blocked && <button type="button" className={K_BTN} disabled={busy} onClick={() => setConfirm('remind')}>Send reminder</button>}
-                <button type="button" className={K_BTN_PRIMARY} disabled={busy || !canActivate || !readyToActivate(row, today)}
+                <button type="button" className={K_BTN_PRIMARY} disabled={busy || !canActivate || !readyToActivate(row)}
                     onClick={() => setConfirm('activate')}>Activate employee</button>
             </div>
         </>}
@@ -371,9 +401,17 @@ function Status({ orgId, row, today, canActivate, busy, save }: {
             labelId="onboarding-confirm-title"
             description={confirm === 'activate' ? `${row.person.name} will appear as active in Employee Directory.` : `Email the outstanding forms and documents to ${row.person.email}.`}
             footer={<><button type="button" className={K_BTN} disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
-                <button type="button" className={K_BTN_PRIMARY} disabled={busy}
-                    onClick={async () => { if (await save({ action: confirm, ...caseVersion })) setConfirm(null); }}>
+                <button type="button" className={K_BTN_PRIMARY} disabled={busy || (confirm === 'activate' && (!actualDate || actualDate > today))}
+                    onClick={async () => { if (await save(confirm === 'activate'
+                        ? { action: 'activate', actualJoiningDate: actualDate, ...caseVersion }
+                        : { action: 'remind', ...caseVersion })) setConfirm(null); }}>
                     {busy && <Spinner />}{confirm === 'activate' ? 'Confirm activation' : 'Send email'}
-                </button></>} />}
+                </button></>}>
+            {confirm === 'activate' && <div className="grid gap-1">
+                <label className={K_LABEL} htmlFor="actual-joining-date">Actual joining date</label>
+                <input id="actual-joining-date" aria-describedby="payroll-date-help" type="date" className={K_FIELD} required max={today} value={actualDate} onChange={e => setActualDate(e.target.value)} />
+                <span id="payroll-date-help" className="text-xs text-text-secondary">Payroll uses the date the employee started work.</span>
+            </div>}
+        </Dialog>}
     </div>;
 }
