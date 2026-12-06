@@ -52,6 +52,7 @@ const nextConfig: NextConfig = {
    */
   outputFileTracingIncludes: {
     '/api/public/interview/*/jd': ['./node_modules/@sparticuz/chromium/bin/**/*'],
+    '/api/hr/onboarding': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/reports/task-manager-usage/pdf': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/cron/task-manager-report': ['./node_modules/@sparticuz/chromium/bin/**/*'],
   },
