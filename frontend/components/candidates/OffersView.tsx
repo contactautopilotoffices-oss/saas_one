@@ -71,7 +71,6 @@ export function CandidateOffers({ orgId, record, interviews }: { orgId: string; 
 
 /** The Recruitment tab "Offers": every offer, newest first, with the next step for whoever may take it. */
 export default function OffersView({ orgId }: { orgId: string }) {
-    const [today, setToday] = useState('');
     const [offers, setOffers] = useState<Offer[] | null>(null);
     const [error, setError] = useState('');
     const [nonce, setNonce] = useState(0);
@@ -86,7 +85,6 @@ export default function OffersView({ orgId }: { orgId: string }) {
             setManagerOrg(res.ok && res.data.canManageOffers ? orgId : null);
             if (!res.ok) { setError(res.error); setOffers([]); return; }
             setError('');
-            setToday(new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10));
             setOffers(res.data.offers);
         });
         return () => ctrl.abort();
@@ -113,7 +111,7 @@ export default function OffersView({ orgId }: { orgId: string }) {
     const missingHandovers = handovers === null ? [] : (offers ?? []).filter(o => {
         if (o.status !== 'accepted' && o.status !== 'joined') return false;
         const handover = handovers.find(h => h.offerId === o.id);
-        return !handover || handover.onboardingCase === null && !!o.joiningDate && o.joiningDate <= today;
+        return !handover || handover.onboardingCase === null;
     });
     const retry = async (offerId: string) => {
         setHandoverBusy(offerId);
@@ -389,7 +387,7 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
                         <span className="font-semibold text-text-primary">{h.candidateName}</span>
                         <span className="text-text-secondary">{[h.positionTitle, snap.department].filter(Boolean).join(' · ')}</span>
                         <span className="text-text-secondary">joining {h.joiningDate ? formatDate(h.joiningDate) : '—'}</span>
-                        {h.onboardingCase ? <span className="text-xs font-medium">Onboarding case {h.onboardingCase.id.slice(0, 8)} · {h.onboardingCase.status}</span> : h.onboardingCase === null && <span className="text-xs text-text-secondary">Onboarding case opens on the joining date</span>}
+                        {h.onboardingCase ? <span className="text-xs font-medium">Onboarding case {h.onboardingCase.id.slice(0, 8)} · {h.onboardingCase.status}</span> : h.onboardingCase === null && <span className="text-xs text-text-secondary">Awaiting onboarding handover</span>}
                         <span className="text-xs text-text-tertiary">{[snap.candidate?.email, snap.candidate?.phone].filter(Boolean).join(' · ')}</span>
                         {h.status === 'pending' ? <button type="button" onClick={() => void take(h.id)} disabled={busy === h.id || h.onboardingCase === null || !!h.onboardingCase && h.onboardingCase.status !== 'open'} className={`${K_BTN} ml-auto`}>{busy === h.id && <Spinner />}Taken by onboarding</button>
                             : <span className="text-xs text-text-secondary">Taken by {h.takenByName ?? 'onboarding'}{h.takenAt ? ` · ${formatDate(h.takenAt)}` : ''}</span>}

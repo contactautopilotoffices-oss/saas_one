@@ -81,8 +81,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     person:{name:'Dev Joshi',email:'dev@example.test',role:position.title,department:position.department},
     offer_status:'joined',joining_date:today,revision:0,checklist:[],started_at:null,finalized_at:null,activated_at:null,cancelled:false};
    let hireRemoved=false;
-   const salaryHire={...hire,id:'salary-member',ready_member_id:'salary-member',salary_completed_at:today,offer_id:null,
-    person:{...hire.person,name:'Mira Shah'},offer_status:'awaiting_acceptance'};
+
    let exitOnly=false;
    let activityCleared=false;
    const resetPositions=[{id:position.id,title:position.title,location:position.location},{id:'position-2',title:'Design Manager',location:'Pune'}];
@@ -183,11 +182,6 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(new URL(url).pathname==='/api/candidates/onboarding') {
      if(route.request().method()==='POST') {
       const action=route.request().postDataJSON();
-      if(action.action==='addToOffered') {
-       assert.equal(action.memberId,'salary-member');
-       Object.assign(salaryHire,{id:'salary-case',case_id:'salary-case',ready_member_id:null});
-       return route.fulfill({json:{row:salaryHire}});
-      }
       if(action.action==='remove') {
        assert.equal(action.id,hire.id);
        hireRemoved=true;
@@ -196,10 +190,10 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       if(action.action==='start') Object.assign(hire,{id:'onboarding-case',case_id:'onboarding-case',started_at:today});
       if(action.action==='setup') Object.assign(hire,{joining_date:action.joiningDate,checklist:action.items.map(i=>({...i,status:'pending'})),finalized_at:action.finalize?today:null});
       if(action.action==='review') hire.checklist.find(i=>i.id===action.itemId).status=action.status;
-      if(action.action==='activate') hire.activated_at=today;
+      if(action.action==='activate') {assert.equal(action.actualJoiningDate,today);hire.activated_at=today;hire.actual_joining_date=today;}
       hire.revision++;
       body={row:hire};
-     } else body={rows:hireRemoved?[salaryHire]:[hire,salaryHire],canActivate:true,today};
+     } else body={rows:hireRemoved?[]:[hire],canActivate:true,canRemove:true,today};
     }
     else if(new URL(url).pathname==='/api/candidates') {
      const records=new URL(url).searchParams.get('deleted')==='1'
@@ -362,12 +356,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     if(id==='onboarding') {
      assert.equal(await page.locator('#recruitment-nav-offers + button').getAttribute('id'),'recruitment-nav-onboarding');
      const steps=screen.getByRole('list',{name:'Onboarding stages'});
-     assert.equal(await steps.getByRole('button',{name:'Offered',exact:true}).getAttribute('aria-current'),'step');
-     const ready=screen.getByRole('region',{name:'Ready for offer'});
-     await ready.getByText('Mira Shah',{exact:true}).waitFor();
-     await ready.getByRole('button',{name:'Add to Offered'}).click();
-     await ready.waitFor({state:'hidden'});
-     await screen.getByRole('row').filter({hasText:'Mira Shah'}).getByRole('button',{name:'Start onboarding'}).waitFor();
+     assert.equal(await steps.getByRole('button',{name:'Onboarding Tasks',exact:true}).getAttribute('aria-current'),'step');
+     await steps.getByRole('button',{name:'Offered',exact:true}).click();
      await screen.getByRole('row').filter({hasText:'Dev Joshi'}).getByRole('button',{name:'Start onboarding',exact:true}).click();
      await screen.getByRole('button',{name:'Add item',exact:true}).click();
      assert.equal(await steps.getByRole('button',{name:'Onboarding Tasks',exact:true}).getAttribute('aria-current'),'step');
@@ -382,6 +372,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await screen.getByText('1 of 1 documents verified',{exact:true}).filter({visible:true}).waitFor();
      if(screenshots) await page.screenshot({path:`${screenshots}/onboarding-status-${width}.png`,fullPage:true});
      await screen.getByRole('button',{name:'Activate employee',exact:true}).click();
+     await page.getByLabel('Actual joining date', {exact:true}).fill(today);
      await page.getByRole('dialog',{name:'Activate employee?',exact:true}).getByRole('button',{name:'Confirm activation',exact:true}).click();
      await screen.getByText('Activated',{exact:true}).filter({visible:true}).first().waitFor();
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`onboarding status fits ${width}px`);
