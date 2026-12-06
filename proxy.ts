@@ -187,7 +187,7 @@ export async function proxy(request: NextRequest) {
     ]
 
     // Check if current path is public
-    const isPublicRoute = publicRoutes.some(route => pathname.startsWith(route)) || pathname === '/'
+    const isPublicRoute = publicRoutes.some(route => pathname.startsWith(route)) || pathname === '/' || pathname === '/recruitment-vendor'
 
     // Create response
     let response = NextResponse.next()

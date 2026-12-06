@@ -750,7 +750,7 @@ const OFFER_WORKFLOW = ", candidate_approval_id";
 const joiningFieldsMissing = (error: { message?: string } | null | undefined) => /approval_started_at|last_response_at|unanswered_since/.test(error?.message ?? "");
 const filesMissing = (error: { message?: string } | null | undefined) => /letter_file_name|letter_pdf_base64|letter_release_started_at|approval_submitted_by/.test(error?.message ?? "");
 const OFFER_FILE_MIGRATION = "Apply the recruitment documents and offer letter migration before uploading an offer PDF.";
-const canApproveOffer = (row: Record<string, unknown>, userId: string) => row.created_by !== userId && row.approval_submitted_by !== userId;
+export const canApproveOffer = (row: Record<string, unknown>, userId: string) => row.created_by !== userId && row.approval_submitted_by !== userId;
 const extrasMissing = (error: { message?: string } | null | undefined) => /public_token|responded_via/.test(error?.message ?? "");
 async function withExtras<T extends { error: { code?: string; message?: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
   let removalColumn = ", onboarding_removed_at";
@@ -874,6 +874,7 @@ async function event(client: SupabaseClient, orgId: string, offerId: string, by:
   if (error) fail("record the step", error);
   await audit(client, orgId, by, { action: "offer_event", entityType: "offer", entityId: offerId, after: { action, level }, detail: reason });
 }
+export { one as offerForReview };
 async function one(client: SupabaseClient, orgId: string, id: string, userId: string): Promise<Offer> {
   const row = await loadOffer(client, orgId, id);
   return (await toOffers(client, orgId, [row], { userId, config: await loadRecruitmentConfig(client, orgId) }))[0];

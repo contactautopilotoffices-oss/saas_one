@@ -187,6 +187,8 @@ describe("the hiring flow after booking", () => {
     await db.query("update public.candidate_positions set recruiter_id = null where id = $1", [positionId]);
     const toDirector = await decideOffer(client, ORG, by(HR_HEAD, "Anita Verma"), offer.id, { decision: "approve" }, deps);
     assert.deepEqual([toDirector.status, toDirector.currentLevel], ["pending", "director"]);
+    await q("update organization_memberships set role='org_super_admin' where organization_id=$1 and user_id in ($2,$3)", [ORG,DIRECTOR,PANEL2]);
+    await assert.rejects(decideOffer(client, ORG, by(PANEL2, "Unassigned director"), offer.id, {decision:"approve"}, deps), {status:403});
     const approved = await decideOffer(client, ORG, by(DIRECTOR, "Sunil Mehta"), offer.id, { decision: "approve" }, deps);
     assert.equal(approved.status, "approved");
     assert.match(approved.letter ?? "", /Dear Farah Naik,[\s\S]*Accounts Executive[\s\S]*Vadodara[\s\S]*₹4.5 LPA[\s\S]*2026-12-15/);

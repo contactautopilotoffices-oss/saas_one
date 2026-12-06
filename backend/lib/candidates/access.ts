@@ -20,7 +20,7 @@ export interface CandidateRoleFacts {
   orgRoles: string[];
 }
 
-export type CandidatePermission = "workspace" | "hr" | "candidate_data" | "remove_data" | "privacy_review" | "configure" | "reports" | "audit" | "integrations";
+export type CandidatePermission = "workspace" | "hr" | "candidate_data" | "remove_data" | "privacy_review" | "configure" | "reports" | "audit" | "integrations" | "director";
 
 /** Pure decision, unit-tested. */
 export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRoleFacts, permission: CandidatePermission = "workspace"): boolean {
@@ -29,7 +29,9 @@ export function resolveCandidateAccess({ isMasterAdmin, orgRoles }: CandidateRol
   const hr = roles.some(role => (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(role));
   if (permission === "candidate_data") return roles.some(role => HR_ROLES.includes(role));
   if (permission === "remove_data" || permission === "privacy_review" || permission === "configure") return head;
-  if (permission === "reports") return hr || roles.some(role => ["director", "org_super_admin"].includes(role));
+  const director = roles.some(role => ["director", "org_super_admin"].includes(role));
+  if (permission === "director") return director;
+  if (permission === "reports") return hr || director;
   if (permission === "audit") return head || isMasterAdmin || roles.some(role => ["tech", "org_admin"].includes(role));
   if (permission === "integrations") return hr || isMasterAdmin || roles.some(role => ["tech", "org_admin"].includes(role));
   return hr;
@@ -39,9 +41,9 @@ export function canActAtApprovalLevel(roles: CandidateRoleFacts | null, level: s
   if (!roles?.orgRoles.length) return false;
   // Callers separately require the named department-head assignment.
   if (level === "hod") return true;
+  if (level === "director") return resolveCandidateAccess(roles, "director");
   if (roles.orgRoles.every(role => ["tech", "org_admin", "org_super_admin", "system_admin"].includes(role.toLowerCase()))) return false;
   if (level === "hr_head") return resolveCandidateAccess(roles, "configure");
-  if (level === "director") return roles.orgRoles.some(role => role.toLowerCase() === "director");
   return level === "hiring_manager";
 }
 

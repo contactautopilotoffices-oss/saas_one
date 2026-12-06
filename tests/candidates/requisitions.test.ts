@@ -81,13 +81,27 @@ describe("manpower requisitions", () => {
       },
     } as SupabaseClient;
     assert.deepEqual(await recruitmentWorkspaceAccess(roleReadsOnly, HR_HEAD, ORG), {
-      hr: true, configure: true, reports: true, audit: true, requests: true,
+      hr: true, director: false, configure: true, reports: true, audit: true, requests: true,
     });
     assert.deepEqual(await recruitmentWorkspaceAccess(roleReadsOnly, DIRECTOR, ORG), {
-      hr: false, configure: false, reports: true, audit: false, requests: true,
+      hr: false, director: true, configure: false, reports: true, audit: false, requests: true,
     });
     assert.equal((await recruitmentWorkspaceAccess(client, MANAGER, ORG)).requests, false);
     await assert.rejects(recruitmentWorkspaceAccess(client, MANAGER, "00000000-0000-0000-0000-00000000000b"), { status: 403 });
+  });
+
+  it("keeps Hiring and the director overview out of client and tenant accounts", async () => {
+    await db.exec("begin");
+    try {
+      await saveRaisers(client, ORG, { roles: [], userIds: [MANAGER] });
+      for (const role of ["tenant", "super_tenant", "client"]) {
+        await q("update organization_memberships set role=$1 where organization_id=$2 and user_id=$3", [role, ORG, MANAGER]);
+        const access = await requisitionAccess(client, MANAGER, ORG);
+        assert.equal(access.member, false);
+        assert.equal(access.canRaise, false);
+        await assert.rejects(recruitmentWorkspaceAccess(client, MANAGER, ORG), { status: 403 });
+      }
+    } finally { await db.exec("rollback"); }
   });
 
   it("is safe to re-run, numbers requests per organisation and year, and keeps its audit trail insert-only", async () => {
@@ -153,7 +167,7 @@ describe("manpower requisitions", () => {
       new Map([[HR_HEAD, "Anita Verma"], [DIRECTOR, "Sunil Mehta"], [ADMIN, "Org Admin"], [TECH, "Tech Person"]]),
     );
     assert.deepEqual(pools.hr.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Tech Person"]);
-    assert.deepEqual(pools.directors.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Sunil Mehta", "Tech Person"]);
+    assert.deepEqual(pools.directors.map((p) => p.name), ["Anita Verma", "Deepa Rao", "Org Admin", "Sunil Mehta", "Tech Person"]);
     await assert.rejects(saveRecruitmentConfig(client, ORG, { director: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /Director must be an active Management, Director, HR or Tech user/);
     await assert.rejects(saveRecruitmentConfig(client, ORG, { hrHead: { userId: MANAGER } }, by(ADMIN, "Org Admin"), pools), /HR Head must be an active HR or Tech user/);
 
@@ -328,6 +342,8 @@ describe("manpower requisitions", () => {
     assert.deepEqual([toDirector.status, toDirector.inPlan, toDirector.needsDirector, toDirector.currentLevel, toDirector.currentApproverId], ["submitted", false, true, "director", DIRECTOR]);
     assert.deepEqual(events.map((e) => e.kind), ["awaiting", "raised", "awaiting"]);
     assert.ok(sent.some((s) => s.to === "sunil@example.com" && /awaits your approval/.test(s.subject)));
+    await q("update organization_memberships set role='org_super_admin' where organization_id=$1 and user_id in ($2,$3)", [ORG,DIRECTOR,MANAGER]);
+    await assert.rejects(decideRequisition(client, ORG, by(MANAGER, "Requester"), outOfPlan.id, {decision:"approve"}), {status:403});
     await assert.rejects(decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), outOfPlan.id, { decision: "approve", inPlan: false }), /Only the Director/);
     const approved = await decideRequisition(client, ORG, by(DIRECTOR, "Sunil Mehta"), outOfPlan.id, { decision: "approve" }, { notify });
     assert.deepEqual([approved.status, approved.positionId !== null], ["approved", true]);
