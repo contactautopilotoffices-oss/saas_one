@@ -59,12 +59,21 @@ test('Tech can preview, discard and save a company directory and its notificatio
     let snapshot = { people, revision: 'a'.repeat(32), grants: [], hrReviewerIds: ['u8'], heads: [], rules: null },
       writes = 0;
     let formSnapshot, formWrites = 0;
+    let channelSnapshot = {settings:{},version:0};
     const directors = ['Saniel Golechha','Rushabh Shah'].map((name,i)=>({id:'director'+i,name,role:'staff',department:'Management'}));
     await page.route('http://app.test/**', async (route) => {
       const path = new URL(route.request().url()).pathname;
       if(path === '/api/recruitment/settings') return route.fulfill({json:{canConfigure:true,
         config:{hrHead:{userId:null,backupUserId:null},director:{userId:null,backupUserId:null},directorCtcLevel:1200000,targetDays:21},
         pools:{hr:[],directors}}});
+      if (path === '/api/recruitment/notification-settings') {
+        if (route.request().method() === 'PATCH') {
+          const body = route.request().postDataJSON();
+          assert.equal(body.version, channelSnapshot.version);
+          channelSnapshot = {settings:body.settings,version:body.version+1};
+        }
+        return route.fulfill({json:channelSnapshot});
+      }
       if (path === '/api/recruitment/form-settings') {
         if (!formSnapshot) formSnapshot={settings:await page.evaluate(()=>window.defaultForm),version:0};
         if (route.request().method()==='PATCH'){
@@ -158,6 +167,17 @@ test('Tech can preview, discard and save a company directory and its notificatio
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await page.setViewportSize({width:1440,height:940});
     await page.getByRole('button',{name:'Notifications',exact:true}).click();
+    const channels = page.getByRole('region',{name:'HRMS notification channels'});
+    const toggle = channels.getByRole('switch',{name:'Sent back for changes Email',exact:true});
+    await toggle.click();
+    assert.equal(channelSnapshot.version,0);
+    await channels.getByRole('button',{name:'Discard',exact:true}).click();
+    assert.equal(await toggle.getAttribute('aria-checked'),'true');
+    await toggle.click();
+    await channels.getByRole('button',{name:'Save channels'}).click();
+    await channels.getByText('Channel settings saved').waitFor();
+    assert.deepEqual(channelSnapshot.settings,{request_sent_back:['email']});
+    if(out) await channels.screenshot({path:resolve(out,'hrms-notification-channels.png')});
     const primary=page.locator('#appr-director-userId'), backup=page.locator('#appr-director-backupUserId');
     await primary.selectOption('director0');
     await backup.selectOption('director1');

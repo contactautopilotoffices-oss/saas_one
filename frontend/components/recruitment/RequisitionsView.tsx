@@ -98,8 +98,12 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const [loc, setLoc] = useState('');
     const [status, setStatus] = useState<RequisitionStatus | ''>('');
     const [query, setQuery] = useState('');
-    const [form, setForm] = useState<{ open: boolean; requisition: Requisition | null }>({ open: false, requisition: null });
+    const [form, setForm] = useState<{ open: boolean; requisition: Requisition | null; editor?:RequisitionResponse["departmentEditor"] }>({ open: false, requisition: null });
     const [openId, setOpenId] = useState<string | null>(null);
+    useEffect(() => {
+        const id = new URLSearchParams(window.location.search).get('request');
+        if (id) setOpenId(id);
+    }, [orgId]);
     useEffect(() => {
         const ctrl = new AbortController();
         void api<RequisitionListResponse>(`/api/recruitment/requisitions${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
@@ -113,7 +117,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const access = state?.access;
     const all = state?.requisitions ?? [];
     // Owner 2026-11-24: a department head's requests are the ones waiting on them by name.
-    const waitingOnMe = (r: Requisition) => r.canDecide === true;
+    const waitingOnMe = (r: Requisition) => r.canDecide === true || (!!access?.canRaise && r.status === 'sent_back' && !r.currentLevel && r.raisedBy === access.userId);
     const norm = (v: string | null) => (v ?? '').trim().toLowerCase();
     const shown = all
         .filter(r => filter === 'all' ? true : filter === 'mine' ? waitingOnMe(r) : ['draft', 'submitted', 'on_hold', 'sent_back'].includes(r.status))
@@ -133,21 +137,23 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const statusChoices = [...new Set(all.map(r => r.status))];
     const headOf = access?.headOf ?? [];
     const priorities = [
-        { label: 'Waiting for your decision', count: forMe, icon: ClipboardList, color: 'bg-amber-500/15 text-amber-800 dark:text-amber-300', selected: filter === 'mine', run: () => { setFilter('mine'); setStatus(''); } },
+        { label: 'Waiting on you', count: forMe, icon: ClipboardList, color: 'bg-amber-500/15 text-amber-800 dark:text-amber-300', selected: filter === 'mine', run: () => { setFilter('mine'); setStatus(''); } },
         { label: 'Requests in progress', count: openCount, icon: Hourglass, color: 'bg-primary/10 text-primary-dark', selected: filter === 'open', run: () => { setFilter('open'); setStatus(''); } },
         { label: 'Approved for hiring', count: approvedCount, icon: CircleCheck, color: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300', selected: status === 'approved', run: () => { setFilter('all'); setStatus('approved'); } },
     ];
 
     return (
         <div className="space-y-5">
-            <RequisitionForm context={state?.formContext} planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={state?.requesterDepartment ?? null} hierarchy={state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
+            <RequisitionForm departmentEdit={!!form.editor} context={form.editor?.context ?? state?.formContext} planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={form.editor ? form.requisition?.department ?? null : state?.requesterDepartment ?? null} hierarchy={form.editor?.hierarchy.departments ?? state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
                 onSaved={r => {
                     setForm({ open: false, requisition: null });
                     setState(current => current && ({ ...current, requisitions: [r, ...current.requisitions.filter(item => item.id !== r.id)] }));
-                    if (r.status === 'draft') setOpenId(r.id);
+                    window.dispatchEvent(new Event('hiring-permissions-changed'));
+                    if (r.status === 'draft' || form.editor) setOpenId(r.id);
+                    if (form.editor) refresh();
                 }} />
             <RequisitionDrawer orgId={orgId} id={openId} onClose={() => setOpenId(null)} onChanged={refresh}
-                onEdit={r => { setOpenId(null); setForm({ open: true, requisition: r }); }} />
+                onEdit={(r,editor) => { setOpenId(null); setForm({ open: true, requisition: r,editor }); }} />
 
             <PageHeader title={mode === 'hr' ? 'Requisitions' : 'My requests'}
                 sub={state ? `${all.length} ${all.length === 1 ? 'request' : 'requests'} · ${openCount} open · ${approvedCount} approved${forMe ? ` · ${forMe} waiting on you` : ''}` : 'Loading'}
@@ -206,7 +212,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                         {shown.map(r => <li key={r.id} className="px-4 py-4">
                             <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{r.roleTitle}</h3><StatusPill tone={STATUS_TONE[r.status]}>{REQUISITION_STATUS_LABELS[r.status]}</StatusPill></div>
                             <p className="mt-2 text-sm text-text-secondary">{r.department} · {r.location} · {r.positions} seats</p>
-                            <p className="mt-2 text-sm text-text-secondary">{r.currentLevel ? `Waiting on ${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : 'No pending approval'} · {r.ageDays} days</p>
+                            <p className="mt-2 text-sm text-text-secondary">{r.currentLevel ? `Waiting on ${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : r.status === 'sent_back' ? 'Pending with '+(r.raisedByName ?? 'requester') : 'No pending approval'} · {r.ageDays} days</p>
                             <button type="button" className={`${waitingOnMe(r) ? K_BTN_PRIMARY : K_BTN} mt-3`} onClick={() => setOpenId(r.id)}>{waitingOnMe(r) ? 'Review request' : 'Open request'}</button>
                         </li>)}
                     </ul>
@@ -249,12 +255,12 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                                                 </span>
                                             </td>
                                             <td className={`${K_TD} max-w-[200px]`}>
-                                                <p className="truncate font-medium text-text-primary">{r.currentLevel ? `${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : <span className="font-normal text-text-tertiary">—</span>}</p>
+                                                <p className="truncate font-medium text-text-primary">{r.currentLevel ? `${r.currentApproverName ?? APPROVAL_LEVEL_LABELS[r.currentLevel]}` : <span className="font-normal text-text-tertiary">{r.status === 'sent_back' ? r.raisedByName ?? 'Requester' : '—'}</span>}</p>
                                                 {r.currentLevel && <p className="truncate text-xs text-text-tertiary" title={r.needsDirector ? 'Out of plan or above the CTC level' : undefined}>{APPROVAL_LEVEL_LABELS[r.currentLevel]}{r.needsDirector ? ' · out of plan or above the CTC level' : ''}</p>}
                                             </td>
                                             <td className={`${K_TD} text-right font-medium tabular-nums text-text-primary`} title={r.positionId ? 'Candidates in the position opened from this request' : 'Counted once the request is approved and its position opens'}>{r.pipelineCount ?? <span className="font-normal text-text-tertiary">—</span>}</td>
                                             <td className={`${K_TD} whitespace-nowrap text-right font-medium tabular-nums ${late ? 'text-red-700 dark:text-red-400' : 'text-text-primary'}`}>
-                                                {r.submittedAt ? <>{r.ageDays} <span className="text-xs font-normal text-text-tertiary">{r.ageDays === 1 ? 'day' : 'days'}{r.status === 'submitted' || r.status === 'on_hold' ? '' : ' taken'}</span></> : <span className="font-normal text-text-tertiary">—</span>}
+                                                {r.submittedAt ? <>{r.ageDays} <span className="text-xs font-normal text-text-tertiary">{r.ageDays === 1 ? 'day' : 'days'}{r.status === 'submitted' || r.status === 'on_hold' ? '' : ' taken'}</span></> : <span className="font-normal text-text-tertiary">{r.status === 'sent_back' ? r.raisedByName ?? 'Requester' : '—'}</span>}
                                             </td>
                                             <td className={`${K_TD} text-right`}>
                                                 <button type="button" onClick={() => setOpenId(r.id)} className={mine ? K_BTN_PRIMARY : K_BTN} aria-label={`${mine ? 'Decide on' : 'Open'} ${r.roleTitle}`}>{mine ? 'Decide' : 'Open'}</button>
@@ -273,14 +279,14 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
 }
 
 /** Stage 1: the requisition form. Save as draft, or submit for approval. */
-function RequisitionForm({ context, planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { context?: FormContext; planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
+function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { departmentEdit:boolean; context?: FormContext; planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
     const { notify, reportError } = useUi();
     const [f, setF] = useState<FormState>(EMPTY_FORM);
     const [jd, setJd] = useState<File | null>(null);
     const [busy, setBusy] = useState<'draft' | 'submit' | null>(null);
     const [restored, setRestored] = useState(false);
     const [seenOpen, setSeenOpen] = useState(open);
-    const key = draftKey(orgId, requisition?.id ?? null);
+    const key = draftKey(orgId, requisition?.id ? requisition.id + (departmentEdit ? '-review-'+requisition.updatedAt : '') : null);
     const base = requisition ? toForm(requisition) : EMPTY_FORM;
     if (open !== seenOpen) {
         setSeenOpen(open);
@@ -327,7 +333,7 @@ function RequisitionForm({ context, planAutomatic, orgId, open, requisition, dep
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
-        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit,
+        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit:departmentEdit ? false : submit, ...(departmentEdit && {action:"department_edit", expectedUpdatedAt:requisition?.updatedAt}),
             jdText: f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
         if (body.budgetMinCtc !== null && body.budgetMaxCtc !== null && body.budgetMinCtc > body.budgetMaxCtc) { notify("The budget band's minimum is above its maximum.", 'error'); return; }
         if (body.minExperienceYears !== null && body.maxExperienceYears !== null && body.minExperienceYears > body.maxExperienceYears) { notify('Maximum experience must be at least the minimum.', 'error'); return; }
@@ -341,7 +347,7 @@ function RequisitionForm({ context, planAutomatic, orgId, open, requisition, dep
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         writeDraft(key, null);
         setRestored(false);
-        notify(submit ? `${res.data.requisition.requisitionNo} submitted to the ${res.data.requisition.currentLevel ? APPROVAL_LEVEL_LABELS[res.data.requisition.currentLevel] : 'approvers'}` : 'Saved as a draft', 'success');
+        notify(departmentEdit ? 'Department changes saved' : submit ? `${res.data.requisition.requisitionNo} submitted to the ${res.data.requisition.currentLevel ? APPROVAL_LEVEL_LABELS[res.data.requisition.currentLevel] : 'approvers'}` : 'Saved as a draft', 'success');
         onSaved(res.data.requisition);
     };
 
@@ -443,8 +449,8 @@ function RequisitionForm({ context, planAutomatic, orgId, open, requisition, dep
             footer={<>
                 {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
                 <button type="button" onClick={cancel} disabled={!!busy || generating} className={K_BTN_GHOST}>Cancel</button>
-                <button type="button" onClick={() => void save(false)} disabled={!!busy || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>
-                <button type="button" onClick={() => void save(true)} disabled={!!busy || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}Submit for approval</button>
+                {!departmentEdit && <button type="button" onClick={() => void save(false)} disabled={!!busy || generating || !department || !f.roleTitle.trim()} className={K_BTN}>{busy === 'draft' && <Spinner />}Save as draft</button>}
+                <button type="button" onClick={() => void save(true)} disabled={!!busy || generating || !canSubmit} className={K_BTN_PRIMARY} title={canSubmit ? undefined : `Still needed: ${missing.join(', ')}`}>{busy === 'submit' ? <Spinner /> : <Send className="h-4 w-4" />}{departmentEdit ? "Save changes" : "Submit for approval"}</button>
             </>}
         >
             <div className="space-y-5">
@@ -468,7 +474,7 @@ function RequisitionForm({ context, planAutomatic, orgId, open, requisition, dep
 }
 
 /** One request: the details, the history, and (for its approver) the decision. */
-export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initialDecision = null }: { orgId: string; id: string | null; onClose: () => void; onChanged: () => void; onEdit?: (r: Requisition) => void; initialDecision?: RequisitionDecision | null }) {
+export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initialDecision = null }: { orgId: string; id: string | null; onClose: () => void; onChanged: () => void; onEdit?: (r: Requisition, editor?: RequisitionResponse["departmentEditor"]) => void; initialDecision?: RequisitionDecision | null }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionResponse | null>(null);
     const [nonce, setNonce] = useState(0);
@@ -503,6 +509,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         notify(done, 'success');
         setDecision(null); setReason(''); setInPlan(null); setConfirmWithdraw(false); setEndorseNote('');
         setNonce(n => n + 1);
+        window.dispatchEvent(new Event('hiring-permissions-changed'));
         onChanged();
     };
     // Takes the decision directly when given (Resume sends at once; reading it back from state in the same click would
@@ -515,7 +522,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         if (needsReason && !reason.trim()) { notify(chosen === 'reject' ? 'Give the reason for rejecting.' : chosen === 'hold' ? 'Give the reason for putting it on hold.' : 'Say what needs to change.', 'error'); return; }
         if (chosen === 'approve' && actingLevel === 'hr_head' && inPlan === null) { notify('Tick whether the role is in the approved plan.', 'error'); return; }
         const label = { approve: 'Approved', reject: 'Rejected', send_back: 'Sent back for changes', hold: 'Put on hold', resume: 'Resumed' }[chosen];
-        void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}/decide`, { decision: chosen, expectedLevel:r.currentLevel, reason: reason.trim() || undefined, ...(chosen === 'approve' && actingLevel === 'hr_head' ? { inPlan } : {}) }, label);
+        void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}/decide`, { decision: chosen, expectedLevel:r.currentLevel, expectedUpdatedAt:r.updatedAt, reason: reason.trim() || undefined, ...(chosen === 'approve' && actingLevel === 'hr_head' ? { inPlan } : {}) }, label);
     };
 
     // Revamp (owner 2026-11-30): the four facts everyone looks for first sit as tiles under the title; the rest list below.
@@ -556,6 +563,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                 />
             )}
             footer={r && s ? <>
+                {s.departmentEditor && onEdit && <button type="button" onClick={()=>onEdit(r,s.departmentEditor)} disabled={busy} className={K_BTN}>Edit requisition details</button>}
                 {s.canEdit && onEdit && <button type="button" onClick={() => onEdit?.(r)} disabled={busy} className={K_BTN}>Edit</button>}
                 {s.canEdit && onEdit && r.status === 'draft' && (s.access.headcountPlanEnabled || r.requestedInPlan != null) && r.department && <button type="button" onClick={() => void act(`/api/recruitment/requisitions/${encodeURIComponent(r.id)}`, { action: 'submit' }, 'Submitted for approval')} disabled={busy} className={K_BTN_PRIMARY}><Send className="h-4 w-4" />Submit for approval</button>}
                 {s.canEdit && onEdit && r.status === 'sent_back' && <button type="button" onClick={() => onEdit?.(r)} disabled={busy} className={K_BTN_PRIMARY}>Change and resubmit</button>}
@@ -576,14 +584,14 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                             <p className="text-sm font-semibold text-text-primary">Your decision as {APPROVAL_LEVEL_LABELS[actingLevel!]}</p>
                             <p className="mt-0.5 text-xs text-text-secondary">
                                 {r.currentLevel === 'hod' && actingLevel === 'hr_head' ? 'The department head has not decided in 48 hours, so you can decide in their place. ' : ''}
-                                {r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes this request to the next approver in the reporting chain.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
+                                {r.status === 'sent_back' ? 'Pass this correction back to the previous person in the approval chain.' : r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes this request to the next approver in the reporting chain.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
                             </p>
                             {r.status === 'on_hold' ? (
                                 <div className="mt-3 flex justify-end"><button type="button" onClick={() => { setDecision('resume'); decide('resume'); }} disabled={busy} className={K_BTN_PRIMARY}>Resume</button></div>
                             ) : (
                                 <>
                                     <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                                        {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).map(([d, label]) => (
+                                        {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).filter(([d])=>r.status !== "sent_back" || d==="send_back").map(([d, label]) => (
                                             <button key={d} type="button" onClick={() => setDecision(d)} aria-pressed={decision === d}
                                                 className={`h-10 rounded-lg px-3 text-sm font-semibold ring-1 ring-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${decision === d ? (d === 'reject' ? 'bg-red-50 text-red-800 ring-red-600 dark:bg-red-500/15 dark:text-red-300' : 'bg-primary/10 text-primary-dark ring-primary dark:text-primary-light') : 'bg-surface text-text-primary ring-border hover:bg-surface-elevated'}`}>{label}</button>
                                         ))}
@@ -678,7 +686,7 @@ const APPROVAL_TONE: Partial<Record<RequisitionApproval['action'], TimelineTone>
 };
 
 function ApprovalLine({ a }: { a: RequisitionApproval }) {
-    const what = { submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back for changes', on_hold: 'Put on hold', resumed: 'Resumed', withdrawn: 'Withdrawn', position_opened: 'Position opened', endorsed: 'Endorsed by the department head', still_needed: 'Confirmed still needed', escalated: 'Passed on (no decision in 48 hours)' }[a.action];
+    const what = { edited:'Department edited the request', submitted: 'Submitted', approved: 'Approved', rejected: 'Rejected', sent_back: 'Sent back for changes', on_hold: 'Put on hold', resumed: 'Resumed', withdrawn: 'Withdrawn', position_opened: 'Position opened', endorsed: 'Endorsed by the department head', still_needed: 'Confirmed still needed', escalated: 'Passed on (no decision in 48 hours)' }[a.action];
     return (
         <TimelineItem tone={APPROVAL_TONE[a.action] ?? 'neutral'} title={`${what}${a.level && a.action !== 'submitted' ? ` · ${APPROVAL_LEVEL_LABELS[a.level]}` : ''}`}
             when={`${formatDate(a.at)}${a.byName ? ` · ${a.byName}` : ''}${a.via === 'link' ? ' · from the link' : ''}`} quote={a.reason}>

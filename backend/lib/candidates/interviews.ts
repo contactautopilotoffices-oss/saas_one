@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, type EmailSettings } from './workflow-email';
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 /**
@@ -224,7 +225,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const blacklisted = Boolean(blacklist) || !contactable;
   const where = online ? `Join the video call here: ${joinUrl}` : `Please come to: ${venue ?? "our office"}`;
 
-  if (input.notify.whatsapp) {
+  if (input.notify.whatsapp && channelEnabled(settings,"interview_invite","whatsapp")) {
     // Owner 2026-11-24: HR's invite template (Outreach → Templates), pointing to the interview page; the older fixed
     // template when there is no page yet or no template set.
     const t = settings.interview.inviteTemplateId ? settings.templates.find((x) => x.id === settings.interview.inviteTemplateId && x.channel === "whatsapp") : undefined;
@@ -361,6 +362,7 @@ export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: 
 
 async function tryEmail(settings: EmailSettings, deps: InterviewDeps, values: PlaceholderValues, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string },attachments?:{filename:string;content:Buffer;contentType?:string}[]): Promise<InterviewSend> {
   try {
+    if (!channelEnabled(settings,'panel_invite','email')) return {...who,channel:'email',ok:false,note:'Panel invites are disabled in HR Configs.'};
     const mail = workflowEmail(settings, 'panel_invite', subject, html, { url: `${deps.appUrl}/recruitment?view=interviews`, label: 'Open interviews' }, { ...values, reviewer_name: who.name });
     await deps.sendEmail(to, mail.subject, mail.html, attachments);
     return { ...who, channel: "email", ok: true, note: null };

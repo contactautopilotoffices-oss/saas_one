@@ -39,7 +39,7 @@ const ExitManagement = lazy(() => import('@/frontend/components/hr/ExitManagemen
  */
 
 type WorkspaceView = 'home' | 'exit-management' | RecruitmentView;
-import { useHiringRequestsPermission } from '../HiringRequestsNavLink';
+import { useHiringRequestsStatus } from '../HiringRequestsNavLink';
 
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean };
 const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
@@ -161,7 +161,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     }, [orgId, userId, accessAttempt]);
 
     const viewParam = searchParams?.get('view') ?? null;
-    const canRaise = useHiringRequestsPermission(orgId,userId ?? undefined);
+    const {canRaise,pending} = useHiringRequestsStatus(orgId,userId ?? undefined);
     const currentAccess = accessState?.orgId === orgId && accessState.userId === userId ? accessState : null;
     const exitView = viewParam === 'exit-management';
     // Property-only assignees can open exit links under the exit API's own access checks.
@@ -238,6 +238,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
             ...(access.reports ? [{ title: 'Insight', items: [{ id: 'dashboard' as const, label: 'Reports', icon: BarChart3 }, { id: 'offers' as const, label: 'Offer approvals', icon: BadgeIndianRupee }] }] : []),
         ]
         : RAIL_GROUPS.map(group => ({ ...group, items: group.items.filter(item => item.id !== 'settings' || access.configure) })).filter(group => group.items.length);
+    if (pending) for(const group of railGroups) group.items = group.items.map(item => item.id === 'requisitions' ? {...item,label:`${item.label} (${pending})`} : item);
     const title = section === 'audit' ? 'Recruitment' : TITLES[shown];
     const description = section === 'audit' ? 'Your recruitment activity.' : shown === 'home' ? today : DESCRIPTIONS[shown];
     const exitTab = searchParams?.get('exitTab') ?? undefined;

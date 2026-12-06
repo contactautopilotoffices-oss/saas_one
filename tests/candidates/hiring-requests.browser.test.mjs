@@ -49,7 +49,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
     const css = (await postcss([tailwind()]).process(styles,{from:resolve('app/globals.css')})).css;
     const server = createServer((_request, response) => {
         response.setHeader('Content-Type', 'text/html');
-        response.end(`<meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
+        response.end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi, '<\\/script')}</script>`);
     });
     await new Promise(done => server.listen(0, '127.0.0.1', done));
     let browser;
@@ -149,12 +149,17 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await otto.waitFor();
             const start = await otto.boundingBox();
             assert.ok(start.x > width / 2);
-            await page.mouse.move(start.x + 32, start.y + 32);
+            await otto.hover();
             await page.mouse.down();
             await page.mouse.move(30, 250, { steps: 5 });
             await page.mouse.up();
+            await page.waitForFunction(() => JSON.parse(localStorage.getItem('hr-assistant-dock:tester') || '{}').side === 'left', undefined, {timeout:6000});
+            await page.waitForFunction(() => {
+                const box = document.querySelector('button[aria-label="Open Otto, the HR assistant"]')?.getBoundingClientRect();
+                return box && box.x < 50 && box.y < 300;
+            });
             const docked = await otto.boundingBox();
-            assert.ok(docked.x < 50 && docked.y < 300, `Otto docks at the left edge at ${width}px`);
+            assert.ok(docked.x < 50 && docked.y < 300, `Otto docks at the left edge at ${width}px: ${JSON.stringify(docked)}`);
             assert.equal(await otto.getAttribute('aria-expanded'), 'false');
             await page.waitForFunction(() => localStorage.getItem('hr-assistant-dock:tester'));
             await page.reload();

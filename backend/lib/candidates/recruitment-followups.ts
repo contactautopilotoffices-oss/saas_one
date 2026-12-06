@@ -1,3 +1,5 @@
+import { channelEnabled } from "./hrms-notifications";
+import { assignedRecruiters } from "./assigned-recruiters";
 import { workflowEmail, type EmailSettings } from './workflow-email';
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -24,7 +26,7 @@ export const startsDecisionFollowup = (stage: string) => SHORTLISTED.includes(st
 
 interface PositionRow {
   id: string; organization_id: string; title: string; department: string | null;
-  recruiter_id: string | null; created_at: string; target_days: number; interview_rounds: string[];
+  recruiter_ids: string[]; recruiter_id: string | null; created_at: string; target_days: number; interview_rounds: string[];
 }
 interface CandidateRow {
   id: string; position_id: string; stage: string; stage_changed_at: string; full_name: string;
@@ -62,7 +64,7 @@ export async function decisionFollowupSummary(client: SupabaseClient, orgId: str
   const shortlisted = SHORTLISTED.includes(member.stage) && !member.booked;
   if (!shortlisted && !(SELECTION.includes(member.stage) && member.completed_at)) return null;
   const [position, request, config] = await Promise.all([
-    client.from("candidate_positions").select("title, department, recruiter_id").eq("organization_id", orgId)
+    client.from("candidate_positions").select("title, department, recruiter_ids, recruiter_id").eq("organization_id", orgId)
       .eq("id", member.position_id).eq("status", "open").is("deleted_at", null).maybeSingle(),
     hiringRequest(client, orgId, member.position_id),
     loadRecruitmentConfig(client, orgId),
@@ -70,7 +72,7 @@ export async function decisionFollowupSummary(client: SupabaseClient, orgId: str
   if (position.error) throw position.error;
   if (request.error) throw request.error;
   if (!position.data) return null;
-  const recipients = [request.data?.raised_by, position.data.recruiter_id,
+  const recipients = [request.data?.raised_by, ...assignedRecruiters(position.data),
     ...(shortlisted ? [headOfDepartment(config, position.data.department)] : [config.hrHead.userId, config.hrHead.backupUserId])];
   if (!recipients.includes(userId)) return null;
   return { title: `${shortlisted ? "Shortlist review" : "Final selection decision"} · ${member.full_name}`, role: position.data.title as string,
@@ -87,6 +89,10 @@ async function deliver(
   client: SupabaseClient, orgId: string, deps: Pick<FlowDeps, "appUrl" | "sendEmail" | "notifyInApp">,
   settings: EmailSettings, notice: Notice, recipientId: string, email: string, now: Date,
 ): Promise<boolean> {
+  const event = 'followup_' + notice.key.split('/')[0].replaceAll('-', '_');
+  const emailEnabled = !!email && channelEnabled(settings,event,'email');
+  const appEnabled = !!deps.notifyInApp && channelEnabled(settings,event,'app');
+  if (!emailEnabled && !appEnabled) return false;
   const key = { organization_id: orgId, notice_key: notice.key, recipient_id: recipientId };
   const claimedAt = now.toISOString();
   const { error } = await client.from(NOTICES).insert({ ...key, claimed_at: claimedAt });
@@ -106,9 +112,11 @@ async function deliver(
   const href = `${deps.appUrl.replace(/\/$/, "")}${path}`;
   const html = `<p>${esc(notice.subject)}</p><ul>${notice.lines.map(line => `<li>${esc(line)}</li>`).join("")}</ul><p><a href="${esc(href)}">${notice.memberId ? "View candidate summary" : "Open Recruitment"}</a></p>`;
   try {
-    const mail = workflowEmail(settings, `followup_${notice.key.split('/')[0].replaceAll('-', '_')}`, notice.subject, html, { url: href, label: 'Open recruitment' });
-    await deps.sendEmail(email, mail.subject, mail.html);
-    await deps.notifyInApp?.([recipientId],{organizationId:orgId,title:notice.subject,message:notice.lines.join(" · ")});
+    if (emailEnabled) {
+      const mail = workflowEmail(settings, event, notice.subject, html, {url:href,label:'Open recruitment'});
+      await deps.sendEmail(email, mail.subject, mail.html);
+    }
+    if (appEnabled) await deps.notifyInApp?.([recipientId],{organizationId:orgId,title:notice.subject,message:notice.lines.join(" · ")});
   } catch (failure) {
     const release = await client.from(NOTICES).delete()
       .eq("organization_id", orgId).eq("notice_key", notice.key).eq("recipient_id", recipientId)
@@ -129,7 +137,7 @@ export async function runRecruitmentFollowups(
 ): Promise<number> {
   if (indiaWeekday(now) === 0) return 0;
   const positions = await allRows<PositionRow>((from, to) => {
-    let q = client.from("candidate_positions").select("id, organization_id, title, department, recruiter_id, created_at, target_days, interview_rounds")
+    let q = client.from("candidate_positions").select("id, organization_id, title, department, recruiter_ids, recruiter_id, created_at, target_days, interview_rounds")
       .eq("organization_id", orgId).eq("status", "open").is("deleted_at", null);
     if (only) q = q.eq("id", only.positionId);
     return q.order("id").range(from, to);
@@ -153,6 +161,8 @@ export async function runRecruitmentFollowups(
   for (const position of positions) {
     if (Date.now() >= deadline) return 0;
     const { id, title, recruiter_id: recruiter } = position;
+    const recruiters = assignedRecruiters(position);
+    const addRecruiterTask = (task: string) => recruiters.forEach(id => addTask(id, task));
     const age = workingDaysBetween(new Date(position.created_at), now, config.outreach.holidays);
     if (!only && age > position.target_days) ageing.push(`${title} · ${age} working days open (target ${position.target_days})`);
     if (!only && age >= limits.vacancyEscalation) notices.push({
@@ -182,16 +192,16 @@ export async function runRecruitmentFollowups(
     if (!only && approvedAt && postingDeadlineReached(approvedAt, now, limits.jdPosting, config.outreach.holidays)
       && await hasJobPosting(client, orgId, id, approvedAt) === false) {
       const task = `${title} · JD posting overdue`;
-      addTask(recruiter, task);
-      notices.push({ key: `jd-posting/${id}/${new Date(approvedAt).toISOString()}`, recipients: recruiter ? [recruiter] : heads,
+      addRecruiterTask(task);
+      notices.push({ key: `jd-posting/${id}/${new Date(approvedAt).toISOString()}`, recipients: recruiters.length ? recruiters : heads,
         subject: `JD posting overdue: ${title}`, lines: [`Post the job and record the channel and date. Target is ${limits.jdPosting} working days from approval.`],
         view: "pipeline", positionId: id });
     }
     if (profiles?.error) throw profiles.error;
     if (profiles?.data && profiles.data.length < 5) {
       const task = `${title} · ${profiles.data.length} of the first 5 candidate profiles added`;
-      addTask(recruiter, task);
-      notices.push({ key: `first-profiles/${id}`, recipients: [recruiter], subject: `First five profiles overdue: ${title}`,
+      addRecruiterTask(task);
+      notices.push({ key: `first-profiles/${id}`, recipients: recruiters, subject: `First five profiles overdue: ${title}`,
         lines: [task, `Target is ${limits.firstProfiles} working days from opening.`], view: "pipeline", positionId: id });
     }
     const manager = (request.data?.raised_by as string | null | undefined) ?? null;
@@ -210,15 +220,15 @@ export async function runRecruitmentFollowups(
         if (!eligible.has(member.candidate_id) || offered.some(o => o.candidate_id === member.candidate_id)) continue;
         if (configuredStages.find(s => s.key === member.stage)?.kind !== "progress" || NEW.includes(member.stage) || AFTER_INTERVIEWS.includes(member.stage) || member.stage === config.outreach.screening.stageKey) continue;
         for (const due of overdueInterviewRounds(position.interview_rounds, roundInterviews.filter(i => i.candidate_id === member.candidate_id), member.stage_changed_at, now, limits.shortlist, config.outreach.holidays)) {
-          notices.push({ key: `round-scheduling/${member.id}/${due.round}/${due.since}`, recipients: recruiter ? [recruiter] : heads,
+          notices.push({ key: `round-scheduling/${member.id}/${due.round}/${due.since}`, recipients: recruiters.length ? recruiters : heads,
             subject: `Interview round scheduling overdue: ${title} · ${due.round}`, lines: [`Schedule ${due.round} within ${limits.shortlist} working days of the previous round completing (or the candidate entering interviews).`], view: "pipeline", positionId: id });
-          addTask(recruiter, `${title} · schedule ${due.round}`);
+          addRecruiterTask(`${title} · schedule ${due.round}`);
         }
       }
     }
     for (const interview of interviews) {
       const at = new Date(interview.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
-      addTask(recruiter, `${title} · ${interview.round ?? "Interview"} today at ${at}`);
+      addRecruiterTask(`${title} · ${interview.round ?? "Interview"} today at ${at}`);
     }
     for (const member of members) {
       const label = `${member.full_name} · ${title}`;
@@ -228,9 +238,9 @@ export async function runRecruitmentFollowups(
         const days = Math.floor(workingHoursBetween(new Date(member.received_at), now, config.outreach.holidays) / 24);
         if (days < limits.screening) continue;
         const step = Math.min(days - limits.screening, 2);
-        addTask(recruiter, `Screen ${label} · waiting ${days} working days`);
+        addRecruiterTask(`Screen ${label} · waiting ${days} working days`);
         notices.push({
-          key: `screening/${member.id}/${step}`, recipients: step === 2 ? heads : [recruiter],
+          key: `screening/${member.id}/${step}`, recipients: step === 2 ? heads : recruiters,
           subject: `Screening overdue: ${label}`, lines: [`Waiting ${days} working days for screening.`],
           view: "pipeline", positionId: id,
         });
@@ -244,7 +254,7 @@ export async function runRecruitmentFollowups(
         const escalation = shortlisted ? limits.shortlist : limits.selection + 1;
         const step = age >= escalation ? 3 : age >= (shortlisted ? escalation - 1 : limits.selection) ? 2 : age >= 1 ? 1 : 0;
         const subject = shortlisted ? `Shortlist review: ${label}` : `Final selection decision: ${label}`;
-        addTask(recruiter, `${label} · waiting for ${shortlisted ? "shortlist review" : "final decision"}`);
+        addRecruiterTask(`${label} · waiting for ${shortlisted ? "shortlist review" : "final decision"}`);
         notices.push({
           key: `${shortlisted ? "shortlist" : "selection"}/${member.id}/${since.toISOString()}/${step}`,
           recipients: step === 3 ? (shortlisted ? [hod] : heads) : [manager],
@@ -274,7 +284,7 @@ export async function runRecruitmentFollowups(
     if (membership.error) throw membership.error;
     if (users.error) throw users.error;
     const active = new Set((membership.data ?? []).filter(m => m.is_active !== false).map(m => m.user_id));
-    for (const user of users.data ?? []) if (user.email && active.has(user.id)) emails.set(user.id, user.email);
+    for (const user of users.data ?? []) if (active.has(user.id)) emails.set(user.id, user.email ?? "");
   }
   const sentBefore = new Set<string>();
   const keys = notices.filter(n => n.recipients.some(id => id && emails.has(id))).map(n => n.key);
@@ -289,7 +299,7 @@ export async function runRecruitmentFollowups(
     for (const person of new Set(notice.recipients)) {
       if (Date.now() >= deadline) return sent;
       const email = person && emails.get(person);
-      if (person && email && !sentBefore.has(`${notice.key}/${person}`) && await deliver(client, orgId, deps, config.outreach, notice, person, email, now)) sent += 1;
+      if (person && typeof email === "string" && !sentBefore.has(`${notice.key}/${person}`) && await deliver(client, orgId, deps, config.outreach, notice, person, email, now)) sent += 1;
     }
   }
   return sent;

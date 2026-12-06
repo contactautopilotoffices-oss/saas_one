@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { emailLayout, textHtml, validUrl, workflowCopy } from './workflow-email';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadRecruitmentConfig } from './requisitions';
@@ -15,6 +16,7 @@ export async function candidateFlowMessage(client:SupabaseClient,orgId:string,de
  const v={company:config.outreach.companyName,full_name:person.data.full_name,first_name:person.data.full_name?.split(' ')[0],...values};
  const plans=[];
  for(const channel of ['email','whatsapp'] as const){
+  if(!channelEnabled(config.outreach,event,channel))continue;
   if(channel==='email'&&!person.data.email || channel==='whatsapp'&&(!deps.sendWhatsApp||!person.data.phone))continue;
   const t=config.outreach.templates.find(t=>t.id===`${channel==='email'?'email':'wa'}_${event}`&&t.channel===channel);if(!t)continue;
   const body=fillTemplate(t.body,v),subject=fillTemplate(t.subject??'',v),params=whatsappParams(t,v);
@@ -54,7 +56,7 @@ export async function candidateFlowMessage(client:SupabaseClient,orgId:string,de
   if(saved.error)throw new CandidateActionError(503,'Delivery was attempted; check the pending message before retrying.');
   if(ok){sent++;await markContacted(client,orgId,candidateId);}
   // A definite WhatsApp refusal may fall back to email; uncertain delivery is reviewed first.
-  if (!ok && !uncertain && plan.channel === 'whatsapp' && !emailAttempted && person.data.email) {
+  if (!ok && !uncertain && plan.channel === 'whatsapp' && !emailAttempted && person.data.email && channelEnabled(config.outreach,event,'email')) {
     const templateId = 'email_channel_fallback';
     const copy = workflowCopy(config.outreach, templateId, { ...v, event_details: plan.body });
     plans.push({ ...plan, ...copy, channel: 'email', templateId });

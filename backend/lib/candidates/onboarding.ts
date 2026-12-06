@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail } from './workflow-email';
 import { loadRecruitmentConfig } from './requisitions';
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -132,6 +133,7 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
   const [{ outreach }, sender] = await Promise.all([loadRecruitmentConfig(client, orgId),
     client.from('users').select('email').eq('id', actor.id).maybeSingle()]);
   check(sender.error);
+  if(!channelEnabled(outreach,'onboarding_checklist','email'))throw new CandidateActionError(409,'Onboarding reminders are disabled in HR Configs.');
   const details = `<p>Dear ${escape(row.person.name)},</p><p>Please send the following items to complete onboarding for ${escape(row.person.role || 'your new role')}.</p><ul>${pending.map(i => `<li>${escape(i.label)}${i.note ? `: ${escape(i.note)}` : ''}</li>`).join('')}</ul>`;
   const mail = workflowEmail(outreach, 'onboarding_checklist', `Your onboarding checklist · ${row.person.role || row.person.name}`, details,
     row.portal_enabled ? { url: documentInvite(orgId,row.id,recipient.data), label: 'Open your private checklist' }

@@ -1,3 +1,4 @@
+import { notificationPolicy } from "./hrms-notifications";
 import { resolveFormDetails } from './request-form-data';
 import type { FormContext, RequestDetails } from './request-form';
 import { APPROVAL_FORM_LABELS, DEFAULT_APPROVAL_FORM, type ApprovalFormKey } from './candidate-approval-types';
@@ -37,7 +38,7 @@ import { z } from "zod";
 
 import { namesOf, type Actor } from "./actions";
 import { audit } from "./audit";
-import { MAX_JD_LENGTH, RESUME_SCAN_MAX_PAGES } from "./config";
+import { HR_ROLES, MAX_JD_LENGTH, RESUME_SCAN_MAX_PAGES } from "./config";
 import { DEFAULT_REJECTION_REASONS } from "./stage-list";
 import { DEFAULT_OUTREACH, SettingsError, toOutreachSettings, validateOutreachSettings, type OutreachSettings } from "./outreach-settings";
 import { workingHoursBetween } from "./workdays";
@@ -429,12 +430,10 @@ function toRaisers(raw: unknown): RecruitmentConfig["raisers"] {
 
 /** The approvers and limits set in Recruitment -> Configurations. Empty (nobody set) before the migration or when never saved. */
 export async function loadRecruitmentConfig(client: SupabaseClient, orgId: string): Promise<RecruitmentConfig> {
-  const { data, error } = await client.from(SETTINGS).select("recruitment_config").eq("organization_id", orgId).maybeSingle();
-  if (error) {
-    if (!missingRelation(error)) console.error("[candidates] recruitment config read failed", error);
-    return EMPTY_CONFIG;
-  }
-  return toConfig((data as { recruitment_config?: unknown } | null)?.recruitment_config);
+  const { data, error } = await client.from(SETTINGS).select("recruitment_config,hrms_disabled_notifications").eq("organization_id", orgId).maybeSingle();
+  if (error) throw error;
+  const config = toConfig(data?.recruitment_config);
+  return data?.hrms_disabled_notifications ? { ...config, outreach: Object.assign({ ...config.outreach }, { [notificationPolicy]: data.hrms_disabled_notifications }) } : config;
 }
 
 function hiringRequestConfig({ requisitionApprovers, ...config }: RecruitmentConfig): RecruitmentConfig {
@@ -804,7 +803,7 @@ export async function recruitmentWorkspaceAccess(client: SupabaseClient, userId:
     if (!access.member) throw new CandidateActionError(403, "Forbidden");
     requests = access.canRaise || (access.headOf?.length ?? 0) > 0 || access.approverLevels.length > 0;
     if (!requests) {
-      const pending = await client.from(TABLE).select("id").eq("organization_id", orgId).in('status',['submitted','on_hold']).or(assignedFilter(userId,access.eligibleLevels)).is("deleted_at", null).limit(1);
+      const pending = await client.from(TABLE).select("id").eq("organization_id", orgId).in('status',['submitted','on_hold','sent_back']).or(assignedFilter(userId,access.eligibleLevels)).is("deleted_at", null).limit(1);
       if (pending.error) fail("check assigned approvals", pending.error);
       requests = Boolean(pending.data?.length);
     }
@@ -822,7 +821,7 @@ export async function recruitmentWorkspaceAccess(client: SupabaseClient, userId:
 
 function reviewUserIds(row: Record<string, unknown>): string[] {
   const route = row.approval_route as Requisition["approvalRoute"];
-  if(row.current_level === "hr_head" && route?.hrReviewerIds) return route.hrReviewerIds.filter(id=>id!==row.raised_by);
+  if(row.status !== "sent_back" && row.current_level === "hr_head" && route?.hrReviewerIds) return route.hrReviewerIds.filter(id=>id!==row.raised_by);
   return row.current_approver_id ? [row.current_approver_id as string] : [];
 }
 
@@ -902,10 +901,23 @@ export function maySee(r: Pick<Requisition, "raisedBy" | "currentApproverId" | "
   return r.status !== "draft" && Boolean(viewer.headOf?.includes(deptKey(r.department)));
 }
 
-/**
- * The tracker's extras for these requests: "candidates in pipeline" (the people in the position opened from each) and
- * who endorsed it. Neither stops the list loading when it cannot be read.
- */
+function pendingRows(client: SupabaseClient, org: string, user: string, access: Partial<RequisitionAccess>, columns: string) {
+  const levels = access.approverLevels ?? [];
+  const filters = [assignedFilter(user,access.eligibleLevels), `and(status.eq.sent_back,raised_by.eq.${user})`];
+  if (levels.includes('hr_head')) filters.push('current_level.eq.hod','current_level.eq.hr_head');
+  if (levels.includes('director')) filters.push('current_level.eq.director');
+  return allRows<Record<string,unknown>>((from,to) => client.from(TABLE).select(columns)
+    .eq('organization_id',org).is('deleted_at',null).in('status',['submitted','on_hold','sent_back'])
+    .or(filters.join(',')).order('id').range(from,to));
+}
+
+export async function pendingRequestCount(client: SupabaseClient, org: string, user: string, access: RequisitionAccess) {
+  const rows = await pendingRows(client,org,user,access,'id,status,current_level,current_approver_id,raised_by,approval_route,level_entered_at');
+  return rows.filter(row => row.status === 'sent_back' && !row.current_level
+    ? access.canRaise && row.raised_by === user
+    : canDecide(toRequisition(row,new Map(),new Date()),user,access)).length;
+}
+
 async function withExtras(client: SupabaseClient, orgId: string, list: Requisition[]): Promise<Requisition[]> {
   if (!list.length) return list;
   const positionIds = [...new Set(list.map((r) => r.positionId).filter((id): id is string => Boolean(id)))];
@@ -936,6 +948,11 @@ export async function listRequisitions(client: SupabaseClient, orgId: string, vi
   const { data, error } = await q;
   if (error) fail("load the requests", error);
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
+  if (rows.length === 300) {
+    const seen = new Set(rows.map(r => r.id));
+    const pending = await pendingRows(client,orgId,viewer.userId,viewer,COLUMNS);
+    rows.push(...pending.filter(r => !seen.has(r.id)));
+  }
   const names = await namesOf(client, rows.flatMap(reviewUserIds));
   const requisitions = rows.map(row => {
     const r = toRequisition(row, names, now, outreach.holidays, outreach.deadlines.requisitionApproval);
@@ -1062,7 +1079,7 @@ function readyToSubmit(row: Record<string, unknown>, manualPlan = true): string 
 // Events (what the routes send) ---------------------------------------------------------------------------------------
 
 export type RequisitionEvent =
-  | { kind: "awaiting"; initial?: boolean; progress?: string; requisition: Requisition; approverId: string; level: RequisitionLevel }
+  | { kind: "awaiting"; initial?: boolean; resubmitted?: boolean; approvedBy?: RequisitionLevel; progress?: string; requisition: Requisition; approverId: string; level: RequisitionLevel }
   /** Owner 2026-11-24: a request was submitted; the department head, HR and the Director hear of it (not the approver it waits on). */
   | { kind: "raised"; requisition: Requisition; approverId: string }
   | { kind: "decided"; requisition: Requisition; decision: "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn"; reason: string | null; byName: string | null; byId?: string | null }
@@ -1140,6 +1157,7 @@ async function record(client: SupabaseClient, orgId: string, requisitionId: stri
  */
 async function guardedUpdate(client: SupabaseClient, orgId: string, row: Record<string, unknown>, level: RequisitionLevel | null | undefined, values: Record<string, unknown>, what: string): Promise<void> {
   let q = client.from(TABLE).update(values).eq("organization_id", orgId).eq("id", row.id as string).eq("status", row.status as string);
+  if (row.updated_at) q = q.eq("updated_at", row.updated_at as string);
   if (level !== undefined) q = level === null ? q.is("current_level", null) : q.eq("current_level", level);
   const { data, error } = await q.select("id");
   if (error) fail(what, error);
@@ -1179,12 +1197,23 @@ export async function createRequisition(client: SupabaseClient, orgId: string, b
   return requisition;
 }
 
-/** Edits a draft or a request sent back for changes; the person who raised it only. */
+export function departmentMayEdit(r: Pick<Requisition,"status"|"currentLevel"|"currentApproverId"|"raisedBy">, user: string, roles: string[]) {
+  return (r.status === 'submitted' || r.status === 'sent_back') && r.raisedBy !== user && r.currentApproverId === user &&
+    (r.currentLevel === 'manager' || r.currentLevel === 'hod') && roles.length > 0 &&
+    !roles.some(role => HR_ROLES.includes(role) || role === 'recruiter' || role === 'director');
+}
+
 export async function updateRequisition(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: RequisitionDeps = {}): Promise<Requisition> {
   const b = (body ?? {}) as Record<string, unknown>;
   const row = await loadRow(client, orgId, id);
-  if (row.raised_by !== by.id) throw new CandidateActionError(403, "Only the person who raised the request can change it.");
-  if (row.status !== "draft" && row.status !== "sent_back") throw new CandidateActionError(409, "This request is with the approvers and cannot be changed now. Withdraw it, or wait for the decision.");
+  const departmentEdit = b.action === 'department_edit';
+  if (departmentEdit) {
+    if (!departmentMayEdit(toRequisition(row,new Map(),new Date()),by.id,await rolesOf(client,by.id,orgId))) throw new CandidateActionError(403,'Only the assigned department reviewer can edit here.');
+    if (b.expectedUpdatedAt !== iso(row.updated_at) || b.submit === true) throw new CandidateActionError(409,'Reload the current request before saving department changes.');
+  } else {
+    if (row.raised_by !== by.id) throw new CandidateActionError(403, "Only the person who raised the request can change it.");
+    if (row.status !== "draft" && !(row.status === "sent_back" && !row.current_level)) throw new CandidateActionError(409, "This request is with the approvers and cannot be changed now.");
+  }
   const parsed = FormInput.partial().safeParse(b);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Those details are not valid.");
   validateRequesterDepartment(deps.requesterDepartment, parsed.data.department ?? row.department);
@@ -1193,12 +1222,17 @@ export async function updateRequisition(client: SupabaseClient, orgId: string, b
   const columns = { ...formColumns(input, true), ...jdColumns(jd, input.removeJd, input.jdText) };
   if (deps.requesterDepartment) columns.department = deps.requesterDepartment;
   if (deps.formContext) {
-    const automatic = b.submit === true && (await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled;
-    const details = resolveFormDetails(deps.formContext, {...row,...columns}, input, b.submit === true, automatic);
+    const validate = departmentEdit || b.submit === true;
+    const automatic = validate && (await loadRecruitmentConfig(client, orgId)).outreach.headcountPlan.enabled;
+    const details = resolveFormDetails(deps.formContext, {...row,...columns}, input, validate, automatic);
     columns.form_details = details;
     columns.reporting_manager = details.manager?.name ?? null;
   }
   checkRanges({ ...row, ...columns });
+  if(departmentEdit){
+    const issue=checkAgainstHierarchy(deps.hierarchy,{...row,...columns},true);
+    if(issue)throw new CandidateActionError(400,issue);
+  }
   if (Object.keys(columns).length) {
     await guardedUpdate(client, orgId, row, undefined, { ...columns, updated_by: by.id, updated_at: new Date().toISOString() }, "save the request");
   }
@@ -1229,7 +1263,7 @@ export function firstLevelFor(config: RecruitmentConfig, raisedBy: string, depar
 export async function submitRequisition(client: SupabaseClient, orgId: string, by: Actor, id: string, deps: RequisitionDeps = {}): Promise<Requisition> {
   const row = await loadRow(client, orgId, id);
   if (row.raised_by !== by.id) throw new CandidateActionError(403, "Only the person who raised the request can submit it.");
-  if (row.status !== "draft" && row.status !== "sent_back") throw new CandidateActionError(409, "This request has already been submitted.");
+  if (row.status !== "draft" && !(row.status === "sent_back" && !row.current_level)) throw new CandidateActionError(409, "This request is with another reviewer.");
   validateRequesterDepartment(deps.requesterDepartment, row.department);
   if (deps.requesterDepartment && !row.department) throw new CandidateActionError(400, "Edit the request to set your department before submitting.");
   const config = await loadRecruitmentConfig(client, orgId);
@@ -1238,27 +1272,38 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
   if (deps.formContext) resolveFormDetails(deps.formContext, row, {}, true, config.outreach.headcountPlan.enabled);
   const problem = (deps.formContext ? null : readyToSubmit(row, !config.outreach.headcountPlan.enabled)) ?? checkAgainstHierarchy(deps.hierarchy, row, Boolean(deps.requesterDepartment));
   if (problem) throw new CandidateActionError(400, problem);
-  const line = await client.rpc("recruitment_reporting_line", { p_org: orgId, p_user: by.id });
-  if (line.error) fail("load the reporting manager", line.error);
-  if (line.data?.length > 1 || line.data?.[0]?.unresolved) throw new CandidateActionError(409, "Resolve the reporting manager in HR Configs before submitting.");
-  if(config.hrReviewerIds?.length) {
-    const {data,error}=await client.rpc("recruitment_org_people",{p_org:orgId});
-    if(error)fail("verify the HR reviewers",error);
-    const available=new Set((data ?? []).filter((p:{hr_eligible:boolean;login_active:boolean})=>p.hr_eligible && p.login_active).map((p:{user_id:string})=>p.user_id));
-    config.hrReviewerIds=config.hrReviewerIds.filter(id=>available.has(id));
+  let route: NonNullable<Requisition['approvalRoute']>;
+  let first: {level:RequisitionLevel;approverId:string};
+  const savedRoute=row.approval_route as Requisition['approvalRoute'];
+  if(row.status === 'sent_back' && savedRoute){
+    route=savedRoute;
+    const original={...config,requisitionApprovers:{hrHead:route.hrHead,director:route.director},hrReviewerIds:route.hrReviewerIds,
+      departmentHeads:route.hod ? [{department:String(row.department),userId:route.hod}] : []};
+    first=route.manager && route.manager!==by.id && route.manager!==route.hod && !approversAt(original,'hr_head').includes(route.manager)
+      ? {level:'manager',approverId:route.manager} : firstLevelFor(original,by.id,String(row.department));
+  } else {
+    const line = await client.rpc("recruitment_reporting_line", { p_org: orgId, p_user: by.id });
+    if (line.error) fail("load the reporting manager", line.error);
+    if (line.data?.length > 1 || line.data?.[0]?.unresolved) throw new CandidateActionError(409, "Resolve the reporting manager in HR Configs before submitting.");
+    if(config.hrReviewerIds?.length) {
+      const {data,error}=await client.rpc("recruitment_org_people",{p_org:orgId});
+      if(error)fail("verify the HR reviewers",error);
+      const available=new Set((data ?? []).filter((p:{hr_eligible:boolean;login_active:boolean})=>p.hr_eligible && p.login_active).map((p:{user_id:string})=>p.user_id));
+      config.hrReviewerIds=config.hrReviewerIds.filter(id=>available.has(id));
+    }
+    const manager: string | null = line.data?.[0]?.manager ?? null;
+    const hod = headOfDepartment(config, row.department as string | null);
+    const { hrHead, director } = hiringRequestConfig(config);
+    if (!approversAt(config,'hr_head').some(id => id && id !== by.id)) throw new CandidateActionError(409, "The HR approvers are not set for this request. Set an independent HR approver in HR Configs before submitting.");
+    route = { manager, hod, hrHead, director, ...(config.hrReviewerIds && {hrReviewerIds:config.hrReviewerIds}) };
+    first = manager && manager !== by.id && manager !== hod && !approversAt(config,"hr_head").includes(manager)
+      ? { level: "manager" as const, approverId: manager } : firstLevelFor(config, by.id, row.department as string | null);
   }
-  const manager: string | null = line.data?.[0]?.manager ?? null;
-  const hod = headOfDepartment(config, row.department as string | null);
-  const { hrHead, director } = hiringRequestConfig(config);
-  if (!approversAt(config,'hr_head').some(id => id && id !== by.id)) throw new CandidateActionError(409, "The HR approvers are not set for this request. Set an independent HR approver in HR Configs before submitting.");
-  const route = { manager, hod, hrHead, director, ...(config.hrReviewerIds && {hrReviewerIds:config.hrReviewerIds}) };
-  const first = manager && manager !== by.id && manager !== hod && !approversAt(config,"hr_head").includes(manager)
-    ? { level: "manager" as const, approverId: manager } : firstLevelFor(config, by.id, row.department as string | null);
   const now = (deps.now ?? (() => new Date()))().toISOString();
 
   // Guarded on the status it was read in, so a double click submits once (and uses up one request number).
   await guardedUpdate(client, orgId, row, undefined, { updated_by: by.id,
-    approval_route: route, requested_in_plan: row.requested_in_plan, status: "submitted", current_level: first.level, current_approver_id: first.approverId, level_entered_at: now,
+    approval_route: {...route,reviewedBy:{}}, requested_in_plan: row.requested_in_plan, status: "submitted", current_level: first.level, current_approver_id: first.approverId, level_entered_at: now,
     in_plan: null, needs_director: false, hold_since: null, hold_reason: null, decided_at: null, decision_reason: null,
     submitted_at: now, updated_at: now,
   }, "submit the request");
@@ -1270,7 +1315,7 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
   }
   await record(client, orgId, row.id as string, by, { action: "submitted", level: first.level, reason: row.status === "sent_back" ? "Resubmitted after changes" : null });
   const { requisition } = await getRequisition(client, orgId, row.id as string);
-  await emit(deps, { kind: "awaiting", initial: true, requisition, approverId: first.approverId, level: first.level });
+  await emit(deps, { kind: "awaiting", initial: row.status !== "sent_back", resubmitted:row.status === "sent_back", progress: row.status === "sent_back" ? "Corrections resubmitted" : undefined, requisition, approverId: first.approverId, level: first.level });
   // Owner 2026-11-21: the department's head hears of it and may endorse it (not when they raised it, or approve it).
   const head = headOfDepartment(config, requisition.department);
   if (head && head !== by.id && head !== first.approverId) await emit(deps, { kind: "department_head", requisition, headId: head });
@@ -1296,6 +1341,7 @@ export async function withdrawRequisition(client: SupabaseClient, orgId: string,
 // The approval gate (Stage 2) -------------------------------------------------------------------------------------------
 
 const DecisionInput = z.object({
+  expectedUpdatedAt: z.string().optional(),
   expectedLevel: z.enum(['manager','hod','hr_head','director']).optional(),
   decision: z.enum(REQUISITION_DECISIONS, { message: "The decision must be approve, reject, send back, hold or resume." }),
   reason: z.string().trim().max(2000).optional(),
@@ -1327,7 +1373,10 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   const config = await approvalConfig(client, orgId, row);
   const level = (row.current_level as RequisitionLevel | null) ?? null;
   const nowDate = (deps.now ?? (() => new Date()))();
-  if (row.status !== "submitted" && row.status !== "on_hold") throw new CandidateActionError(409, `This request is ${String(row.status).replace("_", " ")}; there is nothing to decide.`);
+  if (parsed.data.expectedUpdatedAt && parsed.data.expectedUpdatedAt !== iso(row.updated_at)) throw new CandidateActionError(409,'The request details changed. Review the latest version before deciding.');
+  const returning = row.status === 'sent_back' && !!level;
+  if (returning && (decision !== 'send_back' || by.id !== row.current_approver_id)) throw new CandidateActionError(403,'Only the current return owner can pass this correction back.');
+  if (!returning && row.status !== "submitted" && row.status !== "on_hold") throw new CandidateActionError(409, `This request is ${String(row.status).replace("_", " ")}; there is nothing to decide.`);
   if (!level) throw new CandidateActionError(409, "This request is not waiting at any level.");
   if (parsed.data.expectedLevel && parsed.data.expectedLevel !== level) throw new CandidateActionError(409,'Another reviewer has already completed this stage. Refresh to see the decision.');
   if (row.raised_by === by.id) throw new CandidateActionError(403, "A request cannot be approved by the person who raised it.");
@@ -1359,6 +1408,8 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   // Only moves the request if it still stands where it was read (same status, same level): two approvers deciding at
   // the same moment cannot both win, so a request is never approved twice or opens two positions.
   const update = (values: Record<string, unknown>, what: string) => guardedUpdate(client, orgId, row, level, { ...values, updated_by: by.id, updated_at: now }, what);
+  const route = row.approval_route as Requisition["approvalRoute"];
+  const reviewedRoute = route?.reviewedBy ? { approval_route: { ...route, reviewedBy: { ...route.reviewedBy, [acting]: by.id } } } : {};
   const done = async (): Promise<Requisition> => (await getRequisition(client, orgId, row.id as string)).requisition;
 
   if (decision === "hold") {
@@ -1377,7 +1428,24 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   }
   if (decision === "reject" || decision === "send_back") {
     const status = decision === "reject" ? "rejected" : "sent_back";
-    await update({ status, current_level: null, current_approver_id: null, decided_at: decision === "reject" ? now : null, decision_reason: reason }, "record the decision");
+    let previous: {level:RequisitionLevel;by_user:string} | undefined;
+    if (decision === 'send_back') {
+      const order: RequisitionLevel[] = ['manager','hod','hr_head','director'];
+      const lower = order.slice(0,order.indexOf(level)).reverse();
+      let reviewers = route?.reviewedBy;
+      if (!reviewers && lower.length) {
+        let query = client.from(APPROVALS).select('level,by_user').eq('organization_id',orgId).eq('requisition_id',id).eq('action','approved').in('level',lower);
+        if (row.submitted_at) query = query.gte('created_at',row.submitted_at as string);
+        const {data,error} = await query.order('created_at');
+        if (error) fail('load the return chain',error);
+        reviewers = Object.fromEntries((data ?? []).map(p=>[p.level,p.by_user]));
+      }
+      for (const level of lower) {
+        const user = reviewers?.[level];
+        if (user && user !== by.id && user !== row.raised_by) { previous = {level,by_user:user}; break; }
+      }
+    }
+    await update({ status, current_level: previous?.level ?? null, current_approver_id: previous?.by_user ?? (decision==='send_back' ? row.raised_by : null), level_entered_at:now, decided_at: decision === "reject" ? now : null, decision_reason: reason }, "record the decision");
     await record(client, orgId, row.id as string, by, { level: acting, action: status, reason: noted(reason), via });
     const requisition = await done();
     await emit(deps, { kind: "decided", requisition, decision: status, reason, byName: by.name, byId: by.id });
@@ -1389,19 +1457,19 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
     const hod = (row.approval_route as Requisition["approvalRoute"])?.hod;
     const next = hod && hod !== by.id && hod !== row.raised_by && !approversAt(config,"hr_head").includes(hod)
       ? { level: "hod" as const, approverId: hod } : levelAfterHod(config, row.raised_by, null);
-    await update({ current_level: next.level, current_approver_id: next.approverId, level_entered_at: now }, "pass the manager-approved request on");
+    await update({ ...reviewedRoute, current_level: next.level, current_approver_id: next.approverId, level_entered_at: now }, "pass the manager-approved request on");
     await record(client, orgId, id, by, { level, action: "approved", reason, via });
     const requisition = await done();
-    await emit(deps, { kind: "awaiting", progress: APPROVAL_LEVEL_LABELS[acting] + " approved", requisition, approverId: next.approverId, level: next.level });
+    await emit(deps, { kind: "awaiting", approvedBy:acting, progress: APPROVAL_LEVEL_LABELS[acting] + " approved", requisition, approverId: next.approverId, level: next.level });
     return requisition;
   }
   if (acting === "hod") {
     // Owner 2026-11-24: the department head's approval passes it to the HR Head (then the Director, as before).
     const next = levelAfterHod(config, row.raised_by, by.id);
-    await update({ current_level: next.level, current_approver_id: next.approverId, level_entered_at: now }, `pass the request to the ${APPROVAL_LEVEL_LABELS[next.level]}`);
+    await update({ ...reviewedRoute, current_level: next.level, current_approver_id: next.approverId, level_entered_at: now }, `pass the request to the ${APPROVAL_LEVEL_LABELS[next.level]}`);
     await record(client, orgId, row.id as string, by, { level: "hod", action: "approved", reason, via });
     const requisition = await done();
-    await emit(deps, { kind: "awaiting", progress: APPROVAL_LEVEL_LABELS[acting] + " approved", requisition, approverId: next.approverId, level: next.level });
+    await emit(deps, { kind: "awaiting", approvedBy:acting, progress: APPROVAL_LEVEL_LABELS[acting] + " approved", requisition, approverId: next.approverId, level: next.level });
     return requisition;
   }
   if (acting === "hr_head") {
@@ -1412,10 +1480,10 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
     if (needsDirector) {
       const director = approversAt(config, "director").find((uid) => uid !== row.raised_by) ?? null;
       if (!director) throw new CandidateActionError(409, "This request needs the Director's approval, and no Director is set in the Tech dashboard → HR Configs.");
-      await update({ in_plan: inPlan, needs_director: true, current_level: "director", current_approver_id: director, level_entered_at: now }, "pass the request to the Director");
+      await update({ ...reviewedRoute, in_plan: inPlan, needs_director: true, current_level: "director", current_approver_id: director, level_entered_at: now }, "pass the request to the Director");
       await record(client, orgId, row.id as string, by, { level: acting, action: "approved", inPlan, reason: noted(reason ?? (inPlan ? "Above the CTC level: the Director approves" : "Out of plan: the Director approves")), via });
       const requisition = await done();
-      await emit(deps, { kind: "awaiting", progress: "HR approved · director decision required", requisition, approverId: director, level: "director" });
+      await emit(deps, { kind: "awaiting", approvedBy:acting, progress: "HR approved · director decision required", requisition, approverId: director, level: "director" });
       return requisition;
     }
     return approveFinal(client, orgId, by, row, config, reason, now, deps, level, { inPlan, via, recordAs: "hr_head", note: noted(reason) });
@@ -1633,6 +1701,8 @@ export async function unassignedRoles(client: SupabaseClient, orgId: string, now
 
 /** Who may decide now: it waits at a level this person approves at, and they did not raise it. */
 export function canDecide(requisition: Requisition, userId: string, access: Pick<RequisitionAccess, "approverLevels" | "eligibleLevels" | "holidays" | "hodDecisionHours">, now = new Date()): boolean {
+  if(requisition.status==='sent_back' && requisition.currentLevel) return requisition.currentApproverId === userId &&
+    (access.eligibleLevels ?? access.approverLevels).includes(requisition.currentLevel);
   if (!(requisition.status === "submitted" || requisition.status === "on_hold") || requisition.currentLevel === null || requisition.raisedBy === userId) return false;
   // Owner 2026-11-24: at the department head's level, the head it waits on; after 48 h, the HR Head too.
   if (requisition.currentLevel === "manager") return requisition.currentApproverId === userId && access.eligibleLevels?.includes("manager") === true;

@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, textHtml } from './workflow-email';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -362,6 +363,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
       const calendar = interviewCalendar(meetingId!, when.toISOString(), 'Salary discussion', meetingUrl ?? '');
       try {
         const { outreach } = await loadRecruitmentConfig(client, orgId);
+        if (!channelEnabled(outreach,'salary_discussion','email')) return {url, warnings:['Salary discussion emails are disabled in HR Configs.']};
         const mail = workflowEmail(outreach, 'salary_discussion', '', '', { url, label: 'View salary discussion' },
           { candidate_name: packet.details.candidateName, role: packet.details.profile, interview_time: istText(when) });
         await deps.sendEmail(person.email!, mail.subject, mail.html, [{ ...calendar, filename: 'salary-discussion.ics' }]);
@@ -398,6 +400,9 @@ type ApprovalOutreach = Awaited<ReturnType<typeof loadRecruitmentConfig>>['outre
 type Reviewer = Awaited<ReturnType<typeof people>>[number];
 function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels, reviewer: Reviewer, url: string,
   { candidateName, positionTitle, details, recruiter }: { candidateName: string; positionTitle: string; details: ApprovalDetails; recruiter: string }, deps: FlowDeps, test = false) {
+  const event = test ? 'test_approval' : 'candidate_approval';
+  channels = {email:channels.email && channelEnabled(outreach,event,'email'),whatsapp:channels.whatsapp && channelEnabled(outreach,event,'whatsapp')};
+  if (!channels.email && !channels.whatsapp) throw new CandidateActionError(409,'The selected approval channels are disabled in HR Configs.');
   if (channels.email && !reviewer.email) throw new CandidateActionError(400, 'This reviewer has no email address.');
   const phone = parsePhone(reviewer.phone ?? '').key;
   let whatsapp: Parameters<NonNullable<FlowDeps['sendWhatsApp']>>[0] | null = null;
@@ -491,12 +496,12 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
     const url = `${deps.appUrl}/recruitment?view=pipeline&position=${member.position_id}`;
     const { outreach } = await loadRecruitmentConfig(client, row.organization_id);
     const attempts = await Promise.allSettled([
-      ...hr.filter(u => u.email).map(async u => {
+      ...hr.filter(u => u.email && channelEnabled(outreach,'approval_response','email')).map(async u => {
         const mail = workflowEmail(outreach, 'approval_response', '', textHtml(result.data.reason), { url, label: 'Open candidate record' },
           { reviewer_name: u.name, decision: message, role: row.details.profile, candidate_name: row.details.candidateName });
         await deps.sendEmail(u.email!, mail.subject, mail.html);
       }),
-      ...(!link.test || advanced ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
+      ...((!link.test || advanced) && channelEnabled(outreach,'approval_response','app') ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
     ]);
     if (attempts.some(attempt => attempt.status === 'rejected')) console.error('[candidates] Some approval notifications failed');
   } catch { console.error('[candidates] Could not notify HR about the candidate response'); }

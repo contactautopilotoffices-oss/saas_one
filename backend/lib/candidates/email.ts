@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { emailLayout, textHtml } from './workflow-email';
 import { loadRecruitmentConfig } from './requisitions';
 import type { SupabaseClient } from '@supabase/supabase-js';
@@ -180,6 +181,7 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
     const reply = m.reply_to_id ? await row(db, orgId, m.reply_to_id) : null;
     if (reply && (reply.connection_id !== c.id || reply.direction !== 'incoming' || reply.sender !== m.recipient)) throw new CandidateActionError(409, 'The reply destination changed. Create a fresh draft.');
     const { outreach } = await loadRecruitmentConfig(db, orgId);
+    if (!action && !channelEnabled(outreach,'mailbox_message','email')) throw new CandidateActionError(409,'Mailbox emails are disabled in HR Configs.');
     const template = outreach.templates.find(t => t.id === 'email_mailbox_message');
     const html = emailLayout(outreach.companyName, m.subject, textHtml(m.body), [action ?? { url: `mailto:${c.address}`, label: template?.buttonLabel || 'Reply to recruitment' }]);
     const g = grant(c, db);

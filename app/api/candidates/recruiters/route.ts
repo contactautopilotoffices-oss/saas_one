@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { canActAtApprovalLevel } from "@/backend/lib/candidates/access";
-import { loadApproverPools } from "../../recruitment/_lib/people";
+import { recruiterChoices } from "../../recruitment/_lib/people";
 import { errorResponse, requireCandidateAccess } from "../_lib/auth";
 
 export const runtime = "nodejs";
@@ -14,8 +13,7 @@ export async function GET(request: Request) {
   const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
   if (auth.error) return auth.error;
   try {
-    const { hr } = await loadApproverPools(auth.admin, auth.orgId, canActAtApprovalLevel);
-    return NextResponse.json({ people: hr.map((p) => ({ id: p.id, name: p.name, department: p.department })) });
+    return NextResponse.json(await recruiterChoices(auth.admin, auth.orgId, auth.user.id, auth.roles));
   } catch (error) {
     return errorResponse(error, "Couldn't load the HR team");
   }

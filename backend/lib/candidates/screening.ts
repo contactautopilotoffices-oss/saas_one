@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { candidateFlowMessage } from "./flow-message";
 import { defaultFlowDeps,type FlowDeps } from "./hiring";
 /**
@@ -54,7 +55,8 @@ async function context(client: SupabaseClient, orgId: string, candidateId: strin
   return { fullName: (p?.full_name ?? "").trim(), phoneKey: parsePhone(p?.phone ?? "").key, blacklisted: !contactAllowed, role: q?.title ?? null, location: q?.location ?? null };
 }
 
-async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender): Promise<{ ok: boolean; note: string | null; uncertain?: boolean;templateId?:string;content?:string;recipient?:string }> {
+async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender, event = "screening"): Promise<{ ok: boolean; note: string | null; uncertain?: boolean;templateId?:string;content?:string;recipient?:string }> {
+  if (!channelEnabled(settings,event,'whatsapp')) return {ok:false,note:'WhatsApp disabled in HR Configs.'};
   const t = settings.templates.find((x) => x.id === settings.screening.whatsappTemplateId && x.channel === "whatsapp");
   if (!t) return { ok: false, note: "The screening WhatsApp template is missing (Outreach → Screening)." };
   if (!ctx.phoneKey) return { ok: false, note: "No valid Indian mobile number on record." };
@@ -175,7 +177,7 @@ export async function runScreeningJobs(client: SupabaseClient, orgId: string, se
     const { data: stamped } = await client.from(SCREENINGS).update({ [step]: now.toISOString(), ...(step === "chased_48_at" && !row.chased_24_at ? { chased_24_at: now.toISOString() } : {}) }).eq("id", row.id).is(step, null).select("id");
     if (!(stamped ?? []).length) continue;
     const { applicationUrl } = await import("./applications");
-    const r = await sendQuestions(settings, ctx, row.sent_by_name, applicationUrl(token), send);
+    const r = await sendQuestions(settings, ctx, row.sent_by_name, applicationUrl(token), send, "screening_reminder");
     await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'whatsapp',kind:'screening_reminder',by:row.sent_by_name,senderId:row.sent_by,...r});
     if (r.ok) chased += 1;
   }

@@ -1,3 +1,4 @@
+import { departmentMayEdit, rolesOf } from '@/backend/lib/candidates/requisitions';
 import { loadFormContext } from '@/backend/lib/candidates/request-form-data';
 import { after, NextResponse } from "next/server";
 
@@ -40,10 +41,13 @@ export async function GET(request: Request, { params }: Params) {
       } });
     }
     const endorsed = access.headOf?.length ? await hasEndorsed(auth.admin, auth.orgId, requisition.id, auth.user.id) : false;
+    const assigned = requisition.currentApproverId === auth.user.id && ['manager','hod'].includes(requisition.currentLevel ?? '');
+    const departmentEditor = assigned && requisition.raisedBy && departmentMayEdit(requisition, auth.user.id, await rolesOf(auth.admin,auth.user.id,auth.orgId))
+      ? {context:await loadFormContext(auth.admin,auth.orgId,requisition.raisedBy,requisition.department),hierarchy:await formHierarchy(auth.admin,auth.orgId,_config)} : undefined;
     const body: RequisitionResponse = {
-      requisition, approvals, access,
+      requisition, approvals, access, departmentEditor,
       canDecide: canDecide(requisition, auth.user.id, access),
-      canEdit: access.canRaise === true && mine && (requisition.status === "draft" || requisition.status === "sent_back"),
+      canEdit: access.canRaise === true && mine && (requisition.status === "draft" || (requisition.status === "sent_back" && !requisition.currentLevel)),
       canWithdraw: mine && ["draft", "submitted", "sent_back", "on_hold"].includes(requisition.status),
       // Owner 2026-11-21: the department head endorses; the raiser confirms a request on hold is still needed (spec A24).
       canEndorse: canEndorse(requisition, auth.user.id, access, endorsed),
@@ -81,6 +85,12 @@ export async function PATCH(request: Request, { params }: Params) {
     if (fields.action === "withdraw") return NextResponse.json({ requisition: await withdrawRequisition(auth.admin, auth.orgId, by, id, fields.reason, { notify }) });
     if (fields.action === "still_needed") return NextResponse.json({ requisition: await confirmStillNeeded(auth.admin, auth.orgId, by, id, fields.note, { notify }) });
     if (fields.action === "endorse") return NextResponse.json({ requisition: await endorseRequisition(auth.admin, auth.orgId, by, id, fields.note) });
+    if(fields.action === 'department_edit'){
+      const {requisition:r}=await getRequisition(auth.admin,auth.orgId,id);
+      if(!r.raisedBy || !departmentMayEdit(r,by.id,await rolesOf(auth.admin,by.id,auth.orgId)))return notFound();
+      const [formContext,hierarchy,jd]=await Promise.all([loadFormContext(auth.admin,auth.orgId,r.raisedBy,r.department),formHierarchy(auth.admin,auth.orgId,auth.access.config),readRequisitionJd(input.file)]);
+      return NextResponse.json({requisition:await updateRequisition(auth.admin,auth.orgId,by,id,fields,{formContext,hierarchy,jd,requesterDepartment:r.department})});
+    }
     if (!auth.access.canRaise) return NextResponse.json({ error: "Hiring request permission is required to edit or submit." }, { status: 403 });
     const [hierarchy, requesterDepartment, jd] = await Promise.all([
       submitting ? formHierarchy(auth.admin, auth.orgId, auth.access.config) : undefined,

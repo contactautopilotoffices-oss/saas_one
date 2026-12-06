@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { emailLayout, textHtml } from './workflow-email';
 import {logMessage} from "./audit";
 /**
@@ -146,7 +147,7 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
 
   const channels = [...(wa ? ["whatsapp" as const] : []), ...(em ? ["email" as const] : [])];
   const values = {
-    organization_id: orgId, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
+    organization_id: orgId, stage_update: !!input.expectedStage, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
     whatsapp_template: wa, email_template: em, mail_connection_id: mailConnectionId, status: "queued",
     created_by: by.id ?? null, created_by_name: by.name,
   };
@@ -193,10 +194,10 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
 interface SendRow { id: string; candidate_id: string; application_id: string | null; channel: "whatsapp" | "email" }
 interface CampaignRow {
   id: string; organization_id: string; source: "manual" | "auto"; channels: ("whatsapp" | "email")[]; position_id: string | null; requisition_id: string | null;
-  whatsapp_template: OutreachTemplate | null; email_template: OutreachTemplate | null; mail_connection_id: string | null; status: CampaignSummary["status"];
+  stage_update: boolean; whatsapp_template: OutreachTemplate | null; email_template: OutreachTemplate | null; mail_connection_id: string | null; status: CampaignSummary["status"];
   total: number; created_by: string | null; created_by_name: string | null; created_at: string; finished_at: string | null;
 }
-const CAMPAIGN_COLUMNS = "id, organization_id, source, channels, position_id, requisition_id, whatsapp_template, email_template, mail_connection_id, status, total, created_by, created_by_name, created_at, finished_at";
+const CAMPAIGN_COLUMNS = "id, organization_id, stage_update, source, channels, position_id, requisition_id, whatsapp_template, email_template, mail_connection_id, status, total, created_by, created_by_name, created_at, finished_at";
 
 async function loadCampaign(client: SupabaseClient, orgId: string, id: unknown): Promise<CampaignRow> {
   if (typeof id !== "string" || !UUID.test(id)) throw new CandidateActionError(404, "That send no longer exists.");
@@ -250,6 +251,7 @@ export async function processCampaign(client: SupabaseClient, orgId: string, cam
 
 async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, settings: OutreachSettings, row: SendRow, position: { title?: string; location?: string | null } | null, senders: CampaignSenders, now: Date): Promise<void> {
   const skip = (reason: string) => finish(client, row.id, { status: "skipped", skip_reason: reason.slice(0, 300) });
+  if (!channelEnabled(settings, c.stage_update ? 'stage_update' : 'campaign_' + c.source, row.channel)) return skip('Delivery disabled in HR Configs.');
   const { data: person, error } = await client.from("candidates").select("full_name, email, phone, location, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id).maybeSingle();
   if (error || !person) return skip("This person is no longer in the database.");
   const p = person as { full_name: string | null; email: string | null; phone: string | null; location: string | null; blacklisted_at: string | null };

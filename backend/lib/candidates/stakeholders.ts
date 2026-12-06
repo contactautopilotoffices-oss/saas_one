@@ -1,3 +1,4 @@
+import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, textHtml } from './workflow-email';
 /**
  * A position's stakeholders (owner 2026-11-24, from the 23 Nov HR meeting: "the hiring manager, HOD, director and
@@ -32,10 +33,10 @@ export async function alertPositionStakeholders(orgId: string, positionId: strin
   if (!ids.length) return;
   const { data } = await client.from("users").select("id, email").in("id", ids);
   const [{companyEmail},{NotificationService}]=await Promise.all([import("./company-email"),import("@/backend/services/NotificationService")]);
+  const { outreach } = await loadRecruitmentConfig(client, orgId);
   for (const u of (data ?? []) as { id: string; email: string | null }[]) {
-    if (!u.email) continue;
+    if (!u.email || !channelEnabled(outreach,'stakeholder_update','email')) continue;
     try {
-      const { outreach } = await loadRecruitmentConfig(client, orgId);
       const mail = workflowEmail(outreach, 'stakeholder_update', alert.title, textHtml(alert.message),
         { url: `${process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL}/${orgId}/recruitment?view=pipeline&position=${positionId}`, label: 'Open position' });
       await companyEmail(client, orgId, u.email, mail.subject, mail.html);
@@ -44,7 +45,7 @@ export async function alertPositionStakeholders(orgId: string, positionId: strin
     }
   }
   try {
-    await NotificationService.sendToMany(ids, { organizationId: orgId, type: "recruitment_update", title: alert.title.slice(0, 120), message: alert.message.slice(0, 500), deepLink: "/hr-tickets" });
+    if (channelEnabled(outreach,"stakeholder_update","app")) await NotificationService.sendToMany(ids, { organizationId: orgId, type: "recruitment_update", title: alert.title.slice(0, 120), message: alert.message.slice(0, 500), deepLink: "/hr-tickets" });
   } catch (e) {
     console.error("[candidates] stakeholder in-app alert failed", e);
   }

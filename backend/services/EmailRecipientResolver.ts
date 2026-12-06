@@ -1,3 +1,4 @@
+import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 export interface FeatureEmailConfig {
@@ -203,9 +204,9 @@ export const EmailRecipientResolver = {
         }
 
         // 1. Fetch organization settings
-        const { data: orgData } = await supabaseAdmin
+        const { data: orgData, error: settingsError } = await supabaseAdmin
             .from('organization_settings')
-            .select('notification_matrix, email_service_config, email_preferences')
+            .select('notification_matrix, email_service_config, email_preferences, hrms_disabled_notifications')
             .eq('organization_id', organizationId)
             .maybeSingle();
 
@@ -214,6 +215,11 @@ export const EmailRecipientResolver = {
 
         // Find matrix rule for this featureKey across all modules, prioritizing canonical v2 key
         const canonicalKey = ALIAS_MAP[featureKey] || featureKey;
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            if (settingsError) throw settingsError;
+            if (!allowsChannel((orgData as {hrms_disabled_notifications?: DisabledNotifications} | null)?.hrms_disabled_notifications,canonicalKey,'email'))
+                return { enabled: false, emails: [], config: {enabled:false} };
+        }
         const searchKeys = Array.from(new Set([canonicalKey, featureKey].filter(Boolean)));
         let matrixRule: any = null;
         for (const key of searchKeys) {

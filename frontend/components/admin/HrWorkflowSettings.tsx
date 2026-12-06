@@ -34,6 +34,7 @@ import {
   type Stage,
 } from '@/backend/lib/candidates/org-workflow';
 import RequisitionFormSettings from './RequisitionFormSettings';
+import HrmsNotificationSettings from './HrmsNotificationSettings';
 import OrganisationMap from './OrganisationMap';
 import { BTN, BTN_PRI, GLASS, H2, TONE, initials, stageFill } from '../recruitment/workspace/hub-ui';
 
@@ -729,7 +730,7 @@ export default function HrWorkflowSettings({
           )}
         </>
       )}
-      {openedNotifications && <div hidden={tab !== 'Notifications'}>{approvalSettings}</div>}
+      {openedNotifications && <div hidden={tab !== 'Notifications'}><HrmsNotificationSettings key={orgId} orgId={orgId}/>{approvalSettings}</div>}
     </div>
   );
 }

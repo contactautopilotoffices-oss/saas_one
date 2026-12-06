@@ -29,6 +29,7 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.exec(sql("20261206000003_mh2_prejoining_and_payroll.sql"));
     await db.exec("create table if not exists properties(id uuid primary key,organization_id uuid); alter table properties add column if not exists name text,add column if not exists code text; create table if not exists property_memberships(property_id uuid,organization_id uuid,user_id uuid,is_active boolean default true)");
     await db.exec(sql("20261206000004_mh2_document_collection.sql"));
+    await db.exec(sql("20261206000007_onboarding_document_channel_settings.sql"));
     process.env.MH2_DOCUMENT_KEY = randomBytes(32).toString("base64");
     process.env.NEXT_PUBLIC_APP_URL = "https://example.test";
     const org = randomUUID();
@@ -143,7 +144,13 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
       const [timing] = (await db.query<{tomorrow:boolean}>("select due_at between now()+interval '23 hours 59 minutes' and now()+interval '24 hours 1 minute' as tomorrow from mh2_document_mail where case_id=$1",[started.id])).rows;
       assert.equal(timing.tomorrow,true);
       await db.query("update mh2_document_mail set due_at=now() where case_id=$1",[started.id]);
-      assert.equal(await deliverDocumentMail(client,async (_db,_org,_to,subject)=>{assert.match(subject,/Reminder/)}),"sent");
+      if (reminder === 1) {
+        await db.query("select save_hrms_notifications($1,0,$2)",[org,JSON.stringify({onboarding_document_reminder:["email"]})]);
+        assert.equal(await deliverDocumentMail(client,async()=>assert.fail("Muted reminder was sent")),"skipped");
+        await db.query("select save_hrms_notifications($1,1,$2)",[org,"{}"]);
+      } else {
+        assert.equal(await deliverDocumentMail(client,async (_db,_org,_to,subject)=>{assert.match(subject,/Reminder/)}),"sent");
+      }
     }
     assert.equal(await deliverDocumentMail(client,async()=>assert.fail("Unexpected third reminder")),"empty");
     await assert.rejects(onboardingFile(client,{...candidate,email:"other@example.test"},pdf),{status:404});

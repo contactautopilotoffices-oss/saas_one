@@ -183,6 +183,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
     // Owner 2026-11-21 (spec A03): HR assigns each position's recruiter from the HR team; a role opened from an approved
     // hiring request starts with nobody, and the HR Head is told when nobody is assigned after 2 days.
     const [recruiters, setRecruiters] = useState<{ id: string; name: string }[]>([]);
+    const [assignment, setAssignment] = useState<{ position: Position; ids: string[] } | null>(null);
     const [assigning, setAssigning] = useState<string | null>(null);
     useEffect(() => {
         const ctrl = new AbortController();
@@ -191,13 +192,14 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
         });
         return () => ctrl.abort();
     }, [orgId]);
-    const assignRecruiter = async (p: Position, recruiterId: string) => {
+    const assignRecruiters = async (p: Position, recruiterIds: string[]) => {
         setAssigning(p.id);
-        const res = await api<{ position: Position }>(`/api/candidates/positions/${encodeURIComponent(p.id)}`, { method: 'PATCH', json: { orgId, recruiterId: recruiterId || null } });
+        const res = await api<{ position: Position }>(`/api/candidates/positions/${encodeURIComponent(p.id)}`, { method: 'PATCH', json: { orgId, recruiterIds, expectedUpdatedAt: p.updatedAt } });
         setAssigning(null);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        setPositions(list => (list ?? []).map(x => (x.id === p.id ? { ...x, recruiterId: res.data.position.recruiterId ?? null, recruiterName: res.data.position.recruiterName } : x)));
-        notify(recruiterId ? `${res.data.position.recruiterName ?? 'The recruiter'} is now the recruiter` : 'Recruiter removed', 'success');
+        setPositions(list => (list ?? []).map(x => (x.id === p.id ? { ...x, updatedAt: res.data.position.updatedAt, recruiterIds: res.data.position.recruiterIds, recruiterId: res.data.position.recruiterId ?? null, recruiterName: res.data.position.recruiterName } : x)));
+        setAssignment(null);
+        notify('Recruiters updated', 'success');
     };
 
     useEffect(() => {
@@ -302,6 +304,14 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                 onClose={() => setForm(s => ({ ...s, open: false }))}
                 onSaved={() => { setForm({ open: false }); setDraft(null); setJdLink(null); refresh(); }}
             />
+            <Dialog open={!!assignment} onClose={() => { if (!assigning) setAssignment(null); }} labelId="assign-position-recruiters" size="sm"
+                title="Assign recruiters" description={assignment?.position.title}
+                footer={<><button type="button" className={BTN_SECONDARY} disabled={!!assigning} onClick={() => setAssignment(null)}>Discard</button>
+                    <button type="button" className={BTN_PRIMARY} disabled={!assignment || !!assigning} onClick={() => assignment && void assignRecruiters(assignment.position, assignment.ids)}>Save</button></>}>
+                <div className="grid gap-1">{assignment && recruiters.map(person => <label key={person.id} className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 hover:bg-surface-hover">
+                    <input type="checkbox" disabled={!!assigning} checked={assignment.ids.includes(person.id)} onChange={e => setAssignment({...assignment, ids:e.target.checked ? [...assignment.ids, person.id] : assignment.ids.filter(id => id !== person.id)})}/>{person.name}
+                </label>)}</div>
+            </Dialog>
             <Dialog
                 open={!!deleting} onClose={() => { if (!busy) setDeleting(null); }} labelId="cand-position-delete" size="sm"
                 title={deleting ? `Delete ${deleting.title}?` : ''}
@@ -527,21 +537,10 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                 {/* Footer: the recruiter, and the way into the pipeline. */}
                                 <div className="flex items-center justify-between gap-x-3 border-t border-border-subtle px-5 pb-4 pt-3">
                                     <div className="flex min-w-0 flex-1 items-center gap-x-1.5 text-[13px]">
-                                        <label htmlFor={`pos-recruiter-${p.id}`} className="shrink-0 text-text-tertiary">Recruiter:</label>
-                                        {recruiters.length || p.recruiterId ? (
-                                            <span className="relative inline-flex min-w-0 max-w-[11rem] items-center">
-                                                <select id={`pos-recruiter-${p.id}`} value={p.recruiterId ?? ''} disabled={assigning === p.id || p.status === 'closed'} onChange={e => void assignRecruiter(p, e.target.value)}
-                                                    title={p.recruiterName ?? 'Nobody assigned yet'}
-                                                    className={`h-7 min-w-0 max-w-full cursor-pointer appearance-none truncate rounded-md border bg-surface pl-2 pr-6 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-70 ${FOCUS} ${!p.recruiterId && p.status === 'open' ? 'border-amber-300 text-amber-800 dark:border-amber-500/40 dark:text-amber-300' : 'border-transparent text-text-primary hover:border-border'}`}>
-                                                    <option value="" className="bg-surface text-text-primary">{p.status === 'open' ? 'Assign…' : '—'}</option>
-                                                    {p.recruiterId && !recruiters.some(r => r.id === p.recruiterId) && <option value={p.recruiterId} className="bg-surface text-text-primary">{p.recruiterName ?? 'Someone'}</option>}
-                                                    {recruiters.map(r => <option key={r.id} value={r.id} className="bg-surface text-text-primary">{r.name}</option>)}
-                                                </select>
-                                                {assigning === p.id
-                                                    ? <Spinner className="pointer-events-none absolute right-1.5 h-3.5 w-3.5 text-text-tertiary" />
-                                                    : <ChevronDown className="pointer-events-none absolute right-1.5 h-3.5 w-3.5 text-text-tertiary" aria-hidden />}
-                                            </span>
-                                        ) : <span className="truncate font-semibold text-text-primary">{p.recruiterName ?? <span className="font-normal text-text-tertiary">—</span>}</span>}
+                                        <span className="shrink-0 text-text-tertiary">Recruiters</span>
+                                        {recruiters.length > 0 && p.status === 'open' ? <button type="button" className={`truncate rounded px-1 font-semibold text-primary ${FOCUS}`} aria-label={`Assign recruiters for ${p.title}`}
+                                            onClick={() => setAssignment({position:p, ids:p.recruiterIds ?? (p.recruiterId ? [p.recruiterId] : [])})}>{p.recruiterName || 'Assign…'}</button>
+                                            : <span className="truncate">{p.recruiterName || 'Unassigned'}</span>}
                                     </div>
                                     <button type="button" onClick={() => onPipeline(p)} aria-label={`View the pipeline for ${p.title}`}
                                         className={`inline-flex shrink-0 items-center gap-x-0.5 rounded text-[13px] font-semibold text-primary hover:text-primary-dark hover:underline underline-offset-2 ${FOCUS}`}>

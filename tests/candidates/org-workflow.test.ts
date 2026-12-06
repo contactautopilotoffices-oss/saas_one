@@ -8,6 +8,7 @@ import { DEFAULT_OUTREACH } from '../../backend/lib/candidates/outreach-settings
 import {
   createRequisition,
   decideRequisition,
+  getRequisition, updateRequisition, pendingRequestCount, submitRequisition,
   requisitionAccess,
   listRequisitions,
   recruitmentWorkspaceAccess,
@@ -69,6 +70,10 @@ test('organisation saves are atomic and scoped, and an in-flight request keeps i
       templates: DEFAULT_OUTREACH.templates.map(t => t.id === 'email_request_awaiting'
         ? { ...t, subject: 'Review {{role}}', buttonLabel: 'Open assigned review' } : t),
     });
+    await db.query("update employee_profiles set department='Human Resources' where user_id=$1",[staff]);
+    const choices = (await db.query<{id:string}>('select id from position_recruiters($1)',[org])).rows.map(p=>p.id);
+    assert.ok(choices.includes(staff) && choices.includes(secondHr) && !choices.includes(outsider));
+    await db.query("update employee_profiles set department='Tech' where user_id=$1",[staff]);
     const snapshot = async () =>
       (await db.query<{ snapshot: OrgSnapshot }>('select recruitment_org_snapshot($1) snapshot', [org])).rows[0]
         .snapshot;
@@ -177,6 +182,35 @@ test('organisation saves are atomic and scoped, and an in-flight request keeps i
     assert.match(managerMail.html, /Open assigned review/);
     assert.ok(managerMail.html.includes('https://example.test/review/' + manager));
     assert.ok(mails.every(m => m === managerMail || !m.html.includes('https://example.test/review/')));
+    const correction = await createRequisition(client, org, actor(staff), form);
+    const edit = {action:'department_edit', budgetMaxCtc:800000, expectedUpdatedAt:correction.updatedAt};
+    await assert.rejects(updateRequisition(client,org,actor(hr),correction.id,edit),{status:403});
+    await updateRequisition(client,org,actor(manager),correction.id,edit);
+    assert.ok((await getRequisition(client,org,correction.id)).approvals.some(a => a.action === 'edited' && a.reason?.includes('800000')));
+    await assert.rejects(updateRequisition(client,org,actor(manager),correction.id,edit),{status:409});
+    const count = async (user:string) => pendingRequestCount(client,org,user,await requisitionAccess(client,user,org));
+    await decideRequisition(client,org,actor(manager),correction.id,{decision:'approve'});
+    await decideRequisition(client,org,actor(head),correction.id,{decision:'approve'});
+    assert.equal(await count(secondHr),1);
+    const disabled = {request_sent_back:['email','app','whatsapp']};
+    await db.query('select save_hrms_notifications($1,0,$2)',[org,JSON.stringify(disabled)]);
+    await assert.rejects(db.query('select save_hrms_notifications($1,0,$2)',[org,'{}']),/changed/);
+    const deliveries = [mails.length,bells.length];
+    const back = (id:string) => decideRequisition(client,org,actor(id),correction.id,{decision:'send_back',reason:'Please confirm the budget'}, {notify});
+    assert.equal((await back(secondHr)).currentApproverId,head);
+    assert.equal(await count(secondHr),0);
+    assert.equal(await count(head),1);
+    assert.equal(await count(staff),0);
+    await assert.rejects(submitRequisition(client,org,actor(staff),correction.id),{status:409});
+    assert.equal((await back(head)).currentApproverId,manager);
+    assert.deepEqual([mails.length,bells.length],deliveries);
+    await db.query('select save_hrms_notifications($1,1,$2)',[org,JSON.stringify({request_sent_back:['app','whatsapp']})]);
+    assert.equal((await back(manager)).currentApproverId,staff);
+    assert.ok(mails.slice(deliveries[0]).some(m=>m.to===staff+'@example.test' && m.html.includes('Please confirm the budget') && m.html.includes('Pending with Employee')));
+    assert.equal(bells.length,deliveries[1]);
+    assert.equal(await count(staff),1);
+    await db.query('select save_hrms_notifications($1,2,$2)',[org,'{}']);
+    assert.equal((await submitRequisition(client,org,actor(staff),correction.id)).currentApproverId,manager);
     await save(saved.revision, { people: [{ id: staff, managerId: head, canRaise: false }], hrReviewerIds: [] });
     assert.equal((await requisitionAccess(client, staff, org)).canRaise, false);
     await assert.rejects(decideRequisition(client, org, actor(head), request.id, { decision: 'approve' }), {
