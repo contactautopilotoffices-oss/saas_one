@@ -1017,7 +1017,6 @@ const OrgAdminDashboard = () => {
                     { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
                     // Both draw themselves and decide on their own whether to show (Hiring requests, owner 2026-11-21: only the people HR Configs picks)
                     { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: IndianRupee, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
-                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: UserPlus, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     { id: 'properties', label: 'Property Management', group: 'admin', icon: Building2, active: activeTab === 'properties', onSelect: () => handleTabChange('properties') },
                     { id: 'users', label: 'User Management', group: 'people', icon: Users, active: activeTab === 'users', onSelect: () => handleTabChange('users') },
                     { id: 'visitors', label: 'Visitor Management', group: 'ops', icon: UsersRound, active: activeTab === 'visitors', onSelect: () => handleTabChange('visitors') },
@@ -1054,7 +1053,8 @@ const OrgAdminDashboard = () => {
                     { id: 'escalation', label: 'Escalation', group: 'people', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
                     { id: 'rooms', label: 'Meeting Rooms', group: 'ops', icon: DoorOpen, active: activeTab === 'rooms', onSelect: () => handleTabChange('rooms') },
                     { id: 'crm', label: 'Business Development', group: 'work', icon: TrendingUp, onSelect: () => router.push(`/${org?.id}/crm`) },
-                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, onSelect: () => router.push(`/${org.id}/recruitment?view=director`) }] : []),
+                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, onSelect: () => router.push(`/${org.id}/recruitment?view=director`) }]
+                        : [{ id: 'recruitment', label: 'Recruitment', group: 'people' as const, icon: Users, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> }]),
                     { id: 'tasks', label: 'Task Manager', group: 'work', icon: ClipboardList, active: activeTab === 'tasks', onSelect: () => handleTabChange('tasks') },
                     { id: 'ai_tickets', label: 'AI Automation', group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
                     { id: 'grievance', label: 'HR & Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },

@@ -10,7 +10,19 @@ import tailwind from '@tailwindcss/postcss';
 import { formsFixture } from './forms-fixture';
 
 test('HR publishes two custom forms, collects a mobile response, reviews its sources and controls its share link', { timeout: 120000 }, async t => {
-  const f = await formsFixture();
+  const welcome = 'Welcome to training registration!';
+  const thanks = 'Thank you for registering. HR will confirm your session.';
+  const firstPaste = `Training registration\nWelcome message: ${welcome}\nWhich session can you attend? Morning / Afternoon\nConfirmation Message: ${thanks}`;
+  const secondPaste = 'Anything we should prepare? Long answer';
+  const f = await formsFixture(async req => {
+    const text = JSON.parse(req.user).text;
+    assert.ok(text === firstPaste || text === secondPaste);
+    const first = text === firstPaste;
+    return { model: 'test', text: JSON.stringify({ title: first ? 'Training registration' : 'Preparation', description: '',
+      welcome_message: first ? welcome : '', thank_you_message: first ? thanks : '',
+      questions: [{ label: first ? 'Which session can you attend?' : 'Anything we should prepare?', kind: first ? 'choice' : 'paragraph',
+        options: first ? ['Morning','Afternoon'] : [], required: false, scaleMax: 5, lowLabel: '', highLabel: '' }] }) };
+  });
   t.after(() => f.db.close());
   const bundle = await build({ bundle: true, write: false, jsx: 'automatic', define: { 'process.env': '{}', 'process.env.NODE_ENV': '"production"' },
     stdin: { resolveDir: process.cwd(), loader: 'tsx', contents: `
@@ -50,6 +62,8 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   assert.equal(await page.getByRole('region', { name: 'Organization forms' }).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
   await create.click();
   await page.getByLabel('Form title').fill('Shift survey');
+  await page.getByLabel('Welcome message').fill('Welcome! Tell us about your shift.');
+  await page.getByLabel('Thank-you message').fill('Thank you! HR will review your shift preference.');
   await page.getByRole('textbox', { name: 'Question 1', exact: true }).fill('Preferred shift?');
   await page.getByLabel('Question type').selectOption('choice');
   await page.getByLabel('Options (one per line)').fill('Early\nLate');
@@ -57,9 +71,11 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   await page.getByRole('button', { name: 'Add question' }).click();
   await page.getByRole('textbox', { name: 'Question 2', exact: true }).fill('What would help?');
   await page.getByRole('button', { name: 'Preview' }).click();
+  await page.getByText('Welcome! Tell us about your shift.', { exact: true }).waitFor();
   await page.getByLabel('Late', { exact: true }).check();
   await page.getByRole('button', { name: 'Test submission' }).click();
   await page.getByRole('heading', { name: 'Preview complete' }).waitFor();
+  await page.getByText('Thank you! HR will review your shift preference.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to editor' }).click();
   await page.getByRole('button', { name: 'Publish & share' }).click();
   const link = await page.getByLabel('Respondent link').inputValue();
@@ -69,11 +85,14 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   mobile.on('pageerror', e => errors.push(e.message));
   await mobile.setViewportSize({ width: 390, height: 844 });
   await mobile.goto(link);
+  await mobile.getByText('Welcome! Tell us about your shift.', { exact: true }).waitFor();
+  assert.equal(await mobile.getByText('Thank you! HR will review your shift preference.', { exact: true }).count(), 0);
   await mobile.getByLabel('Late', { exact: true }).check();
   await mobile.getByLabel('What would help?').fill('Earlier notice for shifts.');
   assert.ok(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await mobile.getByRole('button', { name: 'Submit response' }).click();
   await mobile.getByText('Your response was recorded.').waitFor();
+  await mobile.getByText('Thank you! HR will review your shift preference.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Responses (0)' }).click();
   await page.getByRole('button', { name: 'Responses (1)' }).waitFor();
   await page.getByText('1 (100%)', { exact: true }).waitFor();
@@ -92,10 +111,33 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   await page.getByRole('link', { name: 'All forms' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await create.click();
-  await page.getByLabel('Form title').fill('Training registration');
+  const paste = page.getByLabel('Paste questions and options');
+  const fill = page.getByRole('button', { name: 'Fill with AI' });
+  await paste.fill(firstPaste);
+  f.failModel(true);
+  await fill.click();
+  await page.getByRole('alert').filter({ hasText: 'Try again' }).waitFor();
+  assert.equal(await paste.inputValue(), firstPaste);
+  f.failModel(false);
+  await fill.click();
+  await page.getByRole('heading', { name: 'Training registration' }).waitFor();
+  assert.equal(await page.getByLabel('Options (one per line)').inputValue(), 'Morning\nAfternoon');
+  await page.getByRole('textbox', { name: 'Question 1', exact: true }).fill('Choose a training session');
+  await paste.fill(secondPaste);
+  await fill.click();
+  const secondQuestion = page.getByRole('textbox', { name: 'Question 2', exact: true });
+  await secondQuestion.waitFor();
+  assert.equal(await secondQuestion.inputValue(), 'Anything we should prepare?');
+  assert.equal(await page.getByLabel('Question type').nth(1).inputValue(), 'paragraph');
+  assert.equal(await page.getByLabel('Form title').inputValue(), 'Training registration');
   await page.getByRole('button', { name: 'Save changes' }).click();
   await page.getByText('Form saved.', { exact: true }).waitFor();
+  await page.reload();
+  assert.equal(await page.getByRole('textbox', { name: 'Question 1', exact: true }).inputValue(), 'Choose a training session');
+  assert.equal(await secondQuestion.inputValue(), 'Anything we should prepare?');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.getByLabel('Welcome message').inputValue(), welcome);
+  assert.equal(await page.getByLabel('Thank-you message').inputValue(), thanks);
   await page.getByRole('link', { name: 'All forms' }).click();
   await page.getByRole('link', { name: /Training registration.*Draft.*0 responses/ }).waitFor();
   await page.getByRole('link', { name: /Shift survey.*1 response/ }).waitFor();

@@ -395,7 +395,7 @@ export async function keywordCounts(client: SupabaseClient, orgId: string, terms
  * Owner 2026-11-15: the same read says WHERE each keyword chip matched (the record's own fields, the resume, or
  * both), so a card can show it and HR sees why someone is in the list without opening the file.
  */
-async function attachSnippets(client: SupabaseClient, orgId: string, records: CandidateRecord[], keywords: KeywordToken[]): Promise<void> {
+export async function attachSnippets(client: SupabaseClient, orgId: string, records: CandidateRecord[], keywords: KeywordToken[]): Promise<void> {
   const terms = allKeywordTerms(keywords);
   // Every candidate on the page (at most 100): the text is what the search matched on, whether or not a file is linked.
   const ids = [...new Set(records.map((r) => r.candidateId))];

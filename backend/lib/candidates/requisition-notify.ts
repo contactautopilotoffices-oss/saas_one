@@ -261,11 +261,6 @@ async function sendWorkflowNotice(
   for (const ids of Object.values(destinations)) for (const id of ids) if (!active.has(id)) ids.delete(id);
   const enabled = (channel: "app" | "email" | "whatsapp") => channelEnabled(config.outreach, 'request_' + (notice.settingsKey ?? notice.kind), channel);
   for (const channel of ['app','email','whatsapp'] as const) if (!enabled(channel)) destinations[channel].clear();
-  const who = await people(client, [...destinations.email, ...destinations.whatsapp, ...assigned]);
-  if (notice.needsDecision && level) {
-    const owners = [...assigned].map(id => who.get(id)?.name).filter(Boolean).join(' or ');
-    notice = {...notice,details:notice.details + ' · Pending with ' + (owners || r.currentApproverName || APPROVAL_LEVEL_LABELS[level])};
-  }
   const appPath = `/${orgId}/recruitment?view=requisitions&request=${encodeURIComponent(r.id)}`;
   const links = new Map<string, string | null>();
   if (notice.needsDecision && level)
@@ -276,8 +271,6 @@ async function sendWorkflowNotice(
           links.set(id, await deps.decisionLink(orgId, r, id, level));
         }),
     );
-  const message = [notice.details, r.requisitionNo, r.roleTitle].filter(Boolean).join(" · ");
-  const body = `<p>${esc(notice.details)}</p>${summaryHtml(r)}`;
   const escalation = notice.kind === "approval_sla" || notice.kind === "escalation_72";
   const legacyEvent = escalation
     ? REQUISITION_EVENT_KEYS.escalation
@@ -286,10 +279,19 @@ async function sendWorkflowNotice(
         ? REQUISITION_EVENT_KEYS.reminder
         : REQUISITION_EVENT_KEYS.awaiting
       : REQUISITION_EVENT_KEYS.decided;
-  const extra = !settings.data?.requisition_notification_rules
-    ? await deps.matrixRecipients(orgId, legacyEvent, { approverId: approver, requesterId: r.raisedBy })
-    : { emails: [], users: [] };
   const delivery = async () => {
+    const [who, extra] = await Promise.all([
+      people(client, [...destinations.email, ...destinations.whatsapp, ...assigned]),
+      !settings.data?.requisition_notification_rules
+        ? deps.matrixRecipients(orgId, legacyEvent, { approverId: approver, requesterId: r.raisedBy })
+        : { emails: [], users: [] },
+    ]);
+    if (notice.needsDecision && level) {
+      const owners = [...assigned].map(id => who.get(id)?.name).filter(Boolean).join(' or ');
+      notice = { ...notice, details: notice.details + ' · Pending with ' + (owners || r.currentApproverName || APPROVAL_LEVEL_LABELS[level]) };
+    }
+    const message = [notice.details, r.requisitionNo, r.roleTitle].filter(Boolean).join(" · ");
+    const body = `<p>${esc(notice.details)}</p>${summaryHtml(r)}`;
     const delivered = new Set<string>();
     const recorded = async (
       id: string,

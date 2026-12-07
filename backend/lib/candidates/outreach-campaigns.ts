@@ -111,7 +111,7 @@ const templateOf = (s: OutreachSettings, id: string | null | undefined, channel:
   return t;
 };
 
-function requireApplicationLink(whatsapp: OutreachTemplate | null, email: OutreachTemplate | null) {
+export function requireApplicationLink(whatsapp: OutreachTemplate | null, email: OutreachTemplate | null) {
   if ((whatsapp && !whatsapp.params?.includes("application_link")) ||
       (email && !/\{\{\s*application_link\s*\}\}/.test(email.body))) {
     throw new CandidateActionError(400, "The selected template needs the application link. Update it in Outreach → Templates.");

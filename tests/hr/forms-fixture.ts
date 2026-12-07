@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { pgliteSupabase } from '../candidates/pglite-supabase';
 import type { JsonCaller } from '../../backend/lib/candidates/models';
 
-export async function formsFixture() {
+export async function formsFixture(importModel?: JsonCaller) {
   const db = new PGlite();
   const org = randomUUID(), otherOrg = randomUUID(), hr = randomUUID(), tenant = randomUUID();
   await db.exec(`
@@ -18,6 +18,7 @@ export async function formsFixture() {
     create table task_manager_ai_models(job text constraint task_manager_ai_models_job_check check(job in ('hr_answer')));
   `);
   await db.exec(await readFile('supabase/migrations/20261207000003_hr_forms.sql', 'utf8'));
+  await db.exec(await readFile('supabase/migrations/20261207000006_hr_form_messages.sql', 'utf8'));
   await db.query('insert into organizations values ($1),($2)', [org, otherOrg]);
   await db.query('insert into auth.users values ($1),($2)', [hr, tenant]);
   await db.query('insert into users(id) select id from auth.users');
@@ -27,6 +28,7 @@ export async function formsFixture() {
   let modelFailure = false;
   const model: JsonCaller = async req => {
     if (modelFailure) throw Error('Test provider offline');
+    if (req.label === 'HR form question import' && importModel) return importModel(req);
     const { comments, responses } = JSON.parse(req.user);
     return { model: 'test', text: JSON.stringify({ summary: 'Overview of ' + responses + ' responses.',
       themes: comments.length ? [{ title: 'Scheduling', sources: [1] }] : [] }) };

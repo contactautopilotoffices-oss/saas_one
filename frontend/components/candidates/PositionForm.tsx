@@ -7,6 +7,7 @@ import { BookOpen, FileUp, Plus, Search, Sparkles, X } from 'lucide-react';
 import type { SearchFilters } from '@/backend/lib/candidates/filters';
 import { approvedPositionFilters, approvedPositionPreferences, draftFromPosition, emptyDraft, filtersFromDraft, preferFromDraft } from '@/backend/lib/candidates/position-draft';
 import type { Preferences } from '@/backend/lib/candidates/query-spec';
+import { REQUIRED_INTERVIEW_ROUNDS } from '@/backend/lib/candidates/stage-list';
 import {
     EMPLOYMENT_TYPE_LABELS, EMPLOYMENT_TYPES, POSITION_PRIORITIES, PRIORITY_LABELS,
     type EmploymentType, type JdDetail, type JdSummary, type Position, type PositionDraft, type PositionPriority, type PositionReadResponse,
@@ -345,8 +346,8 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
 
                 {/* 4. Summary */}
                 <FormGroup step={4} title="Interview plan and summary"><div className="space-y-3">
-                    {field('Required interview rounds (one per line, in order)', 'pos-rounds', <textarea id="pos-rounds" rows={3} value={roundPlan} onChange={e => setRoundPlan(e.target.value)} placeholder={'Manager\nFunctional\nHR\nDirector'} className={`${INPUT} h-auto`} />)}
-                    <p className="text-xs text-text-secondary">Every configured round and its panel feedback must finish before selection. With no plan, all recorded interviews must finish with feedback.</p>
+                    <p className="text-sm text-text-secondary">Every position requires {REQUIRED_INTERVIEW_ROUNDS.join(' → ')}. Mark each interview Done and collect a scorecard from every interviewer before moving forward.</p>
+                    {field('Additional required interview rounds (one per line)', 'pos-rounds', <textarea id="pos-rounds" rows={3} value={roundPlan} onChange={e => setRoundPlan(e.target.value)} placeholder={'Functional\nHR'} className={`${INPUT} h-auto`} />)}
                     {field('Summary', 'pos-summary', <textarea id="pos-summary" rows={3} value={f.summary} onChange={e => set('summary', e.target.value)} maxLength={2000} placeholder="The role in two or three sentences, for the recruiter and the hiring manager" className={`${INPUT} h-auto min-h-[80px] resize-y py-2.5 leading-relaxed`} />, 'shown on the position')}
                 </div></FormGroup>
             </div>

@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, ClipboardList, Eye, Link2, Plus, RefreshCw } from 'lucide-react';
-import { definition, newQuestion, PAGE_SIZE, type Detail, type FormRow, type ManagedForm, type Overview } from '@/backend/lib/hr-forms/schema';
+import { ArrowLeft, ChevronRight, ClipboardList, Eye, Link2, Plus, RefreshCw, Sparkles } from 'lucide-react';
+import { addImportedQuestions, definition, MAX_PASTE_LENGTH, newQuestion, PAGE_SIZE, type Definition, type Detail, type FormRow, type ManagedForm, type Overview } from '@/backend/lib/hr-forms/schema';
 import FormResults, { FormSummary } from './FormResults';
 import QuestionEditor from './QuestionEditor';
 import { RespondentForm } from './RespondentForm';
@@ -78,6 +78,9 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [pasted, setPasted] = useState('');
+  const [filling, setFilling] = useState(false);
+  const locked = busy || filling;
   useEffect(() => {
     const controller = new AbortController();
     formRequest<Detail>(endpoint + '&id=' + encodeURIComponent(id) + '&page=' + page, undefined, controller.signal)
@@ -86,17 +89,29 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
     return () => controller.abort();
   }, [endpoint, id, page, attempt]);
   useEffect(() => {
-    if (!draft) return;
+    if (!draft && !pasted) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [draft]);
+  }, [draft, pasted]);
   function refresh(next: number) {
     setError(''); setNotice(''); setBusy(true); setPage(next); setAttempt(a => a + 1);
   }
   const form = draft ?? data?.form;
+  async function fillFromText() {
+    if (!form || locked || !pasted.trim()) return;
+    setFilling(true); setNotice(''); setError('');
+    try {
+      const imported = await formRequest<Definition>(endpoint, { action: 'importQuestions', id, text: pasted });
+      setDraft(addImportedQuestions(form, imported));
+      setPasted('');
+      const count = imported.questions.length;
+      setNotice(count ? `Added ${count} ${count === 1 ? 'question' : 'questions'}. Review your form and save your changes.` : 'Updated the form messages. Review and save your changes.');
+    } catch (e) { setError((e as Error).message); }
+    finally { setFilling(false); }
+  }
   async function save(status: FormRow['status'], showLink = false) {
-    if (!form || busy) return;
+    if (!form || locked) return;
     setError(''); setNotice('');
     const valid = definition.safeParse(form);
     if (!valid.success) { setError(valid.error.issues[0].message); setView('Questions'); return; }
@@ -134,12 +149,12 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
       <div className="min-w-0"><h1 className="break-words text-xl font-black tracking-tight">{form.title || 'Untitled form'}</h1>
         <p className={muted}>{statuses[data.form.status]}{draft && ' · Unsaved changes'}</p></div>
       <div className="flex flex-wrap gap-2">
-        <button className={button} disabled={busy} onClick={() => {
+        <button className={button} disabled={locked} onClick={() => {
           const valid = definition.safeParse(form);
           if (valid.success) { setError(''); setPreview(true); } else setError(valid.error.issues[0].message);
         }}><Eye size={16} />Preview</button>
-        <button className={button} disabled={!draft || busy} onClick={() => save(form.status)}>Save changes</button>
-        <button className={primary} disabled={busy} onClick={showShare}><Link2 size={16} />
+        <button className={button} disabled={!draft || locked} onClick={() => save(form.status)}>Save changes</button>
+        <button className={primary} disabled={locked} onClick={showShare}><Link2 size={16} />
           {form.status === 'draft' ? 'Publish & share' : form.status === 'closed' ? 'Reopen & share' : draft ? 'Save & share' : 'Share form'}</button>
       </div>
     </header>
@@ -154,14 +169,26 @@ function Editor({ endpoint, id }: { endpoint: string; id: string }) {
       }}>Copy link</button><button className={button} onClick={() => setSharing(false)}>Done</button></div>
     </section>}
     <nav aria-label="Form sections" className="flex flex-wrap gap-1 border-b border-slate-200 pb-2 dark:border-slate-800">
-      {(['Questions', 'Responses', 'Settings'] as const).map(name => <button key={name} aria-current={view === name ? 'page' : undefined}
+      {(['Questions', 'Responses', 'Settings'] as const).map(name => <button key={name} disabled={filling} aria-current={view === name ? 'page' : undefined}
         className={view === name ? primary : tab} onClick={() => {
           if (name === 'Responses' && view !== name && !busy) refresh(0);
           setView(name);
         }}>{name}{name === 'Responses' && ' (' + data.form.response_count + ')'}</button>)}
     </nav>
     {view === 'Questions' ? <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,30%)]">
-      <fieldset disabled={busy} className="min-w-0"><QuestionEditor form={form} onChange={v => { setDraft({ ...form, ...v }); setNotice(''); }} /></fieldset>
+      <fieldset disabled={locked} className="min-w-0 space-y-4">
+        <section className={card + ' space-y-3 p-5'}>
+          <label className={label}><span>Paste questions and options</span>
+            <textarea className={field} rows={4} value={pasted} onChange={e => setPasted(e.target.value)}
+              placeholder={'Which shift do you prefer? Morning / Evening / Night\nWhat would make your shift easier?'} /></label>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className={muted}>{pasted.trim().length > MAX_PASTE_LENGTH ? 'Paste up to 16,000 characters at a time.' : 'AI adds editable questions to this form.'}</p>
+            <button type="button" className={primary} disabled={locked || !pasted.trim() || pasted.trim().length > MAX_PASTE_LENGTH} onClick={fillFromText}>
+              <Sparkles size={16} />{filling ? 'Reading questions…' : 'Fill with AI'}</button>
+          </div>
+        </section>
+        <QuestionEditor form={form} onChange={v => { setDraft({ ...form, ...v }); setNotice(''); }} />
+      </fieldset>
       <FormSummary data={data} />
     </div> : view === 'Responses' ? <>
       <button className={button} disabled={busy} onClick={() => refresh(0)}><RefreshCw size={15} />Refresh responses</button>

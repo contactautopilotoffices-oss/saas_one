@@ -56,15 +56,15 @@ export default function HiringRequestsNavLink({ onNavigate, compact = false, rai
     const org = (typeof params?.orgId === 'string' ? params.orgId : '') || property?.organization_id || membership?.org_id || membership?.properties?.find(p => p.organization_id)?.organization_id || '';
     const {canRaise:permitted,canOpen,pending} = useHiringRequestsStatus(org,user?.id);
     if (!permitted && !canOpen && !pending) return null;
-    const label = 'Hiring';
+    const label = 'Recruitment';
 
-    const active = !!pathname && /\/hiring-requests(\/|$)/.test(pathname);
+    const active = !!pathname && /\/recruitment(\/|$)/.test(pathname);
     return (
         <Link
             onClick={() => onNavigate?.()}
             aria-current={active ? 'page' : undefined}
             title={label}
-            href={`/${org}/hiring-requests`}
+            href={`/${org}/recruitment`}
             className={shell ? shellItemClass(active, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
         >
             <Briefcase className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />

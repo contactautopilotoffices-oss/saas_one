@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import {
-    ArrowLeft, BadgeIndianRupee, BarChart3, ChevronsLeft, ClipboardCheck, ClipboardList, DoorOpen, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
+    ArrowLeft, BadgeIndianRupee, BarChart3, CalendarDays, ChevronsLeft, ClipboardCheck, ClipboardList, DoorOpen, FileSpreadsheet, FileText, FolderKanban, LayoutDashboard,
     Layers, Mail, Plus, RefreshCw, Search, Send, Settings2, Users, Sun, Moon,
 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -24,8 +24,8 @@ const RecruitmentDashboardView = lazy(() => import('@/frontend/components/candid
 const DirectorDashboard = lazy(() => import('../DirectorDashboard'));
 const OffersView = lazy(() => import('@/frontend/components/candidates/OffersView'));
 const AuditLog = lazy(() => import('@/frontend/components/candidates/PrivacyControls').then(m => ({ default: m.AuditLog })));
-const HiringManagerCandidates = lazy(() => import('../HiringManagerCandidates'));
-const RequisitionsView = lazy(() => import('../RequisitionsView'));
+const InterviewHistory = lazy(() => import('../HiringInterviews'));
+const HiringRequestsPage = lazy(() => import('../HiringRequestsPage'));
 const ExitManagement = lazy(() => import('@/frontend/components/hr/ExitManagement'));
 const ExitWorkspace = lazy(() => import('@/frontend/components/hr/ExitWorkspace'));
 
@@ -40,7 +40,7 @@ const ExitWorkspace = lazy(() => import('@/frontend/components/hr/ExitWorkspace'
  * button (remembered in this browser). "Search people or roles" lives at its top, with Ctrl+K as a shortcut.
  */
 
-type WorkspaceView = 'home' | 'director' | 'exit-management' | RecruitmentView;
+type WorkspaceView = 'home' | 'director' | 'exit-management' | 'interviews' | RecruitmentView;
 import { useHiringRequestsStatus } from '../HiringRequestsNavLink';
 
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean; director?: boolean };
@@ -48,6 +48,7 @@ const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: 
 
 interface RailItem { id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }
 const EXIT_NAV: RailItem = { id: 'exit-management', label: 'Exit Management', icon: DoorOpen };
+const INTERVIEW_NAV: RailItem = { id: 'interviews', label: 'Interviews', icon: CalendarDays };
 const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
     { title: null, items: [{ id: 'home', label: 'Home', icon: LayoutDashboard }] },
     { title: 'Find', items: [
@@ -57,6 +58,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
     ] },
     { title: 'Hire', items: [
         { id: 'requisitions', label: 'Hiring', icon: ClipboardList },
+        INTERVIEW_NAV,
         { id: 'positions', label: 'Positions', icon: FolderKanban },
         { id: 'pipeline', label: 'Pipeline', icon: Layers },
         { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
@@ -78,14 +80,15 @@ const TITLES: Record<WorkspaceView, string> = {
     director: 'Overview',
     home: 'Recruitment', search: 'Search', requisitions: 'Hiring', positions: 'Positions', pipeline: 'Pipeline',
     offers: 'Offers', onboarding: 'Onboarding', 'exit-management': 'Exit Management', candidates: 'Candidates', resumes: 'Resumes', email: 'Email', outreach: 'Outreach', sheets: 'Sheets',
-    dashboard: 'Reports', settings: 'Settings',
+    dashboard: 'Reports', settings: 'Settings', interviews: 'Interviews',
 };
 
 const DESCRIPTIONS: Record<WorkspaceView, string> = {
     director: 'Hiring decisions and company-wide recruitment.',
     home: 'Your hiring day, at a glance.',
     search: 'Find the right people across your talent pool.',
-    requisitions: 'Hiring requests, interviews and feedback.',
+    requisitions: 'Raise hiring requests and track their approvals.',
+    interviews: 'Review scheduled interviews, scorecards and feedback.',
     positions: 'Every open role. One clear next step.',
     pipeline: 'Keep candidates moving, from application to offer.',
     offers: 'Manage approvals, offers and the journey to joining.',
@@ -187,7 +190,9 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     const exitView = viewParam === 'exit-management';
     // Property-only assignees can open exit links under the exit API's own access checks.
     const access = currentAccess?.access ?? (exitView && currentAccess?.status === 403 ? EXIT_ONLY : null);
+    const interviewId = searchParams?.get('interview') ?? null;
     const view: WorkspaceView = exitView ? 'exit-management'
+        : viewParam === 'interviews' || (viewParam === 'requisitions' && interviewId) ? 'interviews'
         : access?.director && (viewParam === 'director' || (!viewParam && !access.hr)) ? 'director'
         : isView(viewParam) && (viewParam !== 'settings' || access?.configure) ? viewParam : 'home';
     useEffect(() => {
@@ -204,6 +209,8 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
 
     const go = useCallback((next: WorkspaceView) => {
         const url = new URL(window.location.href);
+        if (next !== 'interviews') url.searchParams.delete('interview');
+        if (next !== 'requisitions') url.searchParams.delete('request');
         if (next !== 'exit-management') {
             url.searchParams.delete('exitTab');
             url.searchParams.delete('exitCase');
@@ -250,13 +257,13 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     // who see reports, the reports and offer approvals. The screens themselves are the ones they had before.
     const restricted = !access.hr;
     const section: WorkspaceView | 'audit' = !restricted || exitView || view === 'director' ? view
-        : view === 'offers' && access.reports ? 'offers' : view === 'requisitions' && (access.requests || access.reports)
-            ? 'requisitions' : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
+        : view === 'offers' && access.reports ? 'offers' : (view === 'requisitions' || view === 'interviews') && (access.requests || access.reports)
+            ? view : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
     const shown: WorkspaceView = section === 'audit' ? 'home' : section;
     const hireItems: RailItem[] = [];
     const overview: RailItem = { id: 'director', label: TITLES.director, icon: LayoutDashboard };
     if (access.director) hireItems.push(overview);
-    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring', icon: ClipboardList });
+    if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring', icon: ClipboardList }, INTERVIEW_NAV);
     if (exitView || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(role) || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(membership?.org_role ?? '')) hireItems.push(EXIT_NAV);
     const railGroups: typeof RAIL_GROUPS = restricted
         ? [
@@ -405,13 +412,16 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         {exitTab || exitCase ? <ExitManagement key={`${orgId}:${exitTab}:${exitCase}`} orgId={orgId} initialTab={exitTab} initialCase={exitCase} /> : <ExitWorkspace key={orgId} org={orgId} initialCase={searchParams?.get('case') ?? undefined} />}
                     </Suspense>
                 </Activity>}
+                {section === 'interviews' && <Activity mode={refreshingView === 'interviews' ? 'hidden' : 'visible'}>
+                    <Suspense fallback={<Spinner />}><InterviewHistory key={orgId + (interviewId ?? '')} orgId={orgId} interviewId={interviewId} /></Suspense>
+                </Activity>}
                 {section === 'director' ? <Suspense fallback={<Spinner />}><DirectorDashboard key={orgId} orgId={orgId} refreshVersion={directorRefresh} /></Suspense> : restricted ? (
                     // The screens a manager, department head or approver had before, in the same shell as HR's.
                     <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
                         <Suspense fallback={<Spinner />}>
                         {section === 'dashboard' && <RecruitmentDashboardView orgId={orgId} restricted />}
                         {section === 'offers' && <OffersView orgId={orgId} />}
-                        {section === 'requisitions' && <><RequisitionsView key={orgId} orgId={orgId} mode={access.reports ? 'hr' : 'manager'} allowCreate={canRaise} /><HiringManagerCandidates orgId={orgId} /></>}
+                        {section === 'requisitions' && <HiringRequestsPage key={orgId} orgId={orgId} mode={access.reports ? 'hr' : 'manager'} embedded />}
                         {section === 'audit' && (access.audit ? <AuditLog orgId={orgId} /> : <p className="text-sm text-text-secondary">No recruitment workspace is assigned to this account.</p>)}
                         </Suspense>
                     </Activity>

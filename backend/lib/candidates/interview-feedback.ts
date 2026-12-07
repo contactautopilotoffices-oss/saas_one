@@ -130,7 +130,7 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
         const summary = feedback.notes?.summary || 'No call summary available.';
         const scores = panel.map(c => c.panel_name + ' ' + c.overall + '/5').join(', ');
         const message = [interview.round, scores, summary].filter(Boolean).join(' · ');
-        const path = '/' + org + '/hiring-requests?interview=' + interview.id;
+        const path = '/' + org + '/recruitment?view=interviews&interview=' + interview.id;
         const url = deps.appUrl + path;
         const ai = feedback.analysis;
         const sections = [['Interview', [candidate, role, interview.round, new Date(interview.at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }) + ' IST'].join(' · ')],

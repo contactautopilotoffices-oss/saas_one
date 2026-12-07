@@ -33,7 +33,7 @@ export async function GET(request: Request) {
       departments: auth.access.config.departmentHeads.map((h) => h.department),
       ...(hierarchy ? { hierarchy } : {}),
       requesterDepartment,
-      ...(access.canRaise && {formContext:await loadFormContext(auth.admin,auth.orgId,auth.user.id,requesterDepartment ?? null)}),
+      ...(access.canRaise && {formContext:await loadFormContext(auth.admin,auth.orgId,requesterDepartment ?? null)}),
     };
     return NextResponse.json(body);
   } catch (error) {
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
       employeeDepartment(auth.admin, auth.orgId, auth.user.id),
       readRequisitionJd(input.file),
     ]);
-    const formContext = await loadFormContext(auth.admin,auth.orgId,auth.user.id,requesterDepartment);
+    const formContext = await loadFormContext(auth.admin,auth.orgId,requesterDepartment);
     const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(auth.orgId), deferDelivery: after });
     return NextResponse.json({ requisition: await createRequisition(auth.admin, auth.orgId, by, fields, { notify, hierarchy, requesterDepartment, jd, formContext }) });
   } catch (error) {

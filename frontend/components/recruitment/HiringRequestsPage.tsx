@@ -7,7 +7,6 @@ import ModalPortal from '@/frontend/components/ui/ModalPortal';
 import { Toast } from '@/frontend/components/ui/Toast';
 import type { ApiFailure } from '@/frontend/components/candidates/api';
 import { BTN_SECONDARY, UiProvider } from '@/frontend/components/candidates/ui';
-import HiringManagerCandidates from './HiringManagerCandidates';
 import RequisitionsView from './RequisitionsView';
 
 /*
@@ -38,7 +37,7 @@ export default function HiringRequestsPage({ orgId, embedded = false, mode = 'ma
                     <h1 className="text-2xl font-bold tracking-tight text-text-primary sm:text-3xl">Hiring</h1>
                     {orgId && <button type="button" className={BTN_SECONDARY} onClick={() => setRefreshVersion(n => n + 1)}><RefreshCw className="h-4 w-4" aria-hidden />Refresh</button>}
                 </header></>}
-                {orgId ? <><RequisitionsView key={orgId} orgId={orgId} mode={mode} allowCreate={embedded} refreshVersion={refreshVersion} /><HiringManagerCandidates orgId={orgId} refreshVersion={refreshVersion} /></> : <p className="text-sm text-text-secondary">Open this page from your organisation.</p>}
+                {orgId ? <RequisitionsView key={orgId} orgId={orgId} mode={mode} allowCreate={embedded} refreshVersion={refreshVersion} /> : <p className="text-sm text-text-secondary">Open this page from your organisation.</p>}
             </section>
             <ModalPortal>
                 <Toast key={toast?.id} visible={visible && !!toast} message={toast?.message ?? ''} type={toast?.type ?? 'info'}

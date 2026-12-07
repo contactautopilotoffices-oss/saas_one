@@ -6,7 +6,7 @@ import {
     LayoutDashboard, Users, Ticket, Package, Settings, Menu, GitMerge, Calendar, ShoppingCart, UsersRound, BarChart3,
     FileUp, Bot, CalendarDays, Droplets, Coffee, Sparkles, ClipboardList, ListTodo, Target, TrendingUp,
     BellRing, HelpCircle, Megaphone, Radio, BookOpen, Smartphone, MessageSquarePlus,
-    ShieldCheck, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch, Wallet, Briefcase,
+    ShieldCheck, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch, Wallet,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CapabilityDomain } from '@/frontend/types/rbac';
@@ -254,22 +254,15 @@ export default function DashboardSidebar({
         CRM_NAV_ITEMS.forEach(item => add({ id: `crm-${item.href}`, label: item.label, group: item.group, icon: item.icon, href: item.href, active: isCrmItemActive(item.href) }));
     }
 
-    // 4. Personal modules (internal roles): Petty Cash, Hiring requests, Book Meeting Room, Grievances, Task Manager, AI
+    // 4. Personal modules for internal roles
     if (!isExternalRole) {
-        if (orgId && userRole !== 'client' && userRole !== 'resident') {
-            add({ id: 'hr-exits', label: 'Exit Management', group: 'people', icon: DoorOpen,
-                href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
-            add({ id: 'hr-onboarding', label: 'Onboarding', group: 'people', icon: Briefcase,
-                href: `/${orgId}/hr-onboarding`, active: !!pathname?.endsWith('/hr-onboarding') });
-        }
-        // These two links decide on their own whether to show (capabilities / HR Configs).
         add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
-        // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
-        add({ id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         if (orgId && (isOrgSuperAdmin || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(userRole))) {
             const director = ['director', 'org_super_admin'].includes(membership?.org_role || userRole);
             add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch,
                 href: `/${orgId}/recruitment?view=${director ? 'director' : 'exit-management'}`, beta: director, active: !!pathname?.endsWith('/recruitment') });
+        } else if (!isHrRole && userRole !== 'client' && userRole !== 'resident') {
+            add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         }
 
         // HR and CRM teams book meeting rooms here, without credits

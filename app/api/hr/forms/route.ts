@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { requireCandidateAccess, rateLimited } from '../../candidates/_lib/auth';
-import { definition, PAGE_SIZE, type ManagedForm } from '@/backend/lib/hr-forms/schema';
+import { definition, MAX_PASTE_LENGTH, PAGE_SIZE, type ManagedForm } from '@/backend/lib/hr-forms/schema';
+import { importQuestions } from '@/backend/lib/hr-forms/import-questions';
 import { analyseForm } from '@/backend/lib/hr-forms/overview';
 
 export const maxDuration = 60;
@@ -8,11 +9,13 @@ export const maxDuration = 60;
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
 const fail = (error: string, status: number) => json({ error }, status);
 const columns = 'id,title,status,response_count,updated_at';
-const detailColumns = columns + ',description,questions,version,share_token,overview';
+const detailColumns = columns + ',description,welcome_message,thank_you_message,questions,version,share_token,overview';
 const changes = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), id: z.uuid(), form: definition }),
   z.object({ action: z.literal('save'), id: z.uuid(), version: z.number().int().positive(), status: z.enum(['draft','open','closed']), form: definition }),
   z.object({ action: z.literal('analyse'), id: z.uuid() }),
+  z.object({ action: z.literal('importQuestions'), id: z.uuid(), text: z.string().trim().min(1, 'Paste your questions first.')
+    .max(MAX_PASTE_LENGTH, 'Paste up to 16,000 characters at a time.') }),
 ]);
 
 export async function GET(request: Request) {
@@ -70,6 +73,20 @@ export async function POST(request: Request) {
       .eq('version', change.version).select(detailColumns).maybeSingle();
     if (saved.error) return fail('Could not save the form.', 503);
     return saved.data ? json(saved.data) : fail('The form changed. Reload it before saving.', 409);
+  }
+  if (change.action === 'importQuestions') {
+    const limited = rateLimited('hr-form-import', auth.user.id, { maxRequests: 10, windowMs: 60_000 });
+    if (limited) return limited;
+    const record = await table.select('id').eq('id', change.id).eq('organization_id', auth.orgId).maybeSingle();
+    if (record.error) return fail('Could not load the form.', 503);
+    if (!record.data) return fail('Unknown form.', 404);
+    try {
+      const imported = await importQuestions(change.text);
+      return imported.questions.length || imported.welcome_message || imported.thank_you_message
+        ? json(imported) : fail('Include a form question, welcome message or thank-you message.', 422);
+    } catch {
+      return fail('AI could not read these questions. Try again or paste a smaller section.', 503);
+    }
   }
   const limited = rateLimited('hr-form-analysis', auth.user.id, { maxRequests: 10, windowMs: 60_000 });
   if (limited) return limited;

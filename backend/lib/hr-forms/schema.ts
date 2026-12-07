@@ -6,17 +6,21 @@ export const labels = {
   dropdown: 'Dropdown', scale: 'Linear scale', date: 'Date',
 };
 export const isChoice = (kind: string) => ['choice', 'checkbox', 'dropdown'].includes(kind);
-const questionSchema = z.object({
-  id: z.uuid(), label: z.string().trim().min(1, 'Enter a question.').max(300),
+export const MAX_QUESTIONS = 60;
+export const MAX_PASTE_LENGTH = 16000;
+export const questionContent = z.object({
+  label: z.string().trim().min(1, 'Enter a question.').max(300),
   kind: z.enum(kinds), required: z.boolean(),
   options: z.array(z.string().trim().min(1, 'Enter each option.').max(160)).max(50),
   scaleMax: z.number().int().min(2).max(10),
   lowLabel: z.string().trim().max(80), highLabel: z.string().trim().max(80),
 }).strict().refine(q => !isChoice(q.kind) || (q.options.length >= 2 && new Set(q.options).size === q.options.length),
   'Choice questions need at least two different options and no duplicates.');
+const questionSchema = questionContent.safeExtend({ id: z.uuid() });
 export const definition = z.object({
   title: z.string().trim().min(1, 'Enter a form title.').max(180), description: z.string().trim().max(3000),
-  questions: z.array(questionSchema).min(1, 'Add a question.').max(60)
+  welcome_message: z.string().trim().max(3000).optional(), thank_you_message: z.string().trim().max(3000).optional(),
+  questions: z.array(questionSchema).min(1, 'Add a question.').max(MAX_QUESTIONS)
     .refine(qs => new Set(qs.map(q => q.id)).size === qs.length, 'Duplicate question ID.'),
 });
 export type Question = z.infer<typeof questionSchema>;
@@ -35,6 +39,24 @@ export const PAGE_SIZE = 10;
 export function newQuestion(): Question {
   return { id: crypto.randomUUID(), label: '', kind: 'short', required: false, options: [],
     scaleMax: 5, lowLabel: '', highLabel: '' };
+}
+
+export function addImportedQuestions(form: ManagedForm, imported: Definition): ManagedForm {
+  const messages = { welcome_message: imported.welcome_message || form.welcome_message,
+    thank_you_message: imported.thank_you_message || form.thank_you_message };
+  if (!imported.questions.length) return { ...form, ...messages };
+  const [first] = form.questions;
+  const starter = form.status === 'draft' && !form.response_count && form.questions.length === 1 &&
+    ['', 'Untitled question'].includes(first.label.trim()) && !first.required &&
+    ((first.kind === 'short' && !first.options.length) ||
+      (first.kind === 'choice' && first.options.length === 2 && first.options[0] === 'Option 1' && first.options[1] === 'Option 2'));
+  const existing = starter ? [] : form.questions;
+  if (existing.length + imported.questions.length > MAX_QUESTIONS) {
+    throw Error(`This form has room for ${MAX_QUESTIONS - existing.length} more questions. Paste a smaller section or remove questions first.`);
+  }
+  return { ...form, ...messages, title: form.title.trim() && form.title !== 'Untitled form' ? form.title : imported.title || 'Untitled form',
+    description: form.description.trim() ? form.description : imported.description,
+    questions: [...existing, ...imported.questions] };
 }
 export function optionsFor(q: Question) {
   return q.kind === 'scale' ? Array.from({ length: q.scaleMax }, (_, i) => String(i + 1)) : q.options;

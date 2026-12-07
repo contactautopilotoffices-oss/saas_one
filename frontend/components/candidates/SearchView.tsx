@@ -27,6 +27,7 @@ const CandidateDetails = lazy(() => import('./CandidateDetails'));
 const RecordForm = lazy(() => import('./RecordForm'));
 const PositionDialog = lazy(() => import('./PipelineView').then(m => ({ default: m.PositionDialog })));
 const SavedSearches = lazy(() => import('./PrivacyControls').then(m => ({ default: m.SavedSearches })));
+const RequestMatches = lazy(() => import('../recruitment/RequestMatches'));
 
 function preferLabels(prefer: Preferences): PreferredItem[] {
     const out: PreferredItem[] = [];
@@ -115,8 +116,9 @@ function plainResult(record: CandidateRecord, index: number): SearchResult {
     return { rank: index + 1, record, matchPercent: null, criteria: [], reasons: [], missing: [], summary: record.remark ?? '' };
 }
 
-export default function SearchView({ orgId, dataVersion, onDataChanged, collapseStyle = 'panel', loadPosition = null }: {
+export default function SearchView({ orgId, dataVersion, onDataChanged, collapseStyle = 'panel', loadPosition = null, activeTab = true }: {
     orgId: string; dataVersion: number; onDataChanged: () => void;
+    activeTab?: boolean;
     /** The filters' collapse button follows the host console's sidebar button (owner 2026-11-09). */
     collapseStyle?: PanelToggleVariant;
     /** Owner 2026-11-15: a saved position to load (its filters, preferences and JD); the nonce reopens the same one. */
@@ -142,6 +144,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [positionOpen, setPositionOpen] = useState(false);
     /** The saved position the loaded JD belongs to, if any. */
     const [positionTitle, setPositionTitle] = useState('');
+    const [sharedRequest, setSharedRequest] = useState<string | null>(null);
+    const [showShared, setShowShared] = useState(false);
     /** Per starred chip: how many more candidates the search returns without it (the JD strip's "+N without"). */
     const [withoutCounts, setWithoutCounts] = useState<{ key: string; counts: Record<string, number | null> }>({ key: '', counts: {} });
     const [reading, setReading] = useState(false);
@@ -184,6 +188,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     });
 
     const update = useCallback((patch: Partial<SearchFilters>) => {
+        setSharedRequest(null);
+        setShowShared(false);
         setFilters(f => ({ ...f, ...patch }));
         setPage(1);
         setRanked(null);
@@ -205,6 +211,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     }, [orgId, fieldKey, availability, filtersVisible, resultsSettled]);
 
     useEffect(() => {
+        if (showShared) return;
         const ctrl = new AbortController();
         setListError('');
         setLoading(true);
@@ -225,7 +232,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         return () => { clearTimeout(t); ctrl.abort(); };
         // filterKey stands for filters; dataVersion refetches after an edit, an upload or a delete in another view.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [filterKey, page, orgId, dataVersion, retry, reportError]);
+    }, [filterKey, page, orgId, dataVersion, retry, reportError, showShared]);
 
     // No results: find the one filter whose removal brings back the most candidates.
     const total = list?.key === filterKey ? list.total : null;
@@ -249,6 +256,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     }, [total, filterKey, orgId]);
 
     const clearAll = () => {
+        setSharedRequest(null);
+        setShowShared(false);
         setFilters(f => ({ ...EMPTY_FILTERS, sort: f.sort, expBasis: f.expBasis, salaryBasis: f.salaryBasis, salaryUnit: f.salaryUnit }));
         setPage(1);
         setRanked(null);
@@ -260,6 +269,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     };
 
     const removePreferred = (key: PreferredItem['key']) => {
+        setSharedRequest(null);
+        setShowShared(false);
         setPrefer(p => { const next = { ...p }; delete next[key]; return next; });
         setPreferred(items => items.filter(i => i.key !== key));
         setRanked(null);
@@ -280,13 +291,15 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         setReading(false);
         if (!res.ok) { setJobNote(res.error); if (res.noAccess) reportError(res); return false; }
         if (!res.data.aiParsed) { setJobNote(res.data.notices[0] ?? 'Nothing could be read from that.'); return false; }
-        update(res.data.filters);
+        update(res.data.approvedRequest ? { ...EMPTY_FILTERS, ...res.data.filters } : res.data.filters);
         setPrefer(res.data.prefer);
         setPreferred(res.data.preferred);
         setConflicts(res.data.conflicts ?? []);
         setJobText(res.data.summary);
         setJobFileName(res.data.fileName ?? '');
-        setPositionTitle('');
+        setPositionTitle(res.data.approvedRequest?.title ?? '');
+        setSharedRequest(res.data.approvedRequest?.id ?? null);
+        setShowShared(!!res.data.approvedRequest);
         const from = res.data.fileName ? `from ${res.data.fileName}` : 'from the job description';
         const extra = res.data.notices[0] ? ` ${res.data.notices[0]}` : '';
         setJobNote(`Filled in ${from}. Check the filters and change anything you need.${extra}`);
@@ -309,6 +322,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         setJobText(p.jdText ?? '');
         setJobFileName(p.jdFileName ?? '');
         setPositionTitle(p.title);
+        setSharedRequest(p.status === 'open' ? p.approvedRequisitionId ?? null : null);
+        setShowShared(p.status === 'open' && !!p.approvedRequisitionId);
         setRanked(null);
         setJobNote(`Loaded the position ${p.title}. Check the filters and change anything you need.`);
     };
@@ -347,6 +362,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const nearlyN = starred.length && nearly.key === starredKey ? nearly.n : null;
 
     const rank = async () => {
+        if (sharedRequest) { setShowShared(true); return; }
         setRanking(true);
         setNotices([]);
         const res = await api<SearchResponse>('/api/candidates/rank', { json: { orgId, filters, prefer, jobText } });
@@ -443,11 +459,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
                     <div className="min-w-0">
                         <h2 className="font-display text-[22px] font-bold tracking-[-0.02em] text-text-primary">Build your shortlist</h2>
-                        <p role="status" className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-text-secondary">
+                        {!showShared && <p role="status" className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-text-secondary">
                             <span className="tabular-nums">{total === null ? (listError ? 'Results unavailable' : 'Loading…') : `${formatCount(total)} ${total === 1 ? 'candidate' : 'candidates'}`}</span>
                             {total !== null && starred.length > 0 && <span>· {starred.length === 1 ? 'have the starred keyword' : 'have every starred keyword'}{nearlyN ? ` · ${formatCount(nearlyN)} more have ${starred.length === 2 ? 'one of the two' : 'some of them'}` : ''}</span>}
                             {loading && total !== null && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
-                        </p>
+                        </p>}
                     </div>
                 </header>
                 <KeywordBar bare orgId={orgId} filters={filters} update={update} reading={reading} onReadJob={readJob} jobNote={jobNote} />
@@ -525,6 +541,10 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 </div>
 
                 <section aria-label="Search results" className="min-w-0 flex-1 space-y-3">
+                    {showShared && sharedRequest ? <>
+                        {activeTab && <Suspense fallback={<Spinner />}><RequestMatches key={sharedRequest} org={orgId} id={sharedRequest} /></Suspense>}
+                        <button type="button" className={BTN_SECONDARY} onClick={() => setShowShared(false)}>Show filtered résumés</button>
+                    </> : <>
                     {/* The results bar: the count, the sort, and Rank with AI (it acts on this list). A thin line runs
                         along its top while a changed search is loading. */}
                     <div className={`${PANEL} relative flex flex-wrap items-center justify-between gap-x-3 gap-y-2 overflow-hidden px-3 py-2.5`}>
@@ -557,7 +577,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                 />
                             </div>
                             {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
-                            <button type="button" onClick={() => void rank()} disabled={ranking || !total || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
+                            <button type="button" onClick={() => void rank()} disabled={ranking || (!total && !sharedRequest) || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
                                 {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
                             </button>
                         </div>
@@ -673,9 +693,10 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                             </button>
                         </div>
                     )}
+                    </>}
                 </section>
 
-                {focused && (
+                {!showShared && focused && (
                     <div style={{ flexBasis: QUICK_WIDTH }} className="sticky top-[var(--panel-sticky-top,5rem)] min-w-0 shrink-0 grow-0">
                         <QuickView
                             result={focused}

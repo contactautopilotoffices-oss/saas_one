@@ -7,11 +7,11 @@ import { optionsFor, validateAnswers, type Answers, type Definition, type Public
 import { card, field, primary } from './styles';
 import { formRequest } from './request';
 
-export function RespondentForm({ form, onSubmit }: { form: Definition; onSubmit?: (answers: Answers) => Promise<void> }) {
+export function RespondentForm({ form, onSubmit }: { form: Definition; onSubmit?: (answers: Answers) => Promise<string> }) {
   const [answers, setAnswers] = useState<Answers>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState(false);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
   function change(id: string, value: string | string[]) { setAnswers(current => ({ ...current, [id]: value })); }
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -20,18 +20,19 @@ export function RespondentForm({ form, onSubmit }: { form: Definition; onSubmit?
     setBusy(true);
     try {
       const result = validateAnswers(form.questions, answers);
-      if (onSubmit) await onSubmit(result);
-      setDone(true);
+      setConfirmation(onSubmit ? await onSubmit(result) : form.thank_you_message ?? '');
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not send your answers. Try again.'); }
     finally { setBusy(false); }
   }
-  if (done) return <div role="status" className={card + ' p-7'}><CheckCircle2 className="mb-3 text-primary" />
+  if (confirmation !== null) return <div role="status" className={card + ' p-7'}><CheckCircle2 className="mb-3 text-primary" />
     <h2 className="text-xl font-semibold">{onSubmit ? 'Your response was recorded.' : 'Preview complete'}</h2>
-    <p className="mt-2 text-text-secondary">{onSubmit ? 'Thank you for completing ' + form.title + '.' : 'Preview answers are not saved.'}</p>
+    <p className="mt-2 whitespace-pre-wrap break-words text-text-secondary">{confirmation || 'Thank you for completing ' + form.title + '.'}</p>
+    {!onSubmit && <p className="mt-2 text-sm text-text-secondary">Preview answers are not saved.</p>}
   </div>;
   return <form onSubmit={submit} className="space-y-4">
     <header className={card + ' border-t-4 border-t-[#587e85] p-6'}>
       <h1 className="break-words text-2xl font-bold">{form.title}</h1>
+      {form.welcome_message && <p className="mt-2 whitespace-pre-wrap break-words text-text-primary">{form.welcome_message}</p>}
       {form.description && <p className="mt-2 whitespace-pre-wrap break-words text-text-secondary">{form.description}</p>}
     </header>
     {form.questions.map(q => {
@@ -88,7 +89,8 @@ export function PublicFormPage({ token }: { token: string }) {
       {error ? <p role="alert">{error}</p> : !form ? <p role="status">Loading form…</p> :
         <RespondentForm form={form} onSubmit={async answers => {
           receipt.current ||= crypto.randomUUID();
-          await formRequest(endpoint, { id: receipt.current, version: form.version, answers });
+          const result = await formRequest<{ thank_you_message?: string }>(endpoint, { id: receipt.current, version: form.version, answers });
+          return result.thank_you_message ?? '';
         }} />}
     </div>
   </main>;

@@ -191,7 +191,7 @@ export async function getPosition(client: SupabaseClient, orgId: string, id: str
   if (!data) throw new CandidateActionError(404, "That position no longer exists.");
   const row = data as unknown as Record<string, unknown>;
   const approved = client.from("recruitment_requisitions")
-    .select("role_title, department, location, positions, qualification, required_skills, good_to_have_skills, min_experience_years, max_experience_years, budget_min_ctc, budget_max_ctc")
+    .select("id, role_title, department, location, positions, qualification, required_skills, good_to_have_skills, min_experience_years, max_experience_years, budget_min_ctc, budget_max_ctc")
     .eq("organization_id", orgId).eq("status", "approved").is("deleted_at", null);
   const [counts, names, jds, request] = await Promise.all([
     countsFor(client, orgId, [id]), namesOf(client, assignedRecruiters(row)), jdLinksFor(client, orgId, [id]),
@@ -200,7 +200,7 @@ export async function getPosition(client: SupabaseClient, orgId: string, id: str
   if (request.error && (row.requisition_id || !missingRelation(request.error))) fail("read the approved hiring request", request.error);
   return {
     ...toPosition(row, counts.get(id) ?? emptyCounts(), true, names, outreach.holidays), jd: jds.get(id) ?? null,
-    ...(request.data ? { approvedRequest: approvedPositionInputs(request.data) } : {}),
+    ...(request.data ? { approvedRequisitionId: request.data.id, approvedRequest: approvedPositionInputs(request.data) } : {}),
   };
 }
 

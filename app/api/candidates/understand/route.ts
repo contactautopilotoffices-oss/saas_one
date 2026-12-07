@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { MAX_JD_BYTES, MAX_JD_LENGTH, SEARCH_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { understoodFilters } from "@/backend/lib/candidates/filter-search";
+import { preferredItems, understoodFilters } from "@/backend/lib/candidates/filter-search";
 import { parseQuery } from "@/backend/lib/candidates/query-spec";
 import { CandidateActionError } from "@/backend/lib/candidates/records";
 import { DocumentError, extractText, isSupportedFile } from "@/backend/lib/hr-assistant/extract-text";
@@ -50,6 +50,15 @@ export async function POST(request: Request) {
     // A very long JD is read up to the limit (the requirements come first); the rest is dropped, not refused.
     const cut = text.length > MAX_JD_LENGTH;
     const read = cut ? text.slice(0, MAX_JD_LENGTH) : text;
+    const saved = await auth.admin.rpc("recruitment_matches_for_jd", { p_org: auth.orgId, p_text: read });
+    if (saved.error && !["PGRST202","42883"].includes(saved.error.code)) throw saved.error;
+    if (saved.data?.length > 1)
+      throw new CandidateActionError(409, "Several open positions use this JD. Choose the position under “Start from a role or a saved search”.");
+    const position = saved.data?.[0];
+    if (position) return NextResponse.json({
+      approvedRequest: { id: position.request_id, title: position.title }, summary: read, filters: position.filters,
+      prefer: position.prefer ?? {}, preferred: preferredItems(position.prefer ?? {}), aiParsed: true, notices: [], fileName: body.fileName,
+    });
     const { spec, aiParsed } = await parseQuery(read, new Date().toISOString().slice(0, 10));
     const notices: string[] = [];
     if (!aiParsed) notices.push("The AI couldn't read that just now, so no filters were filled in. Please try again or set them by hand.");
