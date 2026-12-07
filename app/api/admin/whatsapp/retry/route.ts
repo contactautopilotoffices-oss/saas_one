@@ -47,8 +47,8 @@ export async function POST(request: NextRequest) {
             if (campaignName === 'checklist_overdue_alert') campaignName = 'checklist_overdue_alert_v2';
             if (campaignName === 'material_request_created' || campaignName === 'material_request_created_v3') campaignName = 'material_request_created_v4';
             if ((campaignName === 'material_request_created_v4' || campaignName === 'material_request_created_v3') && templateParams.length > 7) templateParams = templateParams.slice(0, 7);
-            if (campaignName === 'comparative_approval_requested_v1' && templateParams.length > 8) templateParams = templateParams.slice(0, 8);
-            if (campaignName === 'comparative_uploaded_info_v1' && templateParams.length > 9) templateParams = templateParams.slice(0, 9);
+            if (campaignName === 'comparative_approval_requested_v1' && templateParams.length > 7) templateParams = templateParams.slice(0, 7);
+            if (campaignName === 'comparative_uploaded_info_v1' && templateParams.length > 8) templateParams = templateParams.slice(0, 8);
             if (campaignName === 'comparative_approved_v1' && templateParams.length > 8) templateParams = templateParams.slice(0, 8);
             if (campaignName === 'comparative_rejected_v1' && templateParams.length > 8) templateParams = templateParams.slice(0, 8);
             if (campaignName === 'material_delivered_v1' && templateParams.length > 7) templateParams = templateParams.slice(0, 7);
