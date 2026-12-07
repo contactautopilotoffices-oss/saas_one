@@ -17,7 +17,7 @@ import { embed as voiceEmbed, health as voiceHealth, identify as voiceIdentify, 
 import { mergeCapture, missingFromCapture, reportedSegments } from '../meetings/capture';
 import {
     LIVE_GIVE_UP_MS, MAX_CALL_RECORDINGS, RECORDER_LEASE_MS, UPLOAD_GRACE_MS, callOutcome, canJoin, missingCallPieces, onlineSetupGaps,
-    parseScheduledFor, recorderDecision, roomNameFor, type CallRecording,
+    parseScheduledFor, recorderDecision, roomNameFor, roomTimeouts, type CallRecording,
     MAX_WAITING, cleanGuestName, decideGuest, guestIdentity, guestPathFor, guestsForStaff, isGuestToken, meetingLinkPath,
     normalizeExternalContacts, type GuestEntry,
 } from '../meetings/online';
@@ -404,6 +404,8 @@ async function main() {
     {
         const id = '11111111-2222-3333-4444-555555555555';
         check('room name is prefixed (never an Ira room)', roomNameFor(id) === `mn-${id}`);
+        check('interviews allow four minutes to rejoin after the last participant leaves', roomTimeouts('interview').departureTimeout === 240);
+        check('ordinary meetings retain the two-minute rejoin window', roomTimeouts().departureTimeout === 120);
         check('browser call audio is a type the speech step accepts', !!meetingAudioExtension('audio/webm;codecs=opus') && !!meetingAudioExtension('audio/mp4'));
 
         const host = 'aaaaaaaa-0000-0000-0000-000000000001', guest = 'aaaaaaaa-0000-0000-0000-000000000002', other = 'aaaaaaaa-0000-0000-0000-000000000003';

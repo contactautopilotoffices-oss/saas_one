@@ -8,7 +8,7 @@ import { MEETING_BUCKET, MeetingError, MeetingService } from './MeetingService';
 import { randomBytes, randomUUID, timingSafeEqual } from 'crypto';
 import {
     MAX_WAITING, RECORDER_LEASE_MS, callOutcome, canJoin, cleanGuestName, decideGuest, guestIdentity, guestPathFor, guestsForStaff,
-    isGuestToken, leaseAlive, missingCallPieces, onlineSetupGaps, recorderDecision, roomNameFor, type GuestEntry, type OnlineState,
+    isGuestToken, leaseAlive, missingCallPieces, onlineSetupGaps, recorderDecision, roomNameFor, roomTimeouts, type GuestEntry, type OnlineState,
 } from './online';
 import type { MeetingSpace } from './visibility';
 
@@ -149,8 +149,7 @@ export class OnlineMeetingService {
         const name = (me?.full_name as string | undefined) || (me?.email as string | undefined) || 'Guest';
         const at = new AccessToken(cfg.apiKey, cfg.apiSecret, { identity: userId, name, ttl: TOKEN_TTL });
         at.addGrant({ roomJoin: true, room: m.online?.room || roomNameFor(id), canPublish: true, canSubscribe: true, canPublishData: true });
-        // A room nobody entered closes after 10 minutes; once the last person leaves it waits 2 minutes for a reconnect.
-        at.roomConfig = new RoomConfiguration({ emptyTimeout: 600, departureTimeout: 120 });
+        at.roomConfig = new RoomConfiguration(roomTimeouts(m.purpose));
         await TaskDatabaseService.logAudit({ eventType: 'meeting_online_join', actorId: userId, details: { meetingId: id, consent: true } });
         return { url: cfg.url, token: await at.toJwt(), identity: userId };
     }
@@ -402,7 +401,7 @@ export class OnlineMeetingService {
         if (!cfg || onlineSetupGaps().length) throw new MeetingError(503, 'Video calls are not ready yet. Please tell the host.', 'NOT_READY');
         const at = new AccessToken(cfg.apiKey, cfg.apiSecret, { identity: guestIdentity(g.id), name: `${g.name} (guest)`, ttl: TOKEN_TTL });
         at.addGrant({ roomJoin: true, room: m.online?.room || roomNameFor(m.id), canPublish: true, canSubscribe: true, canPublishData: false });
-        at.roomConfig = new RoomConfiguration({ emptyTimeout: 600, departureTimeout: 120 });
+        at.roomConfig = new RoomConfiguration(roomTimeouts(m.purpose));
         return { url: cfg.url, token: await at.toJwt() };
     }
 
