@@ -14,6 +14,7 @@ import {
 } from '@/backend/lib/ticketing/alertClassification';
 import { resolveTicketReplyContext } from '@/backend/lib/ticketing/ticketReplyContext';
 import { getTicketLevelAssigneeIds } from '@/backend/lib/hr/levelAssignees';
+import { isTestCrmLead } from '@/backend/lib/crm/testLead';
 
 interface DispatchOptions {
     durableBatch?: boolean;
@@ -1815,11 +1816,7 @@ export const WhatsAppEventProcessor = {
         const leadData = lead || payload;
 
         // Check if this is a test lead / test campaign
-        const isTestLead =
-            (leadData.campaign || '').toLowerCase().includes('test') ||
-            (leadData.company_name || '').toLowerCase().includes('test sandbox') ||
-            leadData.email === 'test@autopilotoffices.com' ||
-            (leadData.contact_number && String(leadData.contact_number).includes('7028232515'));
+        const isTestLead = isTestCrmLead(leadData);
 
         if (isTestLead) {
             console.info(`[WhatsAppEventProcessor] Suppressing sales team WhatsApp broadcast for test lead ${leadId}`);
@@ -1901,11 +1898,7 @@ export const WhatsAppEventProcessor = {
         const leadData = lead || payload;
 
         // Check if this is a test lead / test campaign
-        const isTestLead =
-            (leadData.campaign || '').toLowerCase().includes('test') ||
-            (leadData.company_name || '').toLowerCase().includes('test sandbox') ||
-            leadData.email === 'test@autopilotoffices.com' ||
-            (leadData.contact_number && String(leadData.contact_number).includes('7028232515'));
+        const isTestLead = isTestCrmLead(leadData);
 
         if (isTestLead) {
             console.info(`[WhatsAppEventProcessor] Suppressing sales team WhatsApp assignment broadcast for test lead ${leadId}`);
