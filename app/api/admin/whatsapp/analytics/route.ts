@@ -145,16 +145,16 @@ const APPROVED_META_TEMPLATES_REGISTRY: MetaTemplateSpec[] = [
     {
         campaignName: 'comparative_approval_requested_v1',
         eventKey: 'comparative_approval_requested',
-        paramCount: 8,
+        paramCount: 7,
         description: 'Comparative quote upload pending org super admin approval.',
-        suggestedFix: 'Requires approved Meta campaign "comparative_approval_requested_v1" (8 parameters: 7 body parameters + ticket_id dynamic CTA button).'
+        suggestedFix: 'Requires approved Meta campaign "comparative_approval_requested_v1" (7 body parameters).'
     },
     {
         campaignName: 'comparative_uploaded_info_v1',
         eventKey: 'comparative_uploaded_info',
-        paramCount: 9,
+        paramCount: 8,
         description: 'Informational broadcast of comparative quote submission.',
-        suggestedFix: 'Requires approved Meta campaign "comparative_uploaded_info_v1" (9 parameters: 8 body parameters + ticket_id dynamic CTA button).'
+        suggestedFix: 'Requires approved Meta campaign "comparative_uploaded_info_v1" (8 body parameters).'
     },
     {
         campaignName: 'comparative_approved_v1',
