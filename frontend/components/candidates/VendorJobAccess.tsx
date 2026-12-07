@@ -3,6 +3,19 @@ import { useEffect, useState } from 'react';
 import { api, qs } from './api';
 import { BTN_PRIMARY, BTN_SECONDARY, INPUT, LABEL, WELL } from './ui';
 type Grant = { id: string; agency: string; email: string; active: boolean; shared_jd: string };
+export function CopyVendorLoginLink({ onMessage }: { onMessage: (message: string) => void }) {
+  async function copy() {
+    const link = location.origin + '/recruitment-vendor';
+    try {
+      await navigator.clipboard.writeText(link);
+      onMessage('Portal link copied.');
+    } catch {
+      onMessage(link);
+    }
+  }
+  return <button type="button" className={BTN_SECONDARY} onClick={copy}>Copy vendor login link</button>;
+}
+
 export default function VendorJobAccess({
   orgId,
   id,
@@ -96,20 +109,7 @@ export default function VendorJobAccess({
           <button className={BTN_PRIMARY}>Save vendor access</button>
         </fieldset>
       </form>
-      <button
-        className={BTN_SECONDARY}
-        onClick={async () => {
-          const link = location.origin + '/recruitment-vendor';
-          try {
-            await navigator.clipboard.writeText(link);
-            setMessage('Portal link copied.');
-          } catch {
-            setMessage(link);
-          }
-        }}
-      >
-        Copy vendor login link
-      </button>
+      <CopyVendorLoginLink onMessage={setMessage} />
       <ul>
         {rows.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center gap-2 border-t border-border py-2 text-sm">

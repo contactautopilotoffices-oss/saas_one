@@ -15,6 +15,7 @@ import ApprovalFormSettings from './ApprovalFormSettings';
 import RejectionReasonsSettings from './RejectionReasonsSettings';
 import StagesSettings from './StagesSettings';
 import RecruitmentMailButton from './RecruitmentMailButton';
+import { CopyVendorLoginLink } from './VendorJobAccess';
 import { IssueJobsWatcher } from './IssuesModal';
 import { BTN_SECONDARY, CARD, EASE_PATIENT, EmptyState, Spinner, UiProvider } from './ui';
 
@@ -292,6 +293,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
 
 function RecruitmentSettings({ orgId }: { orgId: string }) {
     const [section, setSection] = useState('stages');
+    const [vendorLinkMessage, setVendorLinkMessage] = useState('');
     const sections = [
         { id: 'stages', title: 'Hiring stages', description: 'Define the journey candidates follow and the rules for each transition.' },
         { id: 'rejections', title: 'Decision reasons', description: 'Give your team consistent reasons for candidate decisions and reporting.' },
@@ -303,6 +305,8 @@ function RecruitmentSettings({ orgId }: { orgId: string }) {
     return <div className="recruitment-workbench">
         <nav className="recruitment-section-nav" aria-label="Recruitment settings">
             {sections.map(item => <button key={item.id} type="button" aria-pressed={section === item.id} onClick={() => setSection(item.id)}>{item.title}</button>)}
+            <CopyVendorLoginLink onMessage={setVendorLinkMessage} />
+            {vendorLinkMessage && <p role="status" className="break-all px-3 text-sm">{vendorLinkMessage}</p>}
         </nav>
         <div className="min-w-0 space-y-5">
             <div className="recruitment-hero"><h2 className="text-xl font-semibold">{current.title}</h2><p className="mt-2 text-sm text-text-secondary">{current.description}</p></div>
