@@ -47,6 +47,7 @@ import { requireInterviewSlot } from "./interview-availability";
 import { addWorkingDays, workingHoursBetween } from "./workdays";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { candidateIdentityIds } from "./identity";
+import { joinerSchema, phoneDigits, type JoinerField } from "./joiner-details";
 import type { DeliveryChannels } from "./candidate-approval-types";
 import { canActAtApprovalLevel, candidateRoleFacts } from "./access";
 import {
@@ -1352,7 +1353,30 @@ async function moveTo(client: SupabaseClient, orgId: string, by: Actor, row: Rec
   }
 }
 
-const ResponseInput = z.object({ response: z.enum(["accepted", "declined"]), reason: z.string().trim().max(2000).optional(), joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
+/**
+ * The handoff fields only the candidate can give that Recruitment does not hold for this offer. Mirrors the sources
+ * recruitment_open_onboarding reads: the candidate, then their application.
+ */
+async function joinerNeeds(client: SupabaseClient, orgId: string, row: Record<string, unknown>): Promise<JoinerField[]> {
+  const [person, application] = await Promise.all([
+    client.from("candidates").select("*").eq("organization_id", orgId).eq("id", row.candidate_id as string).maybeSingle(),
+    row.application_id ? client.from("candidate_applications").select("*").eq("organization_id", orgId).eq("id", row.application_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ]);
+  if (person.error) fail("load the candidate", person.error);
+  if (application.error) fail("load the application", application.error);
+  const p = (person.data ?? {}) as Record<string, unknown>, a = (application.data ?? {}) as Record<string, unknown>;
+  const has = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== "";
+  const mobile = phoneDigits(p.phone as string | null).replace(/^91(\d{10})$/, "$1").length;
+  const needs: JoinerField[] = [];
+  if (!has(p.date_of_birth) && !has(a.date_of_birth)) needs.push("dateOfBirth");
+  if (!has(p.gender)) needs.push("gender");
+  if (mobile < 7 || mobile > 15) needs.push("phone");
+  if (!has(p.current_address)) needs.push("currentAddress");
+  if (!has(a.notice_period_days) && !has(p.notice_period_days)) needs.push("noticePeriodDays");
+  return needs;
+}
+
+const ResponseInput = z.object({ response: z.enum(["accepted", "declined"]), reason: z.string().trim().max(2000).optional(), joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), joiner: z.unknown().optional() });
 
 /** The candidate's answer, recorded by HR: accepted (with the joining date) or declined (with the reason). */
 export async function recordResponse(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps?: FlowDeps): Promise<Offer> {
@@ -1370,10 +1394,23 @@ async function applyResponse(client: SupabaseClient, orgId: string, by: Actor, r
   if (response === "declined" && !parsed.data.reason) throw new CandidateActionError(400, via === "candidate" ? "Please tell us why, in a line." : "Give the reason the offer was declined.");
   const joining = parsed.data.joiningDate ?? (iso(row.joining_date)?.slice(0, 10) ?? null);
   if (response === "accepted" && !joining) throw new CandidateActionError(400, "Give the joining date.");
+  // On the page the candidate fills only the MH2 handoff details Recruitment lacks; HR completes the rest in Onboarding.
+  let joiner: Record<string, unknown> | null = null;
+  if (response === "accepted" && via === "candidate") {
+    const needs = await joinerNeeds(client, orgId, row);
+    if (needs.length) {
+      const details = joinerSchema(needs).safeParse(parsed.data.joiner ?? {});
+      if (!details.success) throw new CandidateActionError(400, details.error.issues[0]?.message ?? "Fill in your personal details.");
+      joiner = details.data;
+    }
+  }
   const now = new Date().toISOString();
   const values: Record<string, unknown> = { status: response, response_at: now, response_reason: parsed.data.reason || null, ...(response === "accepted" ? { joining_date: joining, last_contact_at: now, ...("last_response_at" in row ? { last_response_at: now, unanswered_since: null } : {}) } : {}), updated_at: now };
   const write = (v: Record<string, unknown>) => client.from(OFFERS).update({ ...v, updated_by: by.id }).eq("organization_id", orgId).eq("id", row.id as string).eq("status", "released").select("id");
-  let result = await write("responded_via" in row ? { ...values, responded_via: via } : values);
+  const answered = "responded_via" in row ? { ...values, responded_via: via } : values;
+  let result = await write(joiner ? { ...answered, joiner_details: joiner } : answered);
+  // Before the joiner-details migration is applied the acceptance still saves; HR then completes the details in Onboarding.
+  if (joiner && result.error && /joiner_details/.test(result.error.message ?? "")) result = await write(answered);
   if (result.error && extrasMissing(result.error)) result = await write(values);
   if (result.error) fail("record the answer", result.error);
   if (!(result.data ?? []).length) throw new CandidateActionError(409, "This offer was already answered.");
@@ -1398,6 +1435,8 @@ export interface PublicOffer {
   companyName: string; firstName: string; role: string | null; location: string | null; letter: string; ctc: string; joiningDate: string | null;
   letterFileName?: string | null;
   breakup: ReturnType<typeof breakupGroups>; status: "open" | "accepted" | "declined" | "closed"; answeredAt: string | null;
+  /** While the letter is open: the personal details to ask for on acceptance. Names only, never stored values. */
+  needs?: JoinerField[];
 }
 
 async function offerByToken(client: SupabaseClient, token: string): Promise<Record<string, unknown> | null> {
@@ -1420,16 +1459,17 @@ export async function publicOffer(client: SupabaseClient, token: string): Promis
   const row = await offerByToken(client, token);
   if (!row || !PUBLIC_OFFER_STATUSES.includes(row.status as string)) return null;
   const orgId = row.organization_id as string;
-  const [config, offer, { data: pos }] = await Promise.all([
+  const [config, offer, { data: pos }, needs] = await Promise.all([
     loadRecruitmentConfig(client, orgId),
     toOffers(client, orgId, [row]).then((x) => x[0]),
     row.position_id ? client.from("candidate_positions").select("location").eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null }),
+    row.status === "released" ? joinerNeeds(client, orgId, row) : Promise.resolve(undefined),
   ]);
   return {
     companyName: config.outreach.companyName, firstName: firstName(offer.candidateName), role: offer.positionTitle, location: (pos as { location?: string | null } | null)?.location ?? null,
     letter: (row.letter as string | null) ?? "", letterFileName: offer.letterFileName, ctc: lpa(offer.proposedCtc), joiningDate: offer.joiningDate, breakup: breakupGroups(offer.breakup, config.outreach.offer),
     status: row.status === "released" ? "open" : row.status === "declined" ? "declined" : row.status === "accepted" || row.status === "joined" ? "accepted" : "closed",
-    answeredAt: iso(row.response_at),
+    answeredAt: iso(row.response_at), ...(needs ? { needs } : {}),
   };
 }
 
@@ -1437,13 +1477,13 @@ export async function publicOffer(client: SupabaseClient, token: string): Promis
 export async function respondOnPage(client: SupabaseClient, token: string, body: unknown, deps?: FlowDeps): Promise<{ status: "accepted" | "declined" }> {
   const row = await offerByToken(client, token);
   if (!row) throw new CandidateActionError(404, "This letter is no longer open.");
-  const b = (body ?? {}) as { response?: unknown; reason?: unknown };
+  const b = (body ?? {}) as { response?: unknown; reason?: unknown; joiner?: unknown };
   const response = b.response === "accepted" || b.response === "declined" ? b.response : null;
   if (!response) throw new CandidateActionError(400, "Accept or decline?");
   const reason = typeof b.reason === "string" ? b.reason.trim().slice(0, 1000) : "";
   const { data: person } = await client.from("candidates").select("full_name").eq("id", row.candidate_id as string).maybeSingle();
   const by: Actor = { id: null as unknown as string, name: `${(person as { full_name?: string | null } | null)?.full_name ?? "The candidate"} (letter-of-intent page)` };
-  await applyResponse(client, row.organization_id as string, by, row, { response, ...(reason ? { reason } : {}) }, "candidate", deps);
+  await applyResponse(client, row.organization_id as string, by, row, { response, ...(reason ? { reason } : {}), ...(response === "accepted" ? { joiner: b.joiner } : {}) }, "candidate", deps);
   return { status: response };
 }
 

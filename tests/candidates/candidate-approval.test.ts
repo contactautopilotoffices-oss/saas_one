@@ -330,7 +330,7 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
       await db.query("update recruitment_offers set status='declined', response_reason='Accepted another position' where id=$1", [offer.id]);
       assert.equal((await db.query<{ stage: string }>('select stage from candidate_position_members where id=$1', [member.id])).rows[0].stage, 'backout');
     } finally { await db.exec('rollback'); }
-    await respondOnPage(client, loiToken, { response: 'accepted' }, deps);
+    await respondOnPage(client, loiToken, { response: 'accepted', joiner: { dateOfBirth: '1995-01-20', gender: 'Male', currentAddress: '4 Hill View, Bandra West, Mumbai', phone: '9820011224', noticePeriodDays: 15 } }, deps);
     assert.equal((await overview()).stageName, 'Offer Letter');
     assert.deepEqual((await overview()).offerLetter, { offerId: offer.id, fileName: null, emailState: null, emailedAt: null });
     const mail = { email: 'candidate@example.test', subject: 'Your Engineer offer letter', message: 'Please review the attached offer letter.' };

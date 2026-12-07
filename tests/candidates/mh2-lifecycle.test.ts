@@ -14,7 +14,7 @@ import {
 } from '../../backend/lib/candidates/onboarding-documents';
 import { deliverWorkflowNotice } from '../../backend/lib/candidates/onboarding-workflow';
 import { deliverDocumentMail } from '../../backend/lib/candidates/onboarding-document-mail';
-import { respondOnPage, retryHandover } from '../../backend/lib/candidates/hiring';
+import { publicOffer, respondOnPage, retryHandover } from '../../backend/lib/candidates/hiring';
 import { createPosition } from '../../backend/lib/candidates/positions';
 import { createRecord } from '../../backend/lib/candidates/records';
 
@@ -351,16 +351,24 @@ test('runs MH2 from an accepted LOI or manual handoff through joining, probation
         "insert into recruitment_offers(id,organization_id,candidate_id,position_id,requisition_id,proposed_ctc,status,joining_date,public_token,created_by,released_at) values($1,$2,$3,$4,$5,700000,'released','2024-07-01',$6,$7,now())",
         [offer, org, record.candidateId, role.id, req.id, token, ops],
       );
-      assert.deepEqual(await respondOnPage(client, token, { response: 'accepted' }, deps), {
+      // A candidate added with only a name and email: the page asks for every detail only they can give.
+      assert.deepEqual((await publicOffer(client, token))?.needs, ['dateOfBirth', 'gender', 'phone', 'currentAddress', 'noticePeriodDays']);
+      const joiner = { dateOfBirth: '1994-03-09', gender: 'Prefer not to say', phone: '+91 91234 56' + suffix.slice(-3), currentAddress: '21 Marine Drive, Churchgate, Mumbai', permanentAddress: '7 Temple Road, Nashik', noticePeriodDays: '30' };
+      assert.deepEqual(await respondOnPage(client, token, { response: 'accepted', joiner }, deps), {
         status: 'accepted',
       });
       const [pending] =
-        (await db.query<{ id: string; case_id: string | null; revision: number; issues: string[] }>(
+        (await db.query<{ id: string; case_id: string | null; revision: number; issues: string[]; profile: Record<string, string> }>(
           'select * from mh2_intakes where offer_id=$1',
           [offer],
         )).rows;
       assert.equal(pending.case_id, null);
-      assert.ok(pending.issues.includes('address'));
+      // The candidate's own details reach the handoff, so HR is only asked for what Recruitment lacks.
+      for (const field of ['dob', 'gender', 'phone', 'address', 'noticeServed', 'valid mobile']) assert.ok(!pending.issues.includes(field), field);
+      assert.deepEqual(
+        [pending.profile.dob, pending.profile.gender, pending.profile.phone, pending.profile.address, pending.profile.permanentAddress, pending.profile.noticeServed],
+        [joiner.dateOfBirth, joiner.gender, joiner.phone, joiner.currentAddress, joiner.permanentAddress, joiner.noticePeriodDays],
+      );
       const completed =
         (await db.query<{ v: { id: string } }>('select mh2_update_intake($1,$2,$3,$4,$5,null) v', [
           org,
