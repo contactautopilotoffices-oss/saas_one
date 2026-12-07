@@ -26,7 +26,7 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
     let timer: ReturnType<typeof setTimeout>;
     const read = async () => {
       const response = await api<MatchOverview>(
-        '/api/recruitment/requisitions/' + id + '/matches' + qs({ orgId: org, page, channel }),
+        '/api/recruitment/matches/' + id + qs({ orgId: org, page, channel }),
         { signal: ctrl.signal, timeoutMs: 15000 },
       );
       if (ctrl.signal.aborted) return;
@@ -54,7 +54,7 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
     if (busy || !data) return;
     setBusy(true);
     setMessage('');
-    const r = await api('/api/recruitment/requisitions/' + id + '/matches' + qs({ orgId: org }), {
+    const r = await api('/api/recruitment/matches/' + id + qs({ orgId: org }), {
       method: 'POST', json: { action, candidateId, revision: data.job?.revision ?? null, ...(action === 'rerun' ? {} : {channel}) },
     });
     if (!r.ok) setMessage(r.error);

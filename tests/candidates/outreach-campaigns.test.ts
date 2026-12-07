@@ -354,6 +354,7 @@ describe("job application form and outreach", () => {
     await db.query('insert into recruitment_match_candidates(requisition_id,candidate_id,application_id,score,reviewed) values($1,$2,$3,99,true)',[req,outside.candidateId,outside.id]);
     await db.exec(readFileSync('supabase/migrations/20261130000003_recruitment_search_performance.sql','utf8'));
     await db.exec(readFileSync('supabase/migrations/20261207000004_recruitment_filtered_matches.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261207000008_recruitment_position_matches.sql','utf8'));
     const {rankMatchBatch,sendRequestMatches,matchOverview,restartRequestMatches}=await import('../../backend/lib/candidates/request-matches');
     const overview = () => matchOverview(client, ORG, req, 0);
     assert.equal((await overview()).job?.status, 'queued');
@@ -467,6 +468,41 @@ describe("job application form and outreach", () => {
     await assert.rejects(restartRequestMatches(client,ORG,req,(await overview()).job!.revision),/open position/);
     await db.query("update candidate_positions set status='open' where id=$1",[positionId]);
 
+  });
+  it("ranks a standalone position on demand and sends only to selected matches above 80", async () => {
+    const { matchOverview, rankMatchBatch, restartRequestMatches, sendRequestMatches } = await import("../../backend/lib/candidates/request-matches");
+    const { id } = await createPosition(client, ORG, ME, { title: "Lighting Specialist", location: "Pune" });
+    const applicant = { role: "Lighting Specialist", location: "Pune" };
+    const pick = await add({ ...applicant, fullName: "Selected Applicant", phone: "9876523101" });
+    const boundary = await add({ ...applicant, fullName: "Boundary Applicant", phone: "9876523102" });
+    const other = await add({ ...applicant, fullName: "Other Match", phone: "9876523103" });
+    const read = () => matchOverview(client, ORG, id, 0);
+    assert.equal((await read()).job, null);
+    await assert.rejects(restartRequestMatches(client, USER, id, null), /open position/);
+    await restartRequestMatches(client, ORG, id, null);
+    const legacyClaim = await client.rpc("recruitment_claim_filtered_matches", { p_lease: USER, p_request: id });
+    assert.deepEqual(legacyClaim.data, [], "older workers only claim requisition jobs");
+    await rankMatchBatch(client, id, async (_query, _spec, records) => ({
+      aiRanked: true, model: "test", results: records.map((record, i) => ({
+        rank: i + 1, record, matchPercent: record.id === boundary.id ? 80 : 81, criteria: [], reasons: [], missing: [], summary: "",
+      })),
+    }));
+    const shortlist = await read();
+    assert.deepEqual(shortlist.rows.map(row => row.id).sort(), [pick.candidateId, other.candidateId].sort());
+    assert.equal(shortlist.unsent, 2);
+    assert.equal((await db.query("select id from recruitment_outreach_campaigns where position_id=$1", [id])).rows.length, 0);
+    const revision = shortlist.job!.revision;
+    await assert.rejects(sendRequestMatches(client, ORG, id, ME, { candidateId: boundary.candidateId, revision }), /No eligible/);
+    const campaign = await sendRequestMatches(client, ORG, id, ME, { candidateId: pick.candidateId, revision });
+    assert.deepEqual((await campaignSends(client, ORG, campaign)).map(row => [row.candidateId, row.channel]), [[pick.candidateId, "whatsapp"]]);
+    const details = await getCampaign(client, ORG, campaign);
+    assert.equal(details.positionId, id);
+    assert.equal(details.requisitionId, null);
+    await processCampaign(client, ORG, campaign, senders);
+    assert.equal((await read()).rows.find(row => row.id === pick.candidateId)?.deliveries.whatsapp?.status, "sent");
+    await assert.rejects(sendRequestMatches(client, ORG, id, ME, { candidateId: pick.candidateId }), /No eligible/);
+    await db.query("update candidate_positions set status='closed' where id=$1", [id]);
+    await assert.rejects(sendRequestMatches(client, ORG, id, ME, { candidateId: other.candidateId }), /open position/);
   });
   it("pages a large search in SQL and queues every matching person exactly once", async () => {
     await db.exec("do $$ begin if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if; end $$");
