@@ -48,7 +48,7 @@ async function verifyHiring(browser, port, screenshots) {
        analysis:id==='filed'?{summary:'The candidate gave specific examples of managing vendors and controlling costs.',
         overallSentiment:'Positive',interestLevel:'High',suggestedNextStep:'Explore budget ownership in the next round.'}:null} :
       {interviews:[card,future,submitted]};
-    } else if(u.pathname.endsWith('/matches')){
+    } else if(u.pathname==='/api/recruitment/matches/request-1'){
      if(route.request().method()==='GET' && failMatchesOnce) {
        failMatchesOnce=false;
        return route.fulfill({status:503,json:{error:'Could not load candidate matches'}});
@@ -65,6 +65,12 @@ async function verifyHiring(browser, port, screenshots) {
          rows:[{id:'person-1',applicationId:'application-1',name:'Ananya Rao',score:94,unsent:!delivery,resendable:delivery==='sent',
            deliveries:Object.fromEntries(channels.map(c=>[c,{status:delivery}]))}]};
      }
+    } else if(u.pathname==='/api/recruitment/matches/position-2'){
+      data={open:true,positionId:'position-2',job:null,due:false,progress:{reviewed:0,total:0},rows:[],total:0,unsent:0,resendable:0};
+      if(route.request().method()==='POST') {
+        assert.deepEqual(route.request().postDataJSON(),{action:'rerun',revision:null});
+        data={queued:true};
+      }
     } else if(u.pathname.endsWith('/application-1')){
       data={record:{id:'application-1',candidateId:'person-1',fullName:'Ananya Rao',status:'new',location:'Mumbai',email:'ananya@example.test',
         phone:null,sheetId:null,role:'Manager',currentInhand:null,expectedInhand:null,totalExpMonths:null,relevantExpMonths:null,noticePeriodDays:null,deletedAt:null}};
@@ -74,7 +80,8 @@ async function verifyHiring(browser, port, screenshots) {
     else if(u.pathname.endsWith('/positions/position-1')) data={position:{id:request.positionId,title:request.roleTitle,status:'open',approvedRequisitionId:request.id,filters:{},prefer:{},jdText:'Manage workplace operations.'}};
     else if(u.pathname.endsWith('/positions')) {
       data={positions:[{id:'position-1',title:request.roleTitle,approvedRequisitionId:request.id,department:'Operations',location:'Mumbai',status:'open',
-        daysOpen:3,targetDays:30,inPipeline:0,openings:1,closedAt:null,counts:{},filters:{},prefer:{},budgetMaxInhand:null}]};
+        daysOpen:3,targetDays:30,inPipeline:0,openings:1,closedAt:null,counts:{},filters:{},prefer:{},budgetMaxInhand:null,matchId:request.id},
+        {id:'position-2',title:'Standalone Designer',status:'open',daysOpen:1,targetDays:30,openings:1,counts:{},filters:{},prefer:{},matchId:'position-2'}]};
     } else if(u.pathname.endsWith('/recruiters')) {data={people:[]};
     } else if(u.pathname.endsWith('/requisitions')) {
       if(saved) await refresh.promise;
@@ -162,6 +169,11 @@ async function verifyHiring(browser, port, screenshots) {
    ranking=false;
    delivery='sent';
    await page.goto('http://127.0.0.1:'+port+'/test-org/recruitment?view=positions');
+   await page.getByRole('button',{name:'AI ranking for Standalone Designer'}).click();
+   const standalone = page.getByRole('dialog',{name:'Standalone Designer'});
+   await standalone.getByRole('button',{name:'Run AI analysis'}).click();
+   await standalone.getByText('AI analysis queued.').waitFor();
+   await page.keyboard.press('Escape');
    await page.getByRole('button',{name:'Open requisition for '+request.roleTitle}).click();
    const matches=page.getByRole('region',{name:'Candidate matches'});
    await matches.getByText('94%',{exact:true}).waitFor();

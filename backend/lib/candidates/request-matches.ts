@@ -16,7 +16,7 @@ const jobs = 'recruitment_match_jobs',
 
 export async function rankMatchBatch(client: SupabaseClient, requestId?: string, rank = rerank) {
   const lease = randomUUID();
-  const claim = await client.rpc('recruitment_claim_filtered_matches', { p_lease: lease, p_request: requestId ?? null });
+  const claim = await client.rpc('recruitment_claim_filtered_matches', { p_lease: lease, p_request: requestId ?? null, p_include_standalone: true });
   if (claim.error) throw claim.error;
   const job = claim.data?.[0];
   if (!job) return false;
@@ -43,7 +43,7 @@ export async function rankMatchBatch(client: SupabaseClient, requestId?: string,
       const retry = await client
         .from(jobs)
         .update({ last_error: 'Opening the approved position will retry automatically.' })
-        .eq('requisition_id', job.requisition_id)
+        .eq('match_id', job.match_id)
         .eq('lease', lease);
       if (retry.error) throw retry.error;
       return false;
@@ -64,7 +64,7 @@ export async function rankMatchBatch(client: SupabaseClient, requestId?: string,
     }
     if (!prepared) {
       const pool = await client.rpc('recruitment_prepare_filtered_matches', {
-        ...searchMatchArgs(job.organization_id, filters), p_request: job.requisition_id, p_lease: lease,
+        ...searchMatchArgs(job.organization_id, filters), p_request: job.match_id, p_lease: lease,
       });
       if (pool.error) throw pool.error;
       if (!pool.data) return false;
@@ -73,7 +73,7 @@ export async function rankMatchBatch(client: SupabaseClient, requestId?: string,
     const batch = await client
       .from(matches)
       .select('candidate_id,application_id')
-      .eq('requisition_id', job.requisition_id)
+      .eq('requisition_id', job.match_id)
       .eq('reviewed', false)
       .order('candidate_id')
       .limit(job.status === 'queued' ? 8 : 20);
@@ -126,13 +126,13 @@ export async function rankMatchBatch(client: SupabaseClient, requestId?: string,
     if (!prepared) {
       // A failed search is not an empty shortlist. Keep the job queued for the next lease.
       const retry = await client.from(jobs).update({ last_error: issue })
-        .eq('requisition_id', job.requisition_id).eq('lease', lease);
+        .eq('match_id', job.match_id).eq('lease', lease);
       if (retry.error) throw retry.error;
       return false;
     }
   }
   const save = await client.rpc('recruitment_finish_match_batch', {
-    p_request: job.requisition_id,
+    p_request: job.match_id,
     p_lease: lease,
     p_results: results,
     p_error: issue,
@@ -146,7 +146,7 @@ export async function matchOverview(client: SupabaseClient, org: string, id: str
     p_org: org, p_request: id, p_page: page, p_channels: channel === 'both' ? ['whatsapp','email'] : [channel],
   });
   if (error) throw error;
-  if (!data) throw new CandidateActionError(404, 'Approved hiring request not found.');
+  if (!data) throw new CandidateActionError(404, 'Matching position not found.');
   return data;
 }
 

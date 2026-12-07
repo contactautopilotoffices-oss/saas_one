@@ -44,6 +44,7 @@ export const PRIORITY_LABELS: Record<PositionPriority, string> = {
 };
 
 export interface Position {
+  matchId?: string;
   approvedRequisitionId?: string;
   id: string;
   title: string;
