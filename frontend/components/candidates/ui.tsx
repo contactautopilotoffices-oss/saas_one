@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown, Copy, LoaderCircle, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, LoaderCircle, Star, X } from 'lucide-react';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
 import { STATUS_LABELS, RECORD_STATUSES, type RecordStatus } from '@/backend/lib/candidates/types';
 import { STATUS_DOT } from './format';
@@ -40,7 +40,7 @@ import type { ApiFailure } from './api';
 
 export const EASE_PATIENT = [0.19, 1, 0.22, 1] as const;
 
-export const CARD = 'rounded-2xl bg-surface shadow-[var(--w-shadow)]';
+export const CARD = 'recruitment-card rounded-2xl bg-surface shadow-[var(--w-shadow)]';
 export const CARD_HOVER = 'transition-shadow duration-[360ms] ease-[var(--w-ease-patient)] hover:shadow-[var(--w-shadow-hover)]';
 export const OVERLAY = 'bg-surface shadow-[0_0_0_1px_rgba(0,0,0,0.08),var(--w-shadow-drag)]';
 export const WELL = 'rounded-xl bg-surface-elevated';
@@ -52,9 +52,9 @@ export const NUM_MD = 'font-display text-base font-medium leading-[1.4] tabular-
 export const NUM_SM = 'font-display text-sm font-medium leading-[1.4] tabular-nums';
 
 export const BTN_PRIMARY =
-    'inline-flex h-10 shrink-0 items-center justify-center gap-x-2 gap-y-2 rounded-xl bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50';
+    'recruitment-primary inline-flex h-10 shrink-0 items-center justify-center gap-x-2 gap-y-2 rounded-xl bg-primary px-4 text-sm font-bold text-white transition-colors hover:bg-primary-dark disabled:cursor-not-allowed disabled:opacity-50';
 export const BTN_SECONDARY =
-    'inline-flex h-10 shrink-0 items-center justify-center gap-x-2 gap-y-2 rounded-xl bg-surface px-4 text-sm font-bold text-text-primary shadow-[var(--w-shadow)] transition-shadow duration-[360ms] ease-[var(--w-ease-patient)] hover:shadow-[var(--w-shadow-hover)] disabled:cursor-not-allowed disabled:opacity-50';
+    'recruitment-secondary inline-flex h-10 shrink-0 items-center justify-center gap-x-2 gap-y-2 rounded-xl bg-surface px-4 text-sm font-bold text-text-primary shadow-[var(--w-shadow)] transition-shadow duration-[360ms] ease-[var(--w-ease-patient)] hover:shadow-[var(--w-shadow-hover)] disabled:cursor-not-allowed disabled:opacity-50';
 export const BTN_GHOST =
     'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50';
 export const BTN_DANGER_GHOST =
@@ -64,7 +64,7 @@ export const BTN_DANGER_GHOST =
  * own width, for a select or a date that sits beside others (adding `w-auto` to INPUT does not win over its `w-full`).
  */
 export const FIELD =
-    'h-10 min-w-0 rounded-xl border border-border bg-surface px-3 text-base text-text-primary outline-none transition-colors placeholder:text-text-tertiary focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60 sm:text-sm';
+    'recruitment-field h-10 min-w-0 rounded-xl border border-border bg-surface px-3 text-base text-text-primary outline-none transition-colors placeholder:text-text-tertiary focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-60 sm:text-sm';
 export const INPUT = `w-full ${FIELD}`;
 
 /* ------------------------------------------------------------------------------------------------------------------ */
@@ -176,8 +176,8 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: keyof typeo
  * (never the status colours as a fill, never amber as a text colour).
  */
 const TAG_TONE = {
-    success: 'bg-success/15 text-emerald-800',
-    info: 'bg-info/10 text-blue-800',
+    success: 'bg-success/15 text-green-800',
+    info: 'bg-info/10 text-blue-800 dark:text-blue-200',
     warn: 'bg-warning/15 text-amber-800',
     neutral: 'bg-muted text-text-secondary',
 } as const;
@@ -193,6 +193,19 @@ export function Tag({ tone = 'neutral', icon: Icon, title, children }: {
     );
 }
 
+/**
+ * Owner 2026-11-25: the panel's average rating for a person (1 to 5, from the submitted scorecards). Nothing when no
+ * scorecard is in yet, so an unrated person never reads as a zero.
+ */
+export function ScoreTag({ score }: { score: { overall: number; scorecards: number } | null | undefined }) {
+    if (!score) return null;
+    return (
+        <Tag tone="warn" icon={Star} title={`Average of ${score.scorecards} ${score.scorecards === 1 ? 'scorecard' : 'scorecards'}, out of 5`}>
+            <span className="tabular-nums">{score.overall.toFixed(1)}</span> overall
+        </Tag>
+    );
+}
+
 /** Text with the search keywords marked (the brand's sand tint; the weight change is the second cue). */
 export function Marked({ parts }: { parts: { text: string; hit?: true }[] }) {
     return (
@@ -205,13 +218,21 @@ export function Marked({ parts }: { parts: { text: string; hit?: true }[] }) {
 }
 
 /** Closes on Escape. */
-function useEscape(open: boolean, onClose: () => void) {
+function useEscape<T extends HTMLElement>(open: boolean, onClose: () => void) {
+    const panel = useRef<T>(null);
     useEffect(() => {
         if (!open) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+            if (dialogs.item(dialogs.length - 1) !== panel.current) return;
+            e.preventDefault();
+            onClose();
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [open, onClose]);
+    return panel;
 }
 
 /** Centred dialog. Below sm it docks to the bottom edge as a sheet. */
@@ -221,7 +242,7 @@ export function Dialog({
     open: boolean; onClose: () => void; title: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode;
     footer?: React.ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl'; labelId: string;
 }) {
-    useEscape(open, onClose);
+    const panel = useEscape<HTMLDivElement>(open, onClose);
     const width = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl' }[size];
     return (
         <ModalPortal>
@@ -234,10 +255,10 @@ export function Dialog({
                         onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
                     >
                         <motion.div
-                            role="dialog" aria-modal="true" aria-labelledby={labelId}
+                            ref={panel} role="dialog" aria-modal="true" aria-labelledby={labelId}
                             initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}
                             transition={{ duration: 0.22, ease: EASE_PATIENT }}
-                            className={`${OVERLAY} flex max-h-[calc(92dvh/var(--app-zoom,1))] w-full flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl ${width}`}
+                            className={`${OVERLAY} flex max-h-[calc(92dvh/var(--app-zoom,1))] w-full flex-col overflow-hidden rounded-t-3xl sm:rounded-[24px] ${width}`}
                         >
                             <div className="flex items-start gap-x-3 gap-y-3 px-4 pb-2 pt-4 sm:px-6 sm:pt-6">
                                 <div className="min-w-0 flex-1">
@@ -249,7 +270,7 @@ export function Dialog({
                                 </button>
                             </div>
                             {children && <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-2 sm:px-6">{children}</div>}
-                            {footer && <div className="flex flex-col-reverse gap-x-2 gap-y-2 border-t border-border-subtle px-4 py-3 sm:flex-row sm:justify-end sm:px-6 sm:py-4">{footer}</div>}
+                            {footer && <div className="recruitment-dialog-actions flex flex-wrap justify-end gap-2 border-t border-border-subtle px-4 py-3 sm:px-6 sm:py-4">{footer}</div>}
                         </motion.div>
                     </motion.div>
                 )}
@@ -276,10 +297,11 @@ function saveDrawerWidth(storeKey: string, width: number) {
  * for the resume beside the details; its body does not scroll, so each pane inside can scroll on its own.
  */
 export function Drawer({
-    open, onClose, title, children, footer, labelId, wide = false, subtitle, header, panelClassName = '', resize,
+    open, onClose, title, children, footer, labelId, wide = false, subtitle, header, panelClassName = '', resize, closeOnEscape = true,
 }: {
     open: boolean; onClose: () => void; title: React.ReactNode; children: React.ReactNode; footer?: React.ReactNode; labelId: string;
     wide?: boolean; subtitle?: React.ReactNode;
+    closeOnEscape?: boolean;
     /** Owner 2026-11-15: a whole header block (avatar, tags, actions) in place of the title line; the title stays for the screen reader. */
     header?: React.ReactNode;
     /** Extra classes on the panel, e.g. a width. */
@@ -290,7 +312,7 @@ export function Drawer({
      */
     resize?: { storeKey: string; initial: number; min: number };
 }) {
-    useEscape(open, onClose);
+    const panel = useEscape<HTMLElement>(open && closeOnEscape, onClose);
     const [width, setWidth] = useState(() => (resize ? readDrawerWidth(resize) : 0));
     const dragRef = useRef<{ x: number; width: number; max: number } | null>(null);
     const maxWidth = () => Math.max(resize?.min ?? 0, window.innerWidth - 64);
@@ -332,6 +354,7 @@ export function Drawer({
                         onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
                     >
                         <motion.aside
+                            ref={panel}
                             role="dialog" aria-modal="true" aria-labelledby={labelId}
                             initial={{ x: 48, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 48, opacity: 0 }}
                             transition={{ duration: 0.36, ease: EASE_PATIENT }}
@@ -558,7 +581,7 @@ export function Stat({ label, value, hint }: { label: string; value: React.React
 
 export function EmptyState({ icon: Icon, title, children }: { icon: React.ComponentType<{ className?: string }>; title: string; children?: React.ReactNode }) {
     return (
-        <div className="flex flex-col items-center px-4 py-14 text-center">
+        <div className="recruitment-empty flex flex-col items-center px-4 py-14 text-center">
             <span className={`${WELL} mb-4 inline-flex h-12 w-12 items-center justify-center`}>
                 <Icon className="h-6 w-6 text-text-tertiary" />
             </span>

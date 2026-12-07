@@ -1,3 +1,4 @@
+import {SHEET_FIELDS} from './sheet-fields';
 /**
  * Candidate Search: the shapes shared by the API routes (app/api/candidates) and the Tech console tab
  * (frontend/components/candidates). Type-only, plus a few constant lists, so client components can import it.
@@ -10,29 +11,20 @@
 
 import type { SearchFilters } from "./filters";
 import type { InferableField } from "./infer";
+import type { OutreachSettings } from "./outreach-settings";
+import type { ApprovalFormField } from "./candidate-approval-types";
+import type { CtcField } from "./ctc-calculator";
 import type { Preferences } from "./query-spec";
 import type { SnippetPart } from "./snippet";
+import type { Stage } from "./stage-list";
 
 // Positions and their pipelines (owner 2026-11-15; the logic is in positions.ts, which is server-only: these constants
 // and shapes live here so the client components can import them without pulling the model transport in).
-export const FLOW_STAGES = ["sourced", "screening", "shortlisted", "interview", "offer", "joined"] as const;
-export const SIDE_STAGES = ["on_hold", "not_responding", "rejected", "others"] as const;
-export const STAGES = [...FLOW_STAGES, ...SIDE_STAGES] as const;
-export type Stage = (typeof STAGES)[number];
-export const STAGE_LABELS: Record<Stage, string> = {
-  sourced: "Sourced",
-  screening: "Screening",
-  shortlisted: "Shortlisted",
-  interview: "Interview",
-  offer: "Offer",
-  joined: "Joined",
-  on_hold: "On hold",
-  not_responding: "Not responding",
-  rejected: "Rejected",
-  others: "Others",
-};
-/** Stages a person must explain with a remark when they move someone there. */
-export const STAGE_REMARK_REQUIRED: readonly Stage[] = ["others"];
+// Owner 2026-11-19: the stages are a list HR edits (Recruitment -> Configurations); see stage-list.ts.
+export {
+  DEFAULT_STAGES, LEGACY_STAGES, STAGE_KIND_HINTS, STAGE_KIND_LABELS, STAGE_KINDS, STAGE_TONES,
+  type Stage, type StageDef, type StageKind, type StageList, type StageTone,
+} from "./stage-list";
 
 export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contract", "internship"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -52,6 +44,7 @@ export const PRIORITY_LABELS: Record<PositionPriority, string> = {
 };
 
 export interface Position {
+  approvedRequisitionId?: string;
   id: string;
   title: string;
   department: string | null;
@@ -59,6 +52,11 @@ export interface Position {
   jdFileName: string | null;
   /** Only on a single position (get), not on the list. */
   jdText?: string | null;
+  /** Approved fields the JD reader must leave alone. Only on a single position. */
+  approvedRequest?: { openings: number; hasEducation: boolean; hasExperience: boolean; hasSkills: boolean; hasBudget: boolean;
+    scope?: { title: string; department: string | null; location: string | null }; requiredSkills?: string[]; goodToHaveSkills?: string[];
+    education?: string | null; expMinYears?: number | null; expMaxYears?: number | null };
+  interviewRounds?: string[];
   filters: Partial<SearchFilters>;
   prefer: Preferences;
   status: "open" | "closed";
@@ -76,6 +74,9 @@ export interface Position {
   budgetMaxInhand: number | null;
   /** The role in 2–3 sentences, from the JD and edited by HR. */
   summary: string | null;
+  /** Owner 2026-11-21: who recruits for it (null: nobody assigned yet; a role opened from a hiring request starts so). */
+  recruiterId?: string | null;
+  recruiterIds?: string[];
   /** The recruiter's name (the person who saved it, unless changed); null when unknown. */
   recruiterName: string | null;
   createdAt: string;
@@ -86,6 +87,8 @@ export interface Position {
   counts: Record<Stage, number>;
   /** The library JD it was opened from (owner 2026-11-17); null when none, absent before migration 20261117000002. */
   jd?: PositionJd | null;
+  /** Interviews held for it (status 'done'; owner 2026-11-25). Listed positions only; absent before the hiring-flow migration. */
+  interviewsDone?: number;
 }
 
 /**
@@ -167,6 +170,8 @@ export interface PositionReadResponse {
   notices: string[];
 }
 
+export type StageNotification = { whatsapp: boolean; emailTemplateId: string | null };
+
 export interface PositionMember {
   id: string;
   positionId: string;
@@ -178,8 +183,22 @@ export interface PositionMember {
   stageChangedByName: string | null;
   remark: string | null;
   addedAt: string;
+  /** Set when this move advanced past screening without a saved note. */
+  screeningNoteMissing?: boolean;
   /** The person's record, when the record they were added from still exists. */
   record: CandidateRecord | null;
+  /**
+   * Owner 2026-11-25: the panel's ratings for this person in this position, from the submitted scorecards (overall,
+   * 1 to 5) of their interviews for it. Null when no scorecard is in yet; absent where the list does not load them.
+   */
+  score?: MemberScore | null;
+}
+
+/** The average overall rating (1 to 5, one decimal), across all rounds and per round, and how many scorecards it is from. */
+export interface MemberScore {
+  overall: number;
+  scorecards: number;
+  rounds: { round: string; overall: number; scorecards: number }[];
 }
 
 export const RECORD_STATUSES = [
@@ -189,6 +208,8 @@ export const RECORD_STATUSES = [
   "interview",
   "on_hold",
   "not_responding",
+  "offered",
+  "declined",
   "rejected",
   "joined",
   // Owner 2026-11-15: anything the list above does not cover; the app requires a remark saying what (migration 20261115000002).
@@ -203,13 +224,15 @@ export const STATUS_LABELS: Record<RecordStatus, string> = {
   interview: "Interview",
   on_hold: "On hold",
   not_responding: "Not responding",
+  offered: "Offered",
+  declined: "Declined",
   rejected: "Rejected",
   joined: "Joined",
   others: "Others",
 };
 
 /** Statuses a person must explain with a remark when they choose them. */
-export const REMARK_REQUIRED_STATUSES: readonly RecordStatus[] = ["others"];
+export const REMARK_REQUIRED_STATUSES: readonly RecordStatus[] = ["others", "rejected"];
 
 /** Why a person was blacklisted (owner 2026-11-15); the dropdown's fixed list, so reports stay usable. */
 export const BLACKLIST_REASONS = ["did_not_join", "misconduct", "false_information", "asked_not_to_contact", "other"] as const;
@@ -235,7 +258,17 @@ export const TOP_N_MIN = 1;
 export const TOP_N_MAX = 30;
 export const TOP_N_DEFAULT = 10;
 
-export interface CandidateRecord {
+export interface CandidateProfileFields {
+  customFields?: import("./ingestion-fields").AdditionalFields;
+  alternatePhone?: string | null; state?: string | null; willingToRelocate?: boolean | null;
+  certifications?: string[]; dateOfBirth?: string | null; lastWorkingDay?: string | null;
+  currentAnnualCtc?: number | null; expectedAnnualCtc?: number | null; legacyNotes?: string | null;
+}
+
+export interface CandidateRecord extends CandidateProfileFields {
+  updatedByName?: string;
+  incomplete?: boolean; lastContactedAt?: string | null;
+  trackerValues?: Record<string, string> | null;
   /** The record (candidate_applications) id. */
   id: string;
   candidateId: string;
@@ -258,6 +291,7 @@ export interface CandidateRecord {
   /** The role the candidate was sourced FOR (owner 2026-11-02). */
   role: string | null;
   candidateSource: string | null;
+  hasJobApplication?: boolean;
   /** YYYY-MM-DD */
   sourcingDate: string | null;
   relevantExpMonths: number | null;
@@ -342,7 +376,7 @@ export interface PastCompany {
 }
 
 /** Body of POST /api/candidates and PATCH /api/candidates/[id]. On PATCH every field is optional. */
-export interface CandidateInput {
+export interface CandidateInput extends CandidateProfileFields {
   fullName: string;
   email?: string | null;
   phone?: string | null;
@@ -376,7 +410,12 @@ export interface CandidateListResponse {
   total: number;
   page: number;
   pageSize: number;
+  canRemoveData?: boolean;
+  pendingRemovalIds?: string[];
 }
+
+export const ARCHIVE_ERASURE_BATCH = 10;
+export type ArchiveErasureResult = { recordId: string; error?: string };
 
 export type SheetStatus = "importing" | "ready" | "failed";
 
@@ -605,6 +644,22 @@ export interface SearchResponse {
   searchId: string | null;
 }
 
+export type MatchChannel = "whatsapp" | "email" | "both";
+export interface MatchOverview {
+  open: boolean;
+  positionId: string | null;
+  due: boolean;
+  job: { status: string; revision: string; last_error: string | null } | null;
+  progress: { reviewed: number; total: number };
+  unsent: number;
+  resendable: number;
+  total: number;
+  rows: {
+    id: string; applicationId: string; name: string; score: number; unsent: boolean; resendable: boolean;
+    deliveries: Partial<Record<"whatsapp" | "email", { status: string | null; reason: string | null }>>;
+  }[];
+}
+
 /** POST /api/candidates/reindex: the Sheets page's quiet nudge to the background worker (always 200). */
 // Resume files (owner 2026-11-07, phase 1) --------------------------------------------------------------------------------
 
@@ -671,6 +726,9 @@ export interface ResumeFile {
   /** Where the upload said it came from (owner 2026-11-16); null when it did not say. */
   sourceKind: SourceKind | null;
   sourceName: string | null;
+  referrerId?: string | null;
+  /** HR-assigned role for this resume, separate from the current job title. */
+  sourcedRole?: string | null;
   /** 'pending': a second CV for this person, waiting for HR (Update the CV or delete it); 'updated': HR made it the CV. */
   duplicateState: "pending" | "updated" | null;
   /** Filled for a pending duplicate. */
@@ -679,6 +737,7 @@ export interface ResumeFile {
 
 export interface ResumeFilesResponse {
   files: ResumeFile[];
+  referralName?: string | null;
   total: number;
   page: number;
   pageSize: number;
@@ -905,11 +964,16 @@ export interface PreparedCall {
 
 // Outreach (owner 2026-11-16, mockup board 7; migration 20261116000003) --------------------------------------------------
 
-export const OUTREACH_KINDS = ["shortlisted", "not_shortlisted"] as const;
-export type OutreachKind = (typeof OUTREACH_KINDS)[number];
+// Owner 2026-11-19: "stage_update" is the editable message (fixed opening and closing, HR's text in the middle) sent
+// for the stage the person is in; the first two are the earlier fixed messages, kept for the history.
+export const OUTREACH_KINDS = ["shortlisted", "not_shortlisted", "stage_update"] as const;
+export type OutreachKind = (typeof OUTREACH_KINDS)[number] | "interview_invite";
 export const OUTREACH_KIND_LABELS: Record<OutreachKind, string> = {
   shortlisted: "Shortlisted",
   not_shortlisted: "Not shortlisted",
+  stage_update: "Stage update",
+  // Owner 2026-11-19: sent by "Schedule interview" (interviews.ts), not by the Send panel.
+  interview_invite: "Interview invite",
 };
 
 /** What the Send panel shows before anyone clicks Send (GET /api/candidates/outreach/preview). */
@@ -925,9 +989,11 @@ export interface OutreachPreview {
   phoneMasked: string | null;
   /** The template (= AiSensy campaign) that would be used. */
   campaign: string;
-  /** The message as the candidate would read it, with the name and role filled in. */
+  /** The message as the candidate would read it, with the name and role filled in (and the default middle text). */
   message: string;
   footer: string;
+  /** Owner 2026-11-19, a stage update: the fixed parts around HR's text, and the stage's default text. */
+  stageUpdate?: { stageKey: string; stageName: string; opening: string; closing: string; defaultText: string } | null;
   checks: {
     notBlacklisted: boolean;
     phoneValid: boolean;
@@ -947,7 +1013,7 @@ export interface OutreachPreview {
 // Where an upload came from, and "already in the database" (owner 2026-11-16; migration 20261116000004) ------------------
 
 export const SOURCE_KINDS = ["own", "naukri", "portal", "vendor"] as const;
-export type SourceKind = (typeof SOURCE_KINDS)[number];
+export type SourceKind = string;
 export const SOURCE_KIND_LABELS: Record<SourceKind, string> = {
   own: "Our own search",
   naukri: "Naukri",
@@ -975,8 +1041,8 @@ export interface ResumeRepeat {
 /** Optional on every upload: who sent these resumes or this sheet. */
 export interface UploadSource {
   kind: SourceKind | null;
-  /** The vendor's or portal's name. */
   name: string | null;
+  referrerId?: string | null;
 }
 
 /**
@@ -1008,12 +1074,94 @@ export interface OutreachRecord {
   error: string | null;
   byName: string | null;
   at: string;
+  /** Owner 2026-11-19, a stage update: the stage it was for and the text HR sent (null for the fixed messages). */
+  stageKey?: string | null;
+  message?: string | null;
+}
+
+// Interviews (owner 2026-11-19, HRMS meeting: "video meeting link generation"; migration 20261119000002) ---------------
+
+// Owner 2026-11-19: "hybrid mode is not required".
+export const INTERVIEW_MODES = ["online", "in_person"] as const;
+export type InterviewMode = (typeof INTERVIEW_MODES)[number];
+export const INTERVIEW_MODE_LABELS: Record<InterviewMode, string> = {
+  online: "Online (video call)",
+  in_person: "In person",
+};
+
+/** One interview scheduled for a candidate (GET /api/candidates/interviews), newest first. */
+export interface InterviewAnalysis {
+  id: string;
+  round: CallRound | null;
+  status: CallStatus;
+  error: string | null;
+  language: string | null;
+  durationSeconds: number | null;
+  result: CallInsights | null;
+  appliedFacts: { key: CallFactKey; at: string; byName: string | null }[];
+  model: string | null;
+  tokensIn: number | null;
+  tokensOut: number | null;
+}
+
+export interface Interview {
+  kind?: "salary";
+  /** The history entry's id. */
+  id: string;
+  positionId: string | null;
+  positionTitle: string | null;
+  round: string | null;
+  /** India time, as the form gave it: "2026-11-21T11:00". */
+  at: string;
+  /** online / in_person; older entries may say video / phone. */
+  mode: string | null;
+  venue: string | null;
+  interviewers: string | null;
+  interviewerIds?: string[];
+  note: string | null;
+  /** The meeting: an online interview's video call (with its one link for everyone), or an in-person interview's recording. */
+  meetingId: string | null;
+  joinUrl: string | null;
+  /** The meeting as it is now: scheduled, live, the notes being written, ready (with the notes), failed. */
+  meeting: { status: string; summary: { summary: string; decisions: string[]; openQuestions: string[] } | null } | null;
+  /** Structured Call Insights (sentiment, answer verdicts, concerns, red flags, facts) once analysed. */
+  analysis?: InterviewAnalysis | null;
+  byName: string | null;
+  createdAt: string;
+  /** The follow-up's id (the interview as filed by migration 20261121000003); null for one booked before it. */
+  followUpId?: string | null;
+  /** Owner 2026-11-21 (migration 20261121000003): done, no-show, cancelled; "scheduled" before it or until marked. */
+  status?: InterviewStatus;
+  statusReason?: string | null;
+  /** The panel's scorecards (HR sees all of them). */
+  scorecards?: Scorecard[];
+  /** Owner 2026-11-24: the candidate's answer on the interview page (will they attend), and why not. */
+  rsvp?: "yes" | "no" | null;
+  rsvpNote?: string | null;
+}
+
+export type ScorecardInterview = Pick<Interview, "positionId" | "positionTitle" | "round" | "at" | "status"> & { scorecards: Scorecard[] };
+
+/** What scheduling sent, for the form to say. */
+export interface InterviewSend {
+  to: "candidate" | "interviewer" | "manager";
+  channel: "whatsapp" | "email";
+  name: string;
+  ok: boolean;
+  /** Why not, in plain words. */
+  note: string | null;
 }
 
 // Manpower requisitions (owner 2026-11-17; migration 20261117000003). Stages 1 and 2 of the Recruitment Module spec. ---
 
 export const REQUISITION_STATUSES = ["draft", "submitted", "on_hold", "sent_back", "approved", "rejected", "withdrawn"] as const;
 export type RequisitionStatus = (typeof REQUISITION_STATUSES)[number];
+
+export function experienceText(min?: number | null, max?: number | null): string {
+  if (min != null && max != null) return `${min}–${max} years`;
+  if (min != null) return `${min}+ years`;
+  return max != null ? `Up to ${max} years` : "";
+}
 export const REQUISITION_STATUS_LABELS: Record<RequisitionStatus, string> = {
   draft: "Draft",
   submitted: "Awaiting approval",
@@ -1023,30 +1171,77 @@ export const REQUISITION_STATUS_LABELS: Record<RequisitionStatus, string> = {
   rejected: "Rejected",
   withdrawn: "Withdrawn",
 };
+/** The configured approver slots (HR Head, Director), used by requisitions and offers alike. */
 export const APPROVAL_LEVELS = ["hr_head", "director"] as const;
 export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
-export const APPROVAL_LEVEL_LABELS: Record<ApprovalLevel, string> = { hr_head: "HR Head", director: "Director" };
+/**
+ * Owner 2026-11-24: a hiring request goes to its department head first ("hod"), then the HR Head, then (out of plan or
+ * above the CTC level) the Director. Offers keep HR Head → Director only.
+ */
+export const REQUISITION_LEVELS = ["manager", "hod", ...APPROVAL_LEVELS] as const;
+export type RequisitionLevel = (typeof REQUISITION_LEVELS)[number];
+export const APPROVAL_LEVEL_LABELS: Record<RequisitionLevel, string> = { manager: "Reporting manager", hod: "Department head", hr_head: "HR Head", director: "Director" };
+/** Owner 2026-11-24: hours the department head has before the request passes to the HR Head on its own. */
+export const HOD_DECISION_HOURS = 48;
 export const REQUEST_TYPES = ["new", "replacement"] as const;
 export type RequestType = (typeof REQUEST_TYPES)[number];
 /** Stage 2: Approve, Reject with reason, Send back for change, Put on hold (and Resume from hold). */
 export const REQUISITION_DECISIONS = ["approve", "reject", "send_back", "hold", "resume"] as const;
 export type RequisitionDecision = (typeof REQUISITION_DECISIONS)[number];
 
-/** Settings -> Notifications -> Recruitment in the Tech dashboard (organization_settings.recruitment_config). */
+/** Recruitment -> Configurations, "Hiring request approvals" (owner 2026-11-20; organization_settings.recruitment_config). */
 export interface RecruitmentConfig {
   hrHead: { userId: string | null; backupUserId: string | null };
   director: { userId: string | null; backupUserId: string | null };
+  hrReviewerIds?: string[];
+  requisitionApprovers?: Pick<RecruitmentConfig, "hrHead" | "director">;
   /** Rupees per year (CTC). A request whose top budget is above this also needs the Director. null = never on pay alone. */
   directorCtcLevel: number | null;
   /** Days to fill a role opened from an approved request. */
   targetDays: number;
+  /**
+   * Owner 2026-11-20: who may raise a hiring request (they get "Hiring requests" in their sidebar). Set by the Tech
+   * team and admins in the Tech dashboard's HR Configs tab: roles, and people one by one.
+   * Nobody until set.
+   */
+  raisers: { roles: string[]; userIds: string[] };
+  /**
+   * Owner 2026-11-21: the department heads (the spec's "Department head: see own department's requisitions and status;
+   * endorse requisitions"). A head sees the requests raised for their department and may endorse them; endorsing does
+   * not approve anything. Set in the Tech dashboard's HR Configs tab. Departments match ignoring case.
+   */
+  departmentHeads: { department: string; userId: string }[];
+  /** Owner 2026-11-21: the rejection reasons HR picks from (Recruitment -> Configurations). */
+  rejectionReasons: string[];
+  /** Owner 2026-11-21: the offer letter template ({{candidate_name}}, {{role}}, {{ctc}}, {{joining_date}}, …). Empty: the default. */
+  offerLetter: string;
+  candidateApprovalForm?: ApprovalFormField[];
+  ctcForm?: CtcField[];
+  /**
+   * Owner 2026-11-24: the company hierarchy for the request form's dropdowns: each department and its designations, kept
+   * in the Tech dashboard → HR Configs. Empty: the form uses the employee master (departments and designations of the
+   * active employees). A role not in the list is raised under "Others".
+   */
+  hierarchy: { department: string; designations: string[] }[];
+  /** Owner 2026-11-24: the job application form, the outreach templates and automatic outreach (outreach-settings.ts). */
+  outreach: OutreachSettings;
+}
+
+/** The request form's dropdowns, and where they came from. */
+export interface RequisitionHierarchy {
+  departments: { department: string; designations: string[] }[];
+  source: "configured" | "employee_master";
 }
 
 export interface Requisition {
+  formDetails?: import("./request-form").RequestDetails | null;
+  fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
-  currentLevel: ApprovalLevel | null;
+  canDecide?: boolean;
+  approvalRoute?: { reviewedBy?: Partial<Record<RequisitionLevel,string>>; hrReviewerIds?: string[]; manager: string | null; hod: string | null; hrHead: RecruitmentConfig["hrHead"]; director: RecruitmentConfig["director"] } | null;
+  currentLevel: RequisitionLevel | null;
   currentApproverId: string | null;
   currentApproverName: string | null;
   levelEnteredAt: string | null;
@@ -1060,11 +1255,22 @@ export interface Requisition {
   budgetMinCtc: number | null;
   budgetMaxCtc: number | null;
   requiredSkills: string[];
+  goodToHaveSkills?: string[];
+  jdText?: string | null;
   minExperienceYears: number | null;
+  maxExperienceYears?: number | null;
+  jdFileName?: string | null;
+  requestedInPlan?: boolean | null;
   qualification: string | null;
   targetJoiningDate: string | null;
   justification: string | null;
   reportingManager: string | null;
+  /** Owner 2026-11-24: can someone already in the company fill it (null: not answered yet). */
+  internalMobility: boolean | null;
+  /** Owner 2026-11-24: where the role sits in the current structure. */
+  structureNote: string | null;
+  /** Owner 2026-11-24: the role title was typed under "Others", not picked from the department's designations. */
+  roleIsNew: boolean;
   inPlan: boolean | null;
   needsDirector: boolean;
   holdSince: string | null;
@@ -1079,14 +1285,25 @@ export interface Requisition {
   updatedAt: string;
   /** Days since it was submitted (until decided). */
   ageDays: number;
+  approvalSlaDays?: number;
+  approvalOverdue?: boolean;
+  headcountCheck?: { inPlan: boolean; openings: number; used: number; requested: number } | null;
   /** Stage 1: the last requisition for the same role title, when there was one. */
   previous?: { id: string; requisitionNo: string | null; status: RequisitionStatus; createdAt: string } | null;
+  /** The tracker's "candidates in pipeline": people in the position opened from it (null before it is approved). */
+  pipelineCount?: number | null;
+  /** Owner 2026-11-21: the department heads who endorsed it, newest first. */
+  endorsedBy?: string[];
 }
 
 export interface RequisitionApproval {
   id: string;
-  level: ApprovalLevel | null;
-  action: "submitted" | "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn" | "position_opened";
+  level: RequisitionLevel | null;
+  /**
+   * "endorsed" by a department head and "still_needed" (the raiser, while on hold) need migration 20261121000001;
+   * "escalated" (the department head did not decide in 48 h, so it passed to the HR Head) needs 20261124000001.
+   */
+  action: "edited" | "submitted" | "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn" | "position_opened" | "endorsed" | "still_needed" | "escalated";
   inPlan: boolean | null;
   reason: string | null;
   byName: string | null;
@@ -1096,17 +1313,35 @@ export interface RequisitionApproval {
 
 /** What the signed-in person may do with requisitions. */
 export interface RequisitionAccess {
+  headcountPlanEnabled?: boolean;
+  canOpenPosition?: boolean;
+  canContactMatches?: boolean;
+  holidays?: string[];
+  hodDecisionHours?: number;
   /** HR roles and admins: see every request. */
   seesAll: boolean;
-  /** The levels this person approves at (primary or backup). */
-  approverLevels: ApprovalLevel[];
-  /** The approvers are set in Settings (a request cannot be submitted until they are). */
+  /** The levels this person approves at (primary or backup; "hod" when they head a department). */
+  approverLevels: RequisitionLevel[];
+  eligibleLevels?: RequisitionLevel[];
+  /** The approvers are set in Recruitment -> Configurations (a request cannot be submitted until they are). */
   configured: boolean;
+  /** Owner 2026-11-20: this person may raise a hiring request (set in the Tech dashboard). */
+  canRaise?: boolean;
+  /** Owner 2026-11-21: the departments this person heads (lower case): they see those requests and may endorse them. */
+  headOf?: string[];
+  /** The signed-in person (a department head's "Your decision" is the requests waiting on them by name). */
+  userId?: string;
 }
 
 export interface RequisitionListResponse {
+  formContext?: import("./request-form").FormContext;
   requisitions: Requisition[];
   access: RequisitionAccess;
+  /** Owner 2026-11-21: the departments that have a head (the form suggests them, so the head sees the request). */
+  departments?: string[];
+  /** Owner 2026-11-24: the form's department and role dropdowns. */
+  hierarchy?: RequisitionHierarchy;
+  requesterDepartment?: string | null;
 }
 export interface RequisitionResponse {
   requisition: Requisition;
@@ -1115,4 +1350,303 @@ export interface RequisitionResponse {
   /** The signed-in person may decide on it now (it waits at their level, and they did not raise it). */
   canDecide: boolean;
   canEdit: boolean;
+  departmentEditor?: {context: import("./request-form").FormContext; hierarchy:RequisitionHierarchy};
+  /** Owner 2026-11-20: only the person who raised it may withdraw it, while it is still open (HR only follows it). */
+  canWithdraw?: boolean;
+  /** Owner 2026-11-21: the caller heads the request's department, it waits on the approvers, and they have not endorsed it. */
+  canEndorse?: boolean;
+  /** Owner 2026-11-21 (spec A24): the raiser may confirm a request on hold is still needed. */
+  canConfirmNeeded?: boolean;
+}
+
+// Connected trackers (owner 2026-11-21; HRMS meeting item 5; migration 20261121000002). A Google Sheet or Excel file,
+// by its share link, synced one way into the app: rows into the candidate database, statuses onto pipeline stages. ---
+
+/** The candidate fields a tracker column can fill (the sheet upload's fields). */
+export const TRACKER_FIELDS = Object.keys(SHEET_FIELDS) as [keyof typeof SHEET_FIELDS,...(keyof typeof SHEET_FIELDS)[]];
+export type TrackerField = (typeof TRACKER_FIELDS)[number];
+export type TrackerColumnTarget = TrackerField | "extra" | null;
+export const TRACKER_FIELD_LABELS: Record<TrackerField,string> = {...SHEET_FIELDS};
+export const TRACKER_SYNC_EVERY = ["hourly", "daily", "manual"] as const;
+export type TrackerSyncEvery = (typeof TRACKER_SYNC_EVERY)[number];
+export const TRACKER_SYNC_LABELS: Record<TrackerSyncEvery, string> = { hourly: "Every hour", daily: "Once a day", manual: "Manual (preview before import)" };
+
+/** What a sync did, for the card and the history. */
+export interface TrackerSyncSummary {
+  rowsRead: number;
+  rowsChanged: number;
+  rowsUnchanged: number;
+  rowsSkipped: number;
+  recordsAdded: number;
+  recordsUpdated: number;
+  stageMoves: number;
+  /** Rows whose stage move waits for the next sync (time ran out, or it failed: see `notes`). */
+  stagePending: number;
+  /** Roles with a mapped status but no open position of that title. */
+  rolesWithoutPosition: string[];
+  notes: string[];
+  /** Owner 2026-11-21: rows repeating another row's person and role (the last is used and flagged for review). */
+  duplicateRows?: number;
+  /** "Amit Babu (BMS Operator): rows 4, 12", up to 10. */
+  duplicates?: string[];
+  /** Imported rows whose person the app already had from another sheet or by hand (flagged "already in the database"). */
+  alreadyInDatabase?: number;
+}
+
+export interface TrackerConnection {
+  id: string;
+  name: string;
+  sourceUrl: string;
+  sourceKind: "google_sheet" | "excel_link";
+  tabName: string;
+  headerRow: number;
+  columnMap: Record<string, TrackerColumnTarget>;
+  statusColumn: string | null;
+  statusMap: Record<string, string>;
+  syncEvery: TrackerSyncEvery;
+  active: boolean;
+  sheetId: string | null;
+  syncing: boolean;
+  lastSyncedAt: string | null;
+  lastOk: boolean | null;
+  lastError: string | null;
+  lastSummary: TrackerSyncSummary | null;
+  createdAt: string;
+  reviewedAt: string | null;
+  skippedKeys: string[];
+}
+
+/** Reading a link before saving: its tabs, and the chosen tab's header row, columns and values. */
+export interface TrackerPreview {
+  sourceKind: "google_sheet" | "excel_link";
+  tabs: string[];
+  tab: string;
+  headerRow: number;
+  headers: string[];
+  /** The app's guess for each column (the sheet upload's matching). */
+  guess: Record<string, TrackerField | null>;
+  /** A guess at the column holding the stage, when one looks like it. */
+  statusColumnGuess: string | null;
+  /** The first value seen in each column, for the person to check the matching. */
+  examples: Record<string, string>;
+  rowCount: number;
+  /** How many header rows the tab has (a tracker that starts its columns again lower down has more than one). */
+  blocks: number;
+  /** Each column's distinct values (up to 60; columns with more are left out), for matching statuses to stages. */
+  distinct: Record<string, string[]>;
+}
+
+export interface TrackerImportRow {
+  cleaned?: import("./parse-sheet").CleanRow|null;
+  rowNumber: number;
+  key: string | null;
+  name: string;
+  role: string | null;
+  raw: Record<string, string>;
+  outcome: "new" | "existing" | "unchanged" | "duplicate" | "invalid";
+  issues: string[];
+  selected: boolean;
+  changes: { field: string; before: string | number | null; after: string | number | null }[];
+  stage: string | null;
+}
+
+export interface TrackerImportPreview {
+  token: string;
+  headers: string[];
+  rows: TrackerImportRow[];
+  newCandidates: number;
+  existingCandidates: number;
+  changedRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+}
+
+// The hiring flow after booking (owner 2026-11-21; migration 20261121000003): interview follow-up, scorecards, the
+// offer, joining, the dashboard. ------------------------------------------------------------------------------------
+
+export const INTERVIEW_STATUSES = ["scheduled", "done", "no_show", "cancelled"] as const;
+export type InterviewStatus = (typeof INTERVIEW_STATUSES)[number];
+export const INTERVIEW_STATUS_LABELS: Record<InterviewStatus, string> = { scheduled: "Scheduled", done: "Done", no_show: "No-show", cancelled: "Cancelled" };
+
+/** The skills a scorecard rates 1-5 (owner 2026-11-21, defaults). */
+export const SCORECARD_SKILLS = ["Technical skill", "Communication", "Attitude", "Relevant experience"] as const;
+export const RECOMMENDATIONS = ["proceed", "hold", "reject"] as const;
+export type Recommendation = (typeof RECOMMENDATIONS)[number];
+export const RECOMMENDATION_LABELS: Record<Recommendation, string> = { proceed: "Proceed", hold: "Hold", reject: "Reject" };
+
+export interface Scorecard {
+  id: string;
+  interviewId: string;
+  panelName: string | null;
+  ratings: Record<string, number>;
+  overall: number | null;
+  recommendation: Recommendation | null;
+  comments: string | null;
+  submittedAt: string | null;
+}
+
+export const OFFER_STATUSES = ["pending", "approved", "rejected", "released", "accepted", "declined", "joined", "dropped", "withdrawn"] as const;
+export type OfferStatus = (typeof OFFER_STATUSES)[number];
+export const OFFER_STATUS_LABELS: Record<OfferStatus, string> = {
+  pending: "Awaiting approval", approved: "Approved: ready to release", rejected: "Not approved", released: "Released: awaiting answer",
+  accepted: "Accepted: joining", declined: "Declined", joined: "Joined", dropped: "Dropped before joining", withdrawn: "Withdrawn",
+};
+
+export interface Offer {
+  id: string;
+  candidateId: string;
+  candidateName: string;
+  applicationId: string | null;
+  positionId: string | null;
+  positionTitle: string | null;
+  requisitionNo: string | null;
+  /** Rupees per year (CTC). */
+  proposedCtc: number;
+  bandMin: number | null;
+  bandMax: number | null;
+  /** How far above the band's top, in percent (null when within it or no band). */
+  variancePct: number | null;
+  breakup: Record<string, number>;
+  joiningDate: string | null;
+  status: OfferStatus;
+  /** Owner 2026-11-24: the hiring manager (who raised the request) approves the annexure first. */
+  approvalRevision?: number;
+  releaseFromProfile?: boolean;
+  managedLoi?: boolean;
+  currentLevel: "hiring_manager" | "hod" | "hr_head" | "director" | null;
+  currentApproverName: string | null;
+  needsDirector: boolean;
+  letter: string | null;
+  letterFileName?: string | null;
+  /** Blanks still in the letter ("{{joining_date}}"): release is blocked until there are none. */
+  letterGaps: string[];
+  releasedAt: string | null;
+  responseAt: string | null;
+  responseReason: string | null;
+  joinedAt: string | null;
+  droppedReason: string | null;
+  lastContactAt: string | null;
+  lastResponseAt?: string | null;
+  unansweredSince?: string | null;
+  approvalStartedAt?: string | null;
+  selectedNote: string | null;
+  createdByName: string | null;
+  createdAt: string;
+  events: { action: string; level: string | null; reason: string | null; byName: string | null; at: string }[];
+  /** What the signed-in person may do with it now. */
+  canDecide?: boolean;
+  /** Owner 2026-11-24: the candidate's letter-of-intent page, once released (HR only). */
+  publicUrl?: string | null;
+  /** Who recorded the answer: HR, or the candidate on the page. */
+  respondedVia?: "hr" | "candidate" | null;
+}
+
+/** Owner 2026-11-24: an accepted offer handed to onboarding (HRMS). */
+export interface OfferHandover {
+  onboardingCase?: { id: string; status: string } | null;
+  id: string; offerId: string; candidateName: string; positionTitle: string | null; joiningDate: string | null; status: "pending" | "taken";
+  takenByName: string | null; takenAt: string | null; createdAt: string; snapshot: Record<string, unknown>;
+}
+
+/** The dashboard (spec: Today, Roles, Funnel). */
+export interface RecruitmentDashboard {
+  myWork?: RecruitmentDashboard["today"];
+  myInterviewWeek?: RecruitmentDashboard["interviewWeek"];
+  myRoleIds?: string[];
+  database?:{total:number;addedThisMonth:number};
+  activeCandidates: number;
+  interviewWeek: { date: string; count: number }[];
+  activity?: { openings: number[]; candidateMoves: number[]; offers: number[] };
+  offersInPlay?: (RecruitmentDashboard["today"]["offersAwaiting"][number] & { joiningDate: string | null })[];
+  spotlight?: { record: CandidateRecord; position: Position; member: PositionMember; column: string }[];
+  today: {
+    emails?: import("./email-alerts").MailAlert[];
+    interviews: { panel?: string[]; id: string; candidateName: string; round: string | null; positionTitle: string | null; at: string; mode: string | null; status: InterviewStatus }[];
+    scorecardsPending: { id?: string; canOpen?: boolean; interviewId: string; candidateName: string; panelName: string | null; round: string | null; at: string }[];
+    waiting: { candidateName: string; positionTitle: string; stageName: string; days: number }[];
+    offersAwaiting: { id: string; candidateName: string; positionTitle: string | null; status: OfferStatus; days: number }[];
+  };
+  roles: {
+    id: string; title: string; location: string | null; recruiterName: string | null; daysOpen: number; targetDays: number; ageing: boolean; inPipeline: number; nextAction: string;
+    /** Owner 2026-11-25 (Recruitment workspace, Pipeline tab): people in the running per board column, in `funnel` order. */
+    byColumn: number[];
+    /** And how many were rejected in each column, in the same order. */
+    rejectedByColumn: number[];
+  }[];
+  funnel: { column: string; count: number; rejected: number }[];
+  /**
+   * Owner 2026-11-25 (Insights tab): where the people in the open roles' pipelines came from, by the source on their
+   * candidate record ("Not recorded" when it is empty), most first.
+   */
+  sources: { source: string; count: number }[];
+  /** Owner 2026-11-24: the last 90 days, for the HR Head and the Director. */
+  metrics?: RecruitmentMetrics;
+  conversion?: RecruitmentReport["funnel"];
+  conversionRoles?: RecruitmentReport["positions"];
+  canViewAudit?: boolean;
+}
+
+/** Owner 2026-11-25 (Hub → Interviews): one interview on the calendar, across all candidates. */
+export interface CalendarInterview {
+  id: string;
+  candidateId: string;
+  applicationId: string | null;
+  joinPath: string | null;
+  candidateName: string;
+  positionTitle: string | null;
+  round: string | null;
+  /** The instant (ISO). */
+  at: string;
+  mode: string | null;
+  venue: string | null;
+  status: InterviewStatus;
+  canManage?: boolean;
+  /** The panel, from its scorecards (one per interviewer). */
+  panel: string[];
+}
+
+export interface RecruitmentMetrics {
+  periodDays: number;
+  /** Days from requisition approval to offer acceptance. */
+  timeToFill: { days: number | null; offers: number };
+  timeToFillBreakdown: (RecruitmentMetrics["timeToFill"] & { role: string; department: string | null; recruiter: string })[];
+  timeToHire: { days: number | null; offers: number };
+  timeToHireBreakdown: (RecruitmentMetrics["timeToHire"] & { role: string; source: string })[];
+  offerAcceptance: { released: number; accepted: number; declined: number; waiting: number; ratePct: number | null };
+  offerDrop: { accepted: number; dropped: number; ratePct: number | null; reasons: { reason: string; count: number }[] };
+  databaseReuse: { pipelines: number; reused: number; ratePct: number | null };
+  feedbackTurnaround: { days: number | null; scorecards: number; byPanel: { panel: string; days: number | null; scorecards: number }[] };
+  sourceEffectiveness: { source: string; sourced: number; shortlisted: number; interviewed: number; joined: number }[];
+  rejectionReasons: { reason: string; stage?: string; count: number }[];
+  /** Hours from submitting to the final decision. */
+  approvalTurnaround: { requisitionHours: number | null; requisitions: number; offerHours: number | null; offers: number };
+  approvalByApprover: { approver: string; kind: "Hiring request" | "Offer"; hours: number | null; count: number }[];
+  recruiterLoad: { recruiter: string; openRoles: number; inPipeline: number; ageing: number }[];
+}
+
+export interface RecruitmentReport {
+  from: string;
+  to: string;
+  metrics: RecruitmentMetrics;
+  positions: { id: string; role: string; location: string | null }[];
+  openRoles: { id: string; role: string; department: string | null; location: string | null; recruiter: string; workingDaysOpen: number; targetDays: number; candidates: number }[];
+  hires: { role: string; department: string | null; source: string; joined: number }[];
+  funnel: { column: string; reached: number; rejected: number; advanced: number | null }[];
+}
+
+export interface MonthlyRecruitmentPack {
+  month: string;
+  generatedAt: string;
+  reviewedAt: string | null;
+  report: RecruitmentReport;
+}
+
+/** "from vendor Talent Hub", "from Naukri", "from a job portal (LinkedIn)", "from our own search", or "" (a sheet card's own source line). */
+export function sourceLabel(source: UploadSource | { kind: SourceKind | null; name: string | null } | null | undefined): string {
+  if (!source?.kind) return "";
+  if (source.kind === "vendor") return source.name ? `from vendor ${source.name}` : "from a vendor";
+  if (source.kind === "portal") return source.name ? `from a job portal (${source.name})` : "from a job portal";
+  if (source.kind === "naukri") return source.name ? `from ${source.name}` : "from Naukri";
+  if (source.kind === "own") return source.name ? `from ${source.name}` : "from our own search";
+  return `from ${source.name || source.kind}`;
 }

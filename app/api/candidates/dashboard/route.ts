@@ -1,0 +1,33 @@
+import { NextResponse } from "next/server";
+
+import { recruitmentDashboard } from "@/backend/lib/candidates/recruitment-dashboard";
+import { recruitmentReport } from "@/backend/lib/candidates/recruitment-report";
+import { DAY } from "@/backend/lib/candidates/workdays";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
+
+import { errorResponse, requireCandidateAccess, UUID } from "../_lib/auth";
+
+export const runtime = "nodejs";
+
+/** The recruitment dashboard (owner 2026-11-21; spec: Today, Roles, Funnel). Query: orgId. */
+export async function GET(request: Request) {
+  const params = new URL(request.url).searchParams;
+  const auth = await requireCandidateAccess(params.get("orgId"), "reports");
+  if (auth.error) return auth.error;
+  try {
+    const now = new Date();
+    const role = params.get("funnelPosition");
+    if (role) {
+      if (!UUID.test(role)) return NextResponse.json({ error: "Choose a valid position." }, { status: 400 });
+      const { funnel } = await recruitmentReport(auth.admin, auth.orgId, new Date(+now - 90 * DAY), now, role);
+      return NextResponse.json({ funnel });
+    }
+    const hr = resolveCandidateAccess(auth.roles, "hr");
+    const dashboard = await recruitmentDashboard(auth.admin, auth.orgId, now, hr && params.get("hub") === "1",{userId:auth.user.id,roles:auth.roles});
+    dashboard.canViewAudit = resolveCandidateAccess(auth.roles, "audit");
+    if (!hr) { dashboard.today = { interviews: [], scorecardsPending: [], waiting: [], offersAwaiting: [] }; dashboard.myWork=dashboard.today; dashboard.myInterviewWeek=[]; }
+    return NextResponse.json(dashboard,{headers:{"Cache-Control":"private, no-store"}});
+  } catch (error) {
+    return errorResponse(error, "Couldn't load the dashboard");
+  }
+}

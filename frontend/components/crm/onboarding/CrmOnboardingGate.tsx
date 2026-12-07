@@ -56,6 +56,11 @@ export default function CrmOnboardingGate({ children }: { children: React.ReactN
         return null;
     }
 
+    // The shared Task Manager has its own team and kickoff checks.
+    if (user && (pathname === '/crm/task-manager' || pathname === `/${orgId}/crm/task-manager`)) {
+        return <>{children}</>;
+    }
+
     // BD Super Admins (CEO portal) skip the rep onboarding tour entirely — it
     // teaches the rep workflow, which is not their dashboard. (Placed after all
     // hooks to respect the Rules of Hooks.)

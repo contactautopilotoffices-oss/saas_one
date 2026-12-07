@@ -25,7 +25,7 @@ export type AiJob =
     // Owner 2026-11-15: "every AI model configurable" (Brain → AI models). The rest of the application's model calls.
     // Each of these can only be pointed at models its own code can call, and each keeps today's model as its fallback.
     | 'assistant_interpret'
-    | 'hr_plan' | 'hr_answer'
+    | 'hr_plan' | 'hr_answer' | 'hr_form_overview'
     | 'wiki_answer' | 'document_ocr'
     | 'invoice_text' | 'ocr_vision'
     | 'bill_ocr' | 'meter_ocr' | 'electricity_explain' | 'sop_photo' | 'sop_layout'
@@ -33,7 +33,21 @@ export type AiJob =
     | 'mailbox_digest' | 'satej_fast' | 'satej_smart'
     | 'council_default'
     // Owner 2026-11-16: the Recruitment Calls tab (a recorded screening call: speech to text, then the reading)
-    | 'call_transcribe' | 'call_analyse';
+    | 'call_transcribe' | 'call_analyse'
+    // Owner 2026-11-19: ticket sorting rules, drafted from the team's corrections (backend/lib/ticketing/sortRulesStore.ts)
+    | 'ticket_rules_draft'
+    // Owner 2026-11-19: the AI reads a ticket's photo (backend/lib/ticketing/ticketPhoto.ts)
+    | 'ticket_photo'
+    // Owner 2026-11-19: categories to add / merge / rename, suggested on the button (backend/lib/ticketing/categoryConfig.ts)
+    | 'ticket_category_suggest'
+    // Owner 2026-11-24: a candidate's assignment scored against the JD, for HR only (backend/lib/candidates/assignment-score.ts)
+    | 'candidate_assignment_score'
+    // Owner 2026-11-25: a position's own screening questions drafted from its JD; HR edits and saves (backend/lib/candidates/screening-questions.ts)
+    | 'candidate_screening_questions' | 'candidate_dashboard_brief' | 'candidate_mail_triage' | 'candidate_mail_profile'
+    // Owner 2026-11-30: ECHO, the Recruitment assistant (backend/lib/candidates/assistant.ts): picking the tool, then interview questions
+    | 'candidate_assistant_route' | 'candidate_assistant_answer'
+    // 2026-12-01: ABM tracker writing help (app/api/crm/abm/assist/route.ts): the campaign brief and icebreaker suggestions
+    | 'abm_assist';
 
 export type Capability = 'chat' | 'vision' | 'speech';
 export type Provider = 'anthropic' | 'engy' | 'groq' | 'gemini' | 'groq_speech' | 'openai' | 'sarvam';
@@ -70,8 +84,9 @@ export const AI_MODELS: readonly ModelInfo[] = [
     { id: 'openai:gpt-5.6-luna', label: 'GPT 5.6 Luna (OpenAI)', provider: 'openai', can: ['chat'] },
     { id: 'openai:gpt-5.6-terra', label: 'GPT 5.6 Terra (OpenAI)', provider: 'openai', can: ['chat'] },
     { id: 'openai:gpt-5.6-sol', label: 'GPT 5.6 Sol (OpenAI)', provider: 'openai', can: ['chat'] },
-    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'gemini', can: ['chat'] },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'gemini', can: ['chat'] },
+    // 2026-11-19: images through task-manager/brain/geminiLlm.ts geminiVision (only "Reading ticket photos" calls Gemini with an image).
+    { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'gemini', can: ['chat', 'vision'] },
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'gemini', can: ['chat', 'vision'] },
     // 2026-11-15 (owner): the other Gemini models on the key. Text only until each has read a picture here.
     { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', provider: 'gemini', can: ['chat'] },
     { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash Preview', provider: 'gemini', can: ['chat'] },
@@ -118,6 +133,10 @@ const CANDIDATE_FIX_DEFAULT = ['anthropic:claude-haiku-5-5', 'anthropic:claude-s
 const CANDIDATE_SUGGEST_DEFAULT = ['anthropic:claude-haiku-5-5'] as const;
 // Owner 2026-11-11: fills only empty fields and HR reviews everything, so the fast tier first (doctrine L10)
 const CANDIDATE_EXTRACT_DEFAULT = ['anthropic:claude-haiku-5-5', 'anthropic:claude-sonnet-5-5'] as const;
+/** Owner 2026-11-24: an assignment is judged on its substance, so a stronger model first. */
+const CANDIDATE_ASSIGNMENT_DEFAULT = ['anthropic:claude-sonnet-5-5', 'anthropic:claude-opus-5-5'] as const;
+/** Owner 2026-11-25: a draft HR reads and edits, so the mid tier first. */
+const CANDIDATE_SCREENING_DEFAULT = ['anthropic:claude-sonnet-5-5', 'anthropic:claude-haiku-5-5'] as const;
 /**
  * Owner 2026-11-14: the Unified Brain starts on Claude Opus 5.5 and steps down on a failure; the tier is meant to be
  * re-chosen here from the eval (doctrine L2, L10). It needs tool calling, so only providers with a tool adapter.
@@ -143,11 +162,20 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'duplicate_check', label: 'Duplicate task check', hint: 'Asks whether a new task means the same work as an open one', group: 'Other', needs: 'chat', providers: CHAT_PROVIDERS, defaults: ['qwen3.8-27b', 'glm-5.3-flash'] },
     // 2026-11-02: 'superuser_chat' retired (Smart chat answers superusers); kept in the AiJob type so old settings still read.
     { key: 'learning_loop', label: 'Learning loop', hint: 'Review summaries and nightly draft instructions (admin only)', group: 'Other', needs: 'chat', providers: CHAT_PROVIDERS, defaults: ['anthropic:claude-sonnet-5-5', 'gemini-3.8-flash', 'gemini-2.5-flash', 'glm-5.3-flash'] },
-    { key: 'candidate_parse', label: 'Reading the search', hint: 'Turns an HR request or job description into filters (experience, notice, salary, location)', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_DEFAULT },
+    { key: 'candidate_parse', label: 'Reading searches, JDs and remarks', hint: 'Extracts search filters and position details from job descriptions, reads scanned JDs with a PDF-capable model, and formats candidate remarks', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_DEFAULT },
     { key: 'candidate_rank', label: 'Ranking candidates', hint: 'Scores the shortlisted records against the request and explains each pick', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_DEFAULT },
     { key: 'candidate_fix', label: 'Fixing flagged rows', hint: 'Suggests corrected values for sheet rows with problems; HR approves each change', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_FIX_DEFAULT },
     { key: 'candidate_suggest', label: 'Suggesting keywords', hint: 'Offers related search terms under the keyword box as soon as it answers; the number of candidates who have each term is filled in beside it afterwards', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
     { key: 'brain_turn', label: 'The brain turn', hint: 'Reads the message, looks things up with its skills, and answers or proposes an action (tickets, rooms, readings, wiki, memory). The first model that answers is used; the rest are backups', group: 'Unified brain', needs: 'chat', providers: ['anthropic', 'engy', 'groq'], defaults: BRAIN_TURN_DEFAULT },
+    { key: 'candidate_assignment_score', label: 'Scoring assignments', hint: 'Scores a candidate\'s submitted assignment (its text, notes and a PDF) against the job description, with strengths and gaps. Only HR sees it; the hiring manager does not, and it decides nothing. A PDF is read by the Claude models in this list only', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_ASSIGNMENT_DEFAULT },
+    { key: 'candidate_mail_triage', label: 'Recruitment inbox priorities and replies', hint: 'Flags important emails and drafts replies for HR review', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
+    { key: 'candidate_mail_profile', label: 'Candidate profiles from email', hint: 'Extracts candidate details into drafts for HR review before publishing', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
+    { key: 'candidate_dashboard_brief', label: 'Recruitment dashboard briefing', hint: 'Summarises current personal or team work. Counts come from database facts; no messages or decisions are made', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
+    // A wrong pick only shows the recruiter a read they did not ask for, so the fast tier first (doctrine L10).
+    { key: 'candidate_assistant_route', label: 'ECHO: reading the request', hint: 'Works out which one of ECHO\'s fixed actions a typed or spoken request is for. It reads nothing from candidate records and changes nothing', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_FIX_DEFAULT },
+    // Questions an interviewer may put to a real person: the mid tier first.
+    { key: 'candidate_assistant_answer', label: 'ECHO: interview questions', hint: 'Suggests interview questions from the job description, the resume and the recruiter\'s notes. Quotes are checked against the record before they are shown', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SCREENING_DEFAULT },
+    { key: 'candidate_screening_questions', label: 'Drafting screening questions', hint: 'Drafts a position\'s own screening questions from its job description, when HR presses the button. HR edits and saves them; nothing reaches a candidate before that. The standard questions (experience, city, notice, salary) are not drafted: they are always asked', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SCREENING_DEFAULT },
     { key: 'candidate_extract', label: 'Reading resumes', hint: 'Reads education, industry, skills and employers out of each uploaded resume into the candidate\'s empty fields; one call per resume. A scanned PDF is typed out first by the Claude model in this list', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_EXTRACT_DEFAULT },
     { key: 'call_transcribe', label: 'Calls: speech to text', hint: 'Turns an uploaded screening-call recording into a transcript with time stamps. The first model that answers is used; the rest are backups', group: 'Candidate Search', needs: 'speech', providers: ['sarvam', 'groq_speech'], defaults: CALL_TRANSCRIBE_DEFAULT },
     { key: 'call_analyse', label: 'Calls: reading the call', hint: 'Reads a screening call\'s transcript for sentiment, interest, the concerns raised and the facts heard (pay, notice, location), each with a quote. Advisory only: a person applies each fact. The first model that answers is used; the rest are backups', group: 'Candidate Search', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CALL_ANALYSE_DEFAULT },
@@ -155,8 +183,9 @@ export const AI_JOBS: readonly JobInfo[] = [
     // ── Owner 2026-11-15: the rest of the application (Brain → AI models) ──
     // `providers` is the provider each job's own code calls; `defaults` is the model it had on 2026-11-15.
     { key: 'assistant_interpret', label: 'Reading the message', hint: 'The older WhatsApp assistant (meeting rooms and tickets): works out what the person wants', group: 'WhatsApp assistant', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true, defaultEnv: 'GROQ_TASK_CHAT_MODEL', defaultPrefix: 'groq:' },
-    { key: 'hr_plan', label: 'Working out the question', hint: 'HR assistant: decides what to look up in the HR policies. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
-    { key: 'hr_answer', label: 'Writing the answer', hint: 'HR assistant: writes the answer from the HR policies it found. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
+    { key: 'hr_plan', label: 'Otto — Working out the question', hint: 'Decides what to look up in the HR policies. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
+    { key: 'hr_answer', label: 'Otto — Writing the answer', hint: 'Writes the answer from the HR policies it found. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
+    { key: 'hr_form_overview', label: 'HR Forms', hint: 'Turns pasted questions into forms and summarises responses with supporting comments.', group: 'HR', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
     { key: 'wiki_answer', label: 'Wiki answers', hint: 'Answers a question from the organisation wiki (also what the brain\'s knowledge skill uses)', group: 'Documents', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'WIKI_MODEL' },
     { key: 'document_ocr', label: 'Reading uploaded documents', hint: 'Document Bank: reads the details out of an uploaded document or picture', group: 'Documents', needs: 'vision', providers: ['groq'], defaults: ['groq:qwen/qwen3.8-27b'], single: true },
     { key: 'invoice_text', label: 'Reading invoices from text', hint: 'Reads supplier, amounts and line items out of an invoice PDF that has text in it', group: 'Finance', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'INVOICE_EXTRACT_MODEL' },
@@ -169,8 +198,16 @@ export const AI_JOBS: readonly JobInfo[] = [
     // Owner 2026-11-15: "everything to go to the llm model ... configurable from the brain". Every ticket (app, WhatsApp,
     // re-sort, Snags upload) is sorted by this chain (backend/lib/ticketing/aiClassifier.ts); main first, then backups.
     { key: 'ticket_classify', label: 'Sorting new tickets', hint: 'Sorts every new ticket: picks the category from your category list, the team, the priority (it can only raise a category\'s usual priority) and a safety risk. The first model that answers is used; the rest are backups. If all fail, the old keyword rules decide', group: 'Tickets', needs: 'chat', providers: CHAT_PROVIDERS, defaults: ['anthropic:claude-haiku-5-5', 'glm-5.3-flash'] },
+    // Owner 2026-11-19: "improve the prompt for learning loop ... daily automatic as well as on button click".
+    { key: 'ticket_rules_draft', label: 'Ticket sorting rules', hint: 'Once a day and on the "Suggest rules now" button, reads the team\'s recent ticket corrections and drafts short sorting rules. A draft is tested on judged tickets and only used after a person approves it in Review → Tickets', group: 'Tickets', needs: 'chat', providers: CHAT_PROVIDERS, defaults: ['anthropic:claude-sonnet-5-5', 'gemini-3.8-flash', 'gemini-2.5-flash', 'glm-5.3-flash'] },
+    // Owner 2026-11-19: "link the uploaded image with query raised in the ticket", configurable here.
+    { key: 'ticket_photo', label: 'Reading ticket photos', hint: 'When a ticket has a photo, reads what the photo shows (the equipment and the problem, never people) and which category it points to. Watch only: recorded, nothing changes. On: a photo that disagrees with the ticket\'s category sends the ticket to Review, and a photo showing danger can raise the priority. The first model that answers is used; the rest are backups', group: 'Tickets', needs: 'vision', providers: ['anthropic', 'engy', 'gemini'], defaults: ['anthropic:claude-haiku-5-5', 'glm-5.3-flash'] },
+    // Owner 2026-11-19: "ai based suggestions based on past tickets on what categories must be added" (manual only).
+    { key: 'ticket_category_suggest', label: 'Suggesting ticket categories', hint: 'Only when a Tech person presses "Suggest categories" in Brain → Categories & SLAs: reads the tickets that fit the categories badly and suggests categories to add, merge or rename. Nothing changes until a person accepts a suggestion', group: 'Tickets', needs: 'chat', providers: CHAT_PROVIDERS, defaults: ['anthropic:claude-sonnet-5-5', 'gemini-3.8-flash', 'gemini-2.5-flash', 'glm-5.3-flash'] },
     { key: 'admin_chatbot', label: 'Master admin chatbot', hint: 'Turns a master admin\'s question into a read-only database query and words the result', group: 'Admin', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
     { key: 'coaching_feedback', label: 'Call coaching feedback', hint: 'Scores a recorded sales call and writes the coaching notes', group: 'CRM', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
+    // 2026-12-01: only when a CRM admin presses "Write it for me" or "Suggest icebreakers" on the ABM tracker. A person reads and picks; nothing is sent by this job.
+    { key: 'abm_assist', label: 'ABM writing help', hint: 'Drafts the one-line campaign brief and suggests icebreakers on the ABM tracker. A person picks or edits the result; this job sends nothing', group: 'CRM', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-haiku-5-5'], single: true },
     { key: 'mailbox_digest', label: 'Purchase mailbox digest', hint: 'Sorts purchase mailbox threads for the daily digest (only when the digest\'s AI step is switched on)', group: 'Procurement', needs: 'chat', providers: ['openai'], defaults: ['openai:gpt-5.6-terra'], single: true, defaultEnv: 'MAILBOX_DIGEST_MODEL', defaultPrefix: 'openai:' },
     { key: 'satej_fast', label: 'Satej: quick steps', hint: 'Procurement assistant: the short, frequent steps (reading replies, small decisions)', group: 'Procurement', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'SATEJ_MODEL_FAST' },
     // `defaults` is empty on purpose: with nothing saved these two use the shared model (COUNCIL_MODEL), which is only known at run time.
@@ -182,6 +219,7 @@ export const AI_JOBS: readonly JobInfo[] = [
 export const rawModelId = (id: string): string => id.replace(/^(?:groq|openai|anthropic):/, '');
 
 export const jobInfo = (job: AiJob): JobInfo | undefined => AI_JOBS.find(j => j.key === job);
+export const isHrModelGroup = (group?: string) => group === 'HR' || group === 'Candidate Search';
 export const modelInfo = (id: string): ModelInfo | undefined => AI_MODELS.find(m => m.id === id);
 export const isAiJob = (s: unknown): s is AiJob => typeof s === 'string' && AI_JOBS.some(j => j.key === s);
 

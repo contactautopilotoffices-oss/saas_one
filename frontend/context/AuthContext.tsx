@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { createClient } from '@/frontend/utils/supabase/client';
+import { disconnectBrowserPush, withPushRegistrationLock } from '@/frontend/lib/push-registration';
 import { User, Session } from '@supabase/supabase-js';
 
 // Cached membership data structure
@@ -100,7 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         )
                     `)
                     .eq('user_id', userId)
-                    .eq('is_active', true)
+                    .or('is_active.is.null,is_active.eq.true')
                     .then(res => { if (res.error) throw res.error; return res.data; }),
                 supabase
                     .from('property_memberships')
@@ -114,7 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                         )
                     `)
                     .eq('user_id', userId)
-                    .eq('is_active', true)
+                    .or('is_active.is.null,is_active.eq.true')
                     .then(res => { if (res.error) throw res.error; return res.data; }),
                 supabase
                     .from('users')
@@ -126,11 +127,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
             const [orgData, propData, profileData] = await Promise.race([fetchPromise, timeoutPromise]) as any;
 
-            // Sort orgs to pick the "best" one for the primary context (admin roles first)
+            // Sort orgs to pick the "best" one for the primary context (aligned with useAppSession & login priority)
+            const priority: Record<string, number> = { 'org_super_admin': 0, 'ops_super_admin': 1, 'org_admin': 2, 'tech': 2, 'it': 2, 'design': 2, 'owner': 3, 'accounts': 4 };
             const sortedOrgs = [...(orgData || [])].sort((a, b) => {
-                const priority = { 'owner': 0, 'org_super_admin': 1, 'ops_super_admin': 2, 'org_admin': 3, 'tech': 3, 'it': 3, 'design': 3, 'accounts': 4 };
-                const aP = priority[a.role as keyof typeof priority] ?? 10;
-                const bP = priority[b.role as keyof typeof priority] ?? 10;
+                const aP = priority[(a.role || '').toLowerCase()] ?? 10;
+                const bP = priority[(b.role || '').toLowerCase()] ?? 10;
                 return aP - bP;
             });
 
@@ -385,6 +386,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }, [supabase, fetchMembership]);
 
     const signOut = useCallback(async () => {
+        try{for(const key of Object.keys(sessionStorage)) if(key.startsWith("recruitment-draft:")) sessionStorage.removeItem(key);}catch{}
         if (user?.id) membershipCache.delete(user.id);
         
         // 🚀 Optimistic Update: Clear local state immediately for instant UI response
@@ -406,7 +408,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 });
         } catch {}
 
-        await supabase.auth.signOut();
+        await withPushRegistrationLock(async () => {
+            try {
+                await disconnectBrowserPush(user?.id);
+            } finally {
+                await supabase.auth.signOut();
+            }
+        });
     }, [supabase, user?.id]);
 
     const resetPassword = useCallback(async (email: string) => {

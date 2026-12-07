@@ -5,8 +5,10 @@ import { Wallet, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
 import { pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
+import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
-export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=false }: { onNavigate?: () => void; compact?: boolean; fromCrm?: boolean } = {}) {
+// shell / rail: drawn as a row of the unified app shell (AppSidebar), owner 2026-11-30.
+export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=false, shell=false, rail=false }: { onNavigate?: () => void; compact?: boolean; fromCrm?: boolean; shell?: boolean; rail?: boolean } = {}) {
     const pathname = usePathname();
     const params = useParams();
     const searchParams = useSearchParams();
@@ -49,20 +51,20 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
                 aria-current={active ? 'page' : undefined}
                 title="Petty Cash"
                 href={href}
-                className={`flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+                className={shell ? shellItemClass(active, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
             >
-                <Wallet className="w-4 h-4 shrink-0" />
-                <span>Petty Cash</span>
+                <Wallet className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
+                <span className={shell ? shellLabelClass(rail) : undefined}>Petty Cash</span>
             </Link>
             <Link
                 onClick={() => onNavigate?.()}
                 aria-current={reimbActive ? 'page' : undefined}
                 title="Reimbursements"
                 href={reimbHref}
-                className={`flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${reimbActive ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+                className={shell ? shellItemClass(reimbActive, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${reimbActive ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
             >
-                <Receipt className="w-4 h-4 shrink-0" />
-                <span>Reimbursements</span>
+                <Receipt className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
+                <span className={shell ? shellLabelClass(rail) : undefined}>Reimbursements</span>
             </Link>
         </>
     );

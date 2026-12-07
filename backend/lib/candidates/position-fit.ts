@@ -12,8 +12,8 @@ export interface FitCheck {
   key: "experience" | "notice" | "salary" | "location";
   label: string;
   verdict: FitVerdict;
-  /** "6 yrs · wants 4–8 yrs" */
-  detail: string;
+  candidate: string | null;
+  requirement: string;
 }
 
 export interface PositionFit {
@@ -49,14 +49,15 @@ export function positionFit(record: CandidateRecord, position: Position): Positi
     const has = record.totalExpMonths;
     const verdict: FitVerdict = has === null ? "unknown"
       : (d.expMinYears !== null && has < d.expMinYears * 12) || (d.expMaxYears !== null && has > d.expMaxYears * 12) ? "off" : "meets";
-    checks.push({ key: "experience", label: "Experience", verdict, detail: `${has === null ? "not on record" : years(has)} · wants ${wantExp}` });
+    checks.push({ key: "experience", label: "Total experience", verdict, candidate: has === null ? null : years(has), requirement: wantExp });
   }
 
   // Notice, against the longest the position accepts.
   if (d.noticeMaxDays !== null) {
     const has = record.noticePeriodDays;
-    const verdict: FitVerdict = has === null ? "unknown" : has <= d.noticeMaxDays ? "meets" : "off";
-    checks.push({ key: "notice", label: "Notice", verdict, detail: `${has === null ? "not on record" : `${has} days`} · wants ${d.noticeMaxDays} days or less` });
+    const verdict: FitVerdict = (has ?? 0) <= d.noticeMaxDays ? "meets" : "off";
+    checks.push({ key: "notice", label: "Notice period", verdict, candidate: has === null ? "Not provided · treated as immediate" : has === 0 ? "Immediate" : `${has} ${has === 1 ? "day" : "days"}`,
+      requirement: d.noticeMaxDays === 0 ? "Immediate" : `${d.noticeMaxDays} ${d.noticeMaxDays === 1 ? "day" : "days"} or less` });
   }
 
   // Expected in-hand, against the budget. Under the budget is a fit; over the top is not.
@@ -64,7 +65,7 @@ export function positionFit(record: CandidateRecord, position: Position): Positi
   if (budget) {
     const has = record.expectedInhand;
     const verdict: FitVerdict = has === null ? "unknown" : d.budgetMaxInhand !== null && has > d.budgetMaxInhand ? "off" : "meets";
-    checks.push({ key: "salary", label: "Expected in-hand", verdict, detail: `${has === null ? "not on record" : `${inr(has)}/month`} · budget ${budget}/month` });
+    checks.push({ key: "salary", label: "Expected in-hand", verdict, candidate: has === null ? null : `${inr(has)}/month`, requirement: `${budget}/month` });
   }
 
   // Location: where they are, or a city they would move to, names the position's city.
@@ -73,8 +74,7 @@ export function positionFit(record: CandidateRecord, position: Position): Positi
     const places = [record.location, ...(record.extras?.preferredLocations ?? [])].filter((p): p is string => Boolean(p && p.trim()));
     const verdict: FitVerdict = !places.length ? "unknown"
       : places.some((p) => { const n = norm(p); return n.includes(want) || want.includes(n); }) ? "meets" : "off";
-    const would = record.extras?.preferredLocations?.length ? ` (would move to ${record.extras.preferredLocations.join(", ")})` : "";
-    checks.push({ key: "location", label: "Location", verdict, detail: `${record.location ?? "not on record"}${would} · job in ${d.location}` });
+    checks.push({ key: "location", label: "Location", verdict, candidate: record.location, requirement: d.location });
   }
 
   const known = checks.filter((c) => c.verdict !== "unknown").length;

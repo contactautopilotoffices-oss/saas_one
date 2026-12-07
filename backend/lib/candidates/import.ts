@@ -7,15 +7,16 @@
  *   merge   : rows go into the existing sheet. A row whose person (same email / phone) already has a record for the
  *             same role in that sheet updates it; anything else is added. Nothing in the sheet is deleted.
  *
- * People are matched across the whole organisation by valid email, then valid phone. A matched person's details are
- * updated with the uploaded values that are not empty (the latest upload wins).
+ * Valid contacts resolve one organisation profile. Missing facts are filled; conflicting identities and facts stay for HR review.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { firstSourcing, flagKnownPeople, KNOWN_NOTE, knownNote, sourceColumns, sourceColumnsMissing } from "./known";
 import { FIXED_PREFIX, sheetNameKey } from "./normalize";
+import { allRows } from "./paged-rows";
+import { CandidateIdentityReview, queueIdentityReview } from "./identity";
 import { needsReview, type CleanRow, type ParsedSheet } from "./parse-sheet";
 import { buildSearchText } from "./profile";
 import { CandidateActionError, refreshSearchText } from "./records";
@@ -44,7 +45,7 @@ export interface SheetRowDb {
   deleted_at: string | null;
 }
 
-interface PersonRow {
+interface PersonRow extends Record<string,unknown> {
   id: string;
   organization_id: string;
   full_name: string;
@@ -57,10 +58,12 @@ interface PersonRow {
   location: string | null;
   total_exp_months: number | null;
   created_by: string | null;
+  date_of_birth?: string | null; updated_at?: string;
+  contact_keys?: {kind:string;value:string}[];
 }
 
 const PERSON_SELECT =
-  "id, organization_id, full_name, email, email_key, phone, phone_key, current_organization, current_designation, location, total_exp_months, created_by";
+  "id, organization_id, full_name, email, email_key, phone, phone_key, current_organization, current_designation, location, total_exp_months, created_by, updated_at, alternate_phone, state, willing_to_relocate, certifications, date_of_birth, last_working_day, current_ctc, expected_ctc";
 
 function chunks<T>(items: T[], size: number): T[][] {
   const out: T[][] = [];
@@ -94,9 +97,12 @@ export function groupPeople(rows: { clean: CleanRow }[]): number[] {
   let next = 0;
   return rows.map(({ clean }) => {
     const group =
-      (clean.emailKey ? byEmail.get(clean.emailKey) : undefined) ??
       (clean.phoneKey ? byPhone.get(clean.phoneKey) : undefined) ??
+      (clean.emailKey ? byEmail.get(clean.emailKey) : undefined) ??
       next++;
+    const phoneGroup=clean.phoneKey?byPhone.get(clean.phoneKey):undefined;
+    const emailGroup=clean.emailKey?byEmail.get(clean.emailKey):undefined;
+    if (phoneGroup!==undefined && emailGroup!==undefined && phoneGroup!==emailGroup) throw new CandidateActionError(422, `Conflicting phone/email identities for ${clean.fullName}; correct the file before approving.`);
     if (clean.emailKey && !byEmail.has(clean.emailKey)) byEmail.set(clean.emailKey, group);
     if (clean.phoneKey && !byPhone.has(clean.phoneKey)) byPhone.set(clean.phoneKey, group);
     return group;
@@ -108,7 +114,7 @@ export function recordKey(candidateId: string, role: string | null): string {
   return `${candidateId}|${(role ?? "").trim().toLowerCase()}`;
 }
 
-async function loadPeopleByContact(client: SupabaseClient, orgId: string, emails: string[], phones: string[]): Promise<PersonRow[]> {
+export async function loadPeopleByContact(client: SupabaseClient, orgId: string, emails: string[], phones: string[], birthdays: {fullName:string;dateOfBirth?:string|null}[] = []): Promise<PersonRow[]> {
   const found = new Map<string, PersonRow>();
   for (const [column, values] of [
     ["email_key", emails],
@@ -120,7 +126,84 @@ async function loadPeopleByContact(client: SupabaseClient, orgId: string, emails
       for (const row of (data ?? []) as PersonRow[]) found.set(row.id, row);
     }
   }
+  const aliases:{data:{candidate_id:string;kind:string;value:string}[]}={data:[]};
+  for(const part of chunks([...new Set([...emails,...phones])],IN_CHUNK)) {
+    const rows=await client.from('candidate_contact_keys').select('candidate_id,kind,value').eq('organization_id',orgId).in('value',part);
+    if(rows.error && !['42P01','PGRST205'].includes(rows.error.code))fail('read candidate contacts',rows.error);
+    aliases.data.push(...(rows.data??[]));
+  }
+  const aliasIds=[...new Set((aliases.data??[]).map(r=>r.candidate_id as string))].filter(id=>!found.has(id));
+  for(const part of chunks(aliasIds,IN_CHUNK)) {
+    const rows=await client.from('candidates').select(PERSON_SELECT).eq('organization_id',orgId).in('id',part);
+    if(rows.error)fail('read candidate contacts',rows.error);
+    for(const row of (rows.data??[]) as PersonRow[])found.set(row.id,row);
+  }
+  for(const key of aliases.data??[]) {const owner=found.get(key.candidate_id);if(owner)(owner.contact_keys??=[]).push({kind:key.kind,value:key.value});}
+  const dates=[...new Set(birthdays.flatMap(row=>row.dateOfBirth?[row.dateOfBirth]:[]))];
+  for (const part of chunks(dates,IN_CHUNK)) for (const row of await allRows<PersonRow>((from,to)=>client.from('candidates').select(PERSON_SELECT).eq('organization_id',orgId).in('date_of_birth',part).order('id').range(from,to))) found.set(row.id,row);
   return [...found.values()];
+}
+
+function birthKey(name:string,date:unknown):string { return `${name.trim().toLowerCase()}|${date instanceof Date?date.toISOString().slice(0,10):String(date).slice(0,10)}`; }
+
+export async function previewImport(client:SupabaseClient,orgId:string,parsed:ParsedSheet) {
+  const valid=parsed.rows.filter((row):row is typeof row & {clean:CleanRow}=>row.clean!==null);
+  const people=await loadPeopleByContact(client,orgId,valid.flatMap(r=>r.clean.emailKey?[r.clean.emailKey]:[]),valid.flatMap(r=>r.clean.phoneKey?[r.clean.phoneKey]:[]),valid.map(r=>r.clean));
+  const matches=new Map<number,PersonRow>();
+  for (const row of parsed.rows) {
+    const c=row.clean; if (!c) continue;
+    const phone=c.phoneKey?people.filter(p=>p.phone_key===c.phoneKey || p.contact_keys?.some(k=>k.kind==='phone' && k.value===c.phoneKey)):[];
+    const email=c.emailKey?people.filter(p=>p.email_key===c.emailKey || p.contact_keys?.some(k=>k.kind==='email' && k.value===c.emailKey)):[];
+    const born=c.dateOfBirth?people.filter(p=>p.date_of_birth && birthKey(p.full_name,p.date_of_birth)===birthKey(c.fullName,c.dateOfBirth)):[];
+    const candidates=[...new Map([...phone,...email].map(p=>[p.id,p])).values()];
+    if (candidates.length>1 || phone.length && email.some(p=>p.id!==phone[0].id)) {
+      await queueIdentityReview(client,orgId,'spreadsheet',createHash('sha256').update(JSON.stringify(c)).digest('hex'),{...personValues(c),_input:c,_raw:row.raw},candidates.map(p=>p.id),'Contacts match different candidate profiles');
+      row.clean=null; row.issues.push('Saved for HR identity review in Candidates → Duplicate review.');
+    } else if (candidates[0]) matches.set(row.rowNumber,candidates[0]);
+    else if (!c.emailKey && !c.phoneKey && born.length) {
+      await queueIdentityReview(client,orgId,'spreadsheet',createHash('sha256').update(JSON.stringify(c)).digest('hex'),{...personValues(c),_input:c,_raw:row.raw},born.map(p=>p.id),'No reliable contact details; HR must review this profile');
+      row.clean=null;row.issues.push('Saved for HR identity review; a name/date-of-birth match needs reliable contact details.');
+    }
+  }
+  const approved=parsed.rows.filter((r):r is typeof r & {clean:CleanRow}=>r.clean!==null);
+  const groups=groupPeople(approved);
+  const groupMatches=new Map<number,string>();
+  approved.forEach((row,i)=>{const match=matches.get(row.rowNumber);if(match){const prior=groupMatches.get(groups[i]);if(prior && prior!==match.id)throw new CandidateActionError(422,'Rows for one identity match different people; correct the file.');groupMatches.set(groups[i],match.id);}});
+  const merged=approved.filter((r,i)=>matches.has(r.rowNumber)||groups.indexOf(groups[i])!==i).length;
+  const report={rows:parsed.rows.length,imported:approved.length-merged,merged,rejected:parsed.rows.length-approved.length,flagged:parsed.rows.filter(r=>r.issues.length).length};
+  const planHash=createHash('sha256').update(JSON.stringify(parsed.rows.map(r=>[r.rowNumber,r.clean,matches.get(r.rowNumber)?.id,matches.get(r.rowNumber)?.updated_at,r.issues]))).digest('hex');
+  return {matches,report,planHash};
+}
+
+/** Shared by tracker review and import: empty profile cells keep the app's value. */
+export function personValues(c: CleanRow) {
+  return {
+    full_name: c.fullName,
+    ...(typeof c.customFields?.preferredLocations==='string'?{preferred_locations:c.customFields.preferredLocations.split(/[,;|]/).map(v=>v.trim()).filter(Boolean)}:{}),
+    ...(c.customFields?{profile_data:c.customFields}:{}),
+    ...(c.alternatePhone ? {alternate_phone:c.alternatePhone}:{}), ...(c.state ? {state:c.state}:{}),
+    ...(c.willingToRelocate==null?{}:{willing_to_relocate:c.willingToRelocate}), ...(c.certifications?.length?{certifications:c.certifications}:{}),
+    ...(c.dateOfBirth?{date_of_birth:c.dateOfBirth}:{}), ...(c.lastWorkingDay?{last_working_day:c.lastWorkingDay}:{}),
+    ...(c.currentAnnualCtc==null?{}:{current_ctc:c.currentAnnualCtc}), ...(c.expectedAnnualCtc==null?{}:{expected_ctc:c.expectedAnnualCtc}),
+    ...(c.email ? { email: c.email, email_key: c.emailKey } : {}),
+    ...(c.phone ? { phone: c.phone, phone_key: c.phoneKey } : {}),
+    ...(c.currentOrganization ? { current_organization: c.currentOrganization } : {}),
+    ...(c.currentDesignation ? { current_designation: c.currentDesignation } : {}),
+    ...(c.location ? { location: c.location } : {}),
+    ...(c.totalExpMonths !== null ? { total_exp_months: c.totalExpMonths } : {}),
+  };
+}
+
+export async function loadSheetRecords(client: SupabaseClient, orgId: string, sheetId: string): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await client.from("candidate_applications")
+      .select("id, candidate_id, role, search_text, candidate_source, sourcing_date, relevant_exp_months, notice_period_days, current_inhand, expected_inhand, remark, status, legacy_notes")
+      .eq("organization_id", orgId).eq("sheet_id", sheetId).is("deleted_at", null).order("created_at").order("id").range(offset, offset + 999);
+    if (error) fail("read the existing sheet", error);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) return out;
+  }
 }
 
 async function upsertBatches(client: SupabaseClient, table: string, rows: Record<string, unknown>[], context: string) {
@@ -149,6 +232,7 @@ export interface ImportArgs {
   /** The live sheet with the same name (required for replace / merge). */
   existing: SheetRowDb | null;
   /** Where the sheet came from (owner 2026-11-16): a vendor, a job portal, the team's own search. Optional. */
+  expectedPlanHash?: string;
   source?: UploadSource | null;
 }
 
@@ -163,7 +247,10 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
   if (args.existing && mode === "new") throw new CandidateActionError(409, "A sheet with this name already exists.");
   const now = new Date().toISOString();
 
+  const plan = await previewImport(client,orgId,parsed);
+  if (args.expectedPlanHash && args.expectedPlanHash!==plan.planHash) throw new CandidateActionError(409,"Candidate data changed since the preview. Review the import again.");
   const valid = parsed.rows.filter((row): row is typeof row & { clean: CleanRow } => row.clean !== null);
+  if (!valid.length) throw new CandidateActionError(422,"No valid candidate rows to import.");
   const skippedCount = parsed.rows.length - valid.length;
   const counts = {
     row_count: parsed.rows.length,
@@ -199,26 +286,15 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
   try {
     // 2. People: inside the file, then against the organisation.
     const groups = groupPeople(valid);
-    const existingPeople = await loadPeopleByContact(
-      client,
-      orgId,
-      valid.map((row) => row.clean.emailKey).filter((key): key is string => Boolean(key)),
-      valid.map((row) => row.clean.phoneKey).filter((key): key is string => Boolean(key)),
-    );
-    const personByEmail = new Map<string, PersonRow>();
-    const personByPhone = new Map<string, PersonRow>();
-    for (const person of existingPeople) {
-      if (person.email_key && !personByEmail.has(person.email_key)) personByEmail.set(person.email_key, person);
-      if (person.phone_key && !personByPhone.has(person.phone_key)) personByPhone.set(person.phone_key, person);
-    }
-
     const people = new Map<number, PersonRow & { isNew: boolean }>();
+    const matchedGroups=new Map<number,PersonRow>();
+    valid.forEach((row,i)=>{const match=plan.matches.get(row.rowNumber);if(match)matchedGroups.set(groups[i],match);});
     valid.forEach((row, i) => {
       const group = groups[i];
       const c = row.clean;
       let person = people.get(group);
       if (!person) {
-        const match = (c.emailKey && personByEmail.get(c.emailKey)) || (c.phoneKey && personByPhone.get(c.phoneKey)) || null;
+        const match = matchedGroups.get(group) ?? null;
         person = match
           ? { ...match, isNew: false }
           : {
@@ -233,19 +309,14 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
               current_designation: null,
               location: null,
               total_exp_months: null,
+              alternate_phone:null,state:null,willing_to_relocate:null,certifications:[],date_of_birth:null,last_working_day:null,current_ctc:null,expected_ctc:null,
               created_by: userId,
               isNew: true,
             };
         people.set(group, person);
       }
       // Latest non-empty value wins.
-      person.full_name = c.fullName;
-      if (c.email) [person.email, person.email_key] = [c.email, c.emailKey];
-      if (c.phone) [person.phone, person.phone_key] = [c.phone, c.phoneKey];
-      if (c.currentOrganization) person.current_organization = c.currentOrganization;
-      if (c.currentDesignation) person.current_designation = c.currentDesignation;
-      if (c.location) person.location = c.location;
-      if (c.totalExpMonths !== null) person.total_exp_months = c.totalExpMonths;
+      Object.assign(person, personValues(c));
     });
 
     // Owner 2026-11-16: a row is "already in the database" only when its person was already in ANOTHER sheet or was
@@ -259,26 +330,26 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
     const knownPeople = [...people.values()].filter(isKnown);
 
     const personRows = [...people.values()].map((person) => {
-      const row: Record<string, unknown> = { ...person, updated_at: now };
+      const row: Record<string, unknown> = { ...person, updated_by: userId, updated_at: now };
       delete row.isNew;
       return row;
     });
-    await upsertBatches(client, "candidates", personRows, "save the candidates");
+    for (const part of chunks(personRows, BATCH)) {
+      const result = await client.rpc('candidate_resolve_profiles', {p_org:orgId,p_profiles:part,p_actor:userId,p_source:'sheet',p_prefix:sheetId});
+      if(result.error) fail('resolve candidate identities',result.error);
+      for(const resolved of result.data as {inputId:string;candidateId?:string;reviewId?:string;matchedExisting?:boolean}[]) {
+        if(resolved.reviewId)throw new CandidateIdentityReview(resolved.reviewId);
+        if(!resolved.candidateId)throw new Error('Candidate identity was not saved');
+        for(const person of people.values())if(person.id===resolved.inputId){person.id=resolved.candidateId;person.isNew=!resolved.matchedExisting;}
+      }
+    }
 
     // 3. Records.
-    const existingRecords = new Map<string, { id: string; search_text: string }>();
+    const existingRecords = new Map<string, Record<string,unknown> & { id: string; search_text: string }>();
     if (mode === "merge") {
-      const { data, error } = await client
-        .from("candidate_applications")
-        .select("id, candidate_id, role, search_text")
-        .eq("organization_id", orgId)
-        .eq("sheet_id", sheetId)
-        .is("deleted_at", null)
-        .order("created_at");
-      if (error) fail("read the existing sheet", error);
-      for (const app of data ?? []) {
+      for (const app of await loadSheetRecords(client, orgId, sheetId)) {
         const key = recordKey(app.candidate_id as string, app.role as string | null);
-        if (!existingRecords.has(key)) existingRecords.set(key, { id: app.id as string, search_text: app.search_text as string });
+        if (!existingRecords.has(key)) existingRecords.set(key, app as Record<string,unknown> & { id: string; search_text: string });
       }
     }
 
@@ -321,14 +392,15 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
         sheet_id: sheetId,
         source_row: row.rowNumber,
         role: c.role,
-        candidate_source: c.candidateSource,
-        sourcing_date: c.sourcingDate,
-        relevant_exp_months: c.relevantExpMonths,
-        notice_period_days: c.noticePeriodDays,
-        current_inhand: c.currentInhand,
-        expected_inhand: c.expectedInhand,
-        remark: c.remark,
-        status: c.status,
+        candidate_source: c.candidateSource ?? prior?.candidate_source ?? existing?.candidate_source ?? null,
+        sourcing_date: c.sourcingDate ?? prior?.sourcing_date ?? existing?.sourcing_date ?? null,
+        relevant_exp_months: c.relevantExpMonths ?? prior?.relevant_exp_months ?? existing?.relevant_exp_months ?? null,
+        notice_period_days: c.noticePeriodDays ?? prior?.notice_period_days ?? existing?.notice_period_days ?? null,
+        current_inhand: c.currentInhand ?? prior?.current_inhand ?? existing?.current_inhand ?? null,
+        expected_inhand: c.expectedInhand ?? prior?.expected_inhand ?? existing?.expected_inhand ?? null,
+        remark: c.remark ?? prior?.remark ?? existing?.remark ?? null,
+        status: c.remark ? c.status : prior?.status ?? existing?.status ?? c.status,
+        legacy_notes: [...new Set([prior?.legacy_notes ?? existing?.legacy_notes,c.legacyNotes].filter(Boolean))].join('\n') || null,
         search_text: searchText,
         updated_by: userId,
         updated_at: now,
@@ -360,6 +432,11 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
     await upsertBatches(client, "candidate_applications", newText, "save the records");
     await insertBatches(client, "candidate_applications", added, "save the records");
 
+    const enrichments=valid.map((r,i)=>({candidateId:people.get(groups[i])!.id,row:r.rowNumber,values:{...personValues(r.clean),_remark:r.clean.customFields?.['Imported source remarks']??r.clean.remark,_sheetId:sheetId,_row:r.rowNumber,_role:r.clean.role}}));
+    for(const rows of chunks(enrichments,500)){
+      const enriched=await client.rpc('candidate_enrich_rows',{p_org:orgId,p_rows:rows,p_actor:userId,p_source:'sheet',p_prefix:sheetId});
+      if(enriched.error)fail('preserve candidate source fields',enriched.error);
+    }
     // Matched people may also have records in other sheets: their profile text changes with the new details.
     const matchedIds = [...people.values()].filter((p) => !p.isNew).map((p) => p.id);
     await refreshSearchText(client, orgId, matchedIds);

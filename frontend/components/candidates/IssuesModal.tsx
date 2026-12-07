@@ -240,7 +240,7 @@ export default function IssuesModal({
                                 <button type="button" onClick={() => markReviewed([row])} disabled={busy} className={BTN_GHOST} title="The row is fine as it is">
                                     <Check className="h-4 w-4" />Mark reviewed
                                 </button>
-                                <button type="button" onClick={() => ask([row.rowNumber])} disabled={busy || !row.applicationId || noAnswer.has(row.rowNumber)} className={BTN_GHOST}>
+                                <button type="button" onClick={() => ask([row.rowNumber])} disabled={busy || !row.applicationId || noAnswer.has(row.rowNumber)} className={`${BTN_GHOST} recruitment-ai`}>
                                     <Wand2 className="h-4 w-4" />Fix with AI
                                 </button>
                             </div>
@@ -298,7 +298,7 @@ export default function IssuesModal({
         <>
             <button type="button" onClick={onClose} className={BTN_SECONDARY}>Close</button>
             {tab === 'review' && notAsked.length > 0 && (
-                <button type="button" onClick={() => ask(notAsked)} disabled={busy} className={BTN_SECONDARY}>
+                <button type="button" onClick={() => ask(notAsked)} disabled={busy} className={`${BTN_SECONDARY} recruitment-ai`}>
                     <Wand2 className="h-4 w-4" />Fix all with AI ({formatCount(notAsked.length)})
                 </button>
             )}
@@ -411,7 +411,7 @@ export default function IssuesModal({
                                         <div className={`${WELL} mt-3 flex flex-wrap items-center gap-x-1 gap-y-1 px-3 py-2`}>
                                             <p className="mr-auto text-sm font-semibold text-text-primary">{formatCount(picked.length)} {picked.length === 1 ? 'row' : 'rows'} selected</p>
                                             {pickedAskable.length > 0 && (
-                                                <button type="button" onClick={() => { ask(pickedAskable); setView({ ticked: [] }); }} disabled={busy} className={BTN_GHOST}>
+                                                <button type="button" onClick={() => { ask(pickedAskable); setView({ ticked: [] }); }} disabled={busy} className={`${BTN_GHOST} recruitment-ai`}>
                                                     <Wand2 className="h-4 w-4" />Fix with AI ({formatCount(pickedAskable.length)})
                                                 </button>
                                             )}
@@ -497,7 +497,7 @@ export default function IssuesModal({
             >
                 <p className="text-sm text-text-primary">
                     The {confirm && confirm.length === 1 ? 'candidate record this row became moves' : 'candidate records these rows became move'} to Deleted and {confirm && confirm.length === 1 ? 'leaves' : 'leave'} the search.
-                    {' '}You can restore {confirm && confirm.length === 1 ? 'it' : 'them'} from the Candidates tab with Show deleted.
+                    {' '}You can restore {confirm && confirm.length === 1 ? 'it' : 'them'} from the Candidates tab with Show archived.
                 </p>
                 <p className="mt-2 text-sm text-text-secondary">The {confirm && confirm.length === 1 ? 'row leaves' : 'rows leave'} &ldquo;Needs review&rdquo;. The Excel file is not changed.</p>
             </Dialog>

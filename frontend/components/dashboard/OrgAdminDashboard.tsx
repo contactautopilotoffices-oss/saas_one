@@ -3,11 +3,13 @@
 import { resolveOrgDashboardTab, pushDashboardNavigation, type OrgDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
+import { DirectorApprovalBadge } from '@/frontend/components/recruitment/DirectorApprovalBadge';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
     LayoutDashboard, Building2, Users, UserPlus, Ticket, Settings, UserCircle,
-    Search, Plus, Filter, LogOut, ChevronRight, MapPin, Edit, Trash2, X, Check, UsersRound,
-    Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Menu, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
+    Search, Plus, Filter, ChevronRight, MapPin, Edit, Trash2, X, Check, UsersRound,
+    Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
     Key, GitBranch, DoorOpen, MessageCircle, Send, Loader2, CalendarDays, Wrench, ShoppingCart, Sun, Moon, Droplets,
     TrendingUp, Smartphone, MessageSquarePlus, Bot, Gauge, Cpu, FolderLock, Layers, ShieldCheck, ClipboardList,
     FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target
@@ -19,7 +21,11 @@ import { useAuth } from '@/frontend/context/AuthContext';
 import { useDataCache } from '@/frontend/context/DataCacheContext';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { HapticCard } from '@/frontend/components/ui/HapticCard';
+import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import RequestsWorkspace, { RequestsNewButton, RequestsViewSwitcher, type RequestsView } from '@/frontend/components/tickets/RequestsWorkspace';
 import NotificationBell from './NotificationBell';
 import Image from 'next/image';
@@ -142,6 +148,7 @@ interface Property {
     name: string;
     code: string;
     address: string;
+    city?: string | null;
     image_url?: string;
     created_at: string;
     /** 'opex' = operational (default), 'capex' = CAPEX only. Missing until the migration is applied. */
@@ -199,15 +206,20 @@ const OrgAdminDashboard = () => {
     const [showTicketCreateModal, setShowTicketCreateModal] = useState(false);
     const [selectedPropertyId, setSelectedPropertyId] = useState('all');
     const [isScannerModalOpen, setIsScannerModalOpen] = useState(false);
+    const [propertiesLoaded, setPropertiesLoaded] = useState(false);
     const [openDropdown, setOpenDropdown] = useState<'prop' | 'checklist' | 'escalation' | 'rooms' | null>(null);
-    const [checklistPropertyId, setChecklistPropertyId] = useState<string>('all');
+    const [checklistPropertyId, setChecklistPropertyId] = useState<string>(() => searchParams.get('propertyId') || 'all');
     const [escalationPropertyId, setEscalationPropertyId] = useState<string>('all');
     const [roomsPropertyId, setRoomsPropertyId] = useState<string>('all');
     const [userRole, setUserRole] = useState<string>('User');
-    const rawOrgRole = (membership?.org_role || userRole || '').toLowerCase();
+    const scopedMembershipRole = org?.id
+        ? (membership?.all_org_memberships?.find((m) => m.org_id === org.id)?.role ||
+            (membership?.org_id === org.id ? membership?.org_role : undefined))
+        : membership?.org_role;
+    const rawOrgRole = (scopedMembershipRole || userRole || membership?.org_role || '').toLowerCase();
     const isOpsSuperAdmin = rawOrgRole.includes('ops_super_admin') || rawOrgRole.includes('ops super admin');
     // Reports → App usage is for org super admins only (the API enforces the same rule).
-    const isOrgSuperAdmin = rawOrgRole.includes('org_super_admin');
+    const isOrgSuperAdmin = rawOrgRole.includes('org_super_admin') || rawOrgRole.includes('org super admin');
     // Owner 2026-10-29: the Super Admin's own Meeting Assistant. Kept mounted once opened, so switching tabs never stops a recording.
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (activeTab === 'meeting_assistant' && isOrgSuperAdmin && !assistantOpened) setAssistantOpened(true);
@@ -223,6 +235,12 @@ const OrgAdminDashboard = () => {
     };
     const [isSelectorOpen, setIsSelectorOpen] = useState(false); // Global toggle state
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Owner 2026-11-30: the desktop sidebar can shrink to icons, like every console's (remembered per browser).
+    const [collapsedFlag, writeCollapsed] = useStoredValue('org-admin-sidebar-collapsed', '0');
+    const sidebarCollapsed = collapsedFlag === '1';
+    const toggleSidebar = () => writeCollapsed(sidebarCollapsed ? '0' : '1');
+    const shellUserName: string = user?.user_metadata?.full_name || 'Super Admin';
+    const shellUserPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
     const [pendingStatusFilter, setPendingStatusFilter] = useState('all');
     const [requestsView, setRequestsView] = useState<'list' | 'board' | 'flow'>('list');
     // List / Board / Flow Map: same as the header switcher always did (state + ?view= in the address bar). Also used by
@@ -240,8 +258,10 @@ const OrgAdminDashboard = () => {
 
     // Only restore subordinate filters. The validated URL owns the active tab.
     useEffect(() => {
+        const propParam = searchParams.get('propertyId') || 'all';
         setPendingStatusFilter(searchParams.get('filter') || 'all');
-        setSelectedPropertyId(searchParams.get('propertyId') || 'all');
+        setSelectedPropertyId(propParam);
+        setChecklistPropertyId(propParam);
         const view = searchParams.get('view');
         setRequestsView(view === 'board' || view === 'flow' ? view : 'list');
     }, [searchParams]);
@@ -501,7 +521,8 @@ const OrgAdminDashboard = () => {
             .select('role')
             .eq('organization_id', org.id)
             .eq('user_id', user.id)
-            .single();
+            .or('is_active.is.null,is_active.eq.true')
+            .maybeSingle();
 
         if (data?.role) {
             // Format role for display (e.g., 'org_admin' -> 'Org Admin')
@@ -568,34 +589,42 @@ const OrgAdminDashboard = () => {
 
         const cacheKey = `org-properties-${org.id}`;
         const cached = getCachedData(cacheKey);
-        if (cached) setProperties(cached);
+        if (cached) {
+            setProperties(cached);
+            setPropertiesLoaded(true);
+        }
 
-        const { data: props, error: propError } = await supabase
-            .from('properties')
-            .select('*')
-            .eq('organization_id', org.id)
-            .order('created_at', { ascending: false });
+        try {
+            const { data: props, error: propError } = await supabase
+                .from('properties')
+                .select('*')
+                .eq('organization_id', org.id)
+                .is('deleted_at', null)
+                .order('created_at', { ascending: false });
 
-        if (propError || !props) return;
+            if (propError || !props) return;
 
-        // Fetch ticket_validation feature status for all these properties
-        const { data: features, error: featError } = await supabase
-            .from('property_features')
-            .select('property_id, is_enabled')
-            .eq('feature_key', 'ticket_validation')
-            .in('property_id', props.map(p => p.id));
+            // Fetch ticket_validation feature status for all these properties
+            const { data: features, error: featError } = await supabase
+                .from('property_features')
+                .select('property_id, is_enabled')
+                .eq('feature_key', 'ticket_validation')
+                .in('property_id', props.map(p => p.id));
 
-        if (!featError && features) {
-            const featureMap = new Map(features.map(f => [f.property_id, f.is_enabled]));
-            const updatedProps = props.map(p => ({
-                ...p,
-                validation_enabled: featureMap.has(p.id) ? featureMap.get(p.id) : true
-            }));
-            setProperties(updatedProps);
-            setCachedData(cacheKey, updatedProps);
-        } else {
-            setProperties(props);
-            setCachedData(cacheKey, props);
+            if (!featError && features) {
+                const featureMap = new Map(features.map(f => [f.property_id, f.is_enabled]));
+                const updatedProps = props.map(p => ({
+                    ...p,
+                    validation_enabled: featureMap.has(p.id) ? featureMap.get(p.id) : true
+                }));
+                setProperties(updatedProps);
+                setCachedData(cacheKey, updatedProps);
+            } else {
+                setProperties(props);
+                setCachedData(cacheKey, props);
+            }
+        } finally {
+            setPropertiesLoaded(true);
         }
     }, [org, supabase]);
 
@@ -806,6 +835,21 @@ const OrgAdminDashboard = () => {
         }
     };
 
+    const handleUpdatePropertyCity = async (id: string, city: string | null) => {
+        const res = await fetch(`/api/properties/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ city }),
+        });
+        const resData = await res.json();
+        if (!res.ok) {
+            alert('Failed to update city: ' + (resData.error || 'Unknown error'));
+            return;
+        }
+        if (org?.id) invalidateCache(`org-properties-${org.id}`);
+        setProperties(prev => prev.map(p => p.id === id ? { ...p, city } : p));
+    };
+
     const handleDeleteProperty = async (id: string) => {
         if (!confirm('Are you sure you want to delete this property? This cannot be undone.')) return;
         const { error } = await supabase
@@ -887,8 +931,13 @@ const OrgAdminDashboard = () => {
         } else {
             params.delete('propertyId');
         }
-        
-        router.replace(`${window.location.pathname}?${params.toString()}`, { scroll: false });
+        if (activeTab) {
+            params.set('tab', activeTab);
+        }
+
+        // Synchronous URL update prevents child replaceState effects (e.g. SOPDashboard) from snapping propertyId back to 'all'
+        const qs = params.toString();
+        window.history.replaceState(window.history.state, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`);
     };
 
     const handleTabChange = (tab: Tab, filter: string = 'all', dateFrom?: string, dateTo?: string, procurementTab?: string) => {
@@ -942,575 +991,90 @@ const OrgAdminDashboard = () => {
     const showCommandCenter: boolean = activeTab === 'overview';
 
     return (
-        <div className="min-h-screen bg-background flex font-inter text-foreground">
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
+        // Owner 2026-11-07 (Tech console, same shell): the console scrolls inside <main> (h-dvh + overflow-hidden here),
+        // not the page, so the sticky top bar works (<body> has overflow-x: hidden app-wide).
+        <div className="h-dvh overflow-hidden bg-background flex font-inter text-foreground">
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption="Super Admin Console"
+                ariaLabel="Super Admin console"
+                quickActions={[
+                    { id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreateModal(true) },
+                    { id: 'member', label: 'Member', icon: UserPlus, title: 'Add Organization Member', onSelect: () => setShowAddMemberModal(true) },
+                    // Needs a property: with "All Properties" selected it does nothing and says so on hover.
+                    { id: 'scanner', label: 'Scanner', icon: Scan, title: selectedPropertyId === 'all' ? 'Select a property first' : 'Stock Scanner', onSelect: () => { if (selectedPropertyId !== 'all') setIsScannerModalOpen(true); } },
+                ]}
+                items={[
+                    { id: 'overview', label: 'Dashboard', group: 'home', icon: LayoutDashboard, active: activeTab === 'overview', onSelect: () => handleTabChange('overview') },
+                    ...(!isOpsSuperAdmin ? [
+                        { id: 'org_progress', label: 'Organization Progress', group: 'insights' as const, icon: Gauge, active: activeTab === 'org_progress', onSelect: () => handleTabChange('org_progress') },
+                        { id: 'org_efficiency', label: 'Org Efficiency', group: 'insights' as const, icon: TrendingUp, active: activeTab === 'org_efficiency', onSelect: () => handleTabChange('org_efficiency') },
+                        { id: 'agent_console', label: 'Agent Console', group: 'insights' as const, icon: Cpu, active: activeTab === 'agent_console', onSelect: () => handleTabChange('agent_console') },
+                        { id: 'wiki', label: 'Wiki', group: 'work' as const, icon: BookOpen, active: activeTab === 'wiki', onSelect: () => handleTabChange('wiki') },
+                    ] : []),
+                    { id: 'requests', label: 'Requests', group: 'work', icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                    { id: 'reports', label: 'Reports', group: 'insights', icon: FileBarChart, active: activeTab === 'reports', onSelect: () => handleTabChange('reports') },
+                    { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
+                    // Both draw themselves and decide on their own whether to show (Hiring requests, owner 2026-11-21: only the people HR Configs picks)
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: IndianRupee, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'properties', label: 'Property Management', group: 'admin', icon: Building2, active: activeTab === 'properties', onSelect: () => handleTabChange('properties') },
+                    { id: 'users', label: 'User Management', group: 'people', icon: Users, active: activeTab === 'users', onSelect: () => handleTabChange('users') },
+                    { id: 'visitors', label: 'Visitor Management', group: 'ops', icon: UsersRound, active: activeTab === 'visitors', onSelect: () => handleTabChange('visitors') },
+                    { id: 'revenue', label: 'Cafeteria Revenue', group: 'ops', icon: Coffee, active: activeTab === 'revenue', onSelect: () => handleTabChange('revenue') },
+                    { id: 'water_logger', label: 'Water Logger', group: 'util', icon: Droplets, active: activeTab === 'water_logger', onSelect: () => handleTabChange('water_logger') },
+                    { id: 'water', label: 'Water Analytics', group: 'util', icon: Droplets, active: activeTab === 'water', onSelect: () => handleTabChange('water') },
+                    { id: 'diesel_logger', label: 'Diesel Logger', group: 'util', icon: Fuel, active: activeTab === 'diesel_logger', onSelect: () => handleTabChange('diesel_logger') },
+                    { id: 'diesel', label: 'Diesel Analytics', group: 'util', icon: Fuel, active: activeTab === 'diesel', onSelect: () => handleTabChange('diesel') },
+                    { id: 'electricity_logger', label: 'Electricity Logger', group: 'util', icon: Zap, active: activeTab === 'electricity_logger', onSelect: () => handleTabChange('electricity_logger') },
+                    { id: 'electricity', label: 'Electricity Analytics', group: 'util', icon: Zap, active: activeTab === 'electricity', onSelect: () => handleTabChange('electricity') },
+                    { id: 'roster', label: 'Roster Management', group: 'ops', icon: CalendarDays, active: activeTab === 'roster', onSelect: () => handleTabChange('roster') },
+                    { id: 'stock_reports', label: 'Stock Reports', group: 'ops', icon: Package, active: activeTab === 'stock_reports', onSelect: () => handleTabChange('stock_reports') },
+                    { id: 'procurement', label: 'Procurement', group: 'fin', icon: ShoppingCart, active: activeTab === 'procurement', onSelect: () => handleTabChange('procurement') },
+                    { id: 'payment-tracker', label: 'Payment Tracker', group: 'fin', icon: IndianRupee, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker') },
+                    { id: 'invoices', label: 'Invoice Control', group: 'fin', icon: FileCheck2, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'invoices') },
+                    ...(isOrgSuperAdmin ? [
+                        { id: 'po-approvals', label: 'PO Approvals', group: 'fin' as const, icon: FileCheck2, active: activeTab === 'po-approvals', onSelect: () => handleTabChange('po-approvals') },
+                    ] : []),
+                    { id: 'bounty', label: 'AOP Bounty', group: 'fin', icon: Target, active: activeTab === 'bounty', onSelect: () => handleTabChange('bounty') },
+                    { id: 'vendor-discovery', label: 'Vendor Discovery (Meera)', group: 'fin', icon: PhoneCall, active: activeTab === 'procurement' && searchParams.get('procurement_tab') === 'vendor-discovery', onSelect: () => handleTabChange('procurement', 'all', undefined, undefined, 'vendor-discovery') },
+                    ...(org ? [
+                        { id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic, active: activeTab === 'meetings', onSelect: () => handleTabChange('meetings') },
+                    ] : []),
+                    // Owner 2026-10-29: Meeting Assistant — record a meeting, get notes + tasks (Super Admin's own meetings)
+                    ...(isOrgSuperAdmin ? [
+                        { id: 'meeting_assistant', label: 'Meeting Assistant', group: 'work' as const, icon: Mic, active: activeTab === 'meeting_assistant', onSelect: () => handleTabChange('meeting_assistant') },
+                    ] : []),
+                    { id: 'checklist', label: 'Checklists', group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
+                    { id: 'ppm', label: 'PPM', group: 'ops', icon: CalendarDays, active: activeTab === 'ppm', onSelect: () => handleTabChange('ppm') },
+                    { id: 'assets', label: 'Assets', group: 'ops', icon: Wrench, active: activeTab === 'assets', onSelect: () => handleTabChange('assets') },
+                    // The vault is reachable at PPM > Digital Audit > Document Bank — three stateful clicks with nothing on the
+                    // way naming "documents". This is a direct entry to the same component, not a second copy.
+                    { id: 'document_bank', label: 'Document Bank', group: 'work', icon: FolderLock, active: activeTab === 'document_bank', onSelect: () => handleTabChange('document_bank') },
+                    { id: 'escalation', label: 'Escalation', group: 'people', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
+                    { id: 'rooms', label: 'Meeting Rooms', group: 'ops', icon: DoorOpen, active: activeTab === 'rooms', onSelect: () => handleTabChange('rooms') },
+                    { id: 'crm', label: 'Business Development', group: 'work', icon: TrendingUp, onSelect: () => router.push(`/${org?.id}/crm`) },
+                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, onSelect: () => router.push(`/${org.id}/recruitment?view=director`) }]
+                        : [{ id: 'recruitment', label: 'Recruitment', group: 'people' as const, icon: Users, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> }]),
+                    { id: 'tasks', label: 'Task Manager', group: 'work', icon: ClipboardList, active: activeTab === 'tasks', onSelect: () => handleTabChange('tasks') },
+                    { id: 'ai_tickets', label: 'AI Automation', group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
+                    { id: 'grievance', label: 'HR & Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: shellUserName, detail: user?.email, photoUrl: shellUserPhoto }}
+                showUser={user?.user_metadata?.role !== 'org_super_admin'}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={toggleSidebar}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
-            {/* Sidebar */}
-            <aside className={`
-                w-72 bg-white border-r border-border flex flex-col inset-y-0 z-50 transition-all duration-300
-                fixed left-0
-                ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}
-                overflow-hidden
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-
-                <div className="p-4 lg:p-5 pb-2 flex-shrink-0">
-                    <div className="flex flex-col items-center gap-1 mb-3">
-        <img src="/autopilot-logo-new.png" alt="Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[10px] text-text-tertiary font-black uppercase tracking-[0.2em]">Super Admin Console</p>
-                    </div>
-                </div>
-
-                <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                    {/* Quick Action Row */}
-                    <div className="mb-8">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-6 mb-4 flex items-center gap-2">
-                            <span className="w-1.5 h-1.5 bg-primary rounded-full animate-pulse"></span>
-                            Quick Actions
-                        </p>
-                        <div className="px-4 grid grid-cols-3 gap-2.5">
-                            {/* Primary Action: New Ticket */}
-                            <button
-                                type="button"
-                                onClick={() => setShowTicketCreateModal(true)}
-                                className="w-full flex flex-col items-center justify-center gap-1.5 p-2.5 bg-primary text-text-inverse rounded-xl hover:brightness-110 transition-all border border-primary shadow-sm min-h-[64px] cursor-pointer group"
-                                title="Create New Ticket"
-                            >
-                                <div className="w-7 h-7 bg-white/20 rounded-lg flex items-center justify-center text-white group-hover:scale-110 transition-transform">
-                                    <Plus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-tight text-center">New</span>
-                            </button>
-
-                            {/* Secondary Action: Add Member */}
-                            <button
-                                type="button"
-                                onClick={() => setShowAddMemberModal(true)}
-                                className="w-full flex flex-col items-center justify-center gap-1.5 p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 rounded-xl transition-all border border-emerald-300 shadow-2xs min-h-[64px] cursor-pointer group"
-                                title="Add Organization Member"
-                            >
-                                <div className="w-7 h-7 bg-emerald-200/80 rounded-lg flex items-center justify-center text-emerald-800 group-hover:scale-110 transition-transform">
-                                    <UserPlus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-tight text-center">Member</span>
-                            </button>
-
-                            {/* Utility Action: Scanner */}
-                            <button
-                                type="button"
-                                onClick={() => selectedPropertyId !== 'all' && setIsScannerModalOpen(true)}
-                                disabled={selectedPropertyId === 'all'}
-                                className={`w-full flex flex-col items-center justify-center gap-1.5 p-2.5 bg-slate-50 text-slate-800 rounded-xl transition-all border border-slate-200 shadow-2xs min-h-[64px] group ${
-                                    selectedPropertyId === 'all' 
-                                        ? 'opacity-40 cursor-not-allowed' 
-                                        : 'hover:bg-slate-100 cursor-pointer'
-                                }`}
-                                title={selectedPropertyId === 'all' ? 'Select a property first' : 'Stock Scanner'}
-                            >
-                                <div className="w-7 h-7 bg-slate-200 rounded-lg flex items-center justify-center text-slate-700 group-hover:scale-110 transition-transform">
-                                    <Scan className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-bold uppercase tracking-tight text-center">Scanner</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Core Operations */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Core Operations
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('overview')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'overview'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Dashboard
-                            </button>
-                            {!isOpsSuperAdmin && (
-                                <>
-                                    <button
-                                        onClick={() => handleTabChange('org_progress')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'org_progress'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Gauge className="w-4 h-4" />
-                                        Organization Progress
-                                    </button>
-                                    <button
-                                        onClick={() => handleTabChange('org_efficiency')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'org_efficiency'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <TrendingUp className="w-4 h-4" />
-                                        Org Efficiency
-                                    </button>
-                                    <button
-                                        onClick={() => handleTabChange('agent_console')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'agent_console'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <Cpu className="w-4 h-4" />
-                                        Agent Console
-                                    </button>
-                                    <button
-                                        onClick={() => handleTabChange('wiki')}
-                                        className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'wiki'
-                                            ? 'bg-primary text-text-inverse shadow-sm'
-                                            : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                            }`}
-                                    >
-                                        <BookOpen className="w-4 h-4" />
-                                        Wiki
-                                    </button>
-                                </>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('reports')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'reports'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FileBarChart className="w-4 h-4" />
-                                Reports
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Smartphone className="w-4 h-4" />
-                                Client Support
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Management Hub */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Management Hub
-                        </p>
-                        <div className="space-y-1">
-                            <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                            <button
-                                onClick={() => handleTabChange('properties')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'properties'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Building2 className="w-4 h-4" />
-                                Property Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('users')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'users'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Users className="w-4 h-4" />
-                                User Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitor Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('revenue')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'revenue'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Coffee className="w-4 h-4" />
-                                Cafeteria Revenue
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water_logger')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'water_logger'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'water'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel_logger')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'diesel_logger'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity_logger')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'electricity_logger'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'electricity'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('roster')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'roster'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                Roster Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('stock_reports')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'stock_reports'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Package className="w-4 h-4" />
-                                Stock Reports
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ShoppingCart className="w-4 h-4" />
-                                Procurement
-                            </button>
-
-                            <button
-                                onClick={() => handleTabChange('procurement', 'all', undefined, undefined, 'payment-tracker')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement' && searchParams.get('procurement_tab') === 'payment-tracker'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <IndianRupee className="w-4 h-4" />
-                                Payment Tracker
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement', 'all', undefined, undefined, 'invoices')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement' && searchParams.get('procurement_tab') === 'invoices'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FileCheck2 className="w-4 h-4" />
-                                Invoice Control
-                            </button>
-                            {isOrgSuperAdmin && (
-                                <button
-                                    onClick={() => handleTabChange('po-approvals')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'po-approvals'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <FileCheck2 className="w-4 h-4" />
-                                    PO Approvals
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('bounty')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'bounty'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Target className="w-4 h-4" />
-                                AOP Bounty
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement', 'all', undefined, undefined, 'vendor-discovery')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'procurement' && searchParams.get('procurement_tab') === 'vendor-discovery'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <PhoneCall className="w-4 h-4" />
-                                Vendor Discovery (Meera)
-                            </button>
-                            {org && (
-                                <button
-                                    onClick={() => handleTabChange('meetings')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'meetings'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <Mic className="w-4 h-4" />
-                                    Meetings (Ira)
-                                </button>
-                            )}
-                            {/* Owner 2026-10-29: Meeting Assistant — record a meeting, get notes + tasks (Super Admin's own meetings) */}
-                            {isOrgSuperAdmin && (
-                                <button
-                                    onClick={() => handleTabChange('meeting_assistant')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'meeting_assistant'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <Mic className="w-4 h-4" />
-                                    Meeting Assistant
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardCheck className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ppm')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'ppm'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                PPM
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('assets')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'assets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Wrench className="w-4 h-4" />
-                                Assets
-                            </button>
-                            {/* The vault is reachable at PPM > Digital Audit > Document Bank —
-                                three stateful clicks with nothing on the way naming "documents".
-                                This is a direct entry to the same component, not a second copy. */}
-                            <button
-                                onClick={() => handleTabChange('document_bank')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'document_bank'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FolderLock className="w-4 h-4" />
-                                Document Bank
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('escalation')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'escalation'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <GitBranch className="w-4 h-4" />
-                                Escalation
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('rooms')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'rooms'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <DoorOpen className="w-4 h-4" />
-                                Meeting Rooms
-                            </button>
-                            <button
-                                onClick={() => router.push(`/${org?.id}/crm`)}
-                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary"
-                            >
-                                <TrendingUp className="w-4 h-4" />
-                                Business Development
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* System & Personal */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            System & Personal
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('tasks')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${activeTab === 'tasks'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <ClipboardList className={`w-4 h-4 transition-transform ${activeTab === 'tasks' ? '' : 'group-hover:scale-110'}`} />
-                                <span className="flex-1 text-left">Task Manager</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ai_tickets')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${activeTab === 'ai_tickets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <Bot className={`w-4 h-4 transition-transform ${activeTab === 'ai_tickets' ? '' : 'group-hover:scale-110'}`} />
-                                AI Automation
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('grievance')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${activeTab === 'grievance'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <ShieldCheck className="w-4 h-4 text-primary group-hover:scale-110 transition-transform" />
-                                <span className="flex-1 text-left">HR & Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => setShowFeedbackModal(true)}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-muted hover:text-text-primary`}
-                            >
-                                <MessageSquarePlus className="w-4 h-4" />
-                                Feedback / Bug
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                <div className="pt-3 border-t border-border px-4 pb-6 flex-shrink-0 bg-white">
-                    {/* User Profile Section */}
-                    {user?.user_metadata?.role !== 'org_super_admin' && (
-                        <div className="flex items-center gap-2 px-1 mb-2">
-                            <div className="w-8 h-8 bg-primary rounded-full flex items-center justify-center text-text-inverse font-bold text-xs">
-                                {user?.email?.[0].toUpperCase() || 'O'}
-                            </div>
-                            <div className="flex flex-col overflow-hidden">
-                                <span className="font-display font-semibold text-xs text-text-primary truncate">
-                                    {user?.user_metadata?.full_name || 'Super Admin'}
-                                </span>
-                                <span className="text-[9px] text-text-tertiary truncate font-body font-medium">
-                                    {user?.email}
-                                </span>
-                            </div>
-                        </div>
-                    )}
-
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="flex items-center gap-2 px-3 py-2 text-text-tertiary hover:text-red-400 hover:bg-red-500/10 rounded-lg w-full transition-smooth text-xs font-bold group"
-                    >
-                        <LogOut className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
-                        Sign Out
-                    </button>
-                </div>
-            </aside>
-
+            {/* Owner 2026-11-30: Feedback / Bug (sidebar row and avatar menu) opens the app-wide form */}
+            <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
             <SignOutModal
                 isOpen={showSignOutModal}
                 onClose={() => setShowSignOutModal(false)}
@@ -1518,21 +1082,42 @@ const OrgAdminDashboard = () => {
             />
 
             {/* Main Content */}
-            {/* Owner 2026-10-26: globals.css redefines .p-4 (32px) after the utilities, so on phones it beat pt-16 and the top of
-                each tab sat under the fixed 64px bar; max-md:!pt-16 gives phones the full room back (md and up unchanged). */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 w-full lg:ml-72 bg-white transition-all duration-300 overflow-y-auto ${activeTab === 'overview' ? 'pt-16 px-4 pb-4 md:p-6 lg:p-8' : activeTab === 'requests' ? 'pt-16 lg:pt-0 lg:p-12' : 'pt-16 lg:pt-0 p-4 md:p-8 lg:p-12 max-md:!pt-16'}`}>
-                {(showCommandCenter || dashboardContent !== undefined) && (
-                    <div className="lg:hidden fixed top-0 inset-x-0 h-14 bg-white border-b border-border flex items-center gap-3 px-4 z-30">
-                        <button type="button" aria-label="Open menu" onClick={() => setSidebarOpen(true)} className="p-2 text-text-secondary"><Menu className="w-6 h-6" /></button>
-                        <span className="font-semibold">{dashboardContent !== undefined ? 'Petty Cash' : 'Dashboard'}</span>
-                    </div>
-                )}
+            <main id="main-scroll-container" className={`flex-1 min-w-0 w-full bg-white transition-[margin] duration-300 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30). Overview keeps its own title row (with the
+                    property selector) on desktop, and Petty Cash (shared content slot) draws its own page header, so on those
+                    two the bar is shown on phones and tablets only, where it carries the menu button. */}
+                <AppHeader
+                    className={showCommandCenter || dashboardContent !== undefined ? 'lg:hidden' : ''}
+                    title={dashboardContent !== undefined ? 'Petty Cash' : showCommandCenter ? 'Dashboard' : (
+                        <span className="capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</span>
+                    )}
+                    subtitle={showCommandCenter || dashboardContent !== undefined ? undefined : <span className="hidden md:inline">Manage your organization&apos;s resources.</span>}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    property={showCommandCenter || dashboardContent !== undefined ? undefined : (renderPropertySelector() || undefined)}
+                    actions={activeTab === 'requests' ? (
+                        <>
+                            {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
+                            <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreateModal(true)} />
+                            {/* Requests View Switcher (shared with the Tech console) */}
+                            <RequestsViewSwitcher view={requestsView} onChange={changeRequestsView} />
+                        </>
+                    ) : undefined}
+                    user={{ name: shellUserName, photoUrl: shellUserPhoto }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
+                {/* Content padding as before (globals.css redefines .p-4 as 32px). The old fixed phone bar needed pt-16 here
+                    (owner 2026-10-26); the shell's bar sits in the flow, so that is gone. Requests: the list sets its own
+                    phone padding (RequestsWorkspace), so none here below `lg`. */}
+                <div className={activeTab === 'overview' ? 'px-4 pt-2 pb-4 md:p-6 lg:p-8' : activeTab === 'requests' ? 'lg:p-12' : 'p-4 md:p-8 lg:p-12'}>
                 {dashboardContent ?? (<>
 
 
             {/* Overview IS the Command Center board — same tab, same URL, same chrome;
-                only what sits inside <main> changes. It gets its own thin header (not the
-                shared one below, which is skipped for this tab) so the property selector
+                only what sits inside <main> changes. It gets its own thin header (the shell's
+                top bar is phone/tablet only on this tab) so the property selector
                 that scopes every other tab is available here too — the board's cards read
                 the same selectedPropertyId via the propertyId prop. */}
             {showCommandCenter ? (
@@ -1560,44 +1145,6 @@ const OrgAdminDashboard = () => {
                 </div>
             ) : (
             <>
-
-                {/* Shared Header for all tabs except Overview (which has its own high-fidelity header) */}
-                {activeTab !== 'overview' && (
-                    <header className="fixed top-0 left-0 right-0 lg:static h-16 bg-white border-b border-border/10 flex justify-between items-center px-4 md:px-8 lg:px-0 mb-10 z-30">
-                        <div className="flex items-center gap-4">
-                            {/* Mobile Menu Toggle */}
-                            <button
-                                onClick={() => setSidebarOpen(true)}
-                                className="p-2 -ml-2 lg:hidden text-text-tertiary hover:text-text-primary transition-colors"
-                            >
-                                <Menu className="w-6 h-6" />
-                            </button>
-                            <div>
-                                <h1 className="text-2xl md:text-3xl font-display font-semibold text-text-primary tracking-tight capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</h1>
-                                <p className="hidden md:block text-text-tertiary text-xs font-body font-medium mt-1">Manage your organization's resources.</p>
-                            </div>
-                        </div>
-                        <div className="flex items-center gap-4">
-
-                            {/* Property Selector for Requests/Other tabs */}
-                            {renderPropertySelector()}
-
-                            {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
-                            {activeTab === 'requests' && (
-                                <RequestsNewButton className="md:hidden" onClick={() => setShowTicketCreateModal(true)} />
-                            )}
-
-                            {/* Requests View Switcher (shared with the Tech console) */}
-                            {activeTab === 'requests' && (
-                                <RequestsViewSwitcher view={requestsView} onChange={changeRequestsView} />
-                            )}
-                            <div className={`flex flex-col items-end ${activeTab === 'requests' ? 'max-md:hidden' : ''}`}>
-                                <span className="text-sm font-display font-semibold text-text-primary tracking-tight">System Status</span>
-                                <span className="text-[10px] text-primary font-bold uppercase tracking-widest">Online</span>
-                            </div>
-                        </div>
-                    </header>
-                )}
 
                 <AnimatePresence mode="wait">
                     <motion.div
@@ -1706,6 +1253,7 @@ const OrgAdminDashboard = () => {
                                     setShowFeaturesModal(true);
                                 }}
                                 onDelete={handleDeleteProperty}
+                                onUpdateCity={handleUpdatePropertyCity}
                             />
                         )}
                         <div className="w-full min-w-0 max-w-full overflow-x-hidden max-lg:pt-3" style={{ display: activeTab === 'requests' ? 'block' : 'none' }}>
@@ -1845,24 +1393,29 @@ const OrgAdminDashboard = () => {
                         {activeTab === 'checklist' && (
                             <div key="checklist-tab" className="w-full min-h-screen bg-slate-50/50">
                                 <AgentPulse orgId={org?.id} module={AGENT_PULSE_BY_TAB.checklist} consoleTab="agent_console" className="mb-3" />
-                                <SOPDashboard
-                                    propertyId={checklistPropertyId === 'all' ? undefined : checklistPropertyId}
-                                    propertyIds={checklistPropertyId === 'all' ? allPropertyIds : undefined}
-                                    headerRight={<NotificationBell />}
-                                    propertySelector={
-                                        <PropertySelectorPill
-                                            properties={properties}
-                                            selectedId={checklistPropertyId}
-                                            isOpen={openDropdown === 'checklist'}
-                                            onToggle={() => setOpenDropdown(openDropdown === 'checklist' ? null : 'checklist')}
-                                            onSelect={(id) => {
-                                                setChecklistPropertyId(id);
-                                                setOpenDropdown(null);
-                                            }}
-                                            onClose={() => setOpenDropdown(null)}
-                                        />
-                                    }
-                                />
+                                {!org?.id || (checklistPropertyId === 'all' && !propertiesLoaded) ? (
+                                    <TabLoading />
+                                ) : (
+                                    <SOPDashboard
+                                        organizationId={org?.id}
+                                        propertyId={checklistPropertyId === 'all' ? undefined : checklistPropertyId}
+                                        propertyIds={checklistPropertyId === 'all' ? allPropertyIds : undefined}
+                                        headerRight={<NotificationBell />}
+                                        propertySelector={
+                                            <PropertySelectorPill
+                                                properties={properties}
+                                                selectedId={checklistPropertyId}
+                                                isOpen={openDropdown === 'checklist'}
+                                                onToggle={() => setOpenDropdown(openDropdown === 'checklist' ? null : 'checklist')}
+                                                onSelect={(id) => {
+                                                    handlePropertyChange(id);
+                                                    setOpenDropdown(null);
+                                                }}
+                                                onClose={() => setOpenDropdown(null)}
+                                            />
+                                        }
+                                    />
+                                )}
                             </div>
                         )}
 
@@ -2052,6 +1605,7 @@ const OrgAdminDashboard = () => {
             )}
 
                 </>)}
+                </div>
 </main>
 
             {/* Modals — outside the tab branches so they stay mounted on every tab */}
@@ -2244,107 +1798,315 @@ const DieselSphere = ({ percentage }: { percentage: number }) => {
     );
 };
 
+const PROPERTY_CITIES = [
+    'Bangalore', 'Delhi', 'Indore', 'Kolkata', 'Mumbai', 'Navi Mumbai', 'Noida', 'Thane'
+];
+
 // Sub-components
-const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete }: any) => (
-    <div className="space-y-5">
-        <div className="flex justify-between items-center bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-            <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                    type="text"
-                    placeholder="Search properties..."
-                    className="pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-100 w-64"
-                />
+const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete, onUpdateCity }: any) => {
+    const [searchQuery, setSearchQuery] = useState('');
+    const [cityFilter, setCityFilter] = useState('all');
+    const [savingCityId, setSavingCityId] = useState<string | null>(null);
+    const [dbCities, setDbCities] = useState<string[]>([]);
+    const [showAddCityModal, setShowAddCityModal] = useState(false);
+    const [addCityTargetPropId, setAddCityTargetPropId] = useState<string | null>(null);
+    const [newCityName, setNewCityName] = useState('');
+    const [addCityError, setAddCityError] = useState('');
+    const [isAddingCity, setIsAddingCity] = useState(false);
+
+    useEffect(() => {
+        fetch('/api/cities')
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => {
+                if (Array.isArray(d?.cities)) {
+                    setDbCities(d.cities.map((c: any) => c.name).filter(Boolean));
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    const cityOptions = Array.from(new Set([
+        ...PROPERTY_CITIES,
+        ...dbCities,
+        ...properties.map((p: any) => p.city).filter(Boolean)
+    ])).sort();
+
+    const filteredProperties = properties.filter((prop: any) => {
+        const q = searchQuery.trim().toLowerCase();
+        const matchesSearch = !q ||
+            prop.name?.toLowerCase().includes(q) ||
+            prop.code?.toLowerCase().includes(q) ||
+            prop.address?.toLowerCase().includes(q) ||
+            prop.city?.toLowerCase().includes(q);
+        const matchesCity =
+            cityFilter === 'all' ? true :
+            cityFilter === 'unmapped' ? !prop.city :
+            prop.city === cityFilter;
+        return matchesSearch && matchesCity;
+    });
+
+    const openAddCityDialog = (propId: string | null = null) => {
+        setAddCityTargetPropId(propId);
+        setNewCityName('');
+        setAddCityError('');
+        setShowAddCityModal(true);
+    };
+
+    const handleCreateCity = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const name = newCityName.trim();
+        if (!name) {
+            setAddCityError('Please enter a city name.');
+            return;
+        }
+        setIsAddingCity(true);
+        setAddCityError('');
+        try {
+            const res = await fetch('/api/cities', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name }),
+            });
+            const data = await res.json().catch(() => ({}));
+            const canonical = data?.city?.name || name;
+            setDbCities(prev => (prev.includes(canonical) ? prev : [...prev, canonical]));
+            const targetPropId = addCityTargetPropId;
+            setShowAddCityModal(false);
+            setAddCityTargetPropId(null);
+            if (targetPropId) {
+                await handleCitySelect(targetPropId, canonical);
+            }
+        } catch {
+            setAddCityError('Failed to add city. Please try again.');
+        } finally {
+            setIsAddingCity(false);
+        }
+    };
+
+    const handleCitySelect = async (propId: string, value: string) => {
+        if (value === '__add_new__') {
+            openAddCityDialog(propId);
+            return;
+        }
+        setSavingCityId(propId);
+        try {
+            await onUpdateCity(propId, value || null);
+            if (value && !dbCities.includes(value)) {
+                setDbCities(prev => [...prev, value]);
+            }
+        } finally {
+            setSavingCityId(null);
+        }
+    };
+
+    return (
+        <div className="space-y-5">
+            <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search properties or city..."
+                            className="pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-100 w-64"
+                        />
+                    </div>
+                    <select
+                        value={cityFilter}
+                        onChange={(e) => setCityFilter(e.target.value)}
+                        aria-label="Filter properties by city"
+                        className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                    >
+                        <option value="all">All Cities ({properties.length})</option>
+                        <option value="unmapped">Unmapped ({properties.filter((p: any) => !p.city).length})</option>
+                        {cityOptions.map(c => (
+                            <option key={c} value={c}>{c}</option>
+                        ))}
+                    </select>
+                    <button
+                        type="button"
+                        onClick={() => openAddCityDialog(null)}
+                        className="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-black text-slate-700 uppercase tracking-wider transition-colors"
+                    >
+                        + Add City
+                    </button>
+                </div>
+                <button
+                    onClick={onCreate}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 text-white font-bold text-xs rounded-xl uppercase tracking-widest hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200"
+                >
+                    <Plus className="w-4 h-4" /> Add Property
+                </button>
             </div>
-            <button
-                onClick={onCreate}
-                className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 text-white font-bold text-xs rounded-xl uppercase tracking-widest hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200"
-            >
-                <Plus className="w-4 h-4" /> Add Property
-            </button>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {properties.map((prop: any) => (
-                <div key={prop.id} className="bg-white rounded-[2.5rem] border border-slate-100 shadow-sm hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 group overflow-hidden flex flex-col">
-                    {/* Image Header with aspect-ratio handling */}
-                    <div className="relative h-56 bg-slate-50 overflow-hidden">
-                        {prop.image_url ? (
-                            <img
-                                src={prop.image_url}
-                                alt={prop.name}
-                                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                            />
-                        ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-200 gap-2">
-                                <Building2 className="w-16 h-16" />
-                                <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">Standard Asset View</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                {filteredProperties.map((prop: any) => (
+                    <div key={prop.id} className="bg-white rounded-[2.5rem] border border-slate-100 shadow-sm hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 group overflow-hidden flex flex-col">
+                        {/* Image Header with aspect-ratio handling */}
+                        <div className="relative h-56 bg-slate-50 overflow-hidden">
+                            {prop.image_url ? (
+                                <img
+                                    src={prop.image_url}
+                                    alt={prop.name}
+                                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                                />
+                            ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center text-slate-200 gap-2">
+                                    <Building2 className="w-16 h-16" />
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">Standard Asset View</span>
+                                </div>
+                            )}
+
+                            {/* Overlay Controls */}
+                            <div className="absolute top-4 right-4 flex gap-2 translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500">
+                                <button
+                                    onClick={() => onEdit(prop)}
+                                    className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-blue-500 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                >
+                                    <Edit className="w-4 h-4" />
+                                </button>
+                                <button
+                                    onClick={() => onConfigure(prop)}
+                                    title="Configure Features"
+                                    className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-slate-900 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                >
+                                    <Settings className="w-4 h-4" />
+                                </button>
+                                <button
+                                    onClick={() => onDelete(prop.id)}
+                                    className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-rose-500 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                >
+                                    <Trash2 className="w-4 h-4" />
+                                </button>
                             </div>
-                        )}
 
-                        {/* Overlay Controls */}
-                        <div className="absolute top-4 right-4 flex gap-2 translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500">
-                            <button
-                                onClick={() => onEdit(prop)}
-                                className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-blue-500 hover:text-white shadow-xl shadow-black/5 transition-all"
-                            >
-                                <Edit className="w-4 h-4" />
-                            </button>
+                            {/* Property Tag */}
+                            <div className="absolute bottom-4 left-4 flex items-center gap-2">
+                                <span className="px-3 py-1.5 bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-black rounded-xl uppercase tracking-widest border border-white/10 shadow-lg">
+                                    {prop.code}
+                                </span>
+                                {prop.city && (
+                                    <span className="px-3 py-1.5 bg-emerald-600/90 backdrop-blur-md text-white text-[10px] font-black rounded-xl uppercase tracking-widest border border-white/10 shadow-lg">
+                                        {prop.city}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="p-8 flex-1 flex flex-col">
+                            <h3 className="text-xl font-black text-slate-900 leading-tight mb-2 truncate decoration-blue-500 decoration-4">{prop.name}</h3>
+                            <div className="flex items-start gap-2.5 text-slate-500 text-xs font-medium mb-4">
+                                <MapPin className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" />
+                                <span className="line-clamp-2 leading-relaxed">{prop.address || 'No physical address registered'}</span>
+                            </div>
+
+                            {/* Quick City Mapping */}
+                            <div className="mb-4">
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 block">
+                                    City {savingCityId === prop.id ? '(Saving...)' : ''}
+                                </label>
+                                <select
+                                    value={prop.city || ''}
+                                    disabled={savingCityId === prop.id}
+                                    onChange={(e) => handleCitySelect(prop.id, e.target.value)}
+                                    aria-label={`Map city for ${prop.name}`}
+                                    className={`w-full px-3 py-2 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-colors ${prop.city ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-amber-50/60 border-amber-200 text-amber-800'}`}
+                                >
+                                    <option value="">-- Select City --</option>
+                                    {cityOptions.map(c => (
+                                        <option key={c} value={c}>{c}</option>
+                                    ))}
+                                    <option value="__add_new__">+ Add New City...</option>
+                                </select>
+                            </div>
+
+                            {/* Validation badge */}
+                            <div className="mb-6 flex flex-wrap gap-x-2 gap-y-2">
+                                {prop.operation_type === 'capex' && (
+                                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border bg-amber-50 text-amber-700 border-amber-200">
+                                        CAPEX only
+                                    </span>
+                                )}
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${prop.validation_enabled !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full ${prop.validation_enabled !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                                    {prop.validation_enabled !== false ? 'Validation On' : 'Validation Off'}
+                                </span>
+                            </div>
+
                             <button
                                 onClick={() => onConfigure(prop)}
-                                title="Configure Features"
-                                className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-slate-900 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                className="w-full py-4 bg-slate-50 border border-slate-100 text-slate-900 font-bold rounded-2xl text-[10px] hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-all mt-auto uppercase tracking-[0.2em] shadow-sm flex items-center justify-center gap-2"
                             >
-                                <Settings className="w-4 h-4" />
+                                <Settings className="w-3.5 h-3.5" /> Configure Property
                             </button>
-                            <button
-                                onClick={() => onDelete(prop.id)}
-                                className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-rose-500 hover:text-white shadow-xl shadow-black/5 transition-all"
-                            >
-                                <Trash2 className="w-4 h-4" />
-                            </button>
-                        </div>
-
-                        {/* Property Tag */}
-                        <div className="absolute bottom-4 left-4">
-                            <span className="px-3 py-1.5 bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-black rounded-xl uppercase tracking-widest border border-white/10 shadow-lg">
-                                {prop.code}
-                            </span>
                         </div>
                     </div>
+                ))}
+            </div>
 
-                    <div className="p-8 flex-1 flex flex-col">
-                        <h3 className="text-xl font-black text-slate-900 leading-tight mb-2 truncate decoration-blue-500 decoration-4">{prop.name}</h3>
-                        <div className="flex items-start gap-2.5 text-slate-500 text-xs font-medium mb-4">
-                            <MapPin className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" />
-                            <span className="line-clamp-2 leading-relaxed">{prop.address || 'No physical address registered'}</span>
-                        </div>
-
-                        {/* Validation badge */}
-                        <div className="mb-6 flex flex-wrap gap-x-2 gap-y-2">
-                            {prop.operation_type === 'capex' && (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border bg-amber-50 text-amber-700 border-amber-200">
-                                    CAPEX only
-                                </span>
-                            )}
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${prop.validation_enabled !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                                <span className={`w-1.5 h-1.5 rounded-full ${prop.validation_enabled !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                                {prop.validation_enabled !== false ? 'Validation On' : 'Validation Off'}
-                            </span>
-                        </div>
-
+            {showAddCityModal && (
+                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[9998] p-4">
+                    <motion.div
+                        initial={{ scale: 0.95, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        className="bg-white rounded-[2rem] p-8 max-w-md w-full shadow-2xl relative border border-slate-100"
+                    >
                         <button
-                            onClick={() => onConfigure(prop)}
-                            className="w-full py-4 bg-slate-50 border border-slate-100 text-slate-900 font-bold rounded-2xl text-[10px] hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-all mt-auto uppercase tracking-[0.2em] shadow-sm flex items-center justify-center gap-2"
+                            type="button"
+                            onClick={() => setShowAddCityModal(false)}
+                            className="absolute right-6 top-5 text-slate-300 hover:text-slate-900 transition-colors"
                         >
-                            <Settings className="w-3.5 h-3.5" /> Configure Property
+                            <X className="w-5 h-5" />
                         </button>
-                    </div>
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="w-11 h-11 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600">
+                                <MapPin className="w-5 h-5" />
+                            </div>
+                            <div>
+                                <h3 className="text-xl font-black text-slate-900">Add New City</h3>
+                                <p className="text-slate-400 text-xs font-medium">
+                                    {addCityTargetPropId ? 'Create a city and map it to this property.' : 'Add a city to map properties.'}
+                                </p>
+                            </div>
+                        </div>
+                        <form onSubmit={handleCreateCity} className="space-y-4">
+                            <div>
+                                <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1.5 block">City Name</label>
+                                <input
+                                    type="text"
+                                    autoFocus
+                                    value={newCityName}
+                                    onChange={(e) => { setNewCityName(e.target.value); setAddCityError(''); }}
+                                    placeholder="e.g. Pune"
+                                    className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-all"
+                                />
+                                {addCityError && <p className="text-xs font-bold text-rose-600 mt-1.5">{addCityError}</p>}
+                            </div>
+                            <div className="flex gap-3 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAddCityModal(false)}
+                                    className="flex-1 py-3.5 font-black text-slate-500 bg-slate-50 rounded-2xl hover:bg-slate-100 transition-colors uppercase text-xs tracking-widest"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isAddingCity}
+                                    className="flex-1 py-3.5 font-black text-white bg-slate-900 rounded-2xl hover:bg-slate-800 transition-colors uppercase text-xs tracking-widest disabled:opacity-50"
+                                >
+                                    {isAddingCity ? 'Adding...' : 'Add City'}
+                                </button>
+                            </div>
+                        </form>
+                    </motion.div>
                 </div>
-            ))}
+            )}
         </div>
-    </div>
-);
+    );
+};
 
 const UsersTab = ({ users, orgId, allProperties, onEdit, onDelete }: any) => (
     <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden">
@@ -2445,6 +2207,7 @@ const PropertyModal = ({ property, supportsOperationType, onClose, onSave }: any
     const [operationType, setOperationType] = useState<'opex' | 'capex'>(property?.operation_type === 'capex' ? 'capex' : 'opex');
     const [code, setCode] = useState(property?.code || '');
     const [address, setAddress] = useState(property?.address || '');
+    const [city, setCity] = useState(property?.city || '');
     const [imageUrl, setImageUrl] = useState(property?.image_url || '');
     const [validationEnabled, setValidationEnabled] = useState<boolean>(property?.validation_enabled !== false);
     const [isDragging, setIsDragging] = useState(false);
@@ -2523,6 +2286,20 @@ const PropertyModal = ({ property, supportsOperationType, onClose, onSave }: any
                     <div>
                         <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1.5 block">Address</label>
                         <input type="text" value={address} onChange={e => setAddress(e.target.value)} className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-all" placeholder="123 Main St, City" />
+                    </div>
+                    <div>
+                        <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1.5 block">City</label>
+                        <input
+                            type="text"
+                            list="org-property-cities"
+                            value={city}
+                            onChange={e => setCity(e.target.value)}
+                            className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-all"
+                            placeholder="Select or type city (e.g. Mumbai)"
+                        />
+                        <datalist id="org-property-cities">
+                            {PROPERTY_CITIES.map(c => <option key={c} value={c} />)}
+                        </datalist>
                     </div>
 
                     <div>
@@ -2613,7 +2390,7 @@ const PropertyModal = ({ property, supportsOperationType, onClose, onSave }: any
 
                     <div className="flex gap-3 mt-8">
                         <button onClick={onClose} className="flex-1 py-4 font-black text-slate-400 bg-slate-50 rounded-2xl hover:bg-slate-100 transition-colors uppercase text-xs tracking-widest">Cancel</button>
-                        <button onClick={() => onSave({ name, code, address, image_url: imageUrl, validation_enabled: validationEnabled, ...(supportsOperationType ? { operation_type: operationType } : {}) })} className="flex-1 py-4 font-black text-white bg-slate-900 rounded-2xl hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200 uppercase text-xs tracking-widest flex items-center justify-center gap-2">
+                        <button onClick={() => onSave({ name, code, address, city: city.trim() || null, image_url: imageUrl, validation_enabled: validationEnabled, ...(supportsOperationType ? { operation_type: operationType } : {}) })} className="flex-1 py-4 font-black text-white bg-slate-900 rounded-2xl hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200 uppercase text-xs tracking-widest flex items-center justify-center gap-2">
                             <Check className="w-4 h-4" /> {property ? 'Update' : 'Create'}
                         </button>
                     </div>

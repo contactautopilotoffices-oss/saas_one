@@ -2,12 +2,13 @@
 
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState, useEffect, useMemo, useCallback, useRef, memo } from 'react';
 import {
     LayoutDashboard, Users, Ticket, Settings, UserCircle, UsersRound,
-    Search, Plus, Filter, LogOut, ChevronRight, MapPin, Building2,
+    Search, Plus, Filter, ChevronRight, MapPin, Building2,
     Calendar, CheckCircle2, AlertCircle, Clock, Coffee, IndianRupee, FileDown, Fuel, Store, Activity, Upload, FileBarChart, Menu, X, Zap, RefreshCw,
-    Package, ClipboardCheck, ClipboardList, Scan, ChevronDown, ChevronUp, Check, GitBranch, CalendarDays, ShoppingCart, Droplets, TrendingUp, QrCode, Smartphone, MessageSquarePlus, Bot, ShieldCheck, Mic
+    Package, ClipboardCheck, ClipboardList, Scan, ChevronDown, ChevronUp, Check, GitBranch, CalendarDays, ShoppingCart, Droplets, TrendingUp, QrCode, Smartphone, MessageSquarePlus, Bot, ShieldCheck, Mic, Wallet, Briefcase
 } from 'lucide-react';
 
 import { motion, AnimatePresence } from 'framer-motion';
@@ -26,6 +27,10 @@ import { assetCaps } from '@/frontend/lib/assets/roles';
 import type { QRScanResult } from '@/frontend/components/shared/UniversalQRScannerModal';
 
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
+import AppSidebar, { type ShellNavItem } from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import dynamic from 'next/dynamic';
 import { usePreloadTabs } from '@/frontend/lib/dashboard/preloadTabs';
 import TabLoading from './TabLoading';
@@ -98,6 +103,15 @@ const TAB_PRELOADS = [
 
 // Types
 type Tab = 'overview' | 'requests' | 'guest_experience' | 'reports' | 'users' | 'visitors' | 'rooms' | 'diesel' | 'diesel_analytics' | 'electricity' | 'electricity_analytics' | 'cafeteria' | 'settings' | 'profile' | 'units' | 'vendor_revenue' | 'stock' | 'checklist' | 'escalation' | 'ppm' | 'procurement' | 'roster' | 'water' | 'water_analytics' | 'ai_tickets' | 'grievance' | 'assets' | 'tasks' | 'meeting_assistant' | 'petty-cash';
+
+const VALID_PROPERTY_TABS: readonly Tab[] = [
+    'overview', 'requests', 'guest_experience', 'reports', 'users', 'visitors',
+    'rooms', 'diesel', 'diesel_analytics', 'electricity', 'electricity_analytics',
+    'cafeteria', 'settings', 'profile', 'units', 'vendor_revenue', 'stock',
+    'checklist', 'escalation', 'ppm', 'procurement', 'roster', 'water',
+    'water_analytics', 'ai_tickets', 'grievance', 'assets', 'tasks',
+    'petty-cash', 'meeting_assistant'
+] as const;
 
 interface Property {
     id: string;
@@ -340,25 +354,43 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const urlPropertyId = params?.propertyId as string;
     const searchParams = useSearchParams();
 
-    // Resolved active property id: prop -> url param -> searchParam
+    const explicitPropId = propPropertyId || urlPropertyId || searchParams.get('propertyId');
+    const orgRolesForDefault = [
+        ...(membership?.all_org_memberships?.map(m => m.role) || []),
+        membership?.org_role,
+        user?.user_metadata?.role as string | undefined,
+    ]
+        .filter(Boolean)
+        .map(r => (r || '').toLowerCase().replace(/\s+/g, '_'));
+    const isOpsSuperAdmin = orgRolesForDefault.includes('ops_super_admin');
+    const isElevatedRole = Boolean(membership?.is_master_admin) || orgRolesForDefault.some(r => ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin', 'owner'].includes(r));
+
+    // Resolved active property id: explicit prop/url -> 'all' for elevated org/ops admins -> dashboardPropertyId fallback
     const [activePropId, setActivePropId] = useState<string | undefined>(
-        propPropertyId || urlPropertyId || searchParams.get('propertyId') || dashboardPropertyId
+        explicitPropId || (isElevatedRole ? 'all' : (dashboardPropertyId || undefined))
     );
 
     useEffect(() => {
         const nextId = propPropertyId || urlPropertyId || searchParams.get('propertyId');
         if (nextId && nextId !== activePropId) {
             setActivePropId(nextId);
+        } else if (!nextId && isElevatedRole && !activePropId) {
+            setActivePropId('all');
         }
-    }, [propPropertyId, urlPropertyId, searchParams]);
+    }, [propPropertyId, urlPropertyId, searchParams, isElevatedRole, activePropId]);
 
     const propertyId = activePropId || (params?.propertyId as string) || '';
 
     // State
-    const [dashboardTab, setActiveTab] = useState<Tab>('overview');
+    const activeTabFromSearch = searchParams?.get('tab');
+    const [dashboardTab, setActiveTab] = useState<Tab>(() => {
+        if (activeTabFromSearch && VALID_PROPERTY_TABS.includes(activeTabFromSearch as Tab)) {
+            return activeTabFromSearch as Tab;
+        }
+        return 'overview';
+    });
     // Reports tab: the property-wide report (default) or the ticket import history.
     const [reportsView, setReportsView] = useState<'overview' | 'imports'>('overview');
-    const activeTabFromSearch = searchParams?.get('tab');
     const openTab = (dashboardContent !== undefined || dashboardTab === 'petty-cash' || activeTabFromSearch === 'petty-cash') ? 'petty-cash' as Tab : dashboardTab;
     const supabase = useMemo(() => createClient(), []);
     const { getCachedData, setCachedData, invalidateCache } = useDataCache();
@@ -374,44 +406,79 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const [showAddMemberModal, setShowAddMemberModal] = useState(false);
     const [statsVersion, setStatsVersion] = useState(0);
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    // Desktop icon rail, remembered per browser (unified app shell, owner 2026-11-30).
+    const [collapsedFlag, writeCollapsed] = useStoredValue('property-admin-sidebar-collapsed', '0');
+    const sidebarCollapsed = collapsedFlag === '1';
     const [showScannerModal, setShowScannerModal] = useState(false);
     const [showUniversalScanner, setShowUniversalScanner] = useState(false);
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const [preSelectedStockItemId, setPreSelectedStockItemId] = useState<string | undefined>();
     const [pendingStatusFilter, setPendingStatusFilter] = useState('all');
 
-    const userOrgRole = (membership?.org_role || '').toLowerCase();
-    const isOpsSuperAdmin = userOrgRole === 'ops_super_admin';
-    const isElevatedRole = ['ops_super_admin', 'org_super_admin', 'master_admin', 'org_admin'].includes(userOrgRole);
+    const activeOrgId =
+        property?.organization_id ||
+        membership?.properties?.find(p => p.id === propertyId)?.organization_id ||
+        ((membership?.all_org_memberships?.some(m => m.org_id === orgSlug) || membership?.org_id === orgSlug) ? orgSlug : undefined) ||
+        membership?.org_id;
+    const scopedOrgRoles = [
+        ...(activeOrgId
+            ? (membership?.all_org_memberships?.filter(m => m.org_id === activeOrgId).map(m => m.role) || [])
+            : (membership?.all_org_memberships?.map(m => m.role) || [])),
+        ...(!activeOrgId || membership?.org_id === activeOrgId ? [membership?.org_role] : []),
+    ]
+        .filter(Boolean)
+        .map(r => (r || '').toLowerCase().replace(/\s+/g, '_'));
     // Owner 2026-11-04: the Meeting Assistant stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (openTab === 'meeting_assistant' && isOpsSuperAdmin && !assistantOpened) setAssistantOpened(true);
 
     // Organization properties for ops/super admins
     const [orgProperties, setOrgProperties] = useState<any[]>([]);
+    const [orgPropertiesLoaded, setOrgPropertiesLoaded] = useState(false);
 
     useEffect(() => {
         const fetchOrgProperties = async () => {
-            const orgId = property?.organization_id || membership?.org_id;
-            if (!orgId) return;
-            const { data } = await supabase
-                .from('properties')
-                .select('id, name, code, image_url, organization_id')
-                .eq('organization_id', orgId)
-                .is('deleted_at', null)
-                .order('name');
-            if (data && data.length > 0) {
-                setOrgProperties(data);
-                if (!activePropId) {
-                    setActivePropId(isElevatedRole ? 'all' : data[0].id);
+            if (!activeOrgId) return;
+            try {
+                let list: any[] = [];
+                try {
+                    const res = await fetch(`/api/properties?organization_id=${activeOrgId}`);
+                    if (res.ok) {
+                        const apiData = await res.json();
+                        if (Array.isArray(apiData)) list = apiData;
+                    }
+                } catch {
+                    // fallback to supabase client query
                 }
+                if (list.length === 0) {
+                    const { data } = await supabase
+                        .from('properties')
+                        .select('id, name, code, image_url, organization_id')
+                        .eq('organization_id', activeOrgId)
+                        .is('deleted_at', null)
+                        .order('name');
+                    if (data) list = data;
+                }
+                if (list.length > 0) {
+                    setOrgProperties(list);
+                    if (!activePropId) {
+                        setActivePropId(isElevatedRole ? 'all' : list[0].id);
+                    }
+                } else if (!activePropId && (membership?.properties || []).length === 0) {
+                    setErrorMsg('No properties found for this organization.');
+                    setIsLoading(false);
+                }
+            } catch {
+                if (!activePropId) setIsLoading(false);
+            } finally {
+                setOrgPropertiesLoaded(true);
             }
         };
 
         if (isElevatedRole) {
             fetchOrgProperties();
         }
-    }, [membership?.org_id, property?.organization_id, isElevatedRole, activePropId, supabase]);
+    }, [activeOrgId, isElevatedRole, activePropId, membership?.properties, supabase]);
 
     // Property switcher — derive from all org properties for ops/super admins, or membership properties
     const assignedProperties = useMemo(() => {
@@ -444,7 +511,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                 name: 'All Properties',
                 code: 'ALL',
                 address: 'All Organization Properties',
-                organization_id: orgProperties[0]?.organization_id || membership?.org_id || ''
+                organization_id: orgProperties[0]?.organization_id || activeOrgId || ''
             });
         } else {
             const found = orgProperties.find(p => p.id === id) || (membership?.properties || []).find(p => p.id === id);
@@ -459,14 +526,19 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         fetchedPropertyId.current = null;
 
         const currentUrl = new URL(window.location.href);
+        const currentTab = openTab || currentUrl.searchParams.get('tab');
+        if (currentTab) {
+            currentUrl.searchParams.set('tab', currentTab);
+        }
+
         if (currentUrl.pathname.includes('/property/')) {
             const newPath = currentUrl.pathname.replace(/\/property\/[^\/]+/, `/property/${id}`);
-            router.push(newPath + currentUrl.search);
+            router.push(`${newPath}?${currentUrl.searchParams.toString()}`);
         } else {
             currentUrl.searchParams.set('propertyId', id);
-            router.push(currentUrl.pathname + '?' + currentUrl.searchParams.toString());
+            router.push(`${currentUrl.pathname}?${currentUrl.searchParams.toString()}`);
         }
-    }, [orgProperties, membership, router]);
+    }, [orgProperties, membership, router, openTab]);
 
     useEffect(() => {
         if (propertyId && fetchedPropertyId.current !== propertyId) {
@@ -489,8 +561,12 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     // Restore tab from URL
     useEffect(() => {
         const tab = searchParams.get('tab');
-        if (tab && ['overview', 'requests', 'reports', 'users', 'visitors', 'rooms', 'diesel', 'diesel_analytics', 'electricity', 'electricity_analytics', 'cafeteria', 'settings', 'profile', 'units', 'vendor_revenue', 'stock', 'checklist', 'roster', 'water', 'water_analytics', 'facility_qr', 'ai_tickets', 'grievance', 'assets', 'tasks', ...(isOpsSuperAdmin ? ['meeting_assistant'] : [])].includes(tab)) {
-            setActiveTab(tab as Tab);
+        if (tab && VALID_PROPERTY_TABS.includes(tab as Tab)) {
+            if (tab === 'meeting_assistant' && !isOpsSuperAdmin) {
+                // ops only
+            } else {
+                setActiveTab(tab as Tab);
+            }
         }
         const filter = searchParams.get('filter');
         if (filter) {
@@ -532,7 +608,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                 name: 'All Properties',
                 code: 'ALL',
                 address: 'All Organization Properties',
-                organization_id: orgProperties[0]?.organization_id || membership?.org_id || ''
+                organization_id: orgProperties[0]?.organization_id || activeOrgId || ''
             };
             setProperty(allPropertyObj);
             setIsLoading(false);
@@ -587,23 +663,26 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
 
     if (isLoading && !property) return (
         <div className="min-h-screen bg-white flex">
-            <aside className="w-72 border-r border-border p-6 space-y-6 hidden lg:block">
+            {/* Same widths as the app shell's sidebar (w-72, or the w-20 icon rail) */}
+            <aside className={`hidden shrink-0 space-y-6 border-r border-border lg:block ${sidebarCollapsed ? 'w-20 p-3' : 'w-72 p-6'}`}>
                 <Skeleton className="w-full h-12" />
                 <div className="space-y-2">
                     {[1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="w-full h-10" />)}
                 </div>
             </aside>
-            <main className="flex-1 p-8 space-y-8">
-                <header className="flex justify-between">
-                    <Skeleton className="w-64 h-12" />
-                    <Skeleton className="w-32 h-12" />
+            <main className="flex-1 min-w-0">
+                <header className="flex h-14 items-center justify-between border-b border-border px-3 md:px-6">
+                    <Skeleton className="w-48 h-8" />
+                    <Skeleton className="w-32 h-8" />
                 </header>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <Skeleton className="w-full h-32" />
-                    <Skeleton className="w-full h-32" />
-                    <Skeleton className="w-full h-32" />
+                <div className="p-8 space-y-8">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                        <Skeleton className="w-full h-32" />
+                        <Skeleton className="w-full h-32" />
+                        <Skeleton className="w-full h-32" />
+                    </div>
+                    <Skeleton className="w-full h-96" />
                 </div>
-                <Skeleton className="w-full h-96" />
             </main>
         </div>
     );
@@ -622,411 +701,76 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         </div>
     );
 
+    const userName = user?.user_metadata?.full_name || user?.email || (isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Admin');
+    const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
+    const headerTitle = openTab === 'ppm' ? 'Planned Preventive Maintenance'
+        : openTab === 'rooms' ? 'Meeting Rooms'
+        : openTab === 'tasks' ? 'Task Manager'
+        : openTab.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const tabItem = (id: Tab, label: string, group: ShellGroupId, icon: React.ComponentType<{ className?: string }>): ShellNavItem =>
+        ({ id, label, group, icon, active: openTab === id, onSelect: () => handleTabChange(id) });
+    // Owner 2026-11-30: the old Core Operations / Management Hub / System & Personal sections, sorted into the unified
+    // app shell's module groups (same order within each group). Settings, Profile and Feedback are the pinned account rows.
+    const shellOrgId = property?.organization_id || membership?.org_id;
+    const navItems: ShellNavItem[] = [
+        tabItem('overview', 'Dashboard', 'home', LayoutDashboard),
+        tabItem('requests', 'Requests', 'work', Ticket),
+        tabItem('guest_experience', 'Client Support', 'work', Smartphone),
+        tabItem('tasks', 'Task Manager', 'work', ClipboardList),
+        ...(isElevatedRole && shellOrgId
+            ? [{ id: 'meetings-ira', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic, onSelect: () => router.push(`/${shellOrgId}/meetings`) }]
+            : []),
+        ...(isOpsSuperAdmin ? [tabItem('meeting_assistant', 'Meeting Assistant', 'work', Mic)] : []),
+        tabItem('visitors', 'Visitor Management', 'ops', UsersRound),
+        tabItem('rooms', 'Meeting Rooms', 'ops', Calendar),
+        tabItem('roster', 'Roster Management', 'ops', CalendarDays),
+        tabItem('stock', 'Stock Management', 'ops', Package),
+        tabItem('checklist', 'Checklists', 'ops', ClipboardCheck),
+        tabItem('ppm', 'PPM', 'ops', CalendarDays),
+        tabItem('assets', 'Assets', 'ops', QrCode),
+        tabItem('vendor_revenue', 'Cafeteria Revenue', 'ops', Coffee),
+        tabItem('diesel', 'Diesel Logger', 'util', Fuel),
+        tabItem('diesel_analytics', 'Diesel Analytics', 'util', Fuel),
+        tabItem('electricity', 'Electricity Logger', 'util', Zap),
+        tabItem('electricity_analytics', 'Electricity Analytics', 'util', Zap),
+        tabItem('water', 'Water Logger', 'util', Droplets),
+        tabItem('water_analytics', 'Water Analytics', 'util', Droplets),
+        // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
+        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        tabItem('procurement', 'Procurement', 'fin', ShoppingCart),
+        { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        tabItem('users', 'User Management', 'people', Users),
+        tabItem('escalation', 'Escalation', 'people', GitBranch),
+        tabItem('grievance', 'Grievances & Tickets', 'people', ShieldCheck),
+        tabItem('reports', 'Reports', 'insights', FileBarChart),
+        tabItem('ai_tickets', 'AI Automation', 'insights', Bot),
+    ];
+
     return (
         <div className="min-h-screen bg-white flex font-inter text-text-primary">
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
-
-            {/* Sidebar */}
-            <aside className={`
-                w-72 bg-white border-r border-slate-300 flex flex-col inset-y-0 z-50 transition-all duration-300
-                fixed left-0
-                ${sidebarOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}
-                overflow-hidden
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-                <div className="p-4 lg:p-5 pb-2">
-                    <div className="flex flex-col items-center gap-1 mb-3">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[10px] text-text-tertiary font-black uppercase tracking-[0.2em]">{isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Manager'}</p>
-                    </div>
-
-                </div>
-
-                <nav className="flex-1 px-4 overflow-y-auto min-h-0 custom-scrollbar">
-                    {/* Quick Actions - Compact Version */}
-                    <div className="mb-6">
-                        {/* Quick Actions - Simplified Dark Version */}
-                        <div className="mb-8">
-                            <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-6 mb-4 flex items-center gap-2">
-                                <span className="w-1.5 h-1.5 bg-primary rounded-full animate-pulse"></span>
-                                Quick Actions
-                            </p>
-                            <div className="px-4 grid grid-cols-2 gap-2">
-                                <button
-                                    onClick={() => setShowCreateTicketModal(true)}
-                                    className="flex flex-col items-center justify-center gap-1.5 p-2.5 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border-2 border-primary/20 group shadow-sm"
-                                >
-                                    <div className="w-8 h-8 bg-primary/20 rounded-lg flex items-center justify-center text-primary group-hover:scale-110 transition-transform">
-                                        <Plus className="w-5 h-5 font-black" />
-                                    </div>
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-center mt-1">New Request</span>
-                                </button>
-                                <button
-                                    onClick={() => setShowUniversalScanner(true)}
-                                    className="flex flex-col items-center justify-center gap-1.5 p-2.5 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border-2 border-primary/20 group shadow-sm"
-                                >
-                                    <div className="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center text-primary group-hover:scale-110 transition-transform">
-                                        <Scan className="w-5 h-5 font-black" />
-                                    </div>
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-center mt-1">Scanner</span>
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
-                    {/* Core Operations */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Core Operations
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('overview')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'overview'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Dashboard
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Smartphone className="w-4 h-4" />
-                                Client Support
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('reports')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'reports'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <FileBarChart className="w-4 h-4" />
-                                Reports
-                            </button>
-
-                        </div>
-                    </div>
-
-                    {/* Management Hub */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            Management Hub
-                        </p>
-                        <div className="space-y-1">
-                            <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-
-                            <button
-                                onClick={() => handleTabChange('users')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'users'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Users className="w-4 h-4" />
-                                User Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitor Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('rooms')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'rooms'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Calendar className="w-4 h-4" />
-                                Meeting Rooms
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel_analytics')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'diesel_analytics'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'electricity'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('electricity_analytics')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'electricity_analytics'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Zap className="w-4 h-4" />
-                                Electricity Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('roster')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'roster'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                Roster Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'water'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('water_analytics')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'water_analytics'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Analytics
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('stock')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'stock'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Package className="w-4 h-4" />
-                                Stock Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('procurement')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'procurement'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ShoppingCart className="w-4 h-4" />
-                                Procurement
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardCheck className="w-4 h-4" />
-                                Checklists
-                            </button>
-
-                            <button
-                                onClick={() => handleTabChange('ppm')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'ppm'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <CalendarDays className="w-4 h-4" />
-                                PPM
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('assets')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'assets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <QrCode className="w-4 h-4" />
-                                Assets
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('escalation')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'escalation'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <GitBranch className="w-4 h-4" />
-                                Escalation
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('vendor_revenue')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'vendor_revenue'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Coffee className="w-4 h-4" />
-                                Cafeteria Revenue
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* System & Personal */}
-                    <div className="mb-6">
-                        <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest px-4 mb-3 flex items-center gap-2">
-                            <span className="w-0.5 h-3 bg-primary rounded-full"></span>
-                            System & Personal
-                        </p>
-                        <div className="space-y-1">
-                            <button
-                                onClick={() => handleTabChange('tasks')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${openTab === 'tasks'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <ClipboardList className={`w-4 h-4 transition-transform ${openTab === 'tasks' ? '' : 'group-hover:scale-110'}`} />
-                                <span className="flex-1 text-left">Task Manager</span>
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('ai_tickets')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${openTab === 'ai_tickets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    }`}
-                            >
-                                <Bot className={`w-4 h-4 transition-transform ${openTab === 'ai_tickets' ? '' : 'group-hover:scale-110'}`} />
-                                AI Automation
-                            </button>
-                            {isElevatedRole && (property?.organization_id || membership?.org_id) && (
-                                <button
-                                    onClick={() => router.push(`/${property?.organization_id || membership?.org_id}/meetings`)}
-                                    className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-primary/10 hover:text-primary group"
-                                >
-                                    <Mic className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                                    Meetings (Ira)
-                                </button>
-                            )}
-                            {isOpsSuperAdmin && (
-                                <button
-                                    onClick={() => handleTabChange('meeting_assistant')}
-                                    className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm group ${openTab === 'meeting_assistant'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                        }`}
-                                >
-                                    <Mic className={`w-4 h-4 transition-transform ${openTab === 'meeting_assistant' ? '' : 'group-hover:scale-110'}`} />
-                                    Meeting Assistant
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('grievance')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'grievance'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-primary/10 hover:text-primary'
-                                    } group`}
-                            >
-                                <ShieldCheck className="w-4 h-4 group-hover:scale-110 transition-transform text-primary" />
-                                <span className="flex-1 text-left">Grievances & Tickets</span>
-                            </button>
-                            <button
-                                onClick={() => setShowFeedbackModal(true)}
-                                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm text-text-secondary hover:bg-primary/10 hover:text-primary group"
-                            >
-                                <MessageSquarePlus className="w-4 h-4 group-hover:scale-110 transition-transform" />
-                                Feedback / Bug
-                            </button>
+            {/* Sidebar: the unified app shell (owner 2026-11-30) */}
+            <AppSidebar
+                caption={isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Manager'}
+                ariaLabel="Property admin"
+                quickActions={[
+                    { id: 'new-request', label: 'New Request', icon: Plus, onSelect: () => setShowCreateTicketModal(true) },
+                    { id: 'scanner', label: 'Scanner', icon: Scan, onSelect: () => setShowUniversalScanner(true) },
+                ]}
+                items={navItems}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: openTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: openTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: userName, detail: isOpsSuperAdmin ? 'Access: Ops super admin' : 'Access: Property admin', photoUrl: userPhoto }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => writeCollapsed(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-200 font-bold text-sm ${openTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                <div className="px-4 pt-3 pb-12 border-t border-border mt-auto flex-shrink-0 bg-white">
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-text-secondary hover:bg-red-50 hover:text-red-600 transition-all font-bold text-xs"
-                    >
-                        <LogOut className="w-4 h-4" />
-                        <span>Sign Out</span>
-                    </button>
-                </div>
-            </aside>
 
             <SignOutModal
                 isOpen={showSignOutModal}
@@ -1042,7 +786,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                         propertyId={property.id}
                         organizationId={property.organization_id}
                         showInternalToggle={true}
-                        showCriticalToggle={isOpsSuperAdmin || userOrgRole === 'org_super_admin'}
+                        showCriticalToggle={isOpsSuperAdmin || scopedOrgRoles.includes('org_super_admin')}
                         onSuccess={(ticket) => {
                             invalidateCache('tickets-');
                             invalidateCache('spoc-dashboard-');
@@ -1057,66 +801,31 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
             }
 
             {/* Main Content */}
-            <main className="flex-1 min-w-0 overflow-x-hidden lg:ml-72 flex flex-col bg-white border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10">
+            <main className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-white relative z-10 transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
+                {/* Header: the unified app shell's top bar (owner 2026-11-30). The overview draws its own title row. */}
                 {openTab !== 'overview' && (
-                    <header className="relative z-40 h-14 flex justify-between items-center px-3 md:px-8 lg:px-12 mb-2 md:mb-4 border-b border-border/10">
-                        <div className="flex items-center gap-3">
-                            {/* Mobile Menu Toggle */}
-                            <button
-                                onClick={() => setSidebarOpen(true)}
-                                className="w-9 h-9 flex items-center justify-center lg:hidden text-text-tertiary hover:text-text-primary transition-colors rounded-lg hover:bg-slate-100"
-                            >
-                                <Menu className="w-5 h-5" />
-                            </button>
-                            {openTab !== 'checklist' && (
-                                <div className="hidden md:block">
-                                    <h1 className="text-2xl md:text-3xl font-black text-text-primary tracking-tight capitalize">
-                                        {openTab === 'ppm' ? 'Planned Preventive Maintenance' : 
-                                         openTab === 'rooms' ? 'Meeting Rooms' : 
-                                         openTab === 'tasks' ? 'Task Manager' : 
-                                         openTab.replace(/_/g, ' ')}
-                                    </h1>
-                                    <p className="text-text-tertiary text-xs md:text-sm font-medium mt-0.5">{property?.address || 'Property Management Hub'}</p>
-                                </div>
-                            )}
-                        </div>
-                        <div className="flex items-center gap-2 md:gap-3">
-                            {/* Property Indicator / Switcher — always visible, dropdown when 2+ properties */}
+                    <AppHeader
+                        className="mb-2 md:mb-4"
+                        title={openTab === 'checklist' ? '' : headerTitle}
+                        subtitle={openTab === 'checklist' ? undefined : (property?.address || 'Property Management Hub')}
+                        hideTitleOnMobile
+                        onOpenMenu={() => setSidebarOpen(true)}
+                        property={
+                            /* Property Indicator / Switcher — always visible, dropdown when 2+ properties */
                             <PropertySelectorDropdown
                                 currentProperty={property}
                                 assignedProperties={assignedProperties}
                                 onSelectProperty={handlePropertySwitch}
                                 variant="light"
                             />
-
-                            {/* Notification Bell */}
-                            <NotificationBell />
-
-                            {/* User Account Info */}
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className="flex items-center gap-2 group transition-all"
-                            >
-                                <div className="w-9 h-9 bg-primary rounded-full flex items-center justify-center text-text-inverse font-bold text-sm group-hover:scale-105 transition-transform shadow-sm shadow-primary/20 flex-shrink-0">
-                                    {user?.email?.[0].toUpperCase() || 'P'}
-                                </div>
-                                <div className="text-left hidden md:block">
-                                    <h4 className="text-[13px] font-black text-text-primary leading-none mb-0.5 group-hover:text-primary transition-colors">
-                                        {user?.user_metadata?.full_name || (isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Admin')}
-                                    </h4>
-                                    <p className="text-[10px] text-text-tertiary font-black uppercase tracking-[0.15em]">
-                                        View Profile
-                                    </p>
-                                </div>
-                            </button>
-
-                            <div className="hidden lg:flex flex-col items-end border-l border-border pl-4 h-8 justify-center">
-                                <span className="text-[11px] font-black text-text-tertiary uppercase tracking-widest leading-none mb-1">Access Level</span>
-                                <span className="text-xs text-primary font-black uppercase tracking-widest leading-none">{isOpsSuperAdmin ? 'Ops super admin' : 'Property admin'}</span>
-                            </div>
-                        </div>
-                    </header>
+                        }
+                        user={{ name: userName, photoUrl: userPhoto }}
+                        onProfile={() => handleTabChange('profile')}
+                        onSettings={() => handleTabChange('settings')}
+                        onFeedback={() => setShowFeedbackModal(true)}
+                        onSignOut={() => setShowSignOutModal(true)}
+                    />
                 )}
                 {dashboardContent ?? (<>
 
@@ -1186,7 +895,12 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                                     ))}
                                 </div>
                                 {reportsView === 'overview' ? (
-                                    <PropertyOverviewReport propertyId={property.id} propertyName={property.name} />
+                                    <PropertyOverviewReport
+                                        {...(property.id === 'all' && isElevatedRole && property.organization_id
+                                            ? { orgId: property.organization_id }
+                                            : { propertyId: property.id })}
+                                        propertyName={property.name}
+                                    />
                                 ) : (
                                     <ImportReportsView
                                         propertyId={property.id}
@@ -1216,11 +930,24 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                         {openTab === 'electricity' && property && <ElectricityStaffDashboard propertyId={property.id} />}
                         {openTab === 'electricity_analytics' && property && <ElectricityAnalyticsDashboard propertyId={property.id} />}
                         {openTab === 'stock' && property && <StockDashboard propertyId={property.id} initialItemId={searchParams.get('scanItem') ?? undefined} />}
-                        {openTab === 'checklist' && property && <SOPDashboard propertyId={property.id} />}
+                        {openTab === 'checklist' && property && (
+                            property.id === 'all' && isElevatedRole && !orgPropertiesLoaded ? (
+                                <div className="p-8 space-y-4">
+                                    <Skeleton className="h-12 w-64" />
+                                    <Skeleton className="h-64 w-full" />
+                                </div>
+                            ) : (
+                                <SOPDashboard
+                                    organizationId={orgProperties[0]?.organization_id || property.organization_id || activeOrgId}
+                                    propertyId={property.id === 'all' ? undefined : property.id}
+                                    propertyIds={property.id === 'all' ? assignedProperties.filter(p => p.id !== 'all').map(p => p.id) : undefined}
+                                />
+                            )
+                        )}
                         {openTab === 'ppm' && property && (
                             <PPMModule
                                 organizationId={property.organization_id}
-                                propertyId={property.id}
+                                propertyId={property.id === 'all' ? undefined : property.id}
                             />
                         )}
                         {openTab === 'assets' && property && (
@@ -1558,7 +1285,7 @@ const OverviewTab = memo(function OverviewTab({
                 let resolvedQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).in('status', ['resolved', 'closed', 'satisfied', 'pending_validation']);
                 let totalQuery = supabase.from('tickets').select('id', { count: 'exact', head: true });
                 let pendingValQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).eq('status', 'pending_validation');
-                let urgentOpenQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).in('priority', ['urgent', 'high', 'critical']).not('status', 'in', '("resolved","closed","satisfied")');
+                let urgentOpenQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).in('priority', ['urgent', 'high', 'critical']).not('status', 'in', '("resolved","closed","satisfied","pending_validation")');
                 let slaBreachedQuery = supabase.from('tickets').select('id', { count: 'exact', head: true }).or(`sla_deadline.lt.${new Date().toISOString()},sla_breached.eq.true`).not('status', 'in', '("resolved","closed")');
                 let recentsQuery = supabase.from('tickets').select('id, title, status, created_at').order('created_at', { ascending: false }).limit(5);
 

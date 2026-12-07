@@ -1,18 +1,28 @@
 'use client';
 
+import { useRecruitmentSources } from './useRecruitmentSources';
+import SelectMenu, { type MenuOption } from '@/frontend/components/task-manager/assign/SelectMenu';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, CircleAlert, CircleCheck, Download, FileCheck, FileText, Folder, FolderDown, FolderOpen, Search, Square, SquareCheck, Trash2, Upload, X } from 'lucide-react';
+import { Archive, CircleAlert, CircleCheck, Download, FileCheck, FileText, Folder, FolderDown, FolderOpen, Link2, RefreshCw, ScanText, Square, SquareCheck, Trash2, Upload, X } from 'lucide-react';
 import {
-    MATCH_REASON_LABELS, SOURCE_KIND_LABELS, SOURCE_KINDS, TEXT_STATUS_LABELS,
-    type CandidateRecord, type PreparedUpload, type ResumeConfirmResponse, type ResumeFile, type ResumeFilesResponse, type ResumeLinksResponse, type ResumeManifestResponse, type ResumeRepeat, type ResumeSummary, type SourceKind,
+    MATCH_REASON_LABELS, TEXT_STATUS_LABELS,
+    type CandidateRecord, type PreparedUpload, type ResumeConfirmResponse, type ResumeFile, type ResumeFilesResponse, type ResumeLinksResponse, type ResumeManifestResponse, type ResumeRepeat, type ResumeSummary, type SourceKind, type UploadSource,
 } from '@/backend/lib/candidates/types';
-import { daysSince, PICK_LABELS, pickVerdict, RESUME_BATCH, RESUME_LINK_BATCH, RESUME_REMIND_AFTER_DAYS, sinceLastUpload, thisYearRange, type PickVerdict } from '@/backend/lib/candidates/resume-pick';
+import { daysSince, PICK_LABELS, pickVerdict, RESUME_BATCH, RESUME_LINK_BATCH, RESUME_REMIND_AFTER_DAYS, thisYearRange, type PickVerdict } from '@/backend/lib/candidates/resume-pick';
+import { resumeSourceLabel, sourceFromResumeName } from '@/backend/lib/candidates/resume-source';
 import Skeleton from '@/frontend/components/ui/Skeleton';
 import { api, qs } from './api';
 import CandidatePicker from './CandidatePicker';
-import { canRememberFolder, ensureReadable, folderAllowed, forgetFolder, isBrave, listFolderFiles, loadFolder, pickFolder } from './folder-store';
+import { useCandidateProfile } from './useCandidateProfile';
+import ResumeMail from './ResumeMail';
+import { canRememberFolder, ensureReadable, forgetFolder, listFolderFiles, loadFolder, pickFolder } from './folder-store';
 import { formatCount, formatDate } from './format';
-import { Avatar, BTN_DANGER_GHOST, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, Dialog, EmptyState, FIELD, INPUT, LABEL, NUM_MD, NUM_SM, Spinner, Tag, Toggle, useUi, WELL } from './ui';
+import { Avatar, Dialog, Spinner, Toggle, useUi } from './ui';
+import {
+    EmptyBlock, K_BTN, K_BTN_DANGER, K_BTN_GHOST, K_BTN_GHOST_DANGER, K_BTN_PRIMARY, K_CARD, K_FIELD, K_LABEL, K_TABLE, K_TD, K_TH, K_TR, K_WELL,
+    KpiTile, PageHeader, SearchBox, Segmented, SelectPill, StatusPill,
+} from './page-kit';
 import { uniqueZipName, ZIP_MAX_BYTES, ZIP_MAX_ENTRIES, ZipWriter } from './zip-store';
 
 /**
@@ -42,7 +52,7 @@ const PARALLEL = 4;
 const ATTEMPTS = 3;
 const PAGE_SIZE = 50;
 /** Rows of the picked-files list drawn at once (a Downloads folder can hold thousands). */
-const PICK_ROWS = 400;
+const PICK_ROWS = 50;
 /** A ZIP part kept in memory (browsers without a save-to-disk stream) before it is handed to the user. */
 const ZIP_PART_MEMORY = 500 * 1024 * 1024;
 /**
@@ -70,37 +80,77 @@ type Run = {
 };
 type Preset = 'year' | 'all' | 'custom';
 
-/**
- * "Already in the database" (owner 2026-11-16: its own section under Team uploads, not tags in the list). A second CV
- * for a person who already had one: HR updates the CV (this file becomes the CV, the earlier one is kept as an older
- * version) or deletes the copy. A CV that only meets its own sheet row never shows here. Below those, the SAME file
- * uploaded again by someone else (not stored twice): who uploaded it first and who again, with Dismiss only.
- */
+type ReferrerDirectory = { options: MenuOption[]; error: string; loading: boolean; retry: () => void };
+
+function sourceOptionLabel(key: string, name: string) {
+    return key !== 'employee_referral' && name.toLowerCase() === 'referral' ? `${name} (custom)` : name;
+}
+
+function ResumeSourceFields({ value, onChange, label, disabled, automatic = false, sources, directory }: {
+    directory: ReferrerDirectory;
+    sources: Record<string, string>; value: UploadSource | null; onChange: (source: UploadSource | null) => void; label: string; disabled?: boolean; automatic?: boolean;
+}) {
+    const choice = value === null ? 'auto' : value.kind === 'portal' && value.name?.toLowerCase() === 'linkedin' ? 'linkedin' : value.kind ?? 'unknown';
+    return <div className="flex flex-wrap items-center gap-2">
+        <select aria-label={label} value={choice} disabled={disabled} className={`${K_FIELD} max-w-full`} onChange={e => {
+            const kind = e.target.value;
+            onChange(kind === 'auto' ? null : kind === 'unknown' ? { kind: null, name: null } : kind === 'linkedin' ? { kind: 'portal', name: 'LinkedIn' } : { kind: kind as SourceKind, name: kind === 'employee_referral' ? null : sources[kind] ?? null });
+        }}>
+            {automatic && <option value="auto">Detect from filename</option>}
+            <option value="unknown">Unknown</option>
+            <option value="linkedin">LinkedIn</option>
+            {value?.kind && choice !== 'linkedin' && !sources[value.kind] && <option value={value.kind}>{value.name || value.kind} (retired)</option>}
+            {Object.entries(sources).map(([key, text]) => <option key={key} value={key}>{sourceOptionLabel(key, text)}</option>)}
+        </select>
+        {choice === 'employee_referral' ? <fieldset disabled={disabled} className="min-w-0 w-64 max-w-full">
+            <SelectMenu label="Referred by" value={value?.referrerId ?? ''} options={directory.options} inlineSearch
+                placeholder={value?.name || 'Choose an employee'} emptyText={directory.loading ? 'Loading Employee Directory…' : 'No employees found'}
+                onChange={id => {
+                    const person = directory.options.find(p => p.value === id);
+                    if (person) onChange({ kind: 'employee_referral', referrerId: id, name: person.label });
+                }} />
+            {directory.error && <p role="alert">{directory.error} <button type="button" className={K_BTN_GHOST} onClick={directory.retry}>Retry</button></p>}
+        </fieldset> : value?.kind && <input aria-label={`${label} name`} placeholder={choice === 'vendor' ? 'Vendor name' : 'Portal name'}
+            maxLength={120} disabled={disabled} value={value?.name ?? ''} onChange={e => onChange({ kind: value!.kind, name: e.target.value })} className={`${K_FIELD} w-40 max-w-full`} />}
+    </div>;
+}
+
 function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloadKey: number; onChanged: () => void }) {
     const { notify, reportError } = useUi();
+    const [visible, setVisible] = useState(false);
+    const [filePage, setFilePage] = useState(1);
+    const [repeatPage, setRepeatPage] = useState(1);
+    const [confirmClear, setConfirmClear] = useState(false);
+    const [loadError, setLoadError] = useState('');
     const [state, setState] = useState<{ files: ResumeFile[]; total: number } | null>(null);
     const [nonce, setNonce] = useState(0);
+    const [loadedPages, setLoadedPages] = useState({ files: 1, repeats: 1 });
     const [busy, setBusy] = useState<string | null>(null);
     const [confirm, setConfirm] = useState<string | null>(null);
     const [repeats, setRepeats] = useState<{ repeats: ResumeRepeat[]; total: number }>({ repeats: [], total: 0 });
     useEffect(() => {
         const ctrl = new AbortController();
         void Promise.all([
-            api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, link: 'duplicate', pageSize: 20 })}`, { signal: ctrl.signal }),
-            api<{ repeats: ResumeRepeat[]; total: number }>(`/api/candidates/resumes/repeats${qs({ orgId })}`, { signal: ctrl.signal }),
+            api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, link: 'duplicate', pageSize: 20, page: filePage })}`, { signal: ctrl.signal }),
+            api<{ repeats: ResumeRepeat[]; total: number }>(`/api/candidates/resumes/repeats${qs({ orgId, page: repeatPage })}`, { signal: ctrl.signal }),
         ]).then(([res, rep]) => {
             if (ctrl.signal.aborted) return;
-            setState(res.ok ? { files: res.data.files, total: res.data.total } : { files: [], total: 0 });
-            setRepeats(rep.ok ? rep.data : { repeats: [], total: 0 });
+            if (!res.ok || !rep.ok) { setLoadError(!res.ok ? res.error : !rep.ok ? rep.error : ''); return; }
+            setLoadError('');
+            if (filePage > 1 && !res.data.files.length) setFilePage(page => Math.max(1, Math.min(page, Math.ceil(res.data.total / 20))));
+            if (repeatPage > 1 && !rep.data.repeats.length) setRepeatPage(page => Math.max(1, Math.min(page, Math.ceil(rep.data.total / 20))));
+            setState({ files: res.data.files, total: res.data.total });
+            setRepeats(rep.data);
+            setLoadedPages({ files: filePage, repeats: repeatPage });
         });
         return () => ctrl.abort();
-    }, [orgId, reloadKey, nonce]);
+    }, [orgId, reloadKey, nonce, filePage, repeatPage]);
     const dismiss = async (r: ResumeRepeat) => {
         setBusy(r.id);
         const res = await api<{ ok: true }>('/api/candidates/resumes/repeats', { json: { orgId, id: r.id } });
         setBusy(null);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        setRepeats(cur => ({ repeats: cur.repeats.filter(x => x.id !== r.id), total: Math.max(0, cur.total - 1) }));
+        setNonce(n => n + 1);
     };
     const count = (state?.total ?? 0) + repeats.total;
     const open = (id: string) => window.open(`/api/candidates/resumes/${encodeURIComponent(id)}${qs({ orgId, inline: true })}`, '_blank', 'noopener');
@@ -114,20 +164,55 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
         setNonce(n => n + 1);
         onChanged();
     };
-    return (
-        <section className={`${CARD} px-4 py-4`} aria-labelledby="resume-dupes-heading">
-            <div className="flex items-center justify-between gap-x-2">
-                <h2 id="resume-dupes-heading" className="flex items-center gap-x-2 text-sm font-semibold text-text-primary">
-                    Already in the database
-                    {state && count > 0 && <span className="rounded-full bg-warning/15 px-2 py-0.5 text-xs font-semibold tabular-nums text-amber-800">{formatCount(count)}</span>}
-                </h2>
+    const clear = async () => {
+        setBusy('clear');
+        const res = await api<{ ok: true }>('/api/candidates/resumes/repeats', { json: { orgId, action: 'clear' } });
+        setBusy(null);
+        setConfirmClear(false);
+        setFilePage(1);
+        setRepeatPage(1);
+        setNonce(n => n + 1);
+        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
+        notify('Duplicate review lists cleared', 'success');
+        onChanged();
+    };
+    const paging = loadedPages.files !== filePage || loadedPages.repeats !== repeatPage;
+    const pagination = (page: number, total: number, setPage: (page: number) => void) => total > 20 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border py-2 text-xs text-text-secondary">
+            <span>{(page - 1) * 20 + 1}–{Math.min(page * 20, total)} of {formatCount(total)}</span>
+            <div className="flex gap-1">
+                <button type="button" disabled={page <= 1 || !!busy || paging} onClick={() => setPage(page - 1)} className={K_BTN_GHOST}>Previous</button>
+                <button type="button" disabled={page * 20 >= total || !!busy || paging} onClick={() => setPage(page + 1)} className={K_BTN_GHOST}>Next</button>
             </div>
-            {!state ? (
+        </div>
+    );
+    return (
+        <>
+            <section className={`${K_CARD} flex flex-wrap items-center justify-between gap-2 px-4 py-3`} aria-label="Resume duplicate review">
+                <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm font-semibold text-text-primary">Resume duplicate review</h2>
+                    {state && <StatusPill tone={count ? 'amber' : 'grey'}>{formatCount(count)}</StatusPill>}
+                </div>
+                <button type="button" onClick={() => setVisible(true)} className={K_BTN}>View duplicates</button>
+            </section>
+            <Dialog open={visible} onClose={() => { if (!busy) { setVisible(false); setConfirmClear(false); setConfirm(null); } }} size="lg"
+                labelId="resume-duplicates-title" title="Resume duplicate review"
+                footer={confirmClear ? <>
+                    <button type="button" onClick={() => setConfirmClear(false)} disabled={!!busy} className={K_BTN_GHOST}>Cancel</button>
+                    <button type="button" onClick={() => void clear()} disabled={!!busy} className={K_BTN_PRIMARY}>{busy && <Spinner />}Clear both lists</button>
+                </> : <>
+                    <button type="button" onClick={() => { setVisible(false); setConfirm(null); }} disabled={!!busy} className={K_BTN_GHOST}>Close</button>
+                    <button type="button" onClick={() => setConfirmClear(true)} disabled={!!busy || !count || !!loadError} className={K_BTN}>Clear lists</button>
+                </>}>
+            {confirmClear && <p role="status" className={`${K_WELL} mb-3 px-3 py-2 text-sm`}>Clear every pending entry from both lists? Uploaded files and candidate history are preserved.</p>}
+            {loadError && <p role="alert" className="text-sm text-error">{loadError} <button type="button" onClick={() => setNonce(n => n + 1)} className="underline">Retry</button></p>}
+            <h3 className={K_LABEL}>Already in the database {state && <span className="ml-1">{formatCount(state.total)}</span>}</h3>
+            {!state || paging ? (
                 <div className="mt-3 space-y-2">{[0, 1].map(i => <Skeleton key={i} className="h-12 w-full rounded-lg" />)}</div>
-            ) : state.files.length === 0 && repeats.repeats.length === 0 ? (
-                <p className="mt-2 text-sm text-text-secondary">Nothing here. When someone uploads a CV for a person who already has one, or a CV a teammate already uploaded, it shows here.</p>
+            ) : state.total === 0 ? (
+                <p className="mt-2 text-sm text-text-secondary">No new CVs waiting for review.</p>
             ) : state.files.length === 0 ? null : (
-                <ul className="mt-2 max-h-[420px] divide-y divide-border-subtle overflow-y-auto">
+                <ul className="mt-2 divide-y divide-border">
                     {state.files.map(f => {
                         const k = f.alreadyKnown;
                         return (
@@ -151,13 +236,13 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
                                     {confirm === f.id ? (
                                         <>
                                             <span className="text-xs text-text-secondary">Delete this copy?</span>
-                                            <button type="button" onClick={() => void act(f, 'delete')} disabled={busy === f.id} className={`${BTN_DANGER_GHOST} h-8 px-2`}>{busy === f.id ? <Spinner /> : 'Delete'}</button>
-                                            <button type="button" onClick={() => setConfirm(null)} className={`${BTN_GHOST} h-8 px-2`}>Keep</button>
+                                            <button type="button" onClick={() => void act(f, 'delete')} disabled={!!busy} className={K_BTN_GHOST_DANGER}>{busy === f.id ? <Spinner /> : 'Delete'}</button>
+                                            <button type="button" onClick={() => setConfirm(null)} className={K_BTN_GHOST}>Keep</button>
                                         </>
                                     ) : (
                                         <>
-                                            <button type="button" onClick={() => void act(f, 'update')} disabled={busy === f.id} className={`${BTN_SECONDARY} h-8 px-3 text-xs`} title="Use this file as the CV from now on; the earlier one stays as an older version">{busy === f.id ? <Spinner /> : 'Update the CV'}</button>
-                                            <button type="button" onClick={() => setConfirm(f.id)} disabled={busy === f.id} className={`${BTN_DANGER_GHOST} h-8 px-2 text-xs`}>Delete this copy</button>
+                                            <button type="button" onClick={() => void act(f, 'update')} disabled={!!busy} className={K_BTN} title="Use this file as the CV from now on; the earlier one stays as an older version">{busy === f.id ? <Spinner /> : 'Update the CV'}</button>
+                                            <button type="button" onClick={() => setConfirm(f.id)} disabled={!!busy} className={K_BTN_GHOST_DANGER}>Delete this copy</button>
                                         </>
                                     )}
                                 </div>
@@ -166,11 +251,11 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
                     })}
                 </ul>
             )}
-            {state && state.total > state.files.length && <p className="mt-2 text-xs text-text-tertiary">Showing {formatCount(state.files.length)} of {formatCount(state.total)}. Deal with these and the rest move up.</p>}
-            {state && repeats.repeats.length > 0 && (
-                <div className={state.files.length ? 'mt-3 border-t border-border-subtle pt-3' : 'mt-2'}>
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">Same CV uploaded again</h3>
-                    <ul className="mt-1 max-h-[320px] divide-y divide-border-subtle overflow-y-auto">
+            {state && pagination(filePage, state.total, setFilePage)}
+            <div className="mt-3 border-t border-border pt-3">
+                <h3 className={K_LABEL}>Same CV uploaded again {state && <span className="ml-1">{formatCount(repeats.total)}</span>}</h3>
+                {state && !paging && (repeats.total === 0 ? <p className="mt-2 text-sm text-text-secondary">No repeated uploads waiting for review.</p> : (
+                    <ul className="mt-1 divide-y divide-border">
                         {repeats.repeats.map(r => (
                             <li key={r.id} className="py-3">
                                 {/* Owner 2026-11-17: who uploaded it again and who first, each on its own row. */}
@@ -180,7 +265,7 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
                                         <span className="block truncate text-sm font-semibold text-text-primary" title={r.candidateName ?? r.fileName}>{r.candidateName ?? 'Not linked to a candidate'}</span>
                                         <button type="button" onClick={() => open(r.fileId)} title={`Open ${r.fileName}`} className="block max-w-full truncate text-left text-xs font-medium text-primary-dark underline-offset-2 hover:underline">{r.fileName}</button>
                                     </span>
-                                    <button type="button" onClick={() => void dismiss(r)} disabled={busy === r.id} className={`${BTN_GHOST} h-8 shrink-0 px-2 text-xs`} title="Seen: take it off this list (the note in the person's history stays)">{busy === r.id ? <Spinner /> : 'Dismiss'}</button>
+                                    <button type="button" onClick={() => void dismiss(r)} disabled={!!busy} className={K_BTN_GHOST} title="Seen: take it off this list (the note in the person's history stays)">{busy === r.id ? <Spinner /> : 'Dismiss'}</button>
                                 </div>
                                 <dl className="mt-2 grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-1 text-xs">
                                     <dt className="text-text-secondary">Uploaded again</dt>
@@ -194,30 +279,30 @@ function DuplicatesPanel({ orgId, reloadKey, onChanged }: { orgId: string; reloa
                             </li>
                         ))}
                     </ul>
-                    {repeats.total > repeats.repeats.length && <p className="mt-2 text-xs text-text-tertiary">Showing {formatCount(repeats.repeats.length)} of {formatCount(repeats.total)}.</p>}
-                </div>
-            )}
-        </section>
+                ))}
+                {pagination(repeatPage, repeats.total, setRepeatPage)}
+            </div>
+            </Dialog>
+        </>
     );
 }
-/**
- * The folder "Upload new resumes" reads (owner 2026-11-11: chosen once, shown by name, changeable). `allowed`: the
- * browser will read it without asking. `unsupported`: this browser cannot keep a folder (Firefox, Safari, Brave as shipped).
- */
-type Source = { state: 'unknown' | 'none' | 'unsupported' } | { state: 'remembered'; name: string; allowed: boolean };
-type LinkFilter = '' | 'linked' | 'unlinked' | 'rejected' | 'other' | 'attention' | 'duplicate';
+type Source = { state: 'unknown' | 'none' | 'unsupported' } | { state: 'remembered'; name: string };
+type LinkFilter = '' | 'linked' | 'unlinked' | 'rejected' | 'other' | 'attention' | 'duplicate' | 'reading';
 type Loaded = { key: string; data: ResumeFilesResponse | null; error: string };
 
 /** Phase 2 / 4: has the file's text been read, and have its details been read into the candidate. Reasons sit in the tooltip. */
+const awaitingRead = (f: ResumeFile) => !f.removed && !f.other && (['pending', 'working', 'scan', 'scanning'].includes(f.textStatus) || (f.textStatus === 'ready' && ['pending', 'working'].includes(f.extractStatus)));
+const canRetryParsing = (f: ResumeFile) => !f.removed && !f.other && (f.textStatus === 'unreadable' || f.textStatus === 'failed' || f.textStatus === 'ready' && f.extractStatus === 'failed');
+
 function TextStatus({ f }: { f: ResumeFile }) {
-    if (f.removed) return <span className="text-warning" title={f.textError ?? undefined}>Removed: not a resume</span>;
+    const [now] = useState(Date.now);
+    if (f.extractError === 'Reading cancelled by recruiter') return <span className="text-text-secondary">Reading cancelled</span>;
+    if (awaitingRead(f) && now - new Date(f.createdAt).getTime() > 86_400_000) return <span className="text-amber-700" title={f.extractError || f.textError || undefined}>Reading delayed · open or cancel</span>;
+    if (f.removed) return <span className="text-amber-700 dark:text-amber-400" title={f.textError ?? undefined}>Removed: not a resume</span>;
     if (f.other) return <span className="text-text-secondary" title={f.textError ?? undefined}>Other document (kept)</span>;
-    const bad = f.textStatus === 'unreadable' || f.textStatus === 'failed';
-    if (bad || f.textStatus !== 'ready') {
-        return <span className={bad ? 'text-warning' : 'text-text-tertiary'} title={f.textError ?? undefined}>{TEXT_STATUS_LABELS[f.textStatus]}</span>;
-    }
+    if (canRetryParsing(f)) return <span className="text-amber-700 dark:text-amber-400" title={f.textError || f.extractError || undefined}>Needs review</span>;
+    if (f.textStatus !== 'ready') return <span className="text-text-tertiary" title={f.textError ?? undefined}>{TEXT_STATUS_LABELS[f.textStatus]}</span>;
     if (f.extractStatus === 'done') return <span className="text-text-secondary">Details read</span>;
-    if (f.extractStatus === 'failed') return <span className="text-warning" title={f.extractError ?? undefined}>Read · details failed</span>;
     if (f.extractStatus === 'skipped') return <span className="text-text-secondary">Read</span>;
     return <span className="text-text-tertiary" title={f.extractError ?? undefined}>Read · details soon</span>;
 }
@@ -225,10 +310,9 @@ type Zip = { done: number; total: number; part: number; skipped: number; phase: 
 
 const VERDICT_TONE: Record<PickVerdict, string> = {
     ok: 'text-text-tertiary',
-    name: 'text-warning',
     date: 'text-text-tertiary',
     type: 'text-text-tertiary',
-    size: 'text-error',
+    size: 'text-red-700 dark:text-red-400',
 };
 
 function fmtSize(bytes: number): string {
@@ -237,11 +321,6 @@ function fmtSize(bytes: number): string {
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
-/** YYYY-MM-DD in local time, for a date input. */
-function dayInput(ms: number): string {
-    const d = new Date(ms);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
 function startOfDay(day: string): number | null {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
     return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() : null;
@@ -328,8 +407,8 @@ function ProgressBar({ fraction, label }: { fraction: number; label: string }) {
 function Stage({ label, value, of, hint }: { label: string; value: number; of: number; hint?: React.ReactNode }) {
     return (
         <div className="min-w-0">
-            <dt className={LABEL}>{label}</dt>
-            <dd className={`${NUM_MD} mt-0.5 text-text-primary`}>{formatCount(Math.max(0, value))}</dd>
+            <dt className={K_LABEL}>{label}</dt>
+            <dd className="mt-0.5 text-base font-semibold tabular-nums text-text-primary">{formatCount(Math.max(0, value))}</dd>
             <dd className="mt-1.5"><ProgressBar fraction={of ? Math.max(0, value) / of : 0} label={label} /></dd>
             {hint && <dd className="mt-1.5 truncate text-xs text-text-tertiary">{hint}</dd>}
         </div>
@@ -346,11 +425,16 @@ function ago(iso: string | null): string {
 /** Why a file is in "Needs attention", in HR's words. */
 function attentionOf(f: ResumeFile): { kind: string; why: string } {
     if (f.other) return { kind: 'Other document', why: (f.textError ?? 'Kept, not matched to a candidate').replace(/^Other document \(kept, not matched\): /, '') };
-    if (f.textStatus === 'ready' && f.extractStatus === 'failed') return { kind: 'Details not read', why: 'The text was read and is searchable, but the education, skills and employers could not be taken out of it.' };
-    return { kind: 'Could not be read', why: f.textError ?? 'The text of this file could not be read.' };
+    if (f.textStatus === 'ready' && f.extractStatus === 'failed') return { kind: 'Needs review', why: 'The text was read, but the candidate details could not be extracted.' };
+    return { kind: 'Needs review', why: f.textError ?? 'The text of this file could not be read.' };
 }
 
-export default function ResumesView({ orgId }: { orgId: string }) {
+export default function ResumesView({ orgId, readingRequest = 0, importRequest = 0, refreshVersion = 0, onDataChanged }: { orgId: string; readingRequest?: number; importRequest?: number; refreshVersion?: number; onDataChanged?: () => void }) {
+    const { sources: configuredSources, error: sourceError } = useRecruitmentSources(orgId);
+    const sources = { ...configuredSources, employee_referral: 'Referral' };
+    const [workspace, setWorkspace] = useState<'library' | 'import' | 'attention'>(importRequest ? 'import' : 'library');
+    const [seenImportRequest, setSeenImportRequest] = useState(importRequest);
+    if (seenImportRequest !== importRequest) { setSeenImportRequest(importRequest); setWorkspace('import'); }
     const { notify, reportError } = useUi();
     const mounted = useRef(true);
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -358,23 +442,33 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     // ---- who is uploading ---------------------------------------------------------------------------------------------
     // Owner 2026-11-11: uploads are filed under the signed-in person's name. The server takes it from the login and
     // sends it back with the totals, so there is nothing to choose and nothing kept in this browser.
-    /** The library's totals, also this person's "last uploaded" (phase 3); fetched further down, read by the picker here. */
+    /** The library's totals, also this person's last upload. */
     const [summary, setSummary] = useState<ResumeSummary | null>(null);
     const uploader = summary?.uploader ?? null;
     const mine = useMemo(() => (uploader ? summary?.devices.find(d => d.label === uploader) ?? null : null), [summary, uploader]);
-    // Phase 3: the dates start a day before the newest download this laptop has uploaded (this year on a first run);
-    // HR can still change them, and the change holds until the page is left.
-    const defaultRange = useMemo(() => { const r = sinceLastUpload(mine?.newest ?? null); return { from: dayInput(r.from), to: dayInput(r.to) }; }, [mine]);
-    const [rangeOverride, setRangeOverride] = useState<{ from: string; to: string } | null>(null);
-    const pickRange = rangeOverride ?? defaultRange;
-    const setPickRange = (next: (r: { from: string; to: string }) => { from: string; to: string }) => setRangeOverride(next(pickRange));
-    const range = useMemo(() => ({ from: startOfDay(pickRange.from) ?? 0, to: endOfDay(pickRange.to) ?? Number.MAX_SAFE_INTEGER }), [pickRange]);
+    const [pickRange, setPickRange] = useState({ from: '', to: '' });
+    const range = useMemo(() => ({ from: startOfDay(pickRange.from) ?? -Infinity, to: endOfDay(pickRange.to) ?? Infinity }), [pickRange]);
     const [raw, setRaw] = useState<Picked[] | null>(null);
     const [overrides, setOverrides] = useState<Record<string, boolean>>({});
     const [showAll, setShowAll] = useState(false);
     const folderInput = useRef<HTMLInputElement | null>(null);
     // Owner 2026-11-16: where these resumes came from (optional): own search, a job portal, a vendor and its name.
-    const [uploadSource, setUploadSource] = useState<{ kind: '' | SourceKind; name: string }>({ kind: '', name: '' });
+    const [uploadSource, setUploadSource] = useState<UploadSource | null>(null);
+    const [batchRole, setBatchRole] = useState('');
+    const [fileDetails, setFileDetails] = useState<Record<string, { source?: UploadSource; sourcedRole?: string | null }>>({});
+    const [previewPage, setPreviewPage] = useState(0);
+    const [roleTitles, setRoleTitles] = useState<string[]>([]);
+    useEffect(() => {
+        const ctrl = new AbortController();
+        void api<{ positions: { title: string }[] }>(`/api/candidates/positions${qs({ orgId, view: 'picker' })}`, { signal: ctrl.signal }).then(res => {
+            if (!ctrl.signal.aborted && res.ok) setRoleTitles([...new Set(res.data.positions.map(p => p.title))]);
+        });
+        return () => ctrl.abort();
+    }, [orgId]);
+    const detailsFor = (p: Picked) => ({
+        source: fileDetails[p.key]?.source ?? uploadSource ?? sourceFromResumeName(p.file.name),
+        sourcedRole: fileDetails[p.key]?.sourcedRole !== undefined ? fileDetails[p.key].sourcedRole : batchRole.trim() || null,
+    });
     const filesInput = useRef<HTMLInputElement | null>(null);
 
     const picked = useMemo(() => (raw ?? []).map(p => {
@@ -384,19 +478,20 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     const selected = useMemo(() => picked.filter(p => p.ticked), [picked]);
     const selectedBytes = useMemo(() => selected.reduce((n, p) => n + p.file.size, 0), [selected]);
     const counts = useMemo(() => {
-        const c: Record<PickVerdict, number> = { ok: 0, name: 0, date: 0, type: 0, size: 0 };
+        const c: Record<PickVerdict, number> = { ok: 0, date: 0, type: 0, size: 0 };
         for (const p of picked) c[p.verdict] += 1;
         return c;
     }, [picked]);
     const visibleRows = useMemo(() => (showAll ? picked : picked.filter(p => p.ticked)), [picked, showAll]);
+    const pickPage = Math.min(previewPage, Math.max(0, Math.ceil(visibleRows.length / PICK_ROWS) - 1));
 
     const fromFileList = (list: FileList | null): Picked[] => Array.from(list ?? []).map(file => {
         const rel = file.webkitRelativePath || '';
         const folder = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : null;
         return { key: `${rel || file.name}|${file.size}|${file.lastModified}`, file, folder };
     });
-    /** Shows the files; with `autoStart` (phase 3's one click) the likely resumes are uploaded at once. */
-    const takeFiles = (next: Picked[], autoStart: boolean) => {
+    /** Every upload path stops here so HR can review sources and roles before any bytes are sent. */
+    const takeFiles = (next: Picked[]) => {
         if (folderInput.current) folderInput.current.value = '';
         if (filesInput.current) filesInput.current.value = '';
         if (!next.length) { notify('No files in that folder', 'info'); return; }
@@ -404,14 +499,11 @@ export default function ResumesView({ orgId }: { orgId: string }) {
         setOverrides({});
         setShowAll(false);
         setRun(null);
-        if (autoStart) {
-            const ready = next.filter(p => pickVerdict(p.file, range) === 'ok');
-            if (ready.length) void startUpload(ready);
-            else notify('Nothing new to upload since your last upload', 'info');
-        }
+        setFileDetails({});
+        setPreviewPage(0);
     };
 
-    // Phase 3: the remembered Downloads folder (Chrome / Edge). One click reads it and uploads what is new.
+    // Phase 3: the remembered Downloads folder (Chrome / Edge). One click reads it for review.
     // Owner 2026-11-11: it is the "source folder", shown by name with Change and Forget, so it is chosen once and
     // seen every time. Looked up after the page is on screen (the server cannot know what this browser remembers).
     const [source, setSource] = useState<Source>({ state: 'unknown' });
@@ -420,49 +512,42 @@ export default function ResumesView({ orgId }: { orgId: string }) {
         void (async (): Promise<Source> => {
             if (!canRememberFolder()) return { state: 'unsupported' };
             const handle = await loadFolder();
-            return handle ? { state: 'remembered', name: handle.name, allowed: await folderAllowed(handle) } : { state: 'none' };
+            return handle ? { state: 'remembered', name: handle.name } : { state: 'none' };
         })().then(next => { if (live) setSource(next); });
         return () => { live = false; };
     }, []);
     const [scanning, setScanning] = useState(false);
-    /**
-     * Owner 2026-11-12: with no source folder set, the button opens the ordinary folder window, in every browser. That
-     * window accepts Downloads (the newer folder picker refuses it: "contains system files"), and the upload of what is
-     * new then starts by itself. With a source folder set, that folder is read with no window.
-     */
-    const uploadNew = async () => {
-        if (uploading || scanning) return;
-        // Decided from what is on screen, with nothing awaited first: a file window only opens straight from a click.
-        if (source.state !== 'remembered') { folderInput.current?.click(); return; }
+    const syncSource = async () => {
+        if (uploading || scanning || source.state !== 'remembered') return;
         setScanning(true);
         try {
             const handle = await loadFolder();
             if (!handle) {
                 setSource({ state: 'none' });
-                notify('The source folder is no longer remembered. Click Upload new resumes again to pick the folder.', 'info');
+                notify('The source folder is no longer remembered. Choose the source folder again to sync it.', 'info');
                 return;
             }
             if (!(await ensureReadable(handle))) {
-                notify(`The browser did not allow reading ${handle.name}. Allow it, or use Forget to pick the folder each time.`, 'info');
+                notify(`The browser did not allow reading ${handle.name}. Allow it, or choose another source folder.`, 'info');
                 return;
             }
-            setSource({ state: 'remembered', name: handle.name, allowed: true });
+            setSource({ state: 'remembered', name: handle.name });
             const found = await listFolderFiles(handle);
-            takeFiles(found.map(({ file, folder }) => ({ key: `${folder}/${file.name}|${file.size}|${file.lastModified}`, file, folder })), true);
+            takeFiles(found.map(({ file, folder }) => ({ key: `${folder}/${file.name}|${file.size}|${file.lastModified}`, file, folder })));
         } catch (e) {
             notify(e instanceof Error && e.message ? e.message : 'Could not read the folder', 'error');
         } finally {
             if (mounted.current) setScanning(false);
         }
     };
-    const forgetThisFolder = async () => { await forgetFolder(); setSource({ state: 'none' }); notify('Source folder forgotten; the next upload asks for it again', 'info'); };
+    const forgetThisFolder = async () => { await forgetFolder(); setSource({ state: 'none' }); notify('Source folder forgotten', 'info'); };
     /** "Choose folder" / "Change": the browser's folder window, once. Nothing is uploaded by this. */
     const chooseSource = async () => {
         if (uploading || scanning) return;
         try {
             const handle = await pickFolder();
             if (!handle || !mounted.current) return;
-            setSource({ state: 'remembered', name: handle.name, allowed: true });
+            setSource({ state: 'remembered', name: handle.name });
             notify(`${handle.name} is the source folder now`, 'success');
         } catch (e) {
             notify(e instanceof Error && e.message ? e.message : 'Could not open the folder', 'error');
@@ -478,12 +563,11 @@ export default function ResumesView({ orgId }: { orgId: string }) {
         if (uploading || scanning) return;
         // A dropped folder arrives as an entry with no size and no type: only real files are taken.
         const dropped = Array.from(e.dataTransfer.files).filter(file => file.size > 0);
-        if (!dropped.length) { notify('Drop PDF or Word files; for a whole folder use Upload new resumes', 'info'); return; }
-        takeFiles(dropped.map(file => ({ key: `${file.name}|${file.size}|${file.lastModified}`, file, folder: null })), false);
+        if (!dropped.length) { notify('Drop PDF or Word files; for a whole folder use Bulk upload folder', 'info'); return; }
+        takeFiles(dropped.map(file => ({ key: `${file.name}|${file.size}|${file.lastModified}`, file, folder: null })));
     };
     const tick = (key: string, on: boolean) => setOverrides(o => ({ ...o, [key]: on }));
-    const tickAll = (on: boolean) => setOverrides(Object.fromEntries(picked.map(p => [p.key, on])));
-    const tickResumes = () => setOverrides({});
+    const tickAll = (on: boolean) => setOverrides(Object.fromEntries(picked.map(p => [p.key, on && p.verdict !== 'type' && p.verdict !== 'size'])));
 
     // ---- upload run --------------------------------------------------------------------------------------------------
     const [run, setRun] = useState<Run | null>(null);
@@ -493,11 +577,15 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     const patchRun = (patch: Partial<Run>) => { if (mounted.current) setRun(r => (r ? { ...r, ...patch } : r)); };
 
     /** Bumped after an upload or a delete so the list and the summary below refetch. */
-    const [nonce, setNonce] = useState(0);
-    const reloadLibrary = () => setNonce(n => n + 1);
+    const [revision, setRevision] = useState(0);
+    const nonce = revision + refreshVersion;
+    const reloadLibrary = () => setRevision(n => n + 1);
+    const profile = useCandidateProfile(orgId, () => { reloadLibrary(); onDataChanged?.(); });
 
     const startUpload = async (files: Picked[]) => {
         if (!files.length || uploading) return;
+        const missing = files.find(file => { const { source } = detailsFor(file); return source.kind === 'employee_referral' && !source.referrerId; });
+        if (missing) { notify(`Choose the referring employee for ${missing.file.name} before uploading.`, 'error'); return; }
         stopRef.current = false;
         const bytesTotal = files.reduce((n, p) => n + p.file.size, 0);
         setRun({ phase: 'running', total: files.length, done: 0, uploaded: 0, duplicates: 0, known: [], failed: [], bytesTotal, bytesDone: 0, current: '' });
@@ -534,10 +622,10 @@ export default function ResumesView({ orgId }: { orgId: string }) {
             const prepared = await api<{ files: PreparedUpload[] }>('/api/candidates/resumes', {
                 json: {
                     orgId,
-                    source: uploadSource.kind ? { kind: uploadSource.kind, name: uploadSource.name.trim() || null } : null,
                     files: toSend.map((p, index) => ({
                         index, name: p.file.name, size: p.file.size, sha256: hashes.get(p.key),
                         modifiedAt: new Date(p.file.lastModified).toISOString(), folder: p.folder,
+                        ...detailsFor(p),
                     })),
                 },
             });
@@ -620,6 +708,10 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     const [preset, setPreset] = useState<Preset>('year');
     const [custom, setCustom] = useState({ from: '', to: '' });
     const [deviceFilter, setDeviceFilter] = useState('');
+    const [sourceFilter, setSourceFilter] = useState('');
+    const [roleFilter, setRoleFilter] = useState('');
+    const [roleDebounced, setRoleDebounced] = useState('');
+    useEffect(() => { const t = setTimeout(() => setRoleDebounced(roleFilter.trim()), 300); return () => clearTimeout(t); }, [roleFilter]);
     const [linkFilter, setLinkFilter] = useState<LinkFilter>('');
     const [q, setQ] = useState('');
     const [qDebounced, setQDebounced] = useState('');
@@ -632,8 +724,8 @@ export default function ResumesView({ orgId }: { orgId: string }) {
         return { from: f ? new Date(f).toISOString() : null, to: t ? new Date(t).toISOString() : null };
     }, [preset, custom]);
     const listParams = useMemo(
-        () => ({ orgId, from: listRange.from, to: listRange.to, q: qDebounced, device: deviceFilter, link: linkFilter }),
-        [orgId, listRange, qDebounced, deviceFilter, linkFilter],
+        () => ({ orgId, from: listRange.from, to: listRange.to, q: qDebounced, device: deviceFilter, link: linkFilter, source: sourceFilter, sourcedRole: roleDebounced }),
+        [orgId, listRange, qDebounced, deviceFilter, linkFilter, sourceFilter, roleDebounced],
     );
     const filtersKey = JSON.stringify(listParams);
     // The page belongs to one set of filters: a changed filter starts again at page 1 without an effect.
@@ -655,6 +747,38 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     const loading = loaded?.key !== key;
     const files = loaded?.data?.files ?? [];
     const total = loaded?.data?.total ?? 0;
+    const [parsedReview,setParsedReview]=useState<{id:string;details:unknown;confirmed:boolean}|null>(null);
+    const reviewParsed=async(id:string)=>{const res=await api<{extracted:unknown;extraction_confirmed_at:string|null}>(`/api/candidates/resumes/${id}${qs({orgId,parsed:1})}`);if(res.ok)setParsedReview({id,details:res.data.extracted,confirmed:!!res.data.extraction_confirmed_at});else reportError(res);};
+    const [editing, setEditing] = useState<{ file: ResumeFile; source: UploadSource; sourcedRole: string } | null>(null);
+    const [savingDetails, setSavingDetails] = useState(false);
+    const editDetails = (f: ResumeFile) => setEditing({ file: f, source: { kind: f.sourceKind, name: f.sourceName, referrerId: f.referrerId }, sourcedRole: f.sourcedRole ?? '' });
+    const needsDirectory = uploadSource?.kind === 'employee_referral' || editing?.source.kind === 'employee_referral'
+        || Object.values(fileDetails).some(f => f.source?.kind === 'employee_referral');
+    const [directoryResult, setDirectoryResult] = useState<{ orgId: string; options: MenuOption[]; error: string } | null>(null);
+    const currentDirectory = directoryResult?.orgId === orgId ? directoryResult : null;
+    useEffect(() => {
+        if (!needsDirectory || currentDirectory) return;
+        const ctrl = new AbortController();
+        type Employee = { id: string; name: string; department: string | null; code: string };
+        void api<{ people: Employee[] }>(`/api/candidates/resumes${qs({ orgId, view: 'referrers' })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            setDirectoryResult({ orgId, error: res.ok ? '' : res.error, options: res.ok ? res.data.people.map(p => ({
+                value: p.id, label: p.name, sub: [p.department, p.code].filter(Boolean).join(' · '),
+            })) : [] });
+        });
+        return () => ctrl.abort();
+    }, [needsDirectory, orgId, currentDirectory]);
+    const directory = { options: currentDirectory?.options ?? [], error: currentDirectory?.error ?? '', loading: !currentDirectory, retry: () => setDirectoryResult(null) };
+    const saveDetails = async () => {
+        if (!editing) return;
+        setSavingDetails(true);
+        const res = await api<{ ok: true }>(`/api/candidates/resumes/${editing.file.id}`, { method: 'PATCH', json: { orgId, metadata: { source: editing.source, sourcedRole: editing.sourcedRole.trim() || null } } });
+        setSavingDetails(false);
+        if (!res.ok) { notify(res.error, 'error'); return; }
+        setEditing(null);
+        reloadLibrary();
+        notify('Resume details saved', 'success');
+    };
 
     // Tick boxes (owner 2026-11-10): the selection belongs to one page of one filter; another page starts empty.
     const [markedState, setMarkedState] = useState<{ key: string; ids: string[] }>({ key: '', ids: [] });
@@ -727,7 +851,22 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     const attnAll = attnRows.length > 0 && attnMarked.length === attnRows.length;
     const toggleAttn = (id: string) => setAttnMarkedIds(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]));
     const listRef = useRef<HTMLElement | null>(null);
-    const showInList = (link: LinkFilter) => { setPreset('all'); setLinkFilter(link); listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    const showInList = (link: LinkFilter) => { setWorkspace('library'); setPreset('all'); setLinkFilter(link); if (link === 'reading') { setQ(''); setDeviceFilter(''); setSourceFilter(''); setRoleFilter(''); } requestAnimationFrame(() => listRef.current?.scrollIntoView({ block: 'start' })); };
+
+    useEffect(() => {
+        if (readingRequest) showInList('reading');
+        // A new request opens the queue even when the Resumes screen is already mounted.
+    }, [readingRequest]);
+    const [cancelling, setCancelling] = useState<string | null>(null);
+    const cancelReading = async (f: ResumeFile) => {
+        if (cancelling) return;
+        setCancelling(f.id);
+        const res = await api(`/api/candidates/resumes/${encodeURIComponent(f.id)}`, { method: 'PATCH', json: { orgId, cancelReading: true } });
+        setCancelling(null);
+        if (!res.ok) { reportError(res); return; }
+        notify(`Reading cancelled for ${f.fileName}. The original file is kept.`, 'success');
+        reloadLibrary();
+    };
 
     /** Open reads the file (a PDF in the browser's viewer, a .docx as a page); download saves the original. */
     const openFile = (f: ResumeFile, inline = true) => { window.open(`/api/candidates/resumes/${encodeURIComponent(f.id)}${qs({ orgId, inline })}`, '_blank', 'noopener'); };
@@ -778,6 +917,15 @@ export default function ResumesView({ orgId }: { orgId: string }) {
         setMarkBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         notify(`Upload ${f.fileName} again: it will be kept as a resume this time`, 'success');
+    };
+    const retryParsing = async (f: ResumeFile) => {
+        setMarkBusy(true);
+        const res = await api<{ ok: true }>(`/api/candidates/resumes/${encodeURIComponent(f.id)}/mark`, { json: { orgId, as: 'retry' } });
+        if (!mounted.current) return;
+        setMarkBusy(false);
+        if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
+        notify(`${f.fileName} queued for parsing.`, 'success');
+        reloadLibrary();
     };
 
     const [deleteTargets, setDeleteTargets] = useState<ResumeFile[]>([]);
@@ -886,129 +1034,103 @@ export default function ResumesView({ orgId }: { orgId: string }) {
     const pageTo = Math.min(total, page * PAGE_SIZE);
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-5">
+            <PageHeader title="Resumes"
+                sub={summary ? `${formatCount(summary.total)} ${summary.total === 1 ? 'file' : 'files'} stored · ${formatCount(summary.linked)} linked to a candidate${team.length ? ` · from ${formatCount(team.length)} ${team.length === 1 ? 'person' : 'people'}` : ''}` : 'Loading'}
+                actions={<>
+                    <a href={`/api/candidates/resumes/export${qs(listParams)}`} className={K_BTN} download><Download className="h-4 w-4" aria-hidden />Download Excel</a>
+                    {workspace !== 'import' && <button type="button" onClick={() => setWorkspace('import')} className={K_BTN_PRIMARY}><Upload className="h-4 w-4" aria-hidden />Upload resumes</button>}
+                </>} />
+            {summary && (
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" role="group" aria-label="Resumes at a glance">
+                    <KpiTile icon={FileText} label="Resumes stored" value={formatCount(summary.total)} note={fmtSize(summary.totalBytes)} />
+                    <KpiTile icon={Link2} label="Linked to a candidate" value={formatCount(summary.linked)} note={summary.unlinked > 0 ? `${formatCount(summary.unlinked)} not linked yet` : undefined} />
+                    <button type="button" className="text-left" onClick={() => showInList('reading')}><KpiTile icon={ScanText} label="Reading queue" value={formatCount(stillToDo)} note="View files · open, cancel or delete" /></button>
+                    <KpiTile icon={CircleAlert} label="Need attention" value={formatCount(attentionCount)} />
+                </div>
+            )}
+            <Segmented label="Resume workspace" value={workspace} onChange={setWorkspace} options={[{ value: 'library', label: 'Resume library' }, { value: 'import', label: 'Import & sources' }, { value: 'attention', label: `Needs attention${attentionCount ? ` · ${attentionCount}` : ''}` }]} />
+            <DuplicatesPanel orgId={orgId} reloadKey={nonce} onChanged={reloadLibrary} />
+            {profile.drawer}
+            <div hidden={workspace !== 'import'} className="space-y-5">
             <div className="grid items-start gap-x-4 gap-y-4 xl:grid-cols-[minmax(0,1fr)_340px]">
             {/* Add resumes */}
-            <section className={`${CARD} px-4 py-4 sm:px-6 sm:py-5`} aria-labelledby="resume-add-heading">
+            <section className={`${K_CARD} px-4 py-4 sm:px-5 sm:py-5`} aria-labelledby="resume-add-heading">
                 <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-                    <div className="min-w-0 flex-1">
-                        <h2 id="resume-add-heading" className="font-display text-base font-semibold text-text-primary">Add resumes</h2>
+                    <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
+                        <h2 id="resume-add-heading" className="text-[15px] font-semibold text-text-primary">Add resumes</h2>
                         <p className="mt-0.5 text-sm text-text-secondary">
-                            {mine?.lastUploadedAt
-                                ? <>You last uploaded on <span className="font-semibold text-text-primary">{formatDate(mine.lastUploadedAt)}</span> ({formatCount(mine.count)} {mine.count === 1 ? 'file' : 'files'} in all), so files downloaded since {formatDate(new Date(startOfDay(pickRange.from) ?? 0).toISOString())} are picked. </>
-                                : summary ? 'This is your first upload, so files downloaded this year are picked. ' : null}
-                            A file already stored is skipped, so uploading twice is safe.
+                            {mine?.lastUploadedAt && <>You last uploaded on <span className="font-semibold text-text-primary">{formatDate(mine.lastUploadedAt)}</span>. </>}
+                            Files are parsed after upload. Scanned PDFs are read with OCR, and duplicates are skipped.
                         </p>
                     </div>
                     {uploader && (
-                        <p className="inline-flex h-10 max-w-full shrink-0 items-center gap-x-2 rounded-full bg-surface-elevated pl-1 pr-3.5 text-sm text-text-secondary ring-1 ring-inset ring-border-subtle" title="Your uploads are filed under your name, taken from your login">
+                        <p className="inline-flex h-10 max-w-full shrink-0 items-center gap-x-2 rounded-full bg-surface-elevated pl-1 pr-3.5 text-sm text-text-secondary ring-1 ring-inset ring-border" title="Your uploads are filed under your name, taken from your login">
                             <Avatar name={uploader} size="sm" />
                             <span className="truncate">Uploading as <span className="font-semibold text-text-primary">{uploader}</span></span>
                         </p>
                     )}
                 </div>
 
-                {/* Source folder (owner 2026-11-11): chosen once, shown here, read on every "Upload new resumes". */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl bg-surface-elevated px-4 py-3 ring-1 ring-inset ring-border-subtle">
-                    <div className="flex min-w-0 flex-1 basis-72 items-start gap-x-3">
-                        <span className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface text-primary-dark shadow-[var(--w-shadow)]"><Folder className="h-4 w-4" aria-hidden /></span>
-                        <div className="min-w-0">
-                            <p className={LABEL}>Source folder (optional)</p>
-                            {source.state === 'remembered' ? (
-                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                                    <span className="truncate font-semibold text-text-primary" title={source.name}>{source.name}</span>
-                                    <Tag tone={source.allowed ? 'success' : 'neutral'} title={source.allowed ? 'The browser reads this folder without asking' : 'On the next upload the browser asks once whether this page may read the folder'}>
-                                        {source.allowed ? 'Ready' : 'Browser will ask to allow'}
-                                    </Tag>
-                                </p>
-                            ) : source.state === 'none' ? (
-                                <p className="mt-0.5 text-sm font-semibold text-text-primary">Not set: the folder is asked for on each upload</p>
-                            ) : source.state === 'unsupported' ? (
-                                <p className="mt-0.5 text-sm font-semibold text-text-primary">Not available in this browser</p>
-                            ) : (
-                                <Skeleton className="mt-1 h-4 w-40 rounded" />
-                            )}
-                            <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">
-                                {source.state === 'remembered' ? (
-                                    <>
-                                        Upload new resumes reads this folder and the folders inside it, and sends the files downloaded since {formatDate(new Date(startOfDay(pickRange.from) ?? 0).toISOString())}. No file window opens.
-                                        {!source.allowed && <> When the browser asks, choose &ldquo;Allow on every visit&rdquo; and it stops asking.</>}
-                                    </>
-                                ) : source.state === 'none' ? (
-                                    <>Upload new resumes opens the folder window, and Downloads can be picked there. To skip that window, choose a folder inside Downloads here, such as a Resumes folder. The browser does not let a page remember Downloads itself.</>
-                                ) : source.state === 'unsupported' ? (
-                                    isBrave()
-                                        ? <>Upload new resumes opens the folder window each time, and Downloads can be picked there. To keep a folder selected, open <span className="font-semibold text-text-primary">brave://flags</span>, turn on &ldquo;File System Access API&rdquo; and restart Brave, or use Chrome or Edge.</>
-                                        : <>Upload new resumes opens the folder window each time, and Downloads can be picked there. Chrome and Edge can keep a folder inside Downloads selected.</>
-                                ) : (
-                                    <>Checking which folder this browser remembers.</>
-                                )}
-                            </p>
-                        </div>
+                <div onDragOver={e => { e.preventDefault(); if (!uploading && !scanning) setDropping(true); }}
+                    onDragLeave={() => setDropping(false)} onDrop={onDrop}
+                    className={`mt-4 grid gap-3 rounded-xl border border-dashed p-4 sm:grid-cols-2 ${dropping ? 'border-primary bg-primary/[.06]' : 'border-border bg-surface-elevated'}`}>
+                    <div className="rounded-lg bg-surface p-3 ring-1 ring-inset ring-border">
+                        <button type="button" onClick={() => folderInput.current?.click()} disabled={uploading || scanning} className={K_BTN_PRIMARY}><FolderDown className="h-4 w-4" />Bulk upload folder</button>
+                        <p className="mt-2 text-sm text-text-secondary">Select a folder and review its resumes together.</p>
                     </div>
-                    {(source.state === 'remembered' || source.state === 'none') && (
-                        <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
-                            <button type="button" onClick={() => void chooseSource()} disabled={uploading || scanning} className={BTN_SECONDARY}>
-                                <FolderOpen className="h-4 w-4" />{source.state === 'remembered' ? 'Change' : 'Choose folder'}
-                            </button>
-                            {source.state === 'remembered' && <button type="button" onClick={() => void forgetThisFolder()} disabled={uploading || scanning} className={BTN_GHOST}>Forget</button>}
-                        </div>
-                    )}
+                    <div className="rounded-lg bg-surface p-3 ring-1 ring-inset ring-border">
+                        <button type="button" onClick={() => filesInput.current?.click()} disabled={uploading || scanning} className={K_BTN}><FileText className="h-4 w-4" />Upload resume files</button>
+                        <p className="mt-2 text-sm text-text-secondary">{dropping ? 'Drop the files to review them.' : 'Select or drop individual PDF or Word files here.'}</p>
+                    </div>
                 </div>
 
-                <div
-                    onDragOver={e => { e.preventDefault(); if (!uploading && !scanning) setDropping(true); }}
-                    onDragLeave={() => setDropping(false)}
-                    onDrop={onDrop}
-                    className={`mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl border-2 border-dashed px-4 py-4 transition-colors ${dropping ? 'border-primary bg-primary/[.06]' : 'border-border bg-surface-elevated'}`}
-                >
-                    <div className="flex min-w-0 flex-1 basis-64 items-center gap-x-3">
-                        <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-surface text-primary-dark shadow-[var(--w-shadow)]"><Upload className="h-5 w-5" aria-hidden /></span>
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-3 py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                        <Folder className="h-5 w-5 shrink-0 text-primary" aria-hidden />
                         <div className="min-w-0">
-                            <p className="text-sm font-semibold text-text-primary">{dropping ? 'Drop the files to review them' : 'Drop PDF or Word files here'}</p>
-                            <p className="mt-0.5 text-xs leading-relaxed text-text-secondary">
-                                {source.state === 'remembered'
-                                    ? 'Or click Upload new resumes: it reads the source folder and sends what is new.'
-                                    : 'Or click Upload new resumes and pick your Downloads folder: the files downloaded since your last upload are sent.'}
-                                {' '}Keep this tab open while it uploads.
-                            </p>
+                            <p className={K_LABEL}>Saved source folder</p>
+                            <p className="truncate text-sm text-text-secondary">{source.state === 'remembered' ? source.name
+                                : source.state === 'unsupported' ? 'Saving folders requires a supported browser such as Chrome or Edge.'
+                                : source.state === 'none' ? 'Choose a folder to sync files for review.' : 'Checking for a saved folder…'}</p>
                         </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-                        <button type="button" onClick={() => void uploadNew()} disabled={uploading || scanning} className={BTN_PRIMARY}>
-                            {scanning ? <Spinner className="h-4 w-4 text-white" /> : <FolderDown className="h-4 w-4" />}{scanning ? 'Reading the folder' : 'Upload new resumes'}
+                    {(source.state === 'remembered' || source.state === 'none') && <div className="flex flex-wrap gap-2">
+                        {source.state === 'remembered' && <button type="button" onClick={() => void syncSource()} disabled={uploading || scanning} className={K_BTN}>
+                            {scanning ? <Spinner /> : <RefreshCw className="h-4 w-4" />}{scanning ? 'Reading folder…' : 'Sync folder'}
+                        </button>}
+                        <button type="button" onClick={() => void chooseSource()} disabled={uploading || scanning} className={K_BTN_GHOST}>
+                            <FolderOpen className="h-4 w-4" />{source.state === 'remembered' ? 'Change folder' : 'Choose source folder'}
                         </button>
-                        <button type="button" onClick={() => filesInput.current?.click()} disabled={uploading || scanning} className={BTN_GHOST}><FileText className="h-4 w-4" />Choose files</button>
-                    </div>
+                        {source.state === 'remembered' && <button type="button" onClick={() => void forgetThisFolder()} disabled={uploading || scanning} className={K_BTN_GHOST}>Forget</button>}
+                    </div>}
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-text-secondary">
-                    <label htmlFor="resume-pick-from">Pick files downloaded from</label>
-                    <input id="resume-pick-from" type="date" value={pickRange.from} max={pickRange.to} onChange={e => setPickRange(r => ({ ...r, from: e.target.value }))} className={FIELD} disabled={uploading} />
+                    <label htmlFor="resume-pick-from">Filter by download date (optional) · from</label>
+                    <input id="resume-pick-from" type="date" value={pickRange.from} max={pickRange.to} onChange={e => setPickRange(r => ({ ...r, from: e.target.value }))} className={K_FIELD} disabled={uploading} />
                     <label htmlFor="resume-pick-to">to</label>
-                    <input id="resume-pick-to" type="date" value={pickRange.to} min={pickRange.from} onChange={e => setPickRange(r => ({ ...r, to: e.target.value }))} className={FIELD} disabled={uploading} />
+                    <input id="resume-pick-to" type="date" value={pickRange.to} min={pickRange.from} onChange={e => setPickRange(r => ({ ...r, to: e.target.value }))} className={K_FIELD} disabled={uploading} />
                     {raw && !uploading && (
-                        <button type="button" onClick={() => { setRaw(null); setOverrides({}); setRun(null); }} className={BTN_GHOST}><X className="h-4 w-4" />Clear the list</button>
+                        <button type="button" onClick={() => { setRaw(null); setOverrides({}); setRun(null); }} className={K_BTN_GHOST}><X className="h-4 w-4" />Clear the list</button>
                     )}
                     {/* webkitdirectory (folder picking) is not in React's typings, so it is set on the element itself. */}
                     <input ref={el => { folderInput.current = el; el?.setAttribute('webkitdirectory', ''); }} type="file" multiple className="sr-only" tabIndex={-1} aria-hidden
-                        onChange={e => takeFiles(fromFileList(e.target.files), true)} />
-                    <input ref={filesInput} type="file" multiple accept=".pdf,.doc,.docx" className="sr-only" tabIndex={-1} aria-hidden onChange={e => takeFiles(fromFileList(e.target.files), false)} />
+                        onChange={e => takeFiles(fromFileList(e.target.files))} />
+                    <input ref={filesInput} type="file" multiple accept=".pdf,.doc,.docx" className="sr-only" tabIndex={-1} aria-hidden onChange={e => takeFiles(fromFileList(e.target.files))} />
                 </div>
 
-                {/* Owner 2026-11-16: where these resumes came from. Optional; it is kept on every file of the upload, so a
-                    vendor's copy of someone the team already had can be told apart later. */}
-                <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-text-secondary">
-                    <label htmlFor="resume-source-kind">These resumes are from</label>
-                    <select id="resume-source-kind" value={uploadSource.kind} onChange={e => setUploadSource(s => ({ ...s, kind: e.target.value as '' | SourceKind }))} disabled={uploading} className={FIELD}>
-                        <option value="">Not said (optional)</option>
-                        {SOURCE_KINDS.map(k => <option key={k} value={k}>{SOURCE_KIND_LABELS[k]}</option>)}
-                    </select>
-                    {(uploadSource.kind === 'vendor' || uploadSource.kind === 'portal') && (
-                        <input value={uploadSource.name} onChange={e => setUploadSource(s => ({ ...s, name: e.target.value }))} disabled={uploading} maxLength={120}
-                            placeholder={uploadSource.kind === 'vendor' ? 'Vendor name' : 'Portal name (LinkedIn, Indeed…)'} aria-label={uploadSource.kind === 'vendor' ? 'Vendor name' : 'Portal name'} className={`${FIELD} w-56`} />
-                    )}
+                <div className="mt-3 flex flex-wrap items-end gap-4">
+                    <div><p className={`${K_LABEL} mb-1`}>Batch source</p>
+                        <ResumeSourceFields directory={directory} sources={sources} value={uploadSource} onChange={setUploadSource} label="Batch source" disabled={uploading} automatic />
+                    </div>
+                    <label className={K_LABEL}>Designation / role sourced for
+                        <input list="resume-role-titles" value={batchRole} onChange={e => setBatchRole(e.target.value)} disabled={uploading} maxLength={200}
+                            placeholder="Choose or type a role" className={`${K_FIELD} mt-1 block w-full sm:w-64`} />
+                    </label>
                 </div>
+                <datalist id="resume-role-titles">{roleTitles.map(title => <option key={title} value={title} />)}</datalist>
+                <p className="mt-2 text-xs text-text-secondary">Review each file below before uploading. The batch role applies unless you change a row; it does not change the candidate&rsquo;s current job title. Unclear sources stay Unknown.</p>
 
                 {raw && (
                     <div className="mt-5 space-y-3">
@@ -1016,30 +1138,28 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                             <p className="text-sm text-text-primary">
                                 <span className="font-semibold tabular-nums">{formatCount(selected.length)}</span> of <span className="tabular-nums">{formatCount(picked.length)}</span> files ticked
                                 {selected.length > 0 && <span className="text-text-secondary"> · {fmtSize(selectedBytes)}</span>}
-                                {(counts.date > 0 || counts.type > 0 || counts.name > 0 || counts.size > 0) && (
+                                {(counts.date > 0 || counts.type > 0 || counts.size > 0) && (
                                     <span className="text-text-secondary">
                                         {counts.date > 0 && <> · {formatCount(counts.date)} outside the dates</>}
                                         {counts.type > 0 && <> · {formatCount(counts.type)} not PDF / Word</>}
-                                        {counts.name > 0 && <> · {formatCount(counts.name)} look like other documents</>}
-                                        {counts.size > 0 && <> · {formatCount(counts.size)} over 15 MB</>}
+                                        {counts.size > 0 && <> · {formatCount(counts.size)} empty or over 15 MB</>}
                                     </span>
                                 )}
                             </p>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
                                 <Toggle checked={showAll} onChange={setShowAll} label="Show unticked" />
-                                <button type="button" onClick={tickResumes} disabled={uploading} className={BTN_GHOST}>Tick resumes</button>
-                                <button type="button" onClick={() => tickAll(true)} disabled={uploading} className={BTN_GHOST}>Tick all</button>
-                                <button type="button" onClick={() => tickAll(false)} disabled={uploading} className={BTN_GHOST}>Untick all</button>
+                                <button type="button" onClick={() => tickAll(true)} disabled={uploading} className={K_BTN_GHOST}>Tick all</button>
+                                <button type="button" onClick={() => tickAll(false)} disabled={uploading} className={K_BTN_GHOST}>Untick all</button>
                             </div>
                         </div>
 
-                        <div className={`${WELL} max-h-80 overflow-y-auto`}>
+                        <div className={`${K_WELL} max-h-80 overflow-y-auto`}>
                             {visibleRows.length === 0 ? (
                                 <p className="px-4 py-6 text-center text-sm text-text-secondary">{picked.length ? 'Nothing ticked. Tick the files to upload, or widen the dates.' : 'No files in that folder.'}</p>
                             ) : (
-                                <ul className="divide-y divide-border-subtle">
-                                    {visibleRows.slice(0, PICK_ROWS).map(p => (
-                                        <li key={p.key} className="flex items-center gap-x-3 gap-y-3 px-3 py-2 text-sm">
+                                <ul className="divide-y divide-border">
+                                    {visibleRows.slice(pickPage * PICK_ROWS, (pickPage + 1) * PICK_ROWS).map(p => (
+                                        <li key={p.key} className="flex flex-wrap items-center gap-x-3 gap-y-3 px-3 py-2 text-sm">
                                             <button type="button" role="checkbox" aria-checked={p.ticked} aria-label={`${p.ticked ? 'Untick' : 'Tick'} ${p.file.name}`} onClick={() => tick(p.key, !p.ticked)} disabled={uploading || p.verdict === 'type' || p.verdict === 'size'}
                                                 className="shrink-0 text-text-secondary disabled:opacity-40">
                                                 {p.ticked ? <SquareCheck className="h-5 w-5 text-primary" /> : <Square className="h-5 w-5" />}
@@ -1048,6 +1168,14 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                                 <span className="block truncate text-text-primary" title={p.file.name}>{p.file.name}</span>
                                                 {p.folder && <span className="block truncate text-xs text-text-tertiary" title={p.folder}>{p.folder}</span>}
                                             </span>
+                                            <div className="flex w-full flex-wrap gap-2 pl-8 sm:w-auto sm:pl-0">
+                                                <ResumeSourceFields directory={directory} sources={sources} value={detailsFor(p).source} label={`Source for ${p.file.name}`} disabled={uploading}
+                                                    onChange={source => setFileDetails(d => ({ ...d, [p.key]: { ...d[p.key], source: source ?? undefined } }))} />
+                                                <input aria-label={`Designation for ${p.file.name}`} list="resume-role-titles" maxLength={200} disabled={uploading}
+                                                    value={detailsFor(p).sourcedRole ?? ''} placeholder="Designation / role"
+                                                    onChange={e => setFileDetails(d => ({ ...d, [p.key]: { ...d[p.key], sourcedRole: e.target.value || null } }))}
+                                                    className={`${K_FIELD} w-48 max-w-full`} />
+                                            </div>
                                             <span className="hidden w-16 shrink-0 text-right text-xs tabular-nums text-text-tertiary sm:block">{fmtSize(p.file.size)}</span>
                                             <span className="hidden w-24 shrink-0 text-right text-xs tabular-nums text-text-tertiary sm:block">{formatDate(new Date(p.file.lastModified).toISOString())}</span>
                                             <span className={`w-32 shrink-0 truncate text-right text-xs ${VERDICT_TONE[p.verdict]}`}>{p.verdict === 'ok' ? '' : PICK_LABELS[p.verdict]}</span>
@@ -1056,29 +1184,33 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                 </ul>
                             )}
                             {visibleRows.length > PICK_ROWS && (
-                                <p className="border-t border-border-subtle px-4 py-2 text-xs text-text-tertiary">and {formatCount(visibleRows.length - PICK_ROWS)} more (all of them count)</p>
+                                <div className="flex items-center justify-between gap-2 border-t border-border px-4 py-2 text-xs text-text-secondary">
+                                    <span>Preview {pickPage + 1} of {Math.ceil(visibleRows.length / PICK_ROWS)} ? all ticked files will upload</span>
+                                    <div><button type="button" disabled={pickPage === 0} onClick={() => setPreviewPage(pickPage - 1)} className={K_BTN_GHOST}>Previous</button>
+                                        <button type="button" disabled={(pickPage + 1) * PICK_ROWS >= visibleRows.length} onClick={() => setPreviewPage(pickPage + 1)} className={K_BTN_GHOST}>Next</button></div>
+                                </div>
                             )}
                         </div>
 
                         {run ? (
-                            <div className={`${WELL} space-y-3 px-4 py-4`} aria-live="polite">
+                            <div className={`${K_WELL} space-y-3 px-4 py-4`} aria-live="polite">
                                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2">
                                     <p className="text-sm font-semibold text-text-primary">
                                         {run.phase === 'running' ? <span className="inline-flex items-center gap-x-2 gap-y-2"><Spinner />Uploading</span>
-                                            : run.phase === 'stopped' ? 'Stopped' : <span className="inline-flex items-center gap-x-2 gap-y-2"><CircleCheck className="h-4 w-4 text-success" />Finished</span>}
+                                            : run.phase === 'stopped' ? 'Stopped' : <span className="inline-flex items-center gap-x-2 gap-y-2"><CircleCheck className="h-4 w-4 text-green-600 dark:text-green-400" />Finished</span>}
                                         <span className="ml-2 tabular-nums text-text-secondary">{formatCount(run.done)} / {formatCount(run.total)} files</span>
                                     </p>
                                     {run.phase === 'running' ? (
-                                        <button type="button" onClick={stopUpload} className={BTN_GHOST}>Stop</button>
+                                        <button type="button" onClick={stopUpload} className={K_BTN_GHOST}>Stop</button>
                                     ) : run.failed.length > 0 ? (
-                                        <button type="button" onClick={retryFailed} className={BTN_SECONDARY}><Upload className="h-4 w-4" />Retry {formatCount(run.failed.length)} failed</button>
+                                        <button type="button" onClick={retryFailed} className={K_BTN}><Upload className="h-4 w-4" />Retry {formatCount(run.failed.length)} failed</button>
                                     ) : null}
                                 </div>
                                 <ProgressBar fraction={run.bytesTotal ? run.bytesDone / run.bytesTotal : 1} label="Upload progress" />
                                 <dl className="grid grid-cols-3 gap-x-3 gap-y-3">
-                                    <div><dt className={LABEL}>Uploaded</dt><dd className={`${NUM_SM} text-text-primary`}>{formatCount(run.uploaded)}</dd></div>
-                                    <div><dt className={LABEL}>Already there</dt><dd className={`${NUM_SM} text-text-primary`}>{formatCount(run.duplicates)}</dd></div>
-                                    <div><dt className={LABEL}>Failed</dt><dd className={`${NUM_SM} ${run.failed.length ? 'text-error' : 'text-text-primary'}`}>{formatCount(run.failed.length)}</dd></div>
+                                    <div><dt className={K_LABEL}>Uploaded</dt><dd className="text-sm font-semibold tabular-nums text-text-primary">{formatCount(run.uploaded)}</dd></div>
+                                    <div><dt className={K_LABEL}>Already there</dt><dd className="text-sm font-semibold tabular-nums text-text-primary">{formatCount(run.duplicates)}</dd></div>
+                                    <div><dt className={K_LABEL}>Failed</dt><dd className={`text-sm font-semibold tabular-nums ${run.failed.length ? 'text-red-700 dark:text-red-400' : 'text-text-primary'}`}>{formatCount(run.failed.length)}</dd></div>
                                 </dl>
                                 {run.known.length > 0 && (
                                     <p className="text-xs text-text-secondary">
@@ -1103,7 +1235,7 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                         ) : (
                             selected.length > 0 && (
                                 <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
-                                    <button type="button" onClick={() => void startUpload(selected)} className={BTN_PRIMARY}>
+                                    <button type="button" onClick={() => void startUpload(selected)} className={K_BTN_PRIMARY}>
                                         <Upload className="h-4 w-4" />Upload {formatCount(selected.length)} {selected.length === 1 ? 'file' : 'files'}
                                     </button>
                                     <span className="text-xs text-text-tertiary">{fmtSize(selectedBytes)} · keep this tab open until it finishes</span>
@@ -1111,7 +1243,7 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                             )
                         )}
                         {run && run.phase !== 'running' && selected.length > 0 && (
-                            <button type="button" onClick={() => void startUpload(selected)} className={BTN_GHOST}><Upload className="h-4 w-4" />Upload the ticked files again</button>
+                            <button type="button" onClick={() => void startUpload(selected)} className={K_BTN_GHOST}><Upload className="h-4 w-4" />Upload the ticked files again</button>
                         )}
                     </div>
                 )}
@@ -1119,14 +1251,14 @@ export default function ResumesView({ orgId }: { orgId: string }) {
 
             <div className="space-y-4">
             {/* Who uploaded last */}
-            <section className={`${CARD} px-4 py-4`} aria-labelledby="resume-team-heading">
-                <h2 id="resume-team-heading" className="text-sm font-semibold text-text-primary">Team uploads</h2>
+            <section className={`${K_CARD} px-4 py-4`} aria-labelledby="resume-team-heading">
+                <h2 id="resume-team-heading" className="text-[15px] font-semibold text-text-primary">Team uploads</h2>
                 {!summary ? (
                     <div className="mt-3 space-y-2">{[0, 1, 2].map(i => <Skeleton key={i} className="h-9 w-full rounded-lg" />)}</div>
                 ) : team.length === 0 ? (
                     <p className="mt-2 text-sm text-text-secondary">No one has uploaded yet. Each person&rsquo;s last upload will show here.</p>
                 ) : (
-                    <ul className="mt-2 divide-y divide-border-subtle">
+                    <ul className="mt-2 divide-y divide-border">
                         {team.map(d => {
                             const late = d.lastUploadedAt ? daysSince(d.lastUploadedAt) >= RESUME_REMIND_AFTER_DAYS : false;
                             return (
@@ -1136,21 +1268,23 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                         <span className="block truncate text-sm font-semibold text-text-primary">{d.label}{d.label === uploader && <span className="font-normal text-text-tertiary"> · you</span>}</span>
                                         <span className="block text-xs tabular-nums text-text-tertiary">{formatCount(d.count)} {d.count === 1 ? 'file' : 'files'}</span>
                                     </span>
-                                    <Tag tone={late ? 'warn' : 'neutral'} title={d.lastUploadedAt ? `Last upload on ${formatDate(d.lastUploadedAt)}` : undefined}>{ago(d.lastUploadedAt)}</Tag>
+                                    <StatusPill tone={late ? 'amber' : 'grey'} title={d.lastUploadedAt ? `Last upload on ${formatDate(d.lastUploadedAt)}` : undefined}>{ago(d.lastUploadedAt)}</StatusPill>
                                 </li>
                             );
                         })}
                     </ul>
                 )}
             </section>
-            {/* Owner 2026-11-16: second CVs wait here, not as tags in the list below. */}
-            <DuplicatesPanel orgId={orgId} reloadKey={nonce} onChanged={reloadLibrary} />
             </div>
             </div>
 
+            <ResumeMail orgId={orgId} onImported={reloadLibrary} />
             {/* How far the background reading is */}
+            </div>
+            <div hidden={workspace !== 'attention'} className="space-y-4">
+            {attentionCount === 0 && <div className="recruitment-hero"><h2 className="text-lg font-semibold">Your library is up to date</h2><p className="mt-2 text-sm text-text-secondary">No files currently need attention. Reading progress and files to review will appear here.</p></div>}
             {summary && summary.total > 0 && (
-                <section className={`${CARD} px-4 py-4 sm:px-6`} aria-label="Reading progress">
+                <section className={`${K_CARD} px-4 py-4 sm:px-5`} aria-label="Reading progress">
                     <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-text-primary" aria-live="polite">
                         {stillToDo > 0 ? (
                             <>
@@ -1159,7 +1293,7 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                 <span className="font-normal text-text-secondary">· it runs in the background, you can leave this page</span>
                             </>
                         ) : (
-                            <><CircleCheck className="h-4 w-4 text-success" aria-hidden />Every stored resume has been read</>
+                            <><CircleCheck className="h-4 w-4 text-green-600 dark:text-green-400" aria-hidden />Every stored resume has been read</>
                         )}
                     </p>
                     <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-4 lg:grid-cols-4">
@@ -1172,7 +1306,7 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                         <Stage label="Details read" value={detailsRead} of={summary.total} hint={summary.extractPending > 0 ? <>{formatCount(summary.extractPending)} to go</> : 'education, skills, employers'} />
                     </dl>
                     {(summary.rejected > 0 || summary.other > 0) && (
-                        <p className="mt-3 border-t border-border-subtle pt-2.5 text-xs text-text-secondary">
+                        <p className="mt-3 border-t border-border pt-2.5 text-xs text-text-secondary">
                             Not counted above:
                             {summary.rejected > 0 && <> <button type="button" onClick={() => showInList('rejected')} className="font-semibold text-primary-dark underline-offset-2 hover:underline">{formatCount(summary.rejected)} removed as not resumes</button></>}
                             {summary.rejected > 0 && summary.other > 0 && ' ·'}
@@ -1184,40 +1318,40 @@ export default function ResumesView({ orgId }: { orgId: string }) {
 
             {/* The few files that need a person */}
             {attention && attentionCount > 0 && (
-                <section className={`${CARD} overflow-hidden`} aria-labelledby="resume-attention-heading">
-                    <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border-subtle px-4 py-2 sm:px-6">
+                <section className={`${K_CARD} overflow-hidden`} aria-labelledby="resume-attention-heading">
+                    <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2 sm:px-5">
                         <div className="flex items-center gap-x-3">
                             <input type="checkbox" checked={attnAll} onChange={e => setAttnMarkedIds(e.target.checked ? attnRows.map(f => f.id) : [])} aria-label="Select every file that needs attention" title="Select all" className="h-4 w-4 shrink-0 accent-[var(--primary-dark)]" />
-                            <h2 id="resume-attention-heading" className="flex items-center gap-x-2 font-display text-base font-semibold text-text-primary">
-                                <CircleAlert className="h-4 w-4 text-warning" aria-hidden />Needs attention
-                                <span className="rounded-full bg-surface-elevated px-2 py-0.5 font-body text-xs font-semibold tabular-nums text-text-secondary ring-1 ring-inset ring-border">{formatCount(attentionCount)}</span>
+                            <h2 id="resume-attention-heading" className="flex items-center gap-x-2 text-[15px] font-semibold text-text-primary">
+                                <CircleAlert className="h-4 w-4 text-amber-600 dark:text-amber-400" aria-hidden />Needs attention
+                                <span className="rounded-full bg-surface-elevated px-2 py-0.5 text-xs font-semibold tabular-nums text-text-secondary ring-1 ring-inset ring-border">{formatCount(attentionCount)}</span>
                             </h2>
                         </div>
                         {attnMarked.length > 0 ? (
                             <div className="flex items-center gap-x-1" aria-live="polite">
                                 <span className="mr-1 text-sm font-semibold tabular-nums text-text-primary">{formatCount(attnMarked.length)} selected</span>
-                                <button type="button" onClick={() => setAttnMarkedIds([])} className={BTN_GHOST}><X className="h-4 w-4" />Clear</button>
+                                <button type="button" onClick={() => setAttnMarkedIds([])} className={K_BTN_GHOST}><X className="h-4 w-4" />Clear</button>
                                 {attnMarked.some(f => f.other) && (
-                                    <button type="button" onClick={() => void markResume(attnMarked)} disabled={markBusy} className={BTN_SECONDARY}>
+                                    <button type="button" onClick={() => void markResume(attnMarked)} disabled={markBusy} className={K_BTN}>
                                         {markBusy ? <Spinner /> : <FileCheck className="h-4 w-4" />}This is a resume ({formatCount(attnMarked.filter(f => f.other).length)})
                                     </button>
                                 )}
-                                <button type="button" onClick={() => askDelete(attnMarked)} className={BTN_DANGER_GHOST}><Trash2 className="h-4 w-4" />Delete selected</button>
+                                <button type="button" onClick={() => askDelete(attnMarked)} className={K_BTN_GHOST_DANGER}><Trash2 className="h-4 w-4" />Delete selected</button>
                             </div>
                         ) : (
                             <p className="text-xs text-text-secondary">Everything else was read, matched and filed by itself.</p>
                         )}
                     </div>
                     {/* To the mockup (owner 2026-11-15): kind · file and why · what to do (a note, or the attach box) · the actions. */}
-                    <ul className="max-h-[420px] divide-y divide-border-subtle overflow-y-auto overscroll-contain">
+                    <ul className="max-h-[420px] divide-y divide-border overflow-y-auto overscroll-contain">
                         {attnRows.map(f => {
                             const { kind, why } = attentionOf(f);
                             const on = attnMarkedIds.includes(f.id);
                             const unread = !f.other && !f.removed;
                             return (
-                                <li key={f.id} className={`grid grid-cols-[auto_170px_minmax(0,1.3fr)_minmax(260px,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 max-lg:grid-cols-[auto_minmax(0,1fr)] sm:px-6 ${on ? 'bg-primary/[.04]' : ''}`}>
+                                <li key={f.id} className={`grid grid-cols-[auto_170px_minmax(0,1.3fr)_minmax(260px,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 max-lg:grid-cols-[auto_minmax(0,1fr)] sm:px-5 ${on ? 'bg-primary/[.04]' : ''}`}>
                                     <input type="checkbox" checked={on} onChange={() => toggleAttn(f.id)} aria-label={`Select ${f.fileName}`} className="h-4 w-4 shrink-0 accent-[var(--primary-dark)]" />
-                                    <span><Tag tone={f.removed ? 'warn' : f.other ? 'neutral' : 'warn'}>{f.removed ? 'Removed as not a resume' : kind}</Tag></span>
+                                    <span><StatusPill tone={f.removed ? 'amber' : f.other ? 'grey' : 'amber'}>{f.removed ? 'Removed as not a resume' : kind}</StatusPill></span>
                                     <div className="min-w-0 max-lg:col-start-2">
                                         <p className="truncate text-sm font-semibold text-text-primary" title={f.fileName}>{f.fileName}</p>
                                         <p className="truncate text-xs text-text-secondary" title={why}>{f.removed ? `${why} · file removed, name kept so it is not uploaded twice` : why}</p>
@@ -1233,18 +1367,19 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                         )}
                                     </div>
                                     <div className="flex shrink-0 items-center justify-end gap-x-0.5 max-lg:col-start-2">
-                                        {f.other && <button type="button" onClick={() => void markResume([f])} disabled={markBusy} className={`${BTN_PRIMARY} h-9 px-3`} title="Keep this file as a resume: it is matched by email or phone and its details are read">This is a resume</button>}
-                                        {f.removed && <button type="button" onClick={() => void allowReupload(f)} disabled={markBusy} className={`${BTN_SECONDARY} h-9 px-3`}>Allow re-upload</button>}
-                                        {f.removed && <button type="button" onClick={() => dismiss(f.id)} className={BTN_GHOST}>It was a JD, fine</button>}
-                                        {!f.removed && <button type="button" onClick={() => openFile(f)} className={BTN_GHOST}>Open</button>}
-                                        {!f.removed && <button type="button" onClick={() => askDelete([f])} className={BTN_DANGER_GHOST}>Delete</button>}
+                                        {canRetryParsing(f) && <button type="button" onClick={() => void retryParsing(f)} disabled={markBusy} className={K_BTN}>Retry parsing</button>}
+                                        {f.other && <button type="button" onClick={() => void markResume([f])} disabled={markBusy} className={K_BTN_PRIMARY} title="Keep this file as a resume: it is matched by email or phone and its details are read">This is a resume</button>}
+                                        {f.removed && <button type="button" onClick={() => void allowReupload(f)} disabled={markBusy} className={K_BTN}>Allow re-upload</button>}
+                                        {f.removed && <button type="button" onClick={() => dismiss(f.id)} className={K_BTN_GHOST}>It was a JD, fine</button>}
+                                        {!f.removed && <button type="button" onClick={() => openFile(f)} className={K_BTN_GHOST}>Open</button>}
+                                        {!f.removed && <button type="button" onClick={() => askDelete([f])} className={K_BTN_GHOST_DANGER}>Delete</button>}
                                     </div>
                                 </li>
                             );
                         })}
                     </ul>
                     {(attention.total > attention.files.length || attention.otherTotal > attention.others.length) && (
-                        <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border-subtle px-4 py-2.5 text-xs sm:px-6">
+                        <p className="flex flex-wrap gap-x-4 gap-y-1 border-t border-border px-4 py-2.5 text-xs sm:px-5">
                             {attention.total > attention.files.length && <button type="button" onClick={() => showInList('attention')} className="font-semibold text-primary-dark underline-offset-2 hover:underline">Show all {formatCount(attention.total)} unread files in the list</button>}
                             {attention.otherTotal > attention.others.length && <button type="button" onClick={() => showInList('other')} className="font-semibold text-primary-dark underline-offset-2 hover:underline">Show all {formatCount(attention.otherTotal)} other documents in the list</button>}
                         </p>
@@ -1253,12 +1388,14 @@ export default function ResumesView({ orgId }: { orgId: string }) {
             )}
 
             {/* The library */}
+            </div>
+            <div hidden={workspace !== 'library'}>
             <section ref={listRef} className="scroll-mt-4 space-y-3" aria-labelledby="resume-list-heading">
                 <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-3">
                     <div>
-                        <h2 id="resume-list-heading" className="font-display text-base font-semibold text-text-primary">Resumes in the database</h2>
+                        <h2 id="resume-list-heading" className="text-[15px] font-semibold text-text-primary">Resumes in the database</h2>
                         {summary && (
-                            <p className="mt-0.5 text-sm text-text-secondary">
+                            <p className="mt-0.5 text-sm text-text-tertiary">
                                 <span className="font-semibold tabular-nums text-text-primary">{formatCount(summary.total)}</span> {summary.total === 1 ? 'file' : 'files'}
                                 {summary.newest && <> · newest download {formatDate(summary.newest)}</>}
                                 {' '}· the Excel and the ZIP follow the filters below
@@ -1267,68 +1404,65 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
                         {marked.length > 0 && (
-                            <button type="button" onClick={() => askDelete(files.filter(f => marked.includes(f.id)))} className={BTN_DANGER_GHOST}>
+                            <button type="button" onClick={() => askDelete(files.filter(f => marked.includes(f.id)))} className={K_BTN_GHOST_DANGER}>
                                 <Trash2 className="h-4 w-4" />Delete selected ({formatCount(marked.length)})
                             </button>
                         )}
-                        <a href={`/api/candidates/resumes/export${qs(listParams)}`} className={BTN_SECONDARY} download><Download className="h-4 w-4" />Download Excel</a>
-                        <button type="button" onClick={() => void downloadZip()} disabled={Boolean(zip && zip.phase !== 'done') || total === 0} className={BTN_SECONDARY}>
+                                                <button type="button" onClick={() => void downloadZip()} disabled={Boolean(zip && zip.phase !== 'done') || total === 0} className={K_BTN}>
                             {zip && zip.phase !== 'done' ? <Spinner /> : <Archive className="h-4 w-4" />}
                             {zip && zip.phase === 'saving' ? `Saving ${formatCount(zip.done)} / ${formatCount(zip.total)}${zip.part > 1 ? ` (part ${zip.part})` : ''}` : zip?.phase === 'listing' ? 'Listing…' : 'Download all (ZIP)'}
                         </button>
-                        {zip && zip.phase !== 'done' && <button type="button" onClick={() => { zipStop.current = true; }} className={BTN_GHOST}>Stop</button>}
+                        {zip && zip.phase !== 'done' && <button type="button" onClick={() => { zipStop.current = true; }} className={K_BTN_GHOST}>Stop</button>}
                     </div>
                 </div>
 
-                <div className={`${CARD} flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-3`}>
-                    <span className="relative min-w-[240px] flex-1">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" aria-hidden />
-                        <input value={q} onChange={e => setQ(e.target.value)} placeholder="File name, candidate, phone" aria-label="Search file names" className={`${INPUT} pl-9`} />
-                    </span>
-                    <select aria-label="Linked to a candidate" value={linkFilter} onChange={e => setLinkFilter(e.target.value as LinkFilter)} className={FIELD}>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-2" role="toolbar" aria-label="Filter the resumes">
+                    <SearchBox value={q} onChange={setQ} placeholder="File name, candidate, phone" label="Search file names" className="min-w-[240px] flex-1" />
+                    <SelectPill label="Linked to a candidate" value={linkFilter} onChange={v => setLinkFilter(v as LinkFilter)}>
                         <option value="">All</option>
                         <option value="linked">Linked</option>
                         <option value="unlinked">Not linked</option>
+                        <option value="reading">Reading queue</option>
                         <option value="attention">Could not be read</option>
                         <option value="other">Other documents</option>
                         <option value="rejected">Removed</option>
-                    </select>
-                    <select aria-label="Uploaded by" value={deviceFilter} onChange={e => setDeviceFilter(e.target.value)} className={FIELD}>
-                        <option value="">Any laptop</option>
-                        {deviceOptions.map(d => <option key={d.label ?? 'none'} value={d.label ?? 'none'}>{d.label ?? 'Not named'} ({formatCount(d.count)})</option>)}
-                    </select>
-                    <div role="group" aria-label="Download date" className="inline-grid grid-cols-3 gap-x-1 gap-y-1 rounded-xl bg-surface-elevated px-1 py-1 ring-1 ring-inset ring-border-subtle">
-                        {([['year', 'This year'], ['all', 'All dates'], ['custom', 'Custom']] as const).map(([id, label]) => (
-                            <button key={id} type="button" onClick={() => setPreset(id)} aria-pressed={preset === id}
-                                className={`h-8 rounded-lg px-3 text-sm font-semibold transition-colors ${preset === id ? 'bg-surface text-text-primary shadow-[var(--w-shadow)]' : 'text-text-secondary hover:text-text-primary'}`}>
-                                {label}
-                            </button>
-                        ))}
-                    </div>
+                    </SelectPill>
+                    {sourceError && <p role="alert" className="text-sm text-error">{sourceError}</p>}
+                    <SelectPill label="Resume source" value={sourceFilter} onChange={setSourceFilter}>
+                        <option value="">All sources</option><option value="linkedin">LinkedIn</option>
+                        {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{sourceOptionLabel(key, label)}</option>)}<option value="unknown">Unknown</option>
+                    </SelectPill>
+                    <input aria-label="Filter by designation" placeholder="Filter by designation" list="resume-role-titles" value={roleFilter} onChange={e => setRoleFilter(e.target.value)} className={`${K_FIELD} w-48`} maxLength={200} />
+                    <SelectPill label="Uploaded by" value={deviceFilter} onChange={setDeviceFilter}>
+                        <option value="">All users</option>
+                        {deviceOptions.map(d => <option key={d.label ?? 'none'} value={d.label ?? 'none'}>{d.label ?? 'Unknown user'} ({formatCount(d.count)})</option>)}
+                    </SelectPill>
+                    <Segmented label="Download date" value={preset} onChange={setPreset}
+                        options={[{ value: 'year', label: 'This year' }, { value: 'all', label: 'All dates' }, { value: 'custom', label: 'Custom' }]} />
                     {preset === 'custom' && (
                         <>
-                            <input type="date" aria-label="From" value={custom.from} onChange={e => setCustom(c => ({ ...c, from: e.target.value }))} className={FIELD} />
-                            <input type="date" aria-label="To" value={custom.to} onChange={e => setCustom(c => ({ ...c, to: e.target.value }))} className={FIELD} />
+                            <input type="date" aria-label="From" value={custom.from} onChange={e => setCustom(c => ({ ...c, from: e.target.value }))} className={K_FIELD} />
+                            <input type="date" aria-label="To" value={custom.to} onChange={e => setCustom(c => ({ ...c, to: e.target.value }))} className={K_FIELD} />
                         </>
                     )}
                 </div>
 
-                <div className={`${CARD} overflow-hidden`}>
+                <div className={`${K_CARD} overflow-hidden`}>
                     {loaded?.error && !loading ? (
                         <div role="alert" className="flex flex-col items-center px-4 py-12 text-center">
                             <CircleAlert className="mb-3 h-8 w-8 text-error" aria-hidden />
                             <p className="max-w-md text-sm text-text-primary">{loaded.error}</p>
-                            <button type="button" onClick={reloadLibrary} className={`${BTN_SECONDARY} mt-4`}>Try again</button>
+                            <button type="button" onClick={reloadLibrary} className={`${K_BTN} mt-4`}>Try again</button>
                         </div>
                     ) : !loaded?.data && loading ? (
                         <div className="space-y-3 px-4 py-4 sm:p-6">{[0, 1, 2].map(i => <Skeleton key={i} className="h-10 w-full rounded-lg" />)}</div>
                     ) : files.length === 0 ? (
-                        <EmptyState icon={FileText} title={total === 0 && preset === 'year' && !qDebounced && !deviceFilter && summary && summary.total > 0 ? 'No resumes downloaded this year' : 'No resumes yet'}>
+                        <EmptyBlock icon={FileText} title={total === 0 && preset === 'year' && !qDebounced && !deviceFilter && !sourceFilter && !roleDebounced && summary && summary.total > 0 ? 'No resumes downloaded this year' : 'No resumes yet'}>
                             {summary && summary.total > 0 ? 'Change the dates or the other filters above.' : 'Upload the first ones from the panel above.'}
-                        </EmptyState>
+                        </EmptyBlock>
                     ) : (
                         <div className={`transition-opacity duration-200 ${loading ? 'opacity-60' : ''}`} aria-busy={loading}>
-                            <ul className="divide-y divide-border-subtle md:hidden">
+                            <ul className="divide-y divide-border md:hidden">
                                 {files.map(f => (
                                     <li key={f.id} className="space-y-1 px-4 py-3">
                                         <div className="flex items-start gap-x-2 gap-y-2">
@@ -1341,71 +1475,84 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                             {fmtSize(f.fileSize)} · downloaded <span className="tabular-nums">{f.downloadedAt ? formatDate(f.downloadedAt) : '—'}</span>
                                         </p>
                                         <p className="text-xs text-text-secondary">
-                                            {f.candidateName ? <>Linked to <span className="font-medium text-text-primary">{f.candidateName}</span></> : 'Not linked'} · <TextStatus f={f} />
+                                            {f.candidateName && f.candidateId && !f.removed
+                                                ? <>Linked to <button type="button" onClick={() => void profile.show(f.candidateId!, true)} className="font-medium text-text-primary underline-offset-2 hover:underline">{f.candidateName}</button></>
+                                                : f.candidateName || 'Not linked'} · <TextStatus f={f} />
                                         </p>
                                         <p className="text-xs text-text-tertiary">Uploaded by {f.deviceLabel ?? f.uploadedByEmail ?? 'someone'} · <span className="tabular-nums">{formatDate(f.createdAt)}</span></p>
+                                        <p className="text-xs text-text-secondary">Source: {resumeSourceLabel({ kind: f.sourceKind, name: f.sourceName })} ? Role: {f.sourcedRole || 'Not assigned'}</p>
                                         <div className="flex justify-end gap-x-1 gap-y-1">
-                                            {f.removed && <button type="button" onClick={() => void allowReupload(f)} disabled={markBusy} className={`${BTN_GHOST} text-primary-dark`}><FileCheck className="h-4 w-4" />Allow re-upload</button>}
+                                            {awaitingRead(f) && <button type="button" disabled={!!cancelling} onClick={() => void cancelReading(f)} className={K_BTN_GHOST}>Cancel reading</button>}
+                                                        {!f.removed && !f.other && <button type="button" onClick={() => editDetails(f)} className={K_BTN_GHOST}>Edit details</button>}
+                                            {f.removed && <button type="button" onClick={() => void allowReupload(f)} disabled={markBusy} className={K_BTN_GHOST}><FileCheck className="h-4 w-4" />Allow re-upload</button>}
                                             {!f.removed && (
                                                 <>
-                                                    <button type="button" onClick={() => openFile(f)} className={BTN_GHOST}><FileText className="h-4 w-4" />Open</button>
-                                                    <button type="button" onClick={() => openFile(f, false)} className={BTN_GHOST} aria-label={`Download ${f.fileName}`}><Download className="h-4 w-4" /></button>
+                                                    <button type="button" onClick={() => openFile(f)} className={K_BTN_GHOST}><FileText className="h-4 w-4" />Open</button>
+                                                    <button type="button" onClick={() => openFile(f, false)} className={K_BTN_GHOST} aria-label={`Download ${f.fileName}`}><Download className="h-4 w-4" /></button>
                                                 </>
                                             )}
-                                            <button type="button" onClick={() => askDelete([f])} className={BTN_DANGER_GHOST}><Trash2 className="h-4 w-4" />Delete</button>
+                                            <button type="button" onClick={() => askDelete([f])} className={K_BTN_GHOST_DANGER}><Trash2 className="h-4 w-4" />Delete</button>
                                         </div>
                                     </li>
                                 ))}
                             </ul>
                             <div className="hidden overflow-x-auto md:block">
-                                <table className="w-full min-w-[1040px] border-collapse text-sm">
-                                    <thead className="bg-surface-elevated">
-                                        <tr className={`${LABEL} text-left`}>
-                                            <th scope="col" className="w-10 py-3 pl-4">
+                                <table className={`${K_TABLE} min-w-[1040px]`}>
+                                    <thead>
+                                        <tr>
+                                            <th scope="col" className="h-10 w-10 bg-surface-elevated pl-4 text-left">
                                                 <input type="checkbox" checked={allOnPage} onChange={e => setMarked(e.target.checked ? files.map(f => f.id) : [])} aria-label="Select every file on this page" className="h-4 w-4 accent-[var(--primary-dark)]" />
                                             </th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">File</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">Candidate</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">Details</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">Uploaded</th>
-                                            <th scope="col" className="px-3 py-3 font-semibold">Laptop</th>
-                                            <th scope="col" className="sticky right-0 bg-surface-elevated px-4 py-3 shadow-[-1px_0_0_var(--border-subtle)]"><span className="sr-only">Actions</span></th>
+                                            <th scope="col" className={K_TH}>File</th>
+                                            <th scope="col" className={K_TH}>Candidate</th>
+                                            <th scope="col" className={K_TH}>Source</th>
+                                            <th scope="col" className={K_TH}>Designation / role sourced for</th>
+                                            <th scope="col" className={K_TH}>Details</th>
+                                            <th scope="col" className={K_TH}>Uploaded</th>
+                                            <th scope="col" className={K_TH}>User</th>
+                                            <th scope="col" className={`${K_TH} sticky right-0 shadow-[-1px_0_0_var(--border)]`}><span className="sr-only">Actions</span></th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-border-subtle">
+                                    <tbody>
                                         {files.map(f => (
-                                            <tr key={f.id} className={`group align-middle hover:bg-surface-elevated ${marked.includes(f.id) ? 'bg-primary/[.04]' : ''}`}>
-                                                <td className="py-3 pl-4">
+                                            <tr key={f.id} className={`${K_TR} group ${marked.includes(f.id) ? 'bg-primary/[.04]' : ''}`}>
+                                                <td className="h-[52px] py-2 pl-4">
                                                     <input type="checkbox" checked={marked.includes(f.id)} onChange={() => toggleMarked(f.id)} aria-label={`Select ${f.fileName}`} className="h-4 w-4 accent-[var(--primary-dark)]" />
                                                 </td>
-                                                <td className="max-w-[380px] px-3 py-3">
+                                                <td className={`${K_TD} max-w-[380px]`}>
                                                     {f.removed
                                                         ? <span className="block truncate font-semibold text-text-secondary" title={f.fileName}>{f.fileName}</span>
                                                         : <button type="button" onClick={() => openFile(f)} className="block w-full truncate text-left font-semibold text-text-primary hover:underline" title={f.fileName}>{f.fileName}</button>}
                                                     <p className="truncate text-xs text-text-secondary" title={f.folderPath ?? undefined}>{fmtSize(f.fileSize)}{f.downloadedAt ? ` · downloaded ${formatDate(f.downloadedAt)}` : ''}{f.folderPath ? ` · ${f.folderPath}` : ''}</p>
                                                 </td>
-                                                <td className="max-w-[260px] px-3 py-3">
-                                                    {f.candidateName
-                                                        ? <span className="flex items-center gap-x-2"><Avatar name={f.candidateName} size="sm" /><span className="truncate font-semibold text-text-primary underline-offset-2" title={f.matchReason ? `Matched by ${MATCH_REASON_LABELS[f.matchReason].toLowerCase()}` : undefined}>{f.candidateName}</span></span>
+                                                <td className={`${K_TD} max-w-[260px]`}>
+                                                    {f.candidateName && f.candidateId && !f.removed
+                                                        ? <button type="button" onClick={() => void profile.show(f.candidateId!, true)} className="flex max-w-full items-center gap-x-2 text-left hover:underline" title={f.matchReason ? `Matched by ${MATCH_REASON_LABELS[f.matchReason].toLowerCase()}` : undefined}>
+                                                            <Avatar name={f.candidateName} size="sm" /><span className="truncate font-semibold text-text-primary">{f.candidateName}</span>
+                                                        </button>
                                                         : f.removed || f.other ? <span className="text-text-tertiary">—</span>
                                                         : <span className="block text-xs leading-snug text-text-secondary">Not linked · no record with this email or phone</span>}
                                                 </td>
-                                                <td className="whitespace-nowrap px-3 py-3 text-xs"><TextStatus f={f} /></td>
-                                                <td className="whitespace-nowrap px-3 py-3 tabular-nums text-text-secondary">{formatDate(f.createdAt)}</td>
-                                                <td className="max-w-[200px] truncate px-3 py-3 text-text-secondary" title={f.uploadedByEmail ?? ''}>{f.deviceLabel ?? f.uploadedByEmail ?? '—'}</td>
-                                                <td className="sticky right-0 whitespace-nowrap bg-surface px-4 py-3 shadow-[-1px_0_0_var(--border-subtle)] group-hover:bg-surface-elevated">
+                                                <td className={`${K_TD} text-text-secondary`}>{resumeSourceLabel({ kind: f.sourceKind, name: f.sourceName })}</td>
+                                                <td className={`${K_TD} max-w-[220px] truncate text-text-secondary`} title={f.sourcedRole ?? ''}>{f.sourcedRole || 'Not assigned'}</td>
+                                                <td className={`${K_TD} whitespace-nowrap text-xs`}><TextStatus f={f} />{awaitingRead(f) && (f.extractError || f.textError) && <p className="mt-1 max-w-xs whitespace-normal text-xs text-text-secondary">{f.extractError || f.textError}</p>}</td>
+                                                <td className={`${K_TD} whitespace-nowrap tabular-nums text-text-secondary`}>{formatDate(f.createdAt)}</td>
+                                                <td className={`${K_TD} max-w-[200px] truncate text-text-secondary`} title={f.uploadedByEmail ?? ''}>{f.deviceLabel ?? f.uploadedByEmail ?? '—'}</td>
+                                                <td className={`${K_TD} sticky right-0 whitespace-nowrap bg-surface shadow-[-1px_0_0_var(--border)] group-hover:bg-surface-elevated`}>
                                                     <div className="flex justify-end gap-0.5">
-                                                        {f.removed && <button type="button" onClick={() => void allowReupload(f)} disabled={markBusy} className={`${BTN_GHOST} text-primary-dark`} title="Upload this file again and it will be kept as a resume"><FileCheck className="h-4 w-4" />Allow re-upload</button>}
+                                                        {awaitingRead(f) && <button type="button" disabled={!!cancelling} onClick={() => void cancelReading(f)} className={K_BTN_GHOST}>Cancel reading</button>}
+                                                        {!f.removed && !f.other && <button type="button" onClick={() => editDetails(f)} className={K_BTN_GHOST} aria-label={`Edit source and designation for ${f.fileName}`}>Edit details</button>}
+                                                        {f.removed && <button type="button" onClick={() => void allowReupload(f)} disabled={markBusy} className={K_BTN_GHOST} title="Upload this file again and it will be kept as a resume"><FileCheck className="h-4 w-4" />Allow re-upload</button>}
                                                         {!f.removed && !f.other && !f.candidateName && f.textStatus === 'ready' && (
-                                                            <button type="button" onClick={() => void createCandidateFor(f)} disabled={markBusy} className={`${BTN_SECONDARY} h-9 px-3`} title="Make a new candidate record and attach this resume to it">Create candidate</button>
+                                                            <button type="button" onClick={() => void createCandidateFor(f)} disabled={markBusy} className={K_BTN} title="Make a new candidate record and attach this resume to it">Create candidate</button>
                                                         )}
                                                         {!f.removed && (
                                                             <>
-                                                                <button type="button" onClick={() => openFile(f)} className={BTN_GHOST}>Open</button>
-                                                                <button type="button" onClick={() => openFile(f, false)} className={BTN_GHOST} aria-label={`Download ${f.fileName}`} title="Download"><Download className="h-4 w-4" /></button>
+                                                                <button type="button" onClick={() => openFile(f)} className={K_BTN_GHOST}>Open</button>
+                                                                <button type="button" onClick={() => openFile(f, false)} className={K_BTN_GHOST} aria-label={`Download ${f.fileName}`} title="Download"><Download className="h-4 w-4" /></button>
                                                             </>
                                                         )}
-                                                        <button type="button" onClick={() => askDelete([f])} className={BTN_DANGER_GHOST} aria-label={`Delete ${f.fileName}`}><Trash2 className="h-4 w-4" /></button>
+                                                        <button type="button" onClick={() => askDelete([f])} className={K_BTN_GHOST_DANGER} aria-label={`Delete ${f.fileName}`}><Trash2 className="h-4 w-4" /></button>
                                                     </div>
                                                 </td>
                                             </tr>
@@ -1413,11 +1560,11 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                                     </tbody>
                                 </table>
                             </div>
-                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-border-subtle px-4 py-3 text-sm text-text-secondary">
+                            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 border-t border-border px-4 py-3 text-sm text-text-tertiary">
                                 <span className="tabular-nums">Showing {formatCount(pageFrom)}–{formatCount(pageTo)} of {formatCount(total)}</span>
                                 <div className="flex gap-x-1 gap-y-1">
-                                    <button type="button" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} className={BTN_GHOST}>Previous</button>
-                                    <button type="button" onClick={() => setPage(p => p + 1)} disabled={pageTo >= total} className={BTN_GHOST}>Next</button>
+                                    <button type="button" onClick={() => setPage(p => Math.max(1, p - 1))} disabled={page <= 1} className={K_BTN_GHOST}>Previous</button>
+                                    <button type="button" onClick={() => setPage(p => p + 1)} disabled={pageTo >= total} className={K_BTN_GHOST}>Next</button>
                                 </div>
                             </div>
                         </div>
@@ -1432,6 +1579,22 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                     </p>
                 )}
             </section>
+            </div>
+
+            <Dialog open={parsedReview!==null} onClose={()=>setParsedReview(null)} labelId="parsed-review" title="Parsed resume details" footer={!parsedReview?.confirmed && <button className={K_BTN_PRIMARY} disabled={savingDetails || !parsedReview?.details} onClick={async()=>{if(!parsedReview)return;setSavingDetails(true);const r=await api(`/api/candidates/resumes/${parsedReview.id}`,{method:'PATCH',json:{orgId,confirmExtraction:true}});setSavingDetails(false);if(!r.ok){reportError(r);return;}setParsedReview(null);onDataChanged?.();notify('Parsed details applied','success');}}>Apply parsed details</button>}><pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(parsedReview?.details,null,2)}</pre><p className="text-sm">Parsed details appear in Candidates automatically. Edit the candidate profile if corrections are needed.</p></Dialog>
+            <Dialog open={editing !== null} onClose={() => { if (!savingDetails) setEditing(null); }} labelId="resume-details-title" title="Edit resume details" size="sm"
+                description={editing?.file.fileName} footer={<>
+                    <button className={K_BTN} onClick={()=>editing && void reviewParsed(editing.file.id)}>View parsed details</button>
+                    <button type="button" disabled={savingDetails} onClick={() => setEditing(null)} className={K_BTN}>Cancel</button>
+                    <button type="button" disabled={savingDetails || (editing?.source.kind === 'employee_referral' && !editing.source.referrerId && !editing.source.name)} onClick={() => void saveDetails()} className={K_BTN_PRIMARY}>{savingDetails && <Spinner />}Save</button>
+                </>}>
+                {editing && <div className="space-y-4">
+                    <ResumeSourceFields directory={directory} sources={sources} value={editing.source} label="Resume source" onChange={source => setEditing({ ...editing, source: source ?? { kind: null, name: null } })} disabled={savingDetails} />
+                    <label className={`block ${K_LABEL}`}>Designation / role sourced for<input list="resume-role-titles" value={editing.sourcedRole} maxLength={200} disabled={savingDetails}
+                        onChange={e => setEditing({ ...editing, sourcedRole: e.target.value })} className={`${K_FIELD} mt-1 w-full`} /></label>
+                    <p className="text-xs text-text-secondary">The candidate&rsquo;s current job title and original sourcing history stay unchanged.</p>
+                </div>}
+            </Dialog>
 
             <Dialog
                 open={deleteOpen}
@@ -1442,8 +1605,8 @@ export default function ResumesView({ orgId }: { orgId: string }) {
                 description={deleteTargets.length === 1 ? <span className="break-words">{deleteTargets[0].fileName}</span> : `${deleteTargets.slice(0, 3).map(f => f.fileName).join(', ')}${deleteTargets.length > 3 ? ` and ${formatCount(deleteTargets.length - 3)} more` : ''}`}
                 footer={
                     <>
-                        <button type="button" onClick={() => setDeleteOpen(false)} disabled={deleteBusy} className={BTN_SECONDARY}>Cancel</button>
-                        <button type="button" onClick={() => void doDelete()} disabled={deleteBusy} className={`${BTN_PRIMARY} bg-error hover:bg-error`}>{deleteBusy ? <Spinner /> : <Trash2 className="h-4 w-4" />}Delete</button>
+                        <button type="button" onClick={() => setDeleteOpen(false)} disabled={deleteBusy} className={K_BTN}>Cancel</button>
+                        <button type="button" onClick={() => void doDelete()} disabled={deleteBusy} className={K_BTN_DANGER}>{deleteBusy ? <Spinner /> : <Trash2 className="h-4 w-4" />}Delete</button>
                     </>
                 }
             >

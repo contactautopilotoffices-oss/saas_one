@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { ArrowRight, Sparkles, Building2, BarChart3, Ticket, Eye, EyeOff, Lock, Mail, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { reviewReturnPath } from '@/frontend/lib/auth/review-redirect';
 import { createClient } from '@/frontend/utils/supabase/client';
 import Loader from '@/frontend/components/ui/Loader';
 import { resolveSilo } from '@/frontend/lib/auth/silos';
@@ -28,6 +29,7 @@ function AuthContent() {
     const initialMode = searchParams.get('mode');
     const urlError = searchParams.get('error');
     const redirectPath = searchParams.get('redirect') || searchParams.get('redirectTo') || searchParams.get('returnUrl');
+    const reviewPath = reviewReturnPath(redirectPath);
 
     const [authMode, setAuthMode] = useState<'signin' | 'otp-verify' | 'signup' | 'forgot' | 'reset-success' | 'update-password'>('signin');
     const [mounted, setMounted] = useState(false);
@@ -218,14 +220,18 @@ function AuthContent() {
                     return;
                 }
 
-                // If existing user, complete normal post-auth route resolution
+                const isOtpApproved = userProfile.is_approved === true || userProfile.approval_status === 'approved';
+                if (reviewPath && (userProfile.is_master_admin || isOtpApproved)) {
+                    window.location.replace(reviewPath);
+                    return;
+                }
+
                 if (userProfile.is_master_admin) {
                     router.replace(redirectPath && redirectPath !== '/' ? redirectPath : '/master');
                     return;
                 }
 
                 // Check approval status for OTP login
-                const isOtpApproved = userProfile.is_approved === true || userProfile.approval_status === 'approved';
                 if (!isOtpApproved) {
                     router.replace('/waiting-approval');
                     return;
@@ -286,6 +292,12 @@ function AuthContent() {
                     throw new Error('User profile not found.');
                 }
 
+                const isApproved = userProfile.is_approved === true || userProfile.approval_status === 'approved';
+                if (reviewPath && (userProfile.is_master_admin || isApproved)) {
+                    window.location.replace(reviewPath);
+                    return;
+                }
+
                 // ✅ Step 2: HARD SHORT-CIRCUIT for master admin
                 if (userProfile.is_master_admin) {
                     if (redirectPath && redirectPath !== '/') {
@@ -297,7 +309,6 @@ function AuthContent() {
                 }
 
                 // ✅ Step 2.5: User Approval Check
-                const isApproved = userProfile.is_approved === true || userProfile.approval_status === 'approved';
                 if (!isApproved) {
                     router.replace('/waiting-approval');
                     return;
@@ -559,8 +570,8 @@ function AuthContent() {
                             src="/autopilot-logo-new.png"
                             alt="Autopilot Logo"
                             width={260}
-                            height={90}
-                            className="object-contain transition-smooth"
+                            height={70}
+                            className="h-auto object-contain transition-smooth dark:invert"
                             priority
                         />
                     </div>
@@ -602,7 +613,7 @@ function AuthContent() {
                                         {authMode === 'otp-verify' ? 'Verify OTP' : authMode === 'signup' ? 'Start Your Journey' : authMode === 'forgot' ? 'Reset Password' : authMode === 'update-password' ? 'New Password' : 'Welcome Back'}
                                     </h1>
                                     <p className="text-text-secondary font-body">
-                                        {authMode === 'otp-verify' ? `Enter the 6-digit code sent to ${email}` : authMode === 'signup' ? 'Create your account to get started' : authMode === 'forgot' ? 'Enter your email to receive a recovery link' : authMode === 'update-password' ? 'Secure your account with a new password' : 'Sign in to your facility management hub'}
+                                        {authMode === 'otp-verify' ? `Enter the 6-digit code sent to ${email}` : authMode === 'signup' ? 'Create your account to get started' : authMode === 'forgot' ? 'Enter your email to receive a recovery link' : authMode === 'update-password' ? 'Secure your account with a new password' : reviewPath ? 'Sign in with the account assigned to this review.' : 'Sign in to your facility management hub'}
                                     </p>
                                 </div>
 

@@ -37,7 +37,7 @@ describe("filter panel against the real schema", () => {
   let db: PGlite;
   let client: SupabaseClient;
 
-  const add = (orgId: string, fullName: string, fields: Record<string, unknown>) => createRecord(client, orgId, USER, { fullName, ...fields });
+  const add = (orgId: string, fullName: string, fields: Record<string, unknown>) => createRecord(client, orgId, USER, { fullName, email:`${fullName.toLowerCase()}@example.test`, ...fields });
   const names = async (filters: SearchFilters) => (await filterRecords(client, ORG, filters, 1, 50, TODAY)).records.map((r) => r.fullName).sort();
 
   before(async () => {
@@ -84,6 +84,7 @@ describe("filter panel against the real schema", () => {
     assert.deepEqual(await names(f({ locations: ["Mumbai"] })), ["Asha", "Bilal"]);
     assert.deepEqual(await names(f({ expBasis: "total", expMin: 5, expMax: 9 })), ["Asha", "Chitra", "Dev"]);
     assert.deepEqual(await names(f({ expBasis: "relevant", expMin: 5 })), ["Asha", "Chitra"]);
+    assert.deepEqual(await names(f({ notice: ["15"] })), ["Dev"]);
     assert.deepEqual(await names(f({ notice: ["30"] })), ["Bilal"]);
     assert.deepEqual(await names(f({ notice: ["90", "more"] })), ["Chitra", "Esha"]);
     assert.deepEqual(await names(f({ salaryBasis: "expected", salaryUnit: "month", salaryMin: 60, salaryMax: 100 })), ["Bilal", "Chitra"]);
@@ -354,7 +355,7 @@ describe("filter logic", () => {
 
   it("quotes values so a typed comma or bracket cannot add a filter", () => {
     const calls: string[] = [];
-    const builder = { or(v: string) { calls.push(v); return this; }, ilike() { return this; }, eq() { return this; }, not() { return this; } };
+    const builder = { or(v: string) { calls.push(v); return this; }, contains() { return this; }, ilike() { return this; }, eq() { return this; }, not() { return this; } };
     applyFilters(builder, f({ role: 'a,b).or(x"' }), false, TODAY);
     assert.deepEqual(calls, ['role.ilike."%a,b).or(x\\"%"']);
   });

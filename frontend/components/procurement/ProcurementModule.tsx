@@ -6,7 +6,7 @@ import {
     Settings, List, ShoppingCart, 
     FileText, FileSpreadsheet,
     DollarSign, IndianRupee, Layers,
-    Sparkles, RefreshCw, ClipboardList, FileCheck2, Boxes
+    Sparkles, RefreshCw, ClipboardList, FileCheck2, Boxes, Truck, ShoppingBag
 } from 'lucide-react';
 import ProcurementAdminSettings from './ProcurementAdminSettings';
 import ProcurementRequestList from './ProcurementRequestList';
@@ -17,6 +17,8 @@ import SitePricingAdminTab from './SitePricingAdminTab';
 import PropertyBudgetsTab from './PropertyBudgetsTab';
 import ProcurementFeedbackTab from './ProcurementFeedbackTab';
 import ProcurementTasksTab from './ProcurementTasksTab';
+import ProcurementVendorTicketsTab from './ProcurementVendorTicketsTab';
+import RequisitionVendorsTab from './RequisitionVendorsTab';
 import StockSettingsPanel from '../stock/StockSettingsPanel';
 import { SHOW_LEGACY_PER_PROPERTY_CONTROLS } from './procurementFeatureFlags';
 import FinanceOverview from '../accounts/FinanceOverview';
@@ -24,7 +26,7 @@ import InvoiceControl from '../invoices/InvoiceControl';
 import AccountsDashboard from '../accounts/AccountsDashboard';
 import { useAuth } from '@/frontend/context/AuthContext';
 
-type TabType = 'orders' | 'tasks' | 'payment-tracker' | 'invoices' | 'requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'catalog' | 'stock-settings' | 'po-generator' | 'settings';
+type TabType = 'orders' | 'vendor-tickets' | 'tasks' | 'payment-tracker' | 'invoices' | 'requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'catalog' | 'stock-settings' | 'po-generator' | 'settings';
 
 function ProcurementModuleSkeleton() {
     return (
@@ -78,10 +80,20 @@ export default function ProcurementModule({
     const orgId = propOrgId || (params?.orgId as string) || membership?.org_id || '';
     const propertyId = (params?.propertyId as string) || '';
     
-    const [activeTab, setActiveTab] = useState<TabType>('orders');
+    const [activeTab, setActiveTab] = useState<TabType>(() => {
+        if (typeof window !== 'undefined') {
+            const urlParams = new URLSearchParams(window.location.search);
+            let tabParam = urlParams.get('procurement_tab') || urlParams.get('subtab') || urlParams.get('tab');
+            if (tabParam === 'monthly-requisitions') tabParam = 'requisitions';
+            if (tabParam === 'urgency-tracker') tabParam = 'payment-tracker';
+            const linkableTabs = ['orders', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'catalog', 'stock-settings', 'po-generator', 'settings', 'site-budgets', 'site-pricing'];
+            if (tabParam && linkableTabs.includes(tabParam)) return tabParam as TabType;
+        }
+        return 'orders';
+    });
     const [properties, setProperties] = useState<any[]>(propProperties || []);
     const [isInitialLoading, setIsInitialLoading] = useState(!propProperties || propProperties.length === 0);
-    const [counts, setCounts] = useState({ orders: 0, pending_quotation: 0 });
+    const [counts, setCounts] = useState({ orders: 0, pending_quotation: 0, pending_requisitions: 0 });
     const isMountedRef = useRef(false);
 
     // Robust Role Hierarchy - check both organization role and property memberships
@@ -119,15 +131,30 @@ export default function ProcurementModule({
         try {
             let ordersUrl = `/api/procurement/requests?organizationId=${orgId}`;
             if (propertyId) ordersUrl += `&propertyId=${propertyId}`;
-            const ordersRes = await fetch(ordersUrl);
+            const [ordersRes, reqRes] = await Promise.all([
+                fetch(ordersUrl),
+                fetch(`/api/procurement/requisitions?organization_id=${orgId}&status=pending_approval`),
+            ]);
+            let ordersCount = 0;
+            let pendingQuoteCount = 0;
+            let pendingReqCount = 0;
             if (ordersRes.ok) {
                 const ordersData = await ordersRes.json();
                 const allOrders = Array.isArray(ordersData) ? ordersData : [];
-                setCounts({
-                    orders: allOrders.length,
-                    pending_quotation: allOrders.filter((r: any) => r.status === 'pending_quotation').length
-                });
+                ordersCount = allOrders.length;
+                pendingQuoteCount = allOrders.filter((r: any) => r.status === 'pending_quotation').length;
             }
+            if (reqRes.ok) {
+                const reqData = await reqRes.json();
+                if (Array.isArray(reqData?.requisitions)) {
+                    pendingReqCount = reqData.requisitions.length;
+                }
+            }
+            setCounts({
+                orders: ordersCount,
+                pending_quotation: pendingQuoteCount,
+                pending_requisitions: pendingReqCount,
+            });
         } catch (err) {
             console.error('Failed to fetch counts:', err);
         }
@@ -168,8 +195,9 @@ export default function ProcurementModule({
             let tabParam = urlParams.get('procurement_tab') || urlParams.get('subtab') || urlParams.get('tab');
             if (tabParam === 'monthly-requisitions') tabParam = 'requisitions';
             if (tabParam === 'urgency-tracker') tabParam = 'payment-tracker';
-            const linkableTabs = ['orders', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'catalog', 'stock-settings', 'po-generator', 'settings'];
-            if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-budgets', 'site-pricing');
+            if (tabParam === 'vendor_tickets') tabParam = 'vendor-tickets';
+            const linkableTabs = ['orders', 'vendor-tickets', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'catalog', 'stock-settings', 'po-generator', 'settings'];
+            if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-pricing');
             if (tabParam && linkableTabs.includes(tabParam)) {
                 setActiveTab(tabParam as TabType);
             }
@@ -178,14 +206,16 @@ export default function ProcurementModule({
 
     const TABS = useMemo(() => [
         { id: 'orders', label: 'All Orders', icon: List, show: true, count: counts.orders },
+        { id: 'vendor-tickets', label: 'Vendor Tagged Tickets', icon: ShoppingBag, show: true, count: 0 },
         { id: 'tasks', label: 'Tasks', icon: ClipboardList, show: true, count: 0 },
         { id: 'payment-tracker', label: 'Payment Tracker', icon: IndianRupee, show: canViewPaymentTracker, count: 0 },
         { id: 'invoices', label: 'Invoice Control', icon: FileCheck2, show: canViewPaymentTracker, count: 0 },
-        { id: 'requisitions', label: 'Monthly Requisitions', icon: FileSpreadsheet, show: true, count: 0 },
+        { id: 'requisitions', label: 'Monthly Requisitions', icon: FileSpreadsheet, show: true, count: counts.pending_requisitions },
         { id: 'monthly-feedback', label: 'Monthly Feedback', icon: FileText, show: true, count: 0 },
         // Per-property budgets & rates — superseded by the standard item master (see procurementFeatureFlags)
-        { id: 'site-budgets', label: 'Property Budgets', icon: IndianRupee, show: SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing, count: 0 },
+        { id: 'site-budgets', label: 'Property Budgets', icon: IndianRupee, show: canManageCatalogAndPricing, count: 0 },
         { id: 'site-pricing', label: 'Site Pricing & Aliases', icon: DollarSign, show: SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing, count: 0 },
+        { id: 'requisition-vendors', label: 'Requisition Vendors', icon: Truck, show: canManageCatalogAndPricing, count: 0 },
         { id: 'catalog', label: 'Manage Items Master', icon: ShoppingCart, show: canManageCatalogAndPricing, count: 0 },
         { id: 'stock-settings', label: 'Stock Settings', icon: Boxes, show: canManageCatalogAndPricing, count: 0 },
         { id: 'po-generator', label: 'PO Generator', icon: FileText, show: canManageCatalogAndPricing || userRole === 'org_admin', count: 0 },
@@ -225,7 +255,7 @@ export default function ProcurementModule({
                                 <span className={`ml-1 px-2 py-0.5 rounded-full text-[9px] font-black
                                     ${isActive 
                                         ? 'bg-white/20 text-white' 
-                                        : tab.id === 'orders' && counts.pending_quotation > 0
+                                        : (tab.id === 'orders' && counts.pending_quotation > 0) || (tab.id === 'requisitions' && counts.pending_requisitions > 0)
                                             ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300 animate-pulse' 
                                             : 'bg-primary/10 text-primary dark:bg-primary/20'}`}>
                                     {tab.count}
@@ -240,6 +270,10 @@ export default function ProcurementModule({
             <div className="min-h-[55vh] transition-opacity duration-200">
                 {activeTab === 'settings' && isSuperAdmin && (
                     <ProcurementAdminSettings organizationId={orgId} properties={properties} />
+                )}
+
+                {activeTab === 'vendor-tickets' && (
+                    <ProcurementVendorTicketsTab />
                 )}
 
                 {activeTab === 'tasks' && (
@@ -283,8 +317,12 @@ export default function ProcurementModule({
                     />
                 )}
 
-                {activeTab === 'site-budgets' && SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing && (
+                {activeTab === 'site-budgets' && canManageCatalogAndPricing && (
                     <PropertyBudgetsTab user={user} organizationId={orgId || ''} properties={properties} />
+                )}
+
+                {activeTab === 'requisition-vendors' && canManageCatalogAndPricing && orgId && (
+                    <RequisitionVendorsTab organizationId={orgId} />
                 )}
 
                 {activeTab === 'site-pricing' && SHOW_LEGACY_PER_PROPERTY_CONTROLS && canManageCatalogAndPricing && (
@@ -296,16 +334,15 @@ export default function ProcurementModule({
                 )}
 
                 {activeTab === 'catalog' && canManageCatalogAndPricing && (
-                    <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-xs">
-                        <ProcurementCatalogModal 
-                            isOpen={true}
-                            onClose={() => setActiveTab('orders')}
-                            ticketId="dashboard_catalog_management"
-                            propertyId={propertyId || ''}
-                            organizationId={orgId || ''}
-                            isProcurementUser={true}
-                        />
-                    </div>
+                    <ProcurementCatalogModal 
+                        isOpen={true}
+                        inline={true}
+                        onClose={() => setActiveTab('orders')}
+                        ticketId="dashboard_catalog_management"
+                        propertyId={propertyId || ''}
+                        organizationId={orgId || ''}
+                        isProcurementUser={true}
+                    />
                 )}
 
                 {activeTab === 'po-generator' && (canManageCatalogAndPricing || userRole === 'org_admin') && (

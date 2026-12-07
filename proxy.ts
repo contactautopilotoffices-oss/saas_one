@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { reviewReturnPath } from '@/frontend/lib/auth/review-redirect'
 
 /**
  * Security headers for production hardening
@@ -48,7 +49,9 @@ const DASHBOARD_MODULES = new Set([
     'book-room',
     'crm',
     'flow-map',
+    'hiring-requests',
     'hr-assistant',
+    'hr-forms',
     'hr-tickets',
     'meera',
     'meetings',
@@ -57,6 +60,7 @@ const DASHBOARD_MODULES = new Set([
     'petty-cash',
     'procurement-management',
     'properties',
+    'recruitment',
     'rooms',
     'satej',
     'settings',
@@ -125,7 +129,8 @@ export async function proxy(request: NextRequest) {
     if (pathSegments.length >= 1 && UUID_REGEX.test(pathSegments[0])) {
         const orgId = pathSegments[0];
         const moduleName = pathSegments[1];
-        if (moduleName && DASHBOARD_MODULES.has(moduleName)) {
+        // Keep the explicit organisation on client navigation to a hiring request, including property-only staff.
+        if (moduleName && DASHBOARD_MODULES.has(moduleName) && !(isClientRsc && moduleName === 'hiring-requests')) {
             const rest = '/' + pathSegments.slice(1).join('/');
             if (isClientRsc) {
                 const rewriteUrl = request.nextUrl.clone();
@@ -154,9 +159,22 @@ export async function proxy(request: NextRequest) {
                        // startsWith, and a bare '/a' would also unlock /<orgId>/... for any
                        // org id beginning with "a".
         '/t/',         // Public proctored-test links (/t/<token>) — no sign-in by design
+        '/apply/',     // Job application form links (/apply/<token>): candidates have no login (owner 2026-11-24).
+                       // Keep the trailing slash. The token is the only key; the page can only submit an application.
+        '/f/',         // Respondent links. HR management stays under /hr-forms.
+        '/interview/', // A candidate's interview page (/interview/<token>): the job, how to join, Yes / No (owner 2026-11-24).
+                       // Keep the trailing slash. The token is the only key; it shows only that interview.
+        '/offer/',     // A candidate's letter of intent (/offer/<token>): the letter, the breakup, Accept / Decline (owner 2026-11-24).
+                       // Keep the trailing slash. The token is the only key; it shows only that offer.
+        '/guest/',     // Meeting Assistant guest links (/guest/<secret>) — people without a login ask to join an
+                       // online meeting; staff let them in (stage 2, owner 2026-11-18). Keep the trailing slash.
         '/api',        // API routes handle their own auth
-        '/.well-known/oauth-protected-resource', // MCP sign-in discovery (RFC 9728); public metadata, no data
+        '/.well-known/', // Public RFC/MCP discovery metadata (RFC 9728, RFC 8414, OIDC); no user data
         '/kiosk',
+        '/display/',   // Meeting-room door panels (/display/room/<roomId>) — the screen is screwed
+                       // to a wall and has no session. Read-only, and the payload is minimised in
+                       // backend/lib/meetingRooms/roomDisplay.ts. Keep the trailing slash: the
+                       // check is startsWith, as the '/a/' note above explains.
         '/onboard',    // Public client onboarding QR route
         '/onboarding', // Has its own client-side auth check
         '/_next',
@@ -171,7 +189,7 @@ export async function proxy(request: NextRequest) {
     ]
 
     // Check if current path is public
-    const isPublicRoute = publicRoutes.some(route => pathname.startsWith(route)) || pathname === '/'
+    const isPublicRoute = publicRoutes.some(route => pathname.startsWith(route)) || pathname === '/' || pathname === '/recruitment-vendor'
 
     // Create response
     let response = NextResponse.next()
@@ -237,7 +255,8 @@ export async function proxy(request: NextRequest) {
     if (user && (pathname === '/login' || pathname === '/signup')) {
         const mode = request.nextUrl.searchParams.get('mode')
         if (!mode) {
-            return withSessionCookies(response, NextResponse.redirect(new URL('/', request.url)))
+            const destination = reviewReturnPath(request.nextUrl.searchParams.get('redirect')) ?? '/'
+            return withSessionCookies(response, NextResponse.redirect(new URL(destination, request.url)))
         }
     }
 

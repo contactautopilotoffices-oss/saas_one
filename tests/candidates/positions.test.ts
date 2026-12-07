@@ -1,4 +1,4 @@
-/** Positions and their pipelines (owner 2026-11-15): saving, adding people once, moving with the "Others" remark, closing. */
+/** Positions and their pipelines (owner 2026-11-15): saving, adding people once, moving between stages, closing. */
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 
@@ -71,21 +71,26 @@ describe("positions and pipelines", () => {
     assert.deepEqual(members.map((m) => [m.record?.fullName, m.stage]).sort(), [["Asha", "sourced"], ["Bilal", "sourced"]]);
     const ashaMember = members.find((m) => m.candidateId === asha.candidateId)!;
 
-    await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "others", ""), /remark is required/);
+    // Owner 2026-11-19: the built-in list (the HR tracker's statuses); "remark needed" stages are tested in stages.test.ts.
     await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "hired", "x"), /stage does not exist/);
-    const moved = await moveMember(client, ORG, ME, position.id, ashaMember.id, "screening", null);
-    assert.equal(moved.stage, "screening");
-    const parked = await moveMember(client, ORG, ME, position.id, ashaMember.id, "others", "Prefers the Noida role.");
-    assert.deepEqual([parked.stage, parked.remark], ["others", "Prefers the Noida role."]);
+    await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "screening", null), /stage does not exist/);
+    const moved = await moveMember(client, ORG, ME, position.id, ashaMember.id, "screening_pending", null);
+    await assert.rejects(moveMember(client, ORG, ME, position.id, ashaMember.id, "on_hold", "Stale board", "sourced"), /stage changed/);
+    assert.equal(moved.stage, "screening_pending");
+    const parked = await moveMember(client, ORG, ME, position.id, ashaMember.id, "on_hold", "Prefers the Noida role.");
+    assert.deepEqual([parked.stage, parked.remark], ["on_hold", "Prefers the Noida role."]);
 
     const counted = await getPosition(client, ORG, position.id);
-    assert.equal(counted.counts.others, 1);
+    assert.equal(counted.counts.on_hold, 1);
     assert.equal(counted.counts.sourced, 1);
+    const [pipelinePicker] = await listPositions(client, ORG, "open", false, undefined, false);
+    assert.equal(pipelinePicker.id, position.id);
+    assert.equal(pipelinePicker.counts.sourced, undefined);
 
     const history = await listActions(client, ORG, asha.candidateId);
     assert.deepEqual(history.map((a) => [a.action, a.toValue, a.remark]).slice(0, 3), [
-      ["stage_change", "Others", "Prefers the Noida role."],
-      ["stage_change", "Screening", null],
+      ["stage_change", "On hold", "Prefers the Noida role."],
+      ["stage_change", "Screening Pending", null],
       ["added_to_position", "Sr Technical Executive", null],
     ]);
     assert.equal(history[0].positionId, position.id);
@@ -151,4 +156,32 @@ describe("positions and pipelines", () => {
     const [row] = (await db.query<{ deleted_at: unknown }>("select deleted_at from public.candidate_positions where id = $1", [doomed.id])).rows;
     assert.ok(row.deleted_at, "the row is kept, marked deleted");
   });
+
+  it("counts the interviews held per position (done only)", async () => {
+    const [position] = await listPositions(client, ORG, "open");
+    assert.equal(position.interviewsDone, 0);
+    for (const status of ["done", "done", "scheduled", "cancelled", "no_show"]) {
+      await db.query(
+        "insert into public.recruitment_interviews (id, organization_id, candidate_id, position_id, at, at_local, status) values (gen_random_uuid(), $1, $2, $3, now(), '2026-11-25T11:00', $4)",
+        [ORG, bilal.candidateId, position.id, status],
+      );
+    }
+    const listed = await listPositions(client, ORG, "all");
+    assert.equal(listed.find((p) => p.id === position.id)?.interviewsDone, 2);
+    assert.ok(listed.filter((p) => p.id !== position.id).every((p) => p.interviewsDone === 0));
+  });
+  it("shares an open position and rejects a stale recruiter assignment", async () => {
+    const other = "00000000-0000-4000-8000-000000000002";
+    await db.query("insert into auth.users(id) values($1)", [other]);
+    const position = await createPosition(client,ORG,ME,{title:'Shared role'});
+    const shared = await updatePosition(client,ORG,position.id,{recruiterIds:[USER,other],expectedUpdatedAt:position.updatedAt},ME);
+    assert.deepEqual(shared.recruiterIds,[USER,other]);
+    assert.equal(shared.recruiterId,USER);
+    assert.ok((await listPositions(client,ORG,'open',false,other)).some(p=>p.id===position.id));
+    await assert.rejects(updatePosition(client,ORG,position.id,{recruiterIds:[],expectedUpdatedAt:position.updatedAt},ME),{status:409});
+    const removed = await updatePosition(client,ORG,position.id,{recruiterIds:[],expectedUpdatedAt:shared.updatedAt},ME);
+    assert.deepEqual(removed.recruiterIds,[]);
+    assert.equal(removed.recruiterId,null);
+  });
+
 });

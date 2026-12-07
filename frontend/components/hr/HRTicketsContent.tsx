@@ -26,12 +26,12 @@ import { createClient } from '@/frontend/utils/supabase/client';
 import DepartmentTasksTab from '@/frontend/components/task-manager/DepartmentTasksTab';
 import MeetingsTab from '@/frontend/components/task-manager/meetings/MeetingsTab';
 import ProctorHub from '@/frontend/components/proctor/ProctorHub';
-import dynamic from 'next/dynamic';
 
-// Owner 2026-11-07: Candidate Search for the HR logins (beta), the same module the Tech console hosts. Loaded on demand.
-const CandidateSearchTab = dynamic(() => import('@/frontend/components/candidates/CandidateSearchTab'), {
-    loading: () => <div className="py-12 text-center text-sm text-slate-500">Loading Candidate Search…</div>,
-});
+// Resolving a ticket moves it to pending_acknowledgement (legacy rows may use resolved),
+// so both represent resolved tickets awaiting/completed closure rather than pending action.
+const RESOLVED_OR_CLOSED_STATUSES = ['pending_acknowledgement', 'resolved', 'closed', 'cancelled'];
+const RESOLVED_STATUSES = ['pending_acknowledgement', 'resolved', 'closed'];
+const PENDING_ACK_STATUSES = ['pending_acknowledgement', 'resolved'];
 
 export function HRTicketsContent({ orgId }: { orgId: string }) {
     const { user, membership } = useAuth();
@@ -50,8 +50,18 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         );
     }, [orgId, membership, user]);
 
-    const [activeTab, setActiveTab] = useState<'tickets' | 'notes' | 'tree' | 'directory' | 'reconciliation' | 'config' | 'analytics' | 'tasks' | 'meeting_assistant' | 'assessments' | 'candidates'>('tickets');
-    const [visitedTabs, setVisitedTabs] = useState<Set<string>>(new Set(['tickets']));
+    const [activeTab, setActiveTab] = useState<'tickets' | 'notes' | 'tree' | 'directory' | 'reconciliation' | 'config' | 'analytics' | 'tasks' | 'meeting_assistant' | 'assessments'>(() => {
+        const tabParam = searchParams?.get('subtab') || searchParams?.get('tab');
+        const allowed = ['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments', 'meeting_assistant'];
+        if (tabParam && allowed.includes(tabParam)) return tabParam as any;
+        return 'tickets';
+    });
+    const [visitedTabs, setVisitedTabs] = useState<Set<string>>(() => {
+        const tabParam = searchParams?.get('subtab') || searchParams?.get('tab');
+        const allowed = ['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments', 'meeting_assistant'];
+        const initial = (tabParam && allowed.includes(tabParam)) ? tabParam : 'tickets';
+        return new Set([initial]);
+    });
     const [viewMode, setViewMode] = useState<'kanban' | 'table' | 'properties'>('table');
 
     const [tickets, setTickets] = useState<any[]>(() => {
@@ -339,7 +349,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         const filterParam = searchParams.get('filter');
         const ticketIdParam = searchParams.get('ticketId');
 
-        if (tabParam && (['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments', 'candidates'].includes(tabParam) || (tabParam === 'meeting_assistant' && canUseMeetingAssistant))) {
+        if (tabParam && (['tickets', 'notes', 'tree', 'directory', 'reconciliation', 'config', 'analytics', 'tasks', 'assessments'].includes(tabParam) || (tabParam === 'meeting_assistant' && canUseMeetingAssistant))) {
             setActiveTab(tabParam as any);
         }
         if (actionParam === 'create') {
@@ -766,13 +776,13 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
         const total = viewableTickets.length;
         const assignedToYou = viewableTickets.filter(t => isDirectlyAssignedToMe(t)).length;
-        const assignedPending = viewableTickets.filter(t => isCurrentlyAssignedToMe(t) && !['resolved', 'closed'].includes(t.status)).length;
+        const assignedPending = viewableTickets.filter(t => isCurrentlyAssignedToMe(t) && !RESOLVED_OR_CLOSED_STATUSES.includes(t.status)).length;
 
         const grievances = viewableTickets.filter(t => isGrievance(t)).length;
-        const pendingGrievances = viewableTickets.filter(t => isGrievance(t) && !['resolved', 'closed'].includes(t.status)).length;
+        const pendingGrievances = viewableTickets.filter(t => isGrievance(t) && !RESOLVED_OR_CLOSED_STATUSES.includes(t.status)).length;
         const queries = viewableTickets.filter(t => isHRQuery(t)).length;
         const confidential = viewableTickets.filter(t => isConfidential(t)).length;
-        const overdue = viewableTickets.filter(t => t.sla_due_at && new Date(t.sla_due_at) < new Date() && !['resolved', 'closed'].includes(t.status)).length;
+        const overdue = viewableTickets.filter(t => t.sla_due_at && new Date(t.sla_due_at) < new Date() && !RESOLVED_OR_CLOSED_STATUSES.includes(t.status)).length;
 
         const myRaised = viewableTickets.filter(t => checkIsMyRaised(t)).length;
 
@@ -884,10 +894,12 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
         // Status Filter from KPI Cards / Dropdown / Scope Pills
         if (statusFilter === 'overdue') {
-            const isOverdue = Boolean(t.sla_due_at && new Date(t.sla_due_at) < new Date() && !['resolved', 'closed'].includes(t.status));
+            const isOverdue = Boolean(t.sla_due_at && new Date(t.sla_due_at) < new Date() && !RESOLVED_OR_CLOSED_STATUSES.includes(t.status));
             if (!isOverdue) return false;
         } else if (statusFilter === 'pending') {
-            if (['resolved', 'closed'].includes(t.status)) return false;
+            if (RESOLVED_OR_CLOSED_STATUSES.includes(t.status)) return false;
+        } else if (statusFilter === 'pending_acknowledgement' || statusFilter === 'resolved') {
+            if (!PENDING_ACK_STATUSES.includes(t.status)) return false;
         } else if (statusFilter !== 'all' && t.status !== statusFilter) {
             return false;
         }
@@ -1037,7 +1049,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
         // Active pending tickets that are CURRENTLY assigned to one of our reportees
         const teamPendingTickets = tickets.filter(t => 
-            !['resolved', 'closed'].includes(t.status) &&
+            !RESOLVED_OR_CLOSED_STATUSES.includes(t.status) &&
             myDepartmentReportees.some(r => isTicketCurrentlyAssignedToUser(t, r.user_id || r.id, r.email, r))
         );
 
@@ -1086,7 +1098,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
             // Active pending tickets currently assigned to this reportee or their sub-reportees
             const repPendingTickets = tickets.filter(t => 
-                !['resolved', 'closed'].includes(t.status) &&
+                !RESOLVED_OR_CLOSED_STATUSES.includes(t.status) &&
                 branchReportees.some(s => isTicketCurrentlyAssignedToUser(t, s.user_id || s.id, s.email, s))
             );
 
@@ -1139,7 +1151,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                 return isUserReporteeOrSelf(uid, uEmail, uCode);
             });
 
-        const allPendingTickets = relevantTickets.filter(t => !['resolved', 'closed'].includes(t.status));
+        const allPendingTickets = relevantTickets.filter(t => !RESOLVED_OR_CLOSED_STATUSES.includes(t.status));
         const allPendingAssignees = Array.from(
             new Set(allPendingTickets.map(t => getTicketAssigneeName(t)).filter(Boolean))
         );
@@ -1190,7 +1202,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         const empOpts = Array.from(assigneeMap.values()).map(emp => {
             const uid = emp.id;
             const empTickets = tickets.filter(t => isTicketAssignedToUser(t, uid, emp.email, emp));
-            const empPendingTickets = tickets.filter(t => !['resolved', 'closed'].includes(t.status) && isTicketCurrentlyAssignedToUser(t, uid, emp.email, emp));
+            const empPendingTickets = tickets.filter(t => !RESOLVED_OR_CLOSED_STATUSES.includes(t.status) && isTicketCurrentlyAssignedToUser(t, uid, emp.email, emp));
             const empPendingAssignees = empPendingTickets.length > 0 ? [emp.name] : [];
 
             return {
@@ -1263,8 +1275,8 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
         // Tickets assigned to this employee node
         const empTickets = tickets.filter(t => t.assigned_to_user_id === empUid);
-        const empPendingCount = empTickets.filter(t => !['resolved', 'closed'].includes(t.status)).length;
-        const empResolvedCount = empTickets.filter(t => ['resolved', 'closed'].includes(t.status)).length;
+        const empPendingCount = empTickets.filter(t => !RESOLVED_OR_CLOSED_STATUSES.includes(t.status)).length;
+        const empResolvedCount = empTickets.filter(t => RESOLVED_STATUSES.includes(t.status)).length;
 
         // Subtree tickets count
         const allSubtreeReportees = getReporteesForManager({
@@ -1277,7 +1289,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
         const subtreeUserIds = new Set([empUid, ...allSubtreeReportees.map(r => r.user_id || r.id).filter(Boolean)]);
         const branchTickets = tickets.filter(t => subtreeUserIds.has(t.assigned_to_user_id));
-        const branchPendingCount = branchTickets.filter(t => !['resolved', 'closed'].includes(t.status)).length;
+        const branchPendingCount = branchTickets.filter(t => !RESOLVED_OR_CLOSED_STATUSES.includes(t.status)).length;
 
         const isSelected = selectedTreeNodeUser?.id === emp.id || (selectedTreeNodeUser?.user_id && selectedTreeNodeUser.user_id === empUid);
 
@@ -1366,8 +1378,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
         // overflow-x-clip, not -hidden (owner 2026-11-09): "hidden" makes this box a scroll container that never
         // scrolls, which stops anything inside (Candidate Search's filters) from sticking while the page scrolls.
         <div className="w-full max-w-full space-y-5 pb-12 overflow-x-clip">
-            {/* Header Action Toolbar. Owner 2026-11-15: not on the Recruitment tab, whose own tab row is its header. */}
-            {activeTab !== 'candidates' && (
+            {/* Header Action Toolbar. (Owner 2026-11-25: Recruitment moved to its own workspace, /recruitment.) */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-1">
                 <div className="flex flex-wrap items-center gap-3">
                     <div className="flex items-center gap-2">
@@ -1391,11 +1402,9 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                     </button>
                 </div>
             </div>
-            )}
 
-            {/* HR Console Navigation Tabs (Visible for Org Super Admin and HR Team). Owner 2026-11-15: hidden on the
-                Recruitment tab to give it the room; the sidebar leads back to the other HR screens. */}
-            {canViewOrgWide && activeTab !== 'candidates' && (
+            {/* HR Console Navigation Tabs (Visible for Org Super Admin and HR Team). */}
+            {canViewOrgWide && (
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none border-b border-slate-200 dark:border-slate-800">
                     <button
                         type="button"
@@ -1621,8 +1630,8 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                                         const selUid = selectedTreeNodeUser.user_id || selectedTreeNodeUser.id;
                                         const selName = `${selectedTreeNodeUser.first_name || ''} ${selectedTreeNodeUser.last_name || ''}`.trim() || selectedTreeNodeUser.full_name || selectedTreeNodeUser.name || selectedTreeNodeUser.email;
                                         const assignedTickets = tickets.filter(t => t.assigned_to_user_id === selUid);
-                                        const pendingTickets = assignedTickets.filter(t => !['resolved', 'closed'].includes(t.status));
-                                        const resolvedTickets = assignedTickets.filter(t => ['resolved', 'closed'].includes(t.status));
+                                        const pendingTickets = assignedTickets.filter(t => !RESOLVED_OR_CLOSED_STATUSES.includes(t.status));
+                                        const resolvedTickets = assignedTickets.filter(t => RESOLVED_STATUSES.includes(t.status));
 
                                         return (
                                             <div className="space-y-4">
@@ -1743,8 +1752,8 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                                 const selUid = selectedTreeNodeUser.user_id || selectedTreeNodeUser.id;
                                 const selName = `${selectedTreeNodeUser.first_name || ''} ${selectedTreeNodeUser.last_name || ''}`.trim() || selectedTreeNodeUser.full_name || selectedTreeNodeUser.name || selectedTreeNodeUser.email;
                                 const assignedTickets = tickets.filter(t => t.assigned_to_user_id === selUid);
-                                const pendingTickets = assignedTickets.filter(t => !['resolved', 'closed'].includes(t.status));
-                                const resolvedTickets = assignedTickets.filter(t => ['resolved', 'closed'].includes(t.status));
+                                const pendingTickets = assignedTickets.filter(t => !RESOLVED_OR_CLOSED_STATUSES.includes(t.status));
+                                const resolvedTickets = assignedTickets.filter(t => RESOLVED_STATUSES.includes(t.status));
 
                                 return (
                                     <div className="space-y-4">
@@ -2237,9 +2246,8 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                             >
                                 <option value="all">All Statuses</option>
                                 <option value="pending">⏳ Pending Action Tickets (Active)</option>
-                                <option value="new">New</option>
-                                <option value="pending_acknowledgement">Pending Acknowledgement</option>
-                                <option value="resolved">Resolved</option>
+                                <option value="new">New (No Response)</option>
+                                <option value="pending_acknowledgement">Pending Acknowledgement (Resolved)</option>
                                 <option value="closed">Closed</option>
                                 <option value="overdue">Overdue TAT</option>
                             </select>
@@ -2690,12 +2698,6 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
             {visitedTabs.has('assessments') && (
                 <div className={activeTab === 'assessments' ? 'block' : 'hidden'}>
                     <ProctorHub orgId={orgId} embedded />
-                </div>
-            )}
-            {/* Owner 2026-11-07: Candidate Search (beta) for the HR logins. Kept mounted so a resume upload in progress survives a tab switch. */}
-            {visitedTabs.has('candidates') && (
-                <div className={activeTab === 'candidates' ? 'block' : 'hidden'}>
-                    <CandidateSearchTab orgId={resolvedOrgId} collapseStyle="chevron" />
                 </div>
             )}
 

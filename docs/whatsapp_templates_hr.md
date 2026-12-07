@@ -8,6 +8,8 @@ This document contains the official **Meta WhatsApp Business Manager / AiSensy**
 
 Submit these exact template specifications to **Meta WhatsApp Business Manager / AiSensy** for approval.
 
+> **Naming rule (owner 2026-11-24):** every new HRMS template name starts with `hr_` (e.g. `hr_candidate_screening_v1`), so HRMS templates are easy to tell apart in AiSensy. Templates approved before this rule keep their names.
+
 ### Template 1: Ticket Submitted (To Submitter)
 * **Template Name**: `hr_ticket_created_submitter_v2`
 * **Category**: UTILITY
@@ -253,6 +255,56 @@ Sent from the Recruitment module (the pipeline's Shortlisted / Rejected prompt, 
   * `{{1}}`: Candidate's first name
   * `{{2}}`: Role
 
+### Template 12: Candidate stage update — editable (owner 2026-11-19)
+Replaces Templates 10 and 11 in the app (they stay for the history). Sent when a person moves a candidate to a stage marked "Offer a WhatsApp update" in Recruitment → Configurations, or from the candidate panel's "Send update". The opening and closing are fixed; `{{3}}` is HR's text, prefilled from the stage's default in Configurations and edited before each send (one paragraph, at most 400 characters: WhatsApp refuses line breaks inside a parameter). Once per person, position and stage. The campaign name is the template name unless `AISENSY_CANDIDATE_STAGE_UPDATE_CAMPAIGN` says otherwise. **Until Meta approves it, sends fail and are recorded as failed** with AiSensy's reason.
+* **Template Name**: `candidate_stage_update_v1`
+* **Category**: UTILITY
+* **Language**: `en`
+* **Header**: None
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  This is an update on your application for the {{2}} role at Autopilot Offices.
+
+  {{3}}
+
+  Thank you,
+  Autopilot Offices Recruitment Team
+  ```
+* **Footer**: `Automated update · Please do not reply to this message`
+* **Buttons**: None
+* **Parameters Mapping**:
+  * `{{1}}`: Candidate's first name (e.g. *Farah*)
+  * `{{2}}`: Role (e.g. *Assistant Manager – Accounts*)
+  * `{{3}}`: HR's update (e.g. *Your L1 interview is with the Finance Head on Friday at 11 am. Please bring your ID proof.*)
+* **Sample for Meta's review** (`{{3}}`): *You have been shortlisted for the first interview round. Our recruiter will call you shortly to fix the date and time.*
+
+### Template 13: Candidate interview invite (owner 2026-11-19)
+Sent by **Schedule interview** on a candidate (`backend/lib/candidates/interviews.ts`) when HR ticks "on WhatsApp". For an online interview `{{5}}` carries the video call's one link (the candidate waits until someone in the call lets them in); in person, the venue. One per interview (a new time or the next round is a new invite). The campaign name is the template name unless `AISENSY_CANDIDATE_INTERVIEW_INVITE_CAMPAIGN` says otherwise. **Until Meta approves it, the invite is reported as not sent** and HR shares the link with the copy / WhatsApp share buttons.
+* **Template Name**: `candidate_interview_invite_v1`
+* **Category**: UTILITY
+* **Language**: `en`
+* **Header**: None
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  Your {{2}} interview for the {{3}} role at Autopilot Offices is on {{4}}.
+
+  {{5}}
+
+  If this time does not suit you, please tell the recruiter who called you.
+  ```
+* **Footer**: `Automated update · Please do not reply to this message`
+* **Buttons**: None
+* **Parameters Mapping**:
+  * `{{1}}`: Candidate's first name (e.g. *Farah*)
+  * `{{2}}`: Round (e.g. *L1*)
+  * `{{3}}`: Role (e.g. *Assistant Manager – Accounts*)
+  * `{{4}}`: When (e.g. *Sat, 21 Nov 2026 at 11:00 am (IST)*)
+  * `{{5}}`: How to join (e.g. *Join the video call here: https://…/guest/…*) or where to come (e.g. *Please come to: 3rd floor, Alkapuri, Vadodara*)
+
 ---
 
 ### 1c. Hiring requests (manpower requisitions) — owner 2026-11-17
@@ -272,7 +324,15 @@ Sent from `backend/lib/candidates/requisition-notify.ts` to internal people only
 * `{{1}}` approver's first name · `{{2}}` request number · `{{3}}` role title · `{{4}}` raised by · `{{5}}` the one-time decision link (or the app link)
 
 #### Template: Hiring request reminder
-* **Template Name**: `requisition_reminder_v1` · same parameters as above; body starts "Reminder: hiring request *{{2}}* for *{{3}}* has waited for your decision."
+* **Template Name**: `requisition_reminder_v1`
+* **Category**: UTILITY · **Language**: `en`
+* **Body Text** (the same five parameters as above; WhatsApp needs every one used):
+  ```text
+  Hello {{1}},
+  Reminder: hiring request *{{2}}* for *{{3}}*, raised by {{4}}, is still waiting for your decision.
+  Review and decide here: {{5}}
+  The link works once, for 7 days. You can also decide from the app under Hiring requests.
+  ```
 
 #### Template: Hiring request escalated
 * **Template Name**: `requisition_escalated_v1`
@@ -293,7 +353,189 @@ Sent from `backend/lib/candidates/requisition-notify.ts` to internal people only
   ```
 * `{{1}}` manager's first name · `{{2}}` request number · `{{3}}` role title · `{{4}}` approved / rejected / sent back for changes / put on hold / taken off hold / approved in plan by the HR Head · `{{5}}` the reason, or "-"
 
+#### Template: Job opening, with the application form — owner 2026-11-24
+The default WhatsApp template for bulk and automatic outreach (Recruitment → Outreach → Templates). HR can add others there: each names its AiSensy campaign and the order of its variables.
+* **Template Name**: `hr_candidate_job_opening_v1`
+* **Category**: MARKETING (it invites someone to apply) · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  We at Autopilot Offices found your profile a good fit for the {{2}} role in {{3}}.
+
+  If you are interested, please apply here: {{4}}
+
+  Autopilot Offices Recruitment Team
+  ```
+* `{{1}}` first name · `{{2}}` role · `{{3}}` location · `{{4}}` the candidate's own application form link
+
+#### Template: Screening questions — owner 2026-11-24
+Sent when HR moves someone to the screening stage (Recruitment → Outreach → Screening & interviews); again as the 24 h and 48 h reminders.
+* **Template Name**: `hr_candidate_screening_v1` · **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  This is {{2}} from the {{3}} HR team. We have considered your profile for the {{4}} role in {{5}}.
+
+  If you are interested, please answer a few quick questions here: {{6}}
+
+  We will also call you shortly.
+  ```
+* `{{1}}` first name · `{{2}}` the HR person · `{{3}}` company · `{{4}}` role · `{{5}}` location · `{{6}}` their own link to the questions
+
+#### Template: Interview invite (with the interview page) — owner 2026-11-24
+Replaces `candidate_interview_invite_v1` in the app once approved (the app falls back to v1 when no page or template is set).
+* **Template Name**: `hr_candidate_interview_invite_v3` · **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  Your interview for the {{2}} role at {{3}} is on {{4}}.
+
+  The job description, our company profile, the interview guidelines and how to join are here: {{5}}
+
+  Please confirm on the same page that you will attend.
+  ```
+* `{{1}}` first name · `{{2}}` role · `{{3}}` company · `{{4}}` when · `{{5}}` the interview page link
+
+#### Template: Interview reminder (guidelines and Yes / No) — owner 2026-11-24
+Sent the day before, in working hours, unless the candidate already said they cannot attend.
+* **Template Name**: `hr_candidate_interview_reminder_v2` · **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  This is a reminder of your interview on {{2}}.
+
+  {{3}}
+
+  Please review the interview details and confirm your attendance here: {{4}}
+  ```
+* `{{1}}` first name · `{{2}}` when · `{{3}}` the guidelines on one line (e.g. "Use earphones. Sit in a quiet place. Dress formally.") · `{{4}}` the interview page link
+
+#### Template: Hiring request update (for your information) — owner 2026-11-24
+Sent to the department head, the HR Head and the Director when a request is raised and when it is decided (not to the person who decided, and not to the approver it now waits on: they get the "awaiting" message). Campaign: `AISENSY_REQUISITION_UPDATE_CAMPAIGN`; unset, these go by email and in-app only.
+* **Template Name**: `requisition_update_v1`
+* **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hiring request *{{1}}* for *{{2}}* ({{3}}): {{4}}.
+  No action is needed from you. Open the app under Hiring requests for the details.
+  ```
+* `{{1}}` request number · `{{2}}` role title · `{{3}}` department, or "-" · `{{4}}` what happened, e.g. "raised by Ravi Kumar, now with Dipti Shah" or "approved by Anita Verma"
+
+#### Template: Assignment — owner 2026-11-24
+Sent when HR sends an assignment (Candidate → Assignment & documents). The link opens the candidate's own page: the brief, the Drive link, the deadline, and where to submit.
+* **Template Name**: `hr_candidate_assignment_v1` · **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  Thank you for your time so far on the {{2}} role at {{3}}. The next step is an assignment: {{4}}.
+
+  Please submit it by {{5}}. The brief, the files and where to submit are here: {{6}}
+  ```
+* `{{1}}` first name · `{{2}}` role · `{{3}}` company · `{{4}}` assignment title · `{{5}}` deadline (e.g. "Thu, 27 Nov 2026 at 6:00 pm (IST)") · `{{6}}` the assignment page link
+
+#### Template: Documents to upload — owner 2026-11-24
+Sent when HR presses "Ask for documents" after selection. The link opens the upload page (salary slips and the rest HR lists).
+* **Template Name**: `hr_candidate_documents_v1` · **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  Congratulations on being selected for the {{2}} role at {{3}}.
+
+  To prepare your offer, please upload your documents (such as your latest salary slips) here: {{4}}
+  ```
+* `{{1}}` first name · `{{2}}` role · `{{3}}` company · `{{4}}` the documents page link
+
+#### Template: Letter of intent — owner 2026-11-24
+Sent with the email when HR releases an approved offer. The link opens the letter with the salary breakup, where the candidate accepts or declines.
+* **Template Name**: `hr_candidate_loi_v1` · **Category**: UTILITY · **Language**: `en`
+* **Body Text**:
+  ```text
+  Hello {{1}},
+
+  Your letter of intent for the {{2}} role at {{3}}, with your salary breakup, is ready.
+
+  Please read it and accept or decline here: {{4}}
+  ```
+* `{{1}}` first name · `{{2}}` role · `{{3}}` company · `{{4}}` the letter page link
+
 ---
+
+### Recruitment staff notifications
+
+Activate these two English utility templates as AiSensy API campaigns before using WhatsApp for staff notifications.
+
+**Director’s offer decision — `hr_director_offer_decision_v2`**
+
+```text
+Hello {{1}},
+
+The Director has reviewed the recruitment offer and recorded the following decision.
+
+{{2}}
+
+Please open the offer in Recruitment to review the details and take the next step.
+
+Autopilot Offices Recruitment Team
+```
+
+| Variable | Meaning | Sample value |
+| --- | --- | --- |
+| `{{1}}` | HR recipient’s name | Roohi Idrishi |
+| `{{2}}` | Director’s decision, including the reason when applicable | The Director requested changes to the offer for Priya Shah (Facility Manager). Please revise the joining date. |
+
+**Staff interview update — `hr_staff_interview_update_v1`**
+
+```text
+Hello {{1}},
+
+Here is the latest update for your scheduled interview.
+
+Interview update: {{2}}
+Candidate name: {{3}}
+Position: {{4}}
+Scheduled date and time: {{5}}
+Interview details: {{6}}
+
+Please refer to these details when planning your schedule.
+
+Autopilot Offices Recruitment Team
+```
+
+| Variable | Sample value |
+| --- | --- |
+| `{{1}}` | Neha Mehta |
+| `{{2}}` | Rescheduled |
+| `{{3}}` | Priya Shah |
+| `{{4}}` | Facility Manager |
+| `{{5}}` | 11 Dec 2026, 3:00 PM IST |
+| `{{6}}` | Conference Room 2, Mumbai office · Candidate requested a later time |
+
+If the active API campaign names differ, set `AISENSY_DIRECTOR_OFFER_DECISION_CAMPAIGN` and `AISENSY_STAFF_INTERVIEW_UPDATE_CAMPAIGN` to their names.
+
+### Candidate assessment invite (22 Nov 2026)
+
+Template and default AiSensy API campaign: `candidate_assessment_invite_v2` (owner 2026-11-24; `_v1` is no longer used).
+Submit this body for Meta approval, then activate the API campaign before enabling live sends. This is a manual Recruitment send, not an Omnichannel Matrix event.
+
+```text
+Hello {{1}},
+
+Please complete the {{2}} assessment ({{3}} minutes):
+{{4}}
+
+Open the link and enter your name and email to begin.
+
+Autopilot Offices Recruitment Team
+```
+
+Parameters, in order: candidate first name, assessment title, duration in minutes, full public assessment URL. Example: `Asha`, `Aptitude`, `20`, `https://app.example.com/t/example-token`.
+Optional campaign override: `AISENSY_CANDIDATE_ASSESSMENT_CAMPAIGN`. Uses the existing AiSensy credentials; no new sender service.
 
 ## 2. HTML Email Templates
 

@@ -1,11 +1,13 @@
 import { after, NextResponse } from "next/server";
+import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { addRemark } from "@/backend/lib/candidates/actions";
 import { indexPending } from "@/backend/lib/candidates/indexing";
 import { createRecord, listRecords } from "@/backend/lib/candidates/records";
 import { linkUnmatched } from "@/backend/lib/candidates/resume-text";
 
-import { errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "./_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "./_lib/auth";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -17,22 +19,33 @@ export async function GET(request: Request) {
   if (auth.error) return auth.error;
 
   const sheetId = params.get("sheetId");
-  if (sheetId && sheetId !== "manual" && !UUID.test(sheetId)) {
+  if (sheetId && sheetId !== "manual" && sheetId !== "resume" && !UUID.test(sheetId)) {
     return NextResponse.json({ error: "Invalid sheetId" }, { status: 400 });
   }
   try {
-    return NextResponse.json(
-      await listRecords(auth.admin, auth.orgId, {
-        q: params.get("q"),
-        status: params.get("status"),
-        sheetId,
-        deleted: params.get("deleted") === "1",
-        // Owner 2026-11-15: blacklisted people are hidden unless asked for ("only" or "all").
-        blacklisted: params.get("blacklisted") === "only" ? "only" : params.get("blacklisted") === "all" ? "all" : "hide",
-        page: Number(params.get("page")) || 1,
-        pageSize: Number(params.get("pageSize")) || 50,
-      }),
-    );
+    const deleted = params.get("deleted") === "1";
+    const canRemoveData = resolveCandidateAccess(auth.roles, "candidate_data");
+    const list = await listRecords(auth.admin, auth.orgId, {
+      distinctCandidates: true,
+      q: params.get("q"),
+      status: params.get("status"),
+      sheetId,
+      deleted,
+      // Owner 2026-11-15: blacklisted people are hidden unless asked for ("only" or "all").
+      blacklisted: params.get("blacklisted") === "only" ? "only" : params.get("blacklisted") === "all" ? "all" : "hide",
+      page: Number(params.get("page")) || 1,
+      pageSize: Number(params.get("pageSize")) || 50,
+    });
+    if (deleted && canRemoveData && list.records.length) {
+      const { data } = await auth.admin.from("candidates").select("id").eq("organization_id", auth.orgId)
+        .in("id", list.records.map(record => record.candidateId))
+        .not("removed_at", "is", null).is("removal_completed_at", null);
+      return NextResponse.json({ ...list, canRemoveData, pendingRemovalIds: data?.map(candidate => candidate.id) });
+    }
+    return NextResponse.json({
+      ...list,
+      canRemoveData,
+    });
   } catch (error) {
     return errorResponse(error, "Couldn't load candidates");
   }
@@ -51,6 +64,13 @@ export async function POST(request: Request) {
   delete fields.orgId;
   try {
     const { record, matchedExisting } = await createRecord(auth.admin, auth.orgId, auth.user.id, fields);
+    if (record.remark && record.status !== 'rejected') {
+      try {
+        await addRemark(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), record.id, record.remark);
+      } catch (error) {
+        console.error("[candidates] record saved but recruiter remark could not be logged", error);
+      }
+    }
     after(() => indexPending(auth.admin, auth.orgId));
     // Phase 2: a stored resume with this person's email or phone is linked to them.
     after(() => linkUnmatched(auth.admin, auth.orgId));

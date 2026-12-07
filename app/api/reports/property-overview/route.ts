@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
-import { guardOrg, guardProperty } from '@/backend/lib/auth/callerAccess';
+import { reportProperties } from '@/backend/lib/reports/propertyOverviewScope';
 import { isMissingRelation } from '@/backend/lib/commandCenter/access';
 
 /**
@@ -12,8 +12,8 @@ import { isMissingRelation } from '@/backend/lib/commandCenter/access';
  * visitors, meeting rooms, petty cash, procurement, monthly requisitions, roster,
  * tasks, statutory audit and the team.
  *
- * With `propertyId` the report covers one property. With `orgId` it covers every
- * active property of the organisation: every section is cumulative, and the
+ * With `propertyId=all` the report covers the caller's active assigned properties.
+ * With `orgId` it covers the caller's readable properties in that organisation. The
  * response also carries a per-property `comparative` so properties can be ranked
  * module by module.
  *
@@ -36,6 +36,12 @@ const ROW_CAP_ORG = 20000;
 
 const TICKET_CLOSED = ['resolved', 'closed', 'satisfied', 'completed'];
 const TICKET_DEAD = ['cancelled', 'rejected', 'duplicate'];
+/**
+ * Statuses that are NOT open work. `pending_validation` sits here with the closed and dead ones:
+ * the team has finished the job and the ticket is only waiting for the tenant's sign-off, so counting
+ * it as "open now" overstates the queue. It is still reported on its own as `pending_validation`.
+ */
+const TICKET_NOT_OPEN = [...TICKET_CLOSED, ...TICKET_DEAD, 'pending_validation'];
 
 function isDay(v: string | null): v is string {
     if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
@@ -214,42 +220,18 @@ export async function GET(request: NextRequest) {
     const dayCount = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
     if (dayCount > MAX_DAYS) return NextResponse.json({ error: `Range must be at most ${MAX_DAYS} days` }, { status: 400 });
 
-    // ── Scope: one property, or every active property of the organisation ───────
-    type Prop = { id: string; name: string; code: string | null; address: string | null; city: string | null; is_active: boolean | null };
-    let properties: Prop[] = [];
-    let orgId: string;
-    let scopeName: string;
-    if (propertyId) {
-        const denied = await guardProperty(request, propertyId);
-        if (denied) return denied;
-        const { data, error } = await supabaseAdmin
-            .from('properties').select('id, name, code, address, city, organization_id, is_active').eq('id', propertyId).maybeSingle();
-        if (error || !data) return NextResponse.json({ error: 'Property not found' }, { status: 404 });
-        properties = [data as Prop];
-        orgId = String(data.organization_id);
-        scopeName = String(data.name);
-    } else {
-        orgId = orgIdParam as string;
-        const denied = await guardOrg(request, orgId);
-        if (denied) return denied;
-        const [{ data: org }, { data, error }] = await Promise.all([
-            supabaseAdmin.from('organizations').select('name').eq('id', orgId).maybeSingle(),
-            supabaseAdmin.from('properties').select('id, name, code, address, city, is_active').eq('organization_id', orgId).order('name'),
-        ]);
-        if (error) return NextResponse.json({ error: 'Could not load properties' }, { status: 500 });
-        properties = ((data || []) as Prop[]).filter(p => p.is_active !== false);
-        if (!properties.length) return NextResponse.json({ error: 'No active properties in this organisation' }, { status: 404 });
-        scopeName = String(org?.name || 'All properties');
-    }
+    const properties = await reportProperties(request, propertyId, orgIdParam);
+    if (properties instanceof NextResponse) return properties;
     const ids = properties.map(p => p.id);
     const single = ids.length === 1;
     const t0 = Date.now();
-    const cacheKey = `${single ? `p:${ids[0]}` : `o:${orgId}`}|${from}|${to}`;
+    const cacheKey = `${single ? 'property' : orgIdParam || 'all'}:${ids.join(',')}|${from}|${to}`;
+    const cacheControl = propertyId && propertyId !== 'all' ? 'private, max-age=60' : 'private, no-store';
     const fresh = searchParams.get('fresh') === '1';
     if (!fresh) {
         const hit = cacheGet(cacheKey);
         if (hit) {
-            return NextResponse.json(hit.body, { headers: { 'Cache-Control': 'private, max-age=60', 'Server-Timing': serverTiming(hit.timings, Date.now() - t0, true) } });
+            return NextResponse.json(hit.body, { headers: { 'Cache-Control': cacheControl, 'Server-Timing': serverTiming(hit.timings, Date.now() - t0, true) } });
         }
     }
     const timings: Record<string, number> = {};
@@ -309,10 +291,10 @@ export async function GET(request: NextRequest) {
                 single
                     ? count(supabaseAdmin.from('tickets').select('id', { count: 'exact', head: true })
                         .in('property_id', ids)
-                        .not('status', 'in', `(${[...TICKET_CLOSED, ...TICKET_DEAD].join(',')})`)).then(c => Array.from({ length: c }, () => ({ property_id: ids[0] }) as Row))
+                        .not('status', 'in', `(${TICKET_NOT_OPEN.join(',')})`)).then(c => Array.from({ length: c }, () => ({ property_id: ids[0] }) as Row))
                     : rows(supabaseAdmin.from('tickets').select('id, property_id')
                         .in('property_id', ids)
-                        .not('status', 'in', `(${[...TICKET_CLOSED, ...TICKET_DEAD].join(',')})`)
+                        .not('status', 'in', `(${TICKET_NOT_OPEN.join(',')})`)
                         .range(0, ROW_CAP - 1)),
             ]);
             const isClosed = (t: Row) => TICKET_CLOSED.includes(str(t.status));
@@ -904,11 +886,14 @@ export async function GET(request: NextRequest) {
     ]);
 
     const first = properties[0];
+    const org = !single && orgIdParam
+        ? (await supabaseAdmin.from('organizations').select('name').eq('id', orgIdParam).maybeSingle()).data
+        : null;
     const body = {
         scope: single ? 'property' : 'organization',
         property: single
             ? { id: first.id, name: first.name, code: first.code, address: first.address, city: first.city, is_active: first.is_active }
-            : { id: orgId, name: scopeName, code: null, address: null, city: null, is_active: true },
+            : { id: orgIdParam || 'all', name: org?.name || 'All properties', code: null, address: null, city: null, is_active: true },
         properties: properties.map(p => ({ id: p.id, name: p.name, city: p.city })),
         range: { from, to, days: dayCount },
         generated_at: new Date().toISOString(),
@@ -919,5 +904,5 @@ export async function GET(request: NextRequest) {
         comparative: single ? null : { metrics: COMPARATIVE_METRICS, values: comparative },
     };
     cacheSet(cacheKey, body, timings);
-    return NextResponse.json(body, { headers: { 'Cache-Control': 'private, max-age=60', 'Server-Timing': serverTiming(timings, Date.now() - t0, false) } });
+    return NextResponse.json(body, { headers: { 'Cache-Control': cacheControl, 'Server-Timing': serverTiming(timings, Date.now() - t0, false) } });
 }

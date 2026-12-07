@@ -1,15 +1,16 @@
 'use client';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
+import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 
 import React, { useState, useEffect } from 'react';
 import {
     LayoutDashboard, Ticket, Clock, CheckCircle2, AlertCircle, Plus,
-    LogOut, Settings, Search, UserCircle, Coffee, Fuel, UsersRound,
+    Settings, Search, UserCircle, Coffee, Fuel, UsersRound,
     ClipboardList, FolderKanban, Moon, Sun, ChevronRight, RefreshCw, Cog, X,
-    AlertOctagon, BarChart3, FileText, Camera, Menu, Pencil, Loader2, Zap, Activity, Filter, Calendar, Package, Scan, Droplets
-,
-  MessageSquarePlus, ShieldCheck, Wrench
+    AlertOctagon, BarChart3, FileText, Camera, Pencil, Loader2, Zap, Activity, Filter, Calendar, Package, Scan, Droplets
+    ,
+    MessageSquarePlus, ShieldCheck, Wrench, Wallet, Briefcase
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -23,8 +24,10 @@ import { ShiftToast } from '@/frontend/components/mst/ShiftStatus';
 import { checkInResolver } from '@/frontend/utils/resolver';
 import NavbarShiftStatus from '@/frontend/components/mst/NavbarShiftStatus';
 import TicketCard, { TICKET_GRID_CLASS } from '@/frontend/components/shared/TicketCard';
-import NotificationBell from './NotificationBell';
-import PendingActionsBell from './PendingActionsBell';
+import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
+import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
+import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import StockMovementModal from '@/frontend/components/stock/StockMovementModal';
 import dynamic from 'next/dynamic';
 import type { QRScanResult } from '@/frontend/components/shared/UniversalQRScannerModal';
@@ -39,6 +42,7 @@ const DieselStaffDashboard = dynamic(() => import('@/frontend/components/diesel/
 const ElectricityStaffDashboard = dynamic(() => import('@/frontend/components/electricity/ElectricityStaffDashboard'), { loading: TabLoading });
 const VMSAdminDashboard = dynamic(() => import('@/frontend/components/vms/VMSAdminDashboard'), { loading: TabLoading });
 const TenantTicketingDashboard = dynamic(() => import('@/frontend/components/tickets/TenantTicketingDashboard'), { loading: TabLoading });
+const TicketCreateModal = dynamic(() => import('@/frontend/components/tickets/TicketCreateModal'), { loading: () => null });
 const SettingsView = dynamic(() => import('./SettingsView'), { loading: TabLoading });
 const TicketFlowMap = dynamic(() => import('@/frontend/components/ops/TicketFlowMap'), { loading: TabLoading });
 const SOPDashboard = dynamic(() => import('@/frontend/components/sop/SOPDashboard'), { loading: TabLoading });
@@ -47,6 +51,7 @@ const GuestExperienceDashboard = dynamic(() => import('@/frontend/components/gue
 const AdminRoomManager = dynamic(() => import('@/frontend/components/meeting-rooms/AdminRoomManager'), { loading: TabLoading });
 const StockDashboard = dynamic(() => import('@/frontend/components/stock/StockDashboard'), { loading: TabLoading });
 const WaterDashboard = dynamic(() => import('@/frontend/components/water/WaterDashboard').then(m => m.WaterDashboard), { loading: TabLoading });
+const PPMCalendar = dynamic(() => import('@/frontend/components/ppm/PPMCalendar'), { loading: TabLoading });
 
 // Tabs live in their own files so the dashboard opens faster; once it is on screen they are downloaded quietly in
 // the background (usePreloadTabs), so opening a tab shows no extra spinner (performance plan Phase 1).
@@ -59,6 +64,7 @@ const TAB_PRELOADS = [
     () => import('./SettingsView'),
     () => import('@/frontend/components/ops/TicketFlowMap'),
     () => import('@/frontend/components/sop/SOPDashboard'),
+    () => import('@/frontend/components/ppm/PPMCalendar'),
     () => import('@/frontend/components/assets/AssetsModule'),
     () => import('@/frontend/components/guest-experience/GuestExperienceDashboard'),
     () => import('@/frontend/components/meeting-rooms/AdminRoomManager'),
@@ -67,7 +73,13 @@ const TAB_PRELOADS = [
 ];
 
 // Types
-type Tab = 'dashboard' | 'requests' | 'guest_experience' | 'create_request' | 'visitors' | 'rooms' | 'diesel' | 'electricity' | 'stock' | 'checklist' | 'settings' | 'profile' | 'flow-map' | 'water' | 'grievance' | 'assets';
+type Tab = 'dashboard' | 'requests' | 'guest_experience' | 'create_request' | 'visitors' | 'rooms' | 'diesel' | 'electricity' | 'stock' | 'checklist' | 'settings' | 'profile' | 'flow-map' | 'water' | 'grievance' | 'assets' | 'ppm';
+
+const VALID_STAFF_TABS: readonly Tab[] = [
+    'dashboard', 'requests', 'guest_experience', 'create_request', 'visitors',
+    'rooms', 'diesel', 'electricity', 'stock', 'checklist', 'settings',
+    'profile', 'flow-map', 'water', 'grievance', 'assets', 'ppm'
+] as const;
 
 interface Property {
     id: string;
@@ -101,12 +113,12 @@ interface Ticket {
     internal?: boolean;
     property_id?: string;
     creator?: { property_memberships?: TicketCreatorMembership[] };
-    ticket_escalation_logs?: { 
-        from_level: number; 
-        to_level: number | null; 
-        escalated_at: string; 
-        from_employee?: { full_name: string; user_photo_url?: string | null } | null; 
-        to_employee?: { full_name: string; user_photo_url?: string | null } | null 
+    ticket_escalation_logs?: {
+        from_level: number;
+        to_level: number | null;
+        escalated_at: string;
+        from_employee?: { full_name: string; user_photo_url?: string | null } | null;
+        to_employee?: { full_name: string; user_photo_url?: string | null } | null
     }[];
     material_requests?: { id: string }[];
 }
@@ -121,9 +133,16 @@ const StaffDashboard = () => {
     const router = useRouter();
     const propertyId = (params?.propertyId as string) || dashboardPropertyId;
 
+    const searchParams = useSearchParams();
+    const tabFromUrl = searchParams?.get('tab') as Tab;
+
     // State
-    const [dashboardTab, setActiveTab] = useState<Tab>('dashboard');
+    const [dashboardTab, setActiveTab] = useState<Tab>(() => {
+        if (tabFromUrl && VALID_STAFF_TABS.includes(tabFromUrl)) return tabFromUrl;
+        return 'dashboard';
+    });
     const activeTab = dashboardContent !== undefined ? 'petty-cash' as Tab : dashboardTab;
+    const [showCreateTicketModal, setShowCreateTicketModal] = useState(false);
     const [property, setProperty] = useState<Property | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
@@ -131,12 +150,12 @@ const StaffDashboard = () => {
     const [showFeedbackModal, setShowFeedbackModal] = useState(false);
     const { theme, toggleTheme } = useTheme();
     const isDarkMode = theme === 'dark';
-    const [showQuickActions, setShowQuickActions] = useState(true);
     const [userRole, setUserRole] = useState('Staff Professional');
     const [sidebarOpen, setSidebarOpen] = useState(false);
+    const [sidebarCollapsedRaw, setSidebarCollapsedRaw] = useStoredValue('staff-sidebar-collapsed', '0');
+    const sidebarCollapsed = sidebarCollapsedRaw === '1';
     const [searchQuery, setSearchQuery] = useState('');
-    const searchParams = useSearchParams();
-    const { getCachedData, setCachedData } = useDataCache();
+    const { getCachedData, setCachedData, invalidateCache } = useDataCache();
     const cacheKeyPrefix = `staff-${propertyId}`;
 
     // Edit Modal State
@@ -184,7 +203,7 @@ const StaffDashboard = () => {
             let savedShift: string | null = null;
             try {
                 savedShift = localStorage.getItem(`shift-status-${user?.id || 'unknown'}-${propertyId}`);
-            } catch {}
+            } catch { }
             if (savedShift !== null && !isShiftInitialized) {
                 setIsCheckedIn(savedShift === 'true');
             }
@@ -192,10 +211,43 @@ const StaffDashboard = () => {
         }
     }, [propertyId]);
 
+    // Listen for globally raised tickets to instantly display in incomingTickets without loading delay
+    useEffect(() => {
+        const handleCreated = (e: any) => {
+            const newTicket = e?.detail?.ticket;
+            const tempId = e?.detail?.tempId;
+            if (newTicket && newTicket.id) {
+                if (!newTicket.property_id || !propertyId || newTicket.property_id === propertyId) {
+                    setIncomingTickets(prev => {
+                        if (tempId && prev.some(t => t.id === tempId)) {
+                            return prev.map(t => t.id === tempId ? { ...t, ...newTicket } : t);
+                        }
+                        if (prev.some(t => t.id === newTicket.id)) {
+                            return prev.map(t => t.id === newTicket.id ? { ...t, ...newTicket } : t);
+                        }
+                        return [newTicket, ...prev];
+                    });
+                    setTicketStats(prev => ({
+                        total: prev.total + 1,
+                        open: prev.open + 1,
+                        closed: prev.closed,
+                    }));
+                }
+            }
+        };
+
+        window.addEventListener('ticket-created', handleCreated);
+        window.addEventListener('request-created', handleCreated);
+        return () => {
+            window.removeEventListener('ticket-created', handleCreated);
+            window.removeEventListener('request-created', handleCreated);
+        };
+    }, [propertyId]);
+
     // Restore tab from URL
     useEffect(() => {
         const tab = searchParams.get('tab');
-        if (tab && ['dashboard', 'requests', 'guest_experience', 'create_request', 'visitors', 'rooms', 'diesel', 'electricity', 'stock', 'checklist', 'settings', 'profile', 'flow-map', 'water', 'assets'].includes(tab)) {
+        if (tab && VALID_STAFF_TABS.includes(tab as Tab)) {
             setActiveTab(tab as Tab);
         }
     }, [searchParams]);
@@ -203,6 +255,11 @@ const StaffDashboard = () => {
     // Helper to change tab with URL persistence
     const handleTabChange = (tab: Tab, filter?: 'all' | 'active' | 'completed') => {
         if (dashboardContent !== undefined) { navigateDashboard(tab); setSidebarOpen(false); return; }
+        if (tab === 'create_request') {
+            setShowCreateTicketModal(true);
+            setSidebarOpen(false);
+            return;
+        }
         setActiveTab(tab);
         if (filter) {
             setRequestFilter(filter);
@@ -234,7 +291,7 @@ const StaffDashboard = () => {
                 setIsShiftInitialized(true);
                 try {
                     localStorage.setItem(`shift-status-${user.id}-${propertyId}`, String(data.isCheckedIn));
-                } catch {}
+                } catch { }
             }
         } catch (error) {
             console.error('Error fetching check-in status:', error);
@@ -256,7 +313,7 @@ const StaffDashboard = () => {
                 setIsCheckedIn(data.isCheckedIn);
                 try {
                     localStorage.setItem(`shift-status-${user?.id}-${propertyId}`, String(data.isCheckedIn));
-                } catch {}
+                } catch { }
                 showToast(data.message, 'success');
             } else {
                 const err = await res.json();
@@ -330,8 +387,8 @@ const StaffDashboard = () => {
             .eq('property_id', propertyId)
             .order('created_at', { ascending: false })
             .limit(10000),
-            supabase.from('tickets').select('*', { count: 'exact', head: true }).eq('property_id', propertyId),
-            supabase.from('tickets').select('*', { count: 'exact', head: true }).eq('property_id', propertyId).in('status', ['resolved', 'closed', 'pending_validation'])
+        supabase.from('tickets').select('*', { count: 'exact', head: true }).eq('property_id', propertyId),
+        supabase.from('tickets').select('*', { count: 'exact', head: true }).eq('property_id', propertyId).in('status', ['resolved', 'closed', 'pending_validation'])
         ]);
         const { data, error } = ticketsResult;
 
@@ -352,7 +409,7 @@ const StaffDashboard = () => {
             const completed = (data || []).filter((t: Ticket) => ['resolved', 'closed', 'pending_validation'].includes(t.status));
             setIncomingTickets(active);
             setCompletedTickets(completed);
-            
+
             const totalExact = totalCount || data?.length || 0;
             const closedExact = closedCountResult || completed.length;
             setTicketStats({ total: totalExact, open: totalExact - closedExact, closed: closedExact });
@@ -391,26 +448,32 @@ const StaffDashboard = () => {
 
     const handleUpdateTicket = async () => {
         if (!editingTicket || !editTitle.trim()) return;
-        setIsUpdating(true);
+        const targetId = editingTicket.id;
+        const newTitle = editTitle;
+        const newDesc = editDescription;
+
+        // Instant optimistic update
+        setIncomingTickets(prev => prev.map(t => t.id === targetId ? { ...t, title: newTitle, description: newDesc } : t));
+        setEditingTicket(null);
+
         try {
-            const res = await fetch(`/api/tickets/${editingTicket.id}`, {
+            const res = await fetch(`/api/tickets/${targetId}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    title: editTitle,
-                    description: editDescription
+                    title: newTitle,
+                    description: newDesc
                 })
             });
 
-            if (res.ok) {
-                setEditingTicket(null);
-                fetchTickets(); // Refresh list
-            } else {
+            if (!res.ok) {
                 const data = await res.json();
-                alert(data.error || 'Failed to update ticket');
+                console.error(data.error || 'Failed to update ticket');
+                fetchTickets();
             }
-        } finally {
-            setIsUpdating(false);
+        } catch (error) {
+            console.error('Update ticket error:', error);
+            fetchTickets();
         }
     };
 
@@ -418,20 +481,28 @@ const StaffDashboard = () => {
         e.stopPropagation();
         if (!window.confirm('Are you sure you want to deactivate this request?')) return;
 
+        // Instant optimistic delete
+        setIncomingTickets(prev => prev.filter(t => t.id !== ticketId));
+        setTicketStats(prev => ({
+            ...prev,
+            total: Math.max(0, prev.total - 1),
+            open: Math.max(0, prev.open - 1)
+        }));
+
         try {
             const res = await fetch(`/api/tickets/${ticketId}`, {
                 method: 'DELETE'
             });
 
-            if (res.ok) {
-                fetchTickets();
-            } else {
+            if (!res.ok) {
                 const data = await res.json();
                 alert(data.error || 'Failed to delete ticket');
+                fetchTickets();
             }
         } catch (error) {
             console.error('Delete ticket error:', error);
             alert('An error occurred while deleting the ticket');
+            fetchTickets();
         }
     };
 
@@ -455,316 +526,84 @@ const StaffDashboard = () => {
         </div>
     );
 
+    const TAB_LABELS: Partial<Record<Tab, string>> = {
+        dashboard: 'Dashboard', requests: 'Requests', guest_experience: 'Client Support', create_request: 'New Request',
+        'flow-map': 'Live Flow Map', visitors: 'Visitors', rooms: 'Meeting Rooms', diesel: 'Diesel Logger',
+        electricity: 'Electricity Logger', water: 'Water Logger', stock: 'Stock Management', checklist: 'Checklists',
+        ppm: 'PPM Calendar', assets: 'Assets', grievance: 'My Grievances', settings: 'Settings', profile: 'Profile',
+    };
+    const tab = (id: Tab, label: string, group: ShellGroupId, icon: React.ComponentType<{ className?: string }>) =>
+        ({ id, label, group, icon, active: activeTab === id, onSelect: () => handleTabChange(id) });
+    const userName = user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'User';
+
     return (
         <div className="min-h-screen bg-background flex font-inter text-text-primary">
             <FeedbackModal isOpen={showFeedbackModal} onClose={() => setShowFeedbackModal(false)} />
-            {/* Mobile Overlay */}
-            <AnimatePresence>
-                {sidebarOpen && (
-                    <motion.div
-                        initial={{ opacity: 0 }}
-                        animate={{ opacity: 1 }}
-                        exit={{ opacity: 0 }}
-                        className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-                        onClick={() => setSidebarOpen(false)}
-                    />
-                )}
-            </AnimatePresence>
 
-            {/* Sidebar */}
-            <aside className={`
-                w-64 bg-white border-r border-slate-300 flex flex-col h-screen z-50 transition-all duration-300
-                fixed top-0
-                ${sidebarOpen ? 'translate-y-0 opacity-100' : '-translate-y-full opacity-0 lg:translate-y-0 lg:translate-x-0 lg:opacity-100'}
-            `}>
-                {/* Mobile Close Button */}
-                <button
-                    onClick={() => setSidebarOpen(false)}
-                    className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors"
-                >
-                    <X className="w-5 h-5 text-text-secondary" />
-                </button>
-
-                {/* Logo */}
-                <div className="p-5 lg:p-6 pb-1">
-                    <div className="flex flex-col items-center gap-1.5 mb-3">
-                        <img src="/autopilot-logo-new.png" alt="Autopilot Logo" className="h-10 w-auto object-contain" />
-                        <p className="text-[9px] text-text-tertiary font-black uppercase tracking-[0.2em]">Staff Portal</p>
-                    </div>
-                </div>
-
-                {/* Quick Actions */}
-                <div className="px-3 pb-3">
-                    <div className="flex items-center justify-between mb-2 px-1">
-                        <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">Quick Actions</span>
-                        <button onClick={() => setShowQuickActions(!showQuickActions)} className="text-slate-500 hover:text-slate-300">
-                            <X className="w-3 h-3" />
-                        </button>
-                    </div>
-                    {showQuickActions && (
-                        <div className="grid grid-cols-1 gap-2">
-                            <button
-                                onClick={() => handleTabChange('create_request')}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border border-border group shadow-sm"
-                            >
-                                <div className="w-7 h-7 bg-primary/20 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <Plus className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-center">New Request</span>
-                            </button>
-                            <button
-                                onClick={() => setShowUniversalScanner(true)}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 bg-white text-text-primary rounded-xl hover:bg-muted transition-all border border-border group shadow-sm"
-                            >
-                                <div className="w-7 h-7 bg-primary/10 rounded-lg flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
-                                    <Scan className="w-4 h-4 font-black" />
-                                </div>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-center">Scanner</span>
-                            </button>
-                        </div>
-                    )}
-                </div>
-
-                {/* Navigation */}
-                <nav className="flex-1 px-3 overflow-y-auto">
-                    {/* Daily Work */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-blue-500 rounded-full" />
-                            Daily Work
-                        </p>
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => handleTabChange('dashboard')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'dashboard'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <LayoutDashboard className="w-4 h-4" />
-                                Dashboard
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('requests')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'requests'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Requests
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('guest_experience')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'guest_experience'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Ticket className="w-4 h-4" />
-                                Client Support
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('flow-map')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'flow-map'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Activity className="w-4 h-4" />
-                                Live Flow Map
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Operations */}
-                    <div className="mb-4">
-                        <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider px-2 mb-2 flex items-center gap-1.5">
-                            <span className="w-0.5 h-2.5 bg-blue-500 rounded-full" />
-                            Operations
-                        </p>
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => handleTabChange('visitors')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'visitors'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UsersRound className="w-4 h-4" />
-                                Visitors
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('rooms')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'rooms'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Calendar className="w-4 h-4" />
-                                Meeting Rooms
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('diesel')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'diesel'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Fuel className="w-4 h-4" />
-                                Diesel Logger
-                            </button>
-                            {canAccessElectricityLogger(userRole) && (
-                                <button
-                                    onClick={() => handleTabChange('electricity')}
-                                    className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'electricity'
-                                        ? 'bg-primary text-text-inverse shadow-sm'
-                                        : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                        }`}
-                                >
-                                    <Zap className="w-4 h-4" />
-                                    Electricity Logger
-                                </button>
-                            )}
-                            <button
-                                onClick={() => handleTabChange('water')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'water'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Droplets className="w-4 h-4" />
-                                Water Logger
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('stock')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'stock'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Package className="w-4 h-4" />
-                                Stock Management
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('checklist')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'checklist'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <ClipboardList className="w-4 h-4" />
-                                Checklists
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('assets')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'assets'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Wrench className="w-4 h-4" />
-                                Assets
-                            </button>
-                        </div>
-                    </div>
-
-
-                    <div className="mb-6" data-navigation-section="management-hub">
-                        <p className="px-4 mb-3 text-[10px] font-bold uppercase tracking-widest text-text-secondary">Management Hub</p>
-                        <PettyCashNavLink onNavigate={() => setSidebarOpen(false)} />
-                    </div>
-{/* System & Personal */}
-                    <div className="mb-4">
-                        <div className="space-y-0.5">
-                            <button
-                                onClick={() => {
-                                    handleTabChange('grievance');
-                                    setSidebarOpen(false);
-                                }}
-                                className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold text-text-secondary hover:bg-muted hover:text-text-primary group"
-                            >
-                                <ShieldCheck className="w-4 h-4 text-primary" />
-                                <span className="flex-1 text-left">My Grievances</span>
-                            </button>
-                            <button
-                                onClick={() => { setShowFeedbackModal(true); setSidebarOpen(false); }}
-                                className="w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold text-text-secondary hover:bg-muted hover:text-text-primary group"
-                            >
-                                <MessageSquarePlus className="w-4 h-4 text-primary" />
-                                Feedback / Bug
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('settings')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'settings'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <Settings className="w-4 h-4" />
-                                Settings
-                            </button>
-                            <button
-                                onClick={() => handleTabChange('profile')}
-                                className={`w-full flex items-center gap-2.5 px-2.5 py-2.5 rounded-lg transition-all text-sm font-bold ${activeTab === 'profile'
-                                    ? 'bg-primary text-text-inverse shadow-sm'
-                                    : 'text-text-secondary hover:bg-muted hover:text-text-primary'
-                                    }`}
-                            >
-                                <UserCircle className="w-4 h-4" />
-                                Profile
-                            </button>
-                        </div>
-                    </div>
-                </nav>
-
-                {/* Footer */}
-                <div className="border-t border-border p-3">
-                    <button
-                        onClick={() => setShowSignOutModal(true)}
-                        className="flex items-center gap-2 px-2 py-1.5 text-muted-foreground hover:text-rose-500 hover:bg-rose-500/10 rounded-lg w-full transition-all duration-200 text-[11px] font-bold uppercase tracking-wider group"
-                    >
-                        <LogOut className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                        Sign Out
-                    </button>
-                </div>
-            </aside>
+            {/* Sidebar: the unified app shell (owner 2026-11-30); its phone drawer replaces the old top slide-down */}
+            <AppSidebar
+                caption="Staff Portal"
+                ariaLabel="Staff portal"
+                quickActions={[
+                    { id: 'new-request', label: 'New Request', icon: Plus, onSelect: () => setShowCreateTicketModal(true) },
+                    { id: 'scanner', label: 'Scanner', icon: Scan, onSelect: () => setShowUniversalScanner(true) },
+                ]}
+                items={[
+                    tab('dashboard', 'Dashboard', 'home', LayoutDashboard),
+                    tab('requests', 'Requests', 'work', Ticket),
+                    tab('guest_experience', 'Client Support', 'work', Ticket),
+                    tab('flow-map', 'Live Flow Map', 'work', Activity),
+                    tab('visitors', 'Visitors', 'ops', UsersRound),
+                    tab('rooms', 'Meeting Rooms', 'ops', Calendar),
+                    tab('stock', 'Stock Management', 'ops', Package),
+                    tab('checklist', 'Checklists', 'ops', ClipboardList),
+                    tab('ppm', 'PPM Calendar', 'ops', Calendar),
+                    tab('assets', 'Assets', 'ops', Wrench),
+                    tab('diesel', 'Diesel Logger', 'util', Fuel),
+                    ...(canAccessElectricityLogger(userRole) ? [tab('electricity', 'Electricity Logger', 'util', Zap)] : []),
+                    tab('water', 'Water Logger', 'util', Droplets),
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    tab('grievance', 'My Grievances', 'people', ShieldCheck),
+                ]}
+                accountItems={[
+                    { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => handleTabChange('settings') },
+                    { id: 'profile', label: 'Profile', icon: UserCircle, active: activeTab === 'profile', onSelect: () => handleTabChange('profile') },
+                    { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedbackModal(true) },
+                ]}
+                user={{ name: userName, detail: property.name }}
+                onSignOut={() => setShowSignOutModal(true)}
+                collapsed={sidebarCollapsed}
+                onToggleCollapsed={() => setSidebarCollapsedRaw(sidebarCollapsed ? '0' : '1')}
+                mobileOpen={sidebarOpen}
+                onMobileClose={() => setSidebarOpen(false)}
+            />
 
             {/* Main Content */}
-            <div className="flex-1 min-w-0 overflow-x-hidden lg:ml-64 flex flex-col bg-background border-l border-slate-300 shadow-[-4px_0_12px_-4px_rgba(0,0,0,0.05)] relative z-10">
-                {/* Top Header */}
-                <header className="h-14 bg-white border-b border-border flex items-center justify-between px-4 md:px-6 sticky top-0 z-30">
-                    <div className="flex items-center gap-4">
-                        {/* Mobile Menu Toggle */}
-                        <button
-                            onClick={() => setSidebarOpen(true)}
-                            className="p-2 -ml-2 lg:hidden text-text-tertiary hover:text-text-primary transition-colors"
-                        >
-                            <Menu className="w-6 h-6" />
-                        </button>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        {/* Notification Bell (Placeholder or Real if available) */}
-                        <PendingActionsBell />
-                        <NotificationBell />
-
-                        {/* Shift Status */}
+            <div className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-background relative transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+                {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
+                <AppHeader
+                    title={TAB_LABELS[activeTab] ?? 'Staff Portal'}
+                    onOpenMenu={() => setSidebarOpen(true)}
+                    showPendingBell
+                    actions={
+                        // Shift Status
                         <NavbarShiftStatus
                             isCheckedIn={isCheckedIn}
                             isLoading={isShiftLoading}
                             onToggle={handleShiftToggle}
                         />
-
-                        <div className="flex items-center gap-2 pl-3 border-l border-border">
-                            <span className="text-xs text-text-secondary font-medium">
-                                {user?.user_metadata?.full_name || user?.email?.split('@')[0]}
-                            </span>
-                        </div>
-                    </div>
-                </header>
+                    }
+                    hideTitleOnMobile
+                    user={{ name: userName }}
+                    onProfile={() => handleTabChange('profile')}
+                    onSettings={() => handleTabChange('settings')}
+                    onFeedback={() => setShowFeedbackModal(true)}
+                    onSignOut={() => setShowSignOutModal(true)}
+                />
 
                 {/* Page Content */}
-                <main className={`flex-1 w-full min-h-0 overflow-y-auto overflow-x-hidden ${activeTab === 'checklist' ? 'p-0' : 'p-2 sm:p-4 md:p-6'} bg-slate-50/50`}>
+                <main className={`flex-1 w-full min-h-0 overflow-y-auto overflow-x-hidden ${activeTab === 'checklist' || activeTab === 'ppm' ? 'p-0' : 'p-2 sm:p-4 md:p-6'} bg-slate-50/50`}>
                 {dashboardContent ?? (<>
 
 
@@ -823,6 +662,7 @@ const StaffDashboard = () => {
                                     propertyId={propertyId}
                                     onTabChange={handleTabChange}
                                     filter={requestFilter}
+                                    onNewRequest={() => setShowCreateTicketModal(true)}
                                     onFilterChange={(newFilter) => {
                                         setRequestFilter(newFilter);
                                         const url = new URL(window.location.href);
@@ -831,16 +671,20 @@ const StaffDashboard = () => {
                                     }}
                                 />
                             )}
-                            {activeTab === 'create_request' && property && user && (
-                                <TenantTicketingDashboard
-                                    propertyId={property.id}
-                                    organizationId={property.organization_id || ''}
-                                    user={{ id: user.id, full_name: user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Staff' }}
-                                    propertyName={property.name}
-                                    isStaff={true}
-                                    userRole={userRole}
-                                    showInternalToggle={userRole !== 'Client' && userRole?.toLowerCase() !== 'tenant'}
-                                />
+                            {activeTab === 'create_request' && (
+                                <div className="flex flex-col items-center justify-center p-8 sm:p-12 text-center bg-card border border-border rounded-2xl max-w-lg mx-auto my-8 space-y-4 shadow-sm">
+                                    <div className="w-14 h-14 bg-primary/10 text-primary rounded-2xl flex items-center justify-center mx-auto">
+                                        <Plus className="w-7 h-7" />
+                                    </div>
+                                    <h3 className="text-lg font-bold text-text-primary">Create New Service Request</h3>
+                                    <p className="text-xs text-text-secondary">Open the ticket creation popup to quickly raise and assign requests without full page refresh.</p>
+                                    <button
+                                        onClick={() => setShowCreateTicketModal(true)}
+                                        className="px-6 py-3 bg-primary text-text-inverse font-bold text-xs uppercase tracking-wider rounded-xl shadow-md hover:opacity-95 transition-all flex items-center gap-2"
+                                    >
+                                        <Plus className="w-4 h-4" /> Open Request Form
+                                    </button>
+                                </div>
                             )}
                             {activeTab === 'flow-map' && (
                                 <TicketFlowMap propertyId={propertyId} />
@@ -864,6 +708,15 @@ const StaffDashboard = () => {
                             )}
                             {activeTab === 'checklist' && property && (
                                 <SOPDashboard propertyId={property.id} />
+                            )}
+                            {activeTab === 'ppm' && property && (
+                                <PPMCalendar
+                                    organizationId={property.organization_id || ''}
+                                    propertyId={property.id}
+                                    properties={[{ id: property.id, name: property.name }]}
+                                    readOnly={false}
+                                    allowUpload={false}
+                                />
                             )}
                             {activeTab === 'assets' && property && (
                                 <AssetsModule
@@ -891,83 +744,84 @@ const StaffDashboard = () => {
                                                 />
                                             </div>
 
-                                            {/* User Avatar */}
-                                            <div className="w-24 h-24 bg-white/10 rounded-full flex items-center justify-center border-4 border-white/20 mb-4 overflow-hidden">
-                                                {user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url ? (
-                                                    <Image
-                                                        src={user.user_metadata.user_photo_url || user.user_metadata.avatar_url}
-                                                        alt="Profile"
-                                                        width={96}
-                                                        height={96}
-                                                        className="w-full h-full object-cover"
-                                                    />
-                                                ) : (
-                                                    <span className="text-4xl font-black text-white">
-                                                        {user?.user_metadata?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || 'U'}
-                                                    </span>
-                                                )}
+
+                                                {/* User Avatar */}
+                                                <div className="w-24 h-24 bg-white/10 rounded-full flex items-center justify-center border-4 border-white/20 mb-4 overflow-hidden">
+                                                    {user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url ? (
+                                                        <Image
+                                                            src={user.user_metadata.user_photo_url || user.user_metadata.avatar_url}
+                                                            alt="Profile"
+                                                            width={96}
+                                                            height={96}
+                                                            className="w-full h-full object-cover"
+                                                        />
+                                                    ) : (
+                                                        <span className="text-4xl font-black text-white">
+                                                            {user?.user_metadata?.full_name?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || 'U'}
+                                                        </span>
+                                                    )}
+                                                </div>
+
+                                                {/* Role Badge */}
+                                                <span className="px-4 py-1.5 bg-primary text-text-inverse rounded-full text-xs font-black uppercase tracking-wider">
+                                                    {userRole}
+                                                </span>
                                             </div>
 
-                                            {/* Role Badge */}
-                                            <span className="px-4 py-1.5 bg-primary text-text-inverse rounded-full text-xs font-black uppercase tracking-wider">
-                                                {userRole}
-                                            </span>
-                                        </div>
+                                            {/* Card Body with User Info */}
+                                            <div className="p-8 space-y-6">
+                                                <div className="space-y-4">
+                                                    <div className="flex justify-between items-center py-3 border-b border-slate-100">
+                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Full Name</span>
+                                                        <span className="text-sm font-bold text-slate-900">
+                                                            {user?.user_metadata?.full_name || 'Not Set'}
+                                                        </span>
+                                                    </div>
 
-                                        {/* Card Body with User Info */}
-                                        <div className="p-8 space-y-6">
-                                            <div className="space-y-4">
-                                                <div className="flex justify-between items-center py-3 border-b border-slate-100">
-                                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Full Name</span>
-                                                    <span className="text-sm font-bold text-slate-900">
-                                                        {user?.user_metadata?.full_name || 'Not Set'}
-                                                    </span>
-                                                </div>
+                                                    <div className="flex justify-between items-center py-3 border-b border-slate-100">
+                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Phone</span>
+                                                        <span className="text-sm font-bold text-slate-900">
+                                                            {user?.user_metadata?.phone || 'Not Set'}
+                                                        </span>
+                                                    </div>
 
-                                                <div className="flex justify-between items-center py-3 border-b border-slate-100">
-                                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Phone</span>
-                                                    <span className="text-sm font-bold text-slate-900">
-                                                        {user?.user_metadata?.phone || 'Not Set'}
-                                                    </span>
-                                                </div>
+                                                    <div className="flex justify-between items-center py-3 border-b border-slate-100">
+                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Email</span>
+                                                        <span className="text-sm font-medium text-slate-700">
+                                                            {user?.email || 'Not Set'}
+                                                        </span>
+                                                    </div>
 
-                                                <div className="flex justify-between items-center py-3 border-b border-slate-100">
-                                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Email</span>
-                                                    <span className="text-sm font-medium text-slate-700">
-                                                        {user?.email || 'Not Set'}
-                                                    </span>
-                                                </div>
+                                                    <div className="flex justify-between items-center py-3 border-b border-slate-100">
+                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Property</span>
+                                                        <span className="text-sm font-bold text-slate-900">
+                                                            {property?.name || 'Not Assigned'}
+                                                        </span>
+                                                    </div>
 
-                                                <div className="flex justify-between items-center py-3 border-b border-slate-100">
-                                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Property</span>
-                                                    <span className="text-sm font-bold text-slate-900">
-                                                        {property?.name || 'Not Assigned'}
-                                                    </span>
+                                                    <div className="flex justify-between items-center py-3">
+                                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Work Email</span>
+                                                        <span className="text-xs font-medium text-primary">
+                                                            {user?.email}
+                                                        </span>
+                                                    </div>
+                                                    <button
+                                                        onClick={() => setShowUniversalScanner(true)}
+                                                        className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-primary text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:opacity-95 shadow-lg shadow-primary/20 transition-all mt-6"
+                                                    >
+                                                        <Scan className="w-4 h-4" />
+                                                        Scan Stock Item
+                                                    </button>
                                                 </div>
-
-                                                <div className="flex justify-between items-center py-3">
-                                                    <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Work Email</span>
-                                                    <span className="text-xs font-medium text-primary">
-                                                        {user?.email}
-                                                    </span>
-                                                </div>
-                                                <button
-                                                    onClick={() => setShowUniversalScanner(true)}
-                                                    className="w-full flex items-center justify-center gap-2 px-6 py-3 bg-primary text-white font-black text-[10px] uppercase tracking-widest rounded-xl hover:opacity-95 shadow-lg shadow-primary/20 transition-all mt-6"
-                                                >
-                                                    <Scan className="w-4 h-4" />
-                                                    Scan Stock Item
-                                                </button>
                                             </div>
                                         </div>
                                     </div>
-                                </div>
-                            )}
-                        </motion.div>
-                    </AnimatePresence>
+                                )}
+                            </motion.div>
+                        </AnimatePresence>
 
-                </>)}
-</main>
+                    </>)}
+                </main>
 
                 <StockMovementModal
                     isOpen={showScannerModal}
@@ -1001,6 +855,26 @@ const StaffDashboard = () => {
                 onClose={() => setShowSignOutModal(false)}
                 onConfirm={signOut}
             />
+            {property && (
+                <TicketCreateModal
+                    isOpen={showCreateTicketModal}
+                    onClose={() => setShowCreateTicketModal(false)}
+                    propertyId={property.id}
+                    organizationId={property.organization_id || ''}
+                    showInternalToggle={true}
+                    showCriticalToggle={false}
+                    userRole={userRole}
+                    onSuccess={(ticket) => {
+                        fetchTickets();
+                        invalidateCache('tickets-');
+                        invalidateCache('spoc-dashboard-');
+                        if (typeof window !== 'undefined') {
+                            window.dispatchEvent(new CustomEvent('ticket-created', { detail: { ticket } }));
+                            window.dispatchEvent(new CustomEvent('request-created', { detail: { ticket } }));
+                        }
+                    }}
+                />
+            )}
             <ShiftToast
                 message={toast.message}
                 type={toast.type}
@@ -1227,7 +1101,7 @@ const ProjectsTab = () => (
 );
 
 // Requests Tab
-const RequestsTab = ({ activeTickets = [], completedTickets = [], onTicketClick, userId, isLoading, propertyName, userName, onEditClick, onDeleteClick, userRole = '', propertyId, onTabChange, filter = 'all', onFilterChange }: { activeTickets?: any[], completedTickets?: any[], onTicketClick?: (id: string) => void, userId: string, isLoading: boolean, propertyName?: string, userName?: string, onEditClick?: (e: React.MouseEvent, t: Ticket) => void, onDeleteClick?: (e: React.MouseEvent, id: string) => void, userRole?: string, propertyId?: string, onTabChange?: (tab: Tab) => void, filter?: 'all' | 'active' | 'completed' | 'assigned_to_me' | 'completed_by_me' | 'raised_by_me', onFilterChange?: (filter: any) => void }) => {
+const RequestsTab = ({ activeTickets = [], completedTickets = [], onTicketClick, userId, isLoading, propertyName, userName, onEditClick, onDeleteClick, userRole = '', propertyId, onTabChange, filter = 'all', onFilterChange, onNewRequest }: { activeTickets?: any[], completedTickets?: any[], onTicketClick?: (id: string) => void, userId: string, isLoading: boolean, propertyName?: string, userName?: string, onEditClick?: (e: React.MouseEvent, t: Ticket) => void, onDeleteClick?: (e: React.MouseEvent, id: string) => void, userRole?: string, propertyId?: string, onTabChange?: (tab: Tab) => void, filter?: 'all' | 'active' | 'completed' | 'assigned_to_me' | 'completed_by_me' | 'raised_by_me', onFilterChange?: (filter: any) => void, onNewRequest?: () => void }) => {
 
     const getFilteredTickets = () => {
         const uId = userId || '';
@@ -1292,6 +1166,14 @@ const RequestsTab = ({ activeTickets = [], completedTickets = [], onTicketClick,
                             <Activity className="w-4 h-4" /> <span>Live Flow Map</span>
                         </button>
                     )}
+                    {onNewRequest && (
+                        <button
+                            onClick={onNewRequest}
+                            className="flex items-center justify-center gap-1.5 px-4 py-2 bg-primary text-text-inverse text-xs font-bold rounded-xl shadow-sm hover:opacity-95 transition-all active:scale-[0.98]"
+                        >
+                            <Plus className="w-4 h-4" /> <span>New Request</span>
+                        </button>
+                    )}
                 </div>
             </div>
 
@@ -1302,14 +1184,14 @@ const RequestsTab = ({ activeTickets = [], completedTickets = [], onTicketClick,
                         {filter === 'completed' || filter === 'completed_by_me' ? <CheckCircle2 className="w-4 h-4 text-success" /> :
                             filter === 'assigned_to_me' ? <ClipboardList className="w-4 h-4 text-primary" /> :
                                 filter === 'raised_by_me' ? <UserCircle className="w-4 h-4 text-primary" /> :
-                                filter === 'active' ? <Clock className="w-4 h-4 text-info" /> :
-                                    <FolderKanban className="w-4 h-4 text-info" />
+                                    filter === 'active' ? <Clock className="w-4 h-4 text-info" /> :
+                                        <FolderKanban className="w-4 h-4 text-info" />
                         }
                         {filter === 'all' ? 'All Property Activity' :
                             filter === 'active' ? 'All Active Requests' :
                                 filter === 'assigned_to_me' ? 'Assigned To Me' :
                                     filter === 'raised_by_me' ? 'Raised By Me' :
-                                    filter === 'completed_by_me' ? 'Completed By Me' : 'All Completed Requests'}
+                                        filter === 'completed_by_me' ? 'Completed By Me' : 'All Completed Requests'}
                         <span className="ml-2 text-[10px] bg-muted px-2 py-0.5 rounded-full text-text-tertiary">{filtered.length}</span>
                     </h2>
                 </div>

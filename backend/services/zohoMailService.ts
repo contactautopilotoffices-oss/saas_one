@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { postZohoToken, zohoApps } from '@/backend/lib/mail/oauth';
 /**
  * Zoho Mail REST client for the shared purchase@ mailbox.
  *
@@ -5,6 +7,10 @@
  * ZohoMail.messages.READ. Mirrors ZohoService.getAccessToken (same refresh-token
  * flow, same data-centre pin) so both behave identically when misconfigured.
  */
+
+export class ZohoMailSendError extends Error {
+    constructor(message: string, public readonly rejected: boolean) { super(message); }
+}
 
 export interface ZohoMailMessage {
     messageId: string;
@@ -38,8 +44,11 @@ export interface ZohoMailListItem extends ZohoMailMessage {
     sizeBytes: number | null;
 }
 
+/** Caller-supplied OAuth grant for a mailbox or task connection. */
+export type ZohoMailGrant = { refreshToken: string; dc: string; clientId?: string; clientSecret?: string; legacyApps?: { clientId: string; clientSecret: string }[]; rememberClient?: (id: string) => Promise<void> };
+
 /** Where a token comes from: an env grant prefix, or a mailbox connected through the console. */
-export type MailSource = { prefix: string } | { grant: { refreshToken: string; dc: string } };
+export type MailSource = { prefix: string } | { grant: ZohoMailGrant };
 
 export interface ZohoMailAttachment {
     attachmentId: string;
@@ -187,9 +196,7 @@ export class ZohoMailService {
                     grant_type: 'refresh_token',
                 });
 
-                const res = await fetch(`https://accounts.zoho.${tld}/oauth/v2/token?${params.toString()}`, {
-                    method: 'POST',
-                });
+                const res = await postZohoToken(`https://accounts.zoho.${tld}/oauth/v2/token`, params);
 
                 const data = await res.json();
                 if (res.ok && data.access_token) {
@@ -310,7 +317,7 @@ export class ZohoMailService {
 
     static async getMessageContentWithGrant(
         messageId: string, folderId: string | null | undefined,
-        grant: { refreshToken: string; dc: string }, address?: string,
+        grant: ZohoMailGrant, address?: string,
     ): Promise<{ subject: string; content: string; fromAddress: string; rfcMessageId: string | null }> {
         const t = await this.tokenFromGrant(grant);
         return this.getMessageContentRaw(messageId, folderId, t.token, t.apiDomain, address);
@@ -328,7 +335,7 @@ export class ZohoMailService {
      */
     static async listPage(
         source: MailSource,
-        opts: { start: number; limit?: number; address?: string },
+        opts: { start: number; limit?: number; address?: string; folderId?: string },
     ): Promise<{ items: ZohoMailListItem[]; fetched: number }> {
         const { token, apiDomain } = await this.tokenFor(source);
         const address = opts.address ?? ('prefix' in source ? mailboxAddress(source.prefix) : undefined);
@@ -338,8 +345,14 @@ export class ZohoMailService {
             limit: String(Math.min(PAGE_SIZE, opts.limit ?? PAGE_SIZE)),
             includeto: 'true',
         });
+        if (opts.folderId) {
+            params.set('folderId', opts.folderId);
+            params.set('sortBy', 'date');
+            params.set('sortorder', 'false');
+        }
         const res = await fetch(`${apiDomain}/api/accounts/${acct}/messages/view?${params}`, {
             headers: { 'Authorization': `Zoho-oauthtoken ${token}` },
+            signal: opts.folderId ? AbortSignal.timeout(15_000) : undefined,
         });
         const data = await res.json().catch(() => null);
         if (!res.ok || !Array.isArray(data?.data)) {
@@ -391,30 +404,57 @@ export class ZohoMailService {
         return 'grant' in source ? this.tokenFromGrant(source.grant) : this.getAccessToken(source.prefix);
     }
 
-    /** Mint (and cache) an access token for a caller-supplied refresh token. */
-    private static async tokenFromGrant(grant: { refreshToken: string; dc: string; clientId?: string; clientSecret?: string }): Promise<{ token: string; apiDomain: string }> {
-        const cacheKey = `grant:${grant.refreshToken.slice(-12)}`;
-        const cached = tokenCache.get(cacheKey);
-        if (cached && cached.expiresAt > Date.now()) return { token: cached.token, apiDomain: cached.apiDomain };
-
-        const clientId = grant.clientId ?? process.env.ZOHO_MAIL_APP_CLIENT_ID ?? process.env.ZOHO_CLIENT_ID ?? process.env.ZOHO_MAIL_CLIENT_ID;
-        const clientSecret = grant.clientSecret ?? process.env.ZOHO_MAIL_APP_CLIENT_SECRET ?? process.env.ZOHO_CLIENT_SECRET ?? process.env.ZOHO_MAIL_CLIENT_SECRET;
-        if (!clientId || !clientSecret) throw new Error('No Zoho mail application configured (ZOHO_MAIL_APP_CLIENT_ID / _SECRET).');
-
-        const dc = (grant.dc || 'com').trim();
-        const params = new URLSearchParams({
-            refresh_token: grant.refreshToken, client_id: clientId,
-            client_secret: clientSecret, grant_type: 'refresh_token',
+    static async searchReference(source: MailSource, address: string, reference: string): Promise<ZohoMailMessage[]> {
+        if (!/^[a-z0-9][a-z0-9-]{3,63}$/i.test(reference)) throw new Error('Invalid mail search reference');
+        const { token, apiDomain } = await this.tokenFor(source);
+        const accountId = await this.accountIdFor(token, apiDomain, address);
+        const params = new URLSearchParams({ searchKey: `entire:"${reference}"`, receivedTime: String(Date.now()), limit: '20' });
+        const response = await fetch(`${apiDomain}/api/accounts/${accountId}/messages/search?${params}`, {
+            headers: { Authorization: `Zoho-oauthtoken ${token}` },
+            signal: AbortSignal.timeout(8_000),
         });
-        const res = await fetch(`https://accounts.zoho.${dc}/oauth/v2/token?${params}`, { method: 'POST' });
-        const data = await res.json().catch(() => null);
-        if (!data?.access_token) {
-            throw new Error(`Zoho refused this mailbox connection: ${data?.error ?? 'unknown'}. It may have been revoked — reconnect it from the console.`);
+        const result = await response.json().catch(() => null);
+        if (response.status === 404 && /no (records|messages)/i.test(String(result?.status?.description ?? result?.data?.errorCode ?? ''))) return [];
+        if (!response.ok || !Array.isArray(result?.data)) throw new Error(`Zoho reference search failed (HTTP ${response.status})`);
+        return (result.data as Record<string, unknown>[]).flatMap(row => {
+            const message = this.toMessage({ ...row, receivedTime: row.receivedTime ?? row.receivedtime });
+            return message ? [message] : [];
+        });
+    }
+
+    /** Mint (and cache) an access token for a caller-supplied refresh token. */
+    private static async tokenFromGrant(grant: ZohoMailGrant): Promise<{ token: string; apiDomain: string }> {
+        let apps = grant.legacyApps;
+        if (!apps && grant.clientId && grant.clientSecret) apps = [{ clientId: grant.clientId, clientSecret: grant.clientSecret }];
+        if (!apps) {
+            const configured = zohoApps();
+            const app = configured.find(a => a.prefix === 'ZOHO_MAIL_APP') ?? configured.find(a => a.prefix === 'ZOHO') ?? configured.find(a => a.prefix === 'ZOHO_MAIL');
+            apps = app ? [app] : [];
         }
-        const apiDomain = this.mailApiDomain(data.api_domain, dc, 'ZOHO_MAIL');
-        const ttlMs = Math.max(0, (Number(data.expires_in) || 3600) * 1000 - TOKEN_SAFETY_MS);
-        tokenCache.set(cacheKey, { token: data.access_token, apiDomain, expiresAt: Date.now() + ttlMs });
-        return { token: data.access_token, apiDomain };
+        const dc = grant.dc || 'com';
+        const fingerprint = createHash('sha256').update(grant.refreshToken).digest('hex');
+        for (const [index, app] of apps.entries()) {
+            const cacheKey = ['grant', dc, app.clientId, fingerprint].join(':');
+            const cached = tokenCache.get(cacheKey);
+            if (cached && cached.expiresAt > Date.now()) {
+                await grant.rememberClient?.(app.clientId);
+                return { token: cached.token, apiDomain: cached.apiDomain };
+            }
+            const form = new URLSearchParams({ refresh_token: grant.refreshToken, client_id: app.clientId,
+                client_secret: app.clientSecret, grant_type: 'refresh_token' });
+            const res = await postZohoToken('https://accounts.zoho.' + dc + '/oauth/v2/token', form);
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.access_token) {
+                const apiDomain = this.mailApiDomain(data.api_domain, dc, 'ZOHO_MAIL');
+                const ttlMs = Math.max(0, (Number(data.expires_in) || 3600) * 1000 - TOKEN_SAFETY_MS);
+                tokenCache.set(cacheKey, { token: data.access_token, apiDomain, expiresAt: Date.now() + ttlMs });
+                await grant.rememberClient?.(app.clientId);
+                return { token: data.access_token, apiDomain };
+            }
+            if (res.status < 500 && res.status !== 429 && index + 1 < apps.length && ['invalid_client', 'invalid_code', 'invalid_grant', 'invalid_client_secret'].includes(data?.error)) continue;
+            throw new Error('Zoho refused the mailbox refresh. Check the connection and retry.');
+        }
+        throw new Error('Configure the OAuth application that issued this mailbox connection.');
     }
 
     /**
@@ -457,7 +497,7 @@ export class ZohoMailService {
     }
 
     /** Addresses reachable on a caller-supplied grant — a console connection. */
-    static async listAddressesWithGrant(grant: { refreshToken: string; dc: string }): Promise<string[]> {
+    static async listAddressesWithGrant(grant: ZohoMailGrant): Promise<string[]> {
         const t = await this.tokenFromGrant(grant);
         const res = await fetch(`${t.apiDomain}/api/accounts`, { headers: { 'Authorization': `Zoho-oauthtoken ${t.token}` } });
         const data = await res.json().catch(() => null);
@@ -603,6 +643,46 @@ export class ZohoMailService {
         return this.getMessageContentRaw(messageId, folderId, token, apiDomain, address);
     }
 
+    /** A single reviewed message; no automatic retry after the provider may have accepted it. */
+    static async sendMessageWithGrant(
+        grant: ZohoMailGrant,
+        input: { from: string; to: string; subject: string; body: string; replyMessageId?: string; html?: boolean; attachments?: {filename:string;content:Buffer;contentType?:string}[] },
+    ): Promise<{ messageId: string | null; threadId: string | null }> {
+        let token: string; let apiDomain: string; let acct: string;
+        try {
+            ({ token, apiDomain } = await this.tokenFromGrant(grant));
+            acct = await this.accountIdFor(token, apiDomain, input.from);
+        } catch { throw new ZohoMailSendError('Reconnect this mailbox with permission to send email.', true); }
+        const attachments: {storeName:string;attachmentName:string;attachmentPath:string}[]=[];
+        for(const file of input.attachments??[]){
+            const form=new FormData();form.append('attach',new Blob([new Uint8Array(file.content)],{type:file.contentType||'application/octet-stream'}),file.filename);
+            const uploaded=await fetch(`${apiDomain}/api/accounts/${acct}/messages/attachments?uploadType=multipart`,{method:'POST',headers:{Authorization:`Zoho-oauthtoken ${token}`},body:form,redirect:'error',signal:AbortSignal.timeout(25000)});
+            const payload=await uploaded.json().catch(()=>null);
+            if(!uploaded.ok||!Array.isArray(payload?.data)||payload.data.length!==1||!payload.data[0].storeName||!payload.data[0].attachmentPath||!payload.data[0].attachmentName)throw new ZohoMailSendError('Attachment upload failed; email was not sent.',true);
+            attachments.push(payload.data[0]);
+        }
+        const suffix = input.replyMessageId ? `/${encodeURIComponent(input.replyMessageId)}` : '';
+        let res: Response;
+        try {
+            res = await fetch(`${apiDomain}/api/accounts/${acct}/messages${suffix}`, {
+                method: 'POST', signal: AbortSignal.timeout(25_000), redirect: 'error',
+                headers: { Authorization: `Zoho-oauthtoken ${token}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ fromAddress: input.from, toAddress: input.to, subject: input.subject, content: input.body,
+                    mailFormat: input.html?'html':'plaintext', encoding: 'UTF-8', attachments, ...(input.replyMessageId ? { action: 'reply' } : {}) }),
+            });
+        } catch { throw new ZohoMailSendError('Zoho did not confirm the send. Check Sent in Zoho before trying again.', false); }
+        const data = await res.json().catch(() => null);
+        const code = Number(data?.status?.code ?? res.status);
+        const acknowledged = Number(data?.status?.code) === 200 || Boolean(data?.data?.messageId || data?.data?.[0]?.messageId);
+        if (!res.ok || !data || code >= 400 || !acknowledged) {
+            const rejected = (code >= 400 && code < 500 && code !== 408) || (res.status >= 400 && res.status < 500 && res.status !== 408);
+            throw new ZohoMailSendError(rejected ? 'Zoho refused this email. Check the address and sending permission, then retry.'
+                : 'Zoho did not confirm the send. Check Sent in Zoho before trying again.', rejected);
+        }
+        const sent = Array.isArray(data.data) ? data.data[0] : data.data;
+        return { messageId: sent?.messageId ? String(sent.messageId) : null, threadId: sent?.threadId ? String(sent.threadId) : null };
+    }
+
     private static async getMessageContentRaw(
         messageId: string,
         folderId: string | null | undefined,
@@ -648,12 +728,13 @@ export class ZohoMailService {
     /** Same listing on a console-connected mailbox — no env prefix to name. */
     static async listAttachmentsWithGrant(
         messageId: string,
-        grant: { refreshToken: string; dc: string },
+        grant: ZohoMailGrant,
         address?: string,
+        folderId?: string,
     ): Promise<ZohoMailAttachment[]> {
         const t = await this.tokenFromGrant(grant);
         const acct = await this.accountIdFor(t.token, t.apiDomain, address);
-        return this.listAttachmentsRaw(messageId, acct, t.token, t.apiDomain);
+        return this.listAttachmentsRaw(messageId, acct, t.token, t.apiDomain, folderId);
     }
 
     private static async listAttachmentsRaw(
@@ -661,23 +742,29 @@ export class ZohoMailService {
         acct: string,
         token: string,
         apiDomain: string,
+        folderId?: string,
     ): Promise<ZohoMailAttachment[]> {
-        const res = await fetch(`${apiDomain}/api/accounts/${acct}/messages/${messageId}/attachmentInfo`, {
+        const folder = folderId ? `/folders/${encodeURIComponent(folderId)}` : '';
+        const res = await fetch(`${apiDomain}/api/accounts/${acct}${folder}/messages/${encodeURIComponent(messageId)}/${folderId ? 'attachmentinfo' : 'attachmentInfo'}`, {
             headers: { 'Authorization': `Zoho-oauthtoken ${token}` },
+            signal: folderId ? AbortSignal.timeout(15_000) : undefined,
         });
         const data = await res.json().catch(() => null);
 
-        if (!res.ok) {
+        if (!res.ok || (folderId && Number(data?.status?.code) >= 400)) {
             // A message with no attachments answers 404/"no records" — that is an empty
             // list, not a failure worth aborting the sync for.
-            if (res.status === 404 || data?.status?.code === 404) return [];
+            if (!folderId && (res.status === 404 || data?.status?.code === 404)) return [];
             console.error('Zoho Mail Attachment Info Error:', data);
             throw new Error(data?.data?.errorCode || data?.status?.description || 'Failed to list attachments from Zoho Mail');
         }
 
         // attachmentInfo wraps the list in `data.ATTACHMENTS` on some tenants and in
         // `data` directly on others — accept both.
-        const raw: any[] = Array.isArray(data?.data?.ATTACHMENTS)
+        if (folderId && !Array.isArray(data?.data?.attachments) && !Array.isArray(data?.data?.ATTACHMENTS) && !Array.isArray(data?.data)) {
+            throw new Error('Zoho returned unreadable attachment details. Retry this preview.');
+        }
+        const raw: Array<Record<string, unknown>> = Array.isArray(data?.data?.attachments) ? data.data.attachments : Array.isArray(data?.data?.ATTACHMENTS)
             ? data.data.ATTACHMENTS
             : Array.isArray(data?.data) ? data.data : [];
         return raw.map(a => ({
@@ -704,12 +791,13 @@ export class ZohoMailService {
     static async downloadAttachmentWithGrant(
         messageId: string,
         attachmentId: string,
-        grant: { refreshToken: string; dc: string },
+        grant: ZohoMailGrant,
         address?: string,
+        options?: { folderId: string; maxBytes: number },
     ): Promise<Buffer> {
         const t = await this.tokenFromGrant(grant);
         const acct = await this.accountIdFor(t.token, t.apiDomain, address);
-        return this.downloadAttachmentRaw(messageId, attachmentId, acct, t.token, t.apiDomain);
+        return this.downloadAttachmentRaw(messageId, attachmentId, acct, t.token, t.apiDomain, options);
     }
 
     private static async downloadAttachmentRaw(
@@ -718,16 +806,33 @@ export class ZohoMailService {
         acct: string,
         token: string,
         apiDomain: string,
+        options?: { folderId: string; maxBytes: number },
     ): Promise<Buffer> {
-        const res = await fetch(`${apiDomain}/api/accounts/${acct}/messages/${messageId}/attachments/${attachmentId}`, {
+        const folder = options ? `/folders/${encodeURIComponent(options.folderId)}` : '';
+        const res = await fetch(`${apiDomain}/api/accounts/${acct}${folder}/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`, {
             headers: { 'Authorization': `Zoho-oauthtoken ${token}` },
+            signal: options ? AbortSignal.timeout(20_000) : undefined,
         });
         if (!res.ok) {
             const data = await res.text().catch(() => '');
             console.error('Zoho Mail Attachment Download Error:', res.status, data.slice(0, 500));
             throw new Error(`Failed to download attachment from Zoho Mail (HTTP ${res.status})`);
         }
-        return Buffer.from(await res.arrayBuffer());
+        if (!options) return Buffer.from(await res.arrayBuffer());
+        if (!res.body) throw new Error('Zoho returned an empty attachment');
+        const reader = res.body.getReader();
+        const chunks: Buffer[] = [];
+        let size = 0;
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                size += value.byteLength;
+                if (size > options.maxBytes) throw new Error('Attachment exceeds the resume size limit');
+                chunks.push(Buffer.from(value));
+            }
+        } finally { await reader.cancel().catch(() => undefined); }
+        return Buffer.concat(chunks);
     }
 
     /**

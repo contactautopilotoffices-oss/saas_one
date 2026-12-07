@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { guardProperty } from '@/backend/lib/auth/callerAccess';
+import { ensureCity } from '@/backend/lib/cities';
 
 /**
  * GET /api/properties/[propertyId]
@@ -48,9 +49,19 @@ export async function PATCH(
 
     try {
         const body = await request.json();
+        const updates: Record<string, any> = { ...body };
+        if ('city' in body) {
+            const resolvedCity = await ensureCity(body.city);
+            updates.city = resolvedCity?.name ?? (body.city?.trim() || null);
+            if (resolvedCity) {
+                updates.city_id = resolvedCity.id;
+            } else if (!updates.city && 'city_id' in body) {
+                updates.city_id = null;
+            }
+        }
         const { data: property, error } = await supabaseAdmin
             .from('properties')
-            .update(body)
+            .update(updates)
             .eq('id', propertyId)
             .select()
             .single();

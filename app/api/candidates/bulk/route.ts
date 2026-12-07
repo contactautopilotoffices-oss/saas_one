@@ -21,7 +21,7 @@ const MAX_IDS = 1000;
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, body.action === "purge" ? "remove_data" : "hr");
   if (auth.error) return auth.error;
   const limited = rateLimited("danger", auth.user.id, DANGER_RATE_LIMIT);
   if (limited) return limited;
@@ -53,8 +53,9 @@ export async function POST(request: Request) {
       const f = filter as Record<string, unknown>;
       const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
       const sheetId = str(f.sheetId);
-      if (sheetId && sheetId !== "manual" && !UUID.test(sheetId)) return NextResponse.json({ error: "Invalid sheetId" }, { status: 400 });
-      target = await matchingRecordIds(auth.admin, auth.orgId, { q: str(f.q), status: str(f.status), sheetId }, MAX_BULK_RECORDS);
+      if (sheetId && sheetId !== "manual" && sheetId !== "resume" && !UUID.test(sheetId)) return NextResponse.json({ error: "Invalid sheetId" }, { status: 400 });
+      const blacklisted = f.blacklisted === "only" || f.blacklisted === "hide" ? f.blacklisted : "all";
+      target = await matchingRecordIds(auth.admin, auth.orgId, { q: str(f.q), status: str(f.status), sheetId, blacklisted }, MAX_BULK_RECORDS);
     }
     const records = target?.length ? await deleteRecords(auth.admin, auth.orgId, auth.user.id, target) : 0;
     const result: BulkResponse = { records, people: 0 };

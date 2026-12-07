@@ -10,7 +10,7 @@ import { TaskMessageRouter } from '@/task-manager/TaskMessageRouter';
 import { TaskIdempotencyService } from '@/task-manager/TaskIdempotencyService';
 import { claimTaskImport } from '@/task-manager/TaskImportInbound';
 import { scheduleShadow } from '@/task-manager/brain/shadow';
-import { claimSmartChat } from '@/task-manager/brain/live';
+import { bodyWithText, claimSmartChat } from '@/task-manager/brain/live';
 import { claimVoiceNote } from '@/task-manager/voice/VoiceIntake';
 import { markRoute, markReplied, recordInbound } from '@/task-manager/InboundLedger';
 import { apologiseAfterCrash } from '@/task-manager/NeverSilentWatchdog';
@@ -20,6 +20,7 @@ import { isExplicitTaskCommand, isDirectBookingRequest } from '@/backend/lib/wha
 import { claimAiLayerWhatsApp } from '@/backend/lib/aiLayer/whatsappLive';
 import { claimBrainWhatsApp } from '@/backend/lib/aiLayer/brain/channels/whatsappLive';
 import { claimTicketReply } from '@/backend/lib/whatsapp/ticketReply';
+import { claimAbmReply } from '@/backend/lib/crm/abmInboundReply';
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
@@ -76,6 +77,12 @@ export async function POST(req: NextRequest) {
     // Ticket replies: a swipe-reply to a ticket notification belongs to that ticket, so it is taken before any bot can read
     // it as a new ticket or a task. Anything that is not a swipe on one of those messages carries on below exactly as before.
     if ((await claimTicketReply(body)).handled) return NextResponse.json({ success: true, routedTo: 'TICKET_REPLY' });
+    // An ABM prospect answering their outreach. Claimed only when the number
+    // is a lead in a live sequence, so a staff message is untouched; AiSensy
+    // allows one webhook per project, which is why this lives here rather
+    // than on a hook of its own.
+    const abmReply = await claimAbmReply(body);
+    if (abmReply.handled) return NextResponse.json({ success: true, routedTo: 'ABM_REPLY', intent: abmReply.intent });
     // Voice notes (switch VOICE_NOTES_ENABLED, OFF by default → returns at once, nothing loaded). A voice note is turned into
     // tidy text in the background. A YES to "🎙️ I heard …" carries on below as that text, exactly as if it had been typed.
     const voice = await claimVoiceNote(body);
@@ -134,6 +141,11 @@ export async function POST(req: NextRequest) {
     // Group 3 (2026-10-13): a caption-less photo the person said is for a facility issue ("ticket") → carry on with THAT
     // photo, exactly as if it had just arrived, so the facility assistant handles it as before.
     if (taskImport.rewrite) { body = taskImport.rewrite; input = normalizeInbound(body); }
+    // 2026-11-18: the brain read several quick messages as one batch and passed them on: the bots below answer ALL of
+    // them as one message, and Smart chat must not batch them again (they are already claimed). Applied AFTER the task
+    // importer, which reads any text of two or more lines as a task list (the same order as Smart chat's own batches).
+    const brainBatched = !!brain.rewriteText && !!input;
+    if (brainBatched && input) { body = bodyWithText(body, input.phone, input.messageId, brain.rewriteText!); input = normalizeInbound(body); }
 
     // AI Action Layer on WhatsApp (docs/AI_ACTION_LAYER_PLAN.md). Owner 2026-11-04: for the people an org super admin
     // switched the AI on for, it reads the message FIRST (before Smart chat). It answers tickets / meter readings / its own
@@ -156,7 +168,9 @@ export async function POST(req: NextRequest) {
     // Batching (2026-11-02): several messages sent back to back are answered ONCE, by the newest message's webhook; the earlier
     // ones come back handled with nothing to do. A batch that is not Smart chat's (only greetings, a ticket request) comes
     // back with `rewrite` = their words, and the code below carries on with that, as for a confirmed voice note.
-    const smartChat = await claimSmartChat(body);
+    // 2026-11-18: with the task assistant as the brain's task engine, the brain listens to its reply (never changes it).
+    const smartOpts = { ...(brainBatched ? { noBatch: true } : {}), ...(!brain.handled && brain.onTaskReply ? { onReply: brain.onTaskReply } : {}) };
+    const smartChat = Object.keys(smartOpts).length ? await claimSmartChat(body, undefined, smartOpts) : await claimSmartChat(body);
     if (smartChat.handled) {
         if (smartChat.background) {
             await markRoute(input?.messageId, 'smart_chat', input?.phone, input?.text);

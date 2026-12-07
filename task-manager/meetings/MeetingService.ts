@@ -1,3 +1,4 @@
+import { randomBytes, randomUUID } from 'crypto';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { TaskDatabaseService } from '../TaskDatabaseService';
 import { isMissingSchema } from '../TaskLinks';
@@ -9,6 +10,8 @@ import { todayIST, isUuid } from '../WorkspaceService';
 import { buildPeople, extractMeeting, isClockTime, isRealDate, type MeetingSummary } from './MeetingExtractor';
 import { SPACE_DEPARTMENT, canSee, type MeetingSpace } from './visibility';
 import { MEETING_NOTES_CAMPAIGN, notesParams, notesPreview } from './meetingNotesMessage';
+import { MEETING_LINK_CAMPAIGN, linkEmailHtml, linkEmailSubject, linkParams, linkPreview, meetingWhenLabel } from './meetingLinkMessage';
+import { EmailService } from '@/backend/services/EmailService';
 import { TaskMessagingService } from '../TaskMessagingService';
 import {
     SARVAM_MAX_FILES, baseMime, checkSarvamJob, meetingAudioExtension, startSarvamJob, transcribeWithWhisper,
@@ -18,6 +21,8 @@ import { TaskAccessService } from '../TaskAccessService';
 import { health as voiceHealth, identify as voiceIdentify, voiceIdConfig, VOICEPRINT_DIM } from '../voice/VoiceIdClient';
 import { applyNames, segmentsFor, voiceLabels } from './MeetingSpeakers';
 import { mergeCapture, missingFromCapture, reportedSegments, type Capture } from './capture';
+import { OnlineMeetingService } from './OnlineMeetingService';
+import { meetingLinkPath, normalizeExternalContacts, onlineSetupGaps, parseScheduledFor, roomNameFor, type ExternalContact, type MeetingKind, type OnlineState } from './online';
 
 /**
  * Meeting Notes → Tasks (owner 2026-10-29). The Tech dashboard's "Meetings" tab.
@@ -45,7 +50,8 @@ export class MeetingError extends Error {
     }
 }
 
-export type MeetingStatus = 'recording' | 'uploaded' | 'transcribing' | 'identifying' | 'extracting' | 'ready' | 'failed' | 'discarded';
+// Owner 2026-11-18: 'scheduled' and 'live' are online meetings before and during the call (see ./online.ts)
+export type MeetingStatus = 'scheduled' | 'live' | 'recording' | 'uploaded' | 'transcribing' | 'identifying' | 'extracting' | 'ready' | 'failed' | 'discarded';
 // LiveVoice ID (2026-11-03): 'identifying' = naming who spoke from the voices people set up, while the audio still exists
 export const PROCESSING: readonly MeetingStatus[] = ['uploaded', 'transcribing', 'identifying', 'extracting'];
 
@@ -59,6 +65,10 @@ interface MeetingRow {
     workspace?: MeetingSpace;
     /** Owner 2026-11-13: what the recording phone reported (absent before migration 20261113000001) */
     capture?: Capture | null;
+    /** Owner 2026-11-18: online meetings (absent before migration 20261118000001 = 'room') */
+    kind?: MeetingKind | null; scheduled_for?: string | null; online?: OnlineState | null;
+    /** Owner 2026-11-19: 'interview' for Recruitment interviews (absent before 20261119000002) */
+    purpose?: 'interview' | null;
 }
 /** The phone's account of the recording (heartbeats) lives in ./capture.ts. */
 export type { Capture };
@@ -184,13 +194,20 @@ export class MeetingService {
 
     static async list(userId: string, space: MeetingSpace) {
         await this.sweep().catch(err => console.warn('[MeetingService] sweep failed:', err instanceof Error ? err.message : err));
-        const { data, error } = await supabaseAdmin.from('meeting_notes')
-            .select('id, title, meeting_date, created_by, attendee_ids, extra_names, confidential, status, error, duration_seconds, created_at')
-            .eq('workspace', space)
-            .neq('status', 'discarded').or(`confidential.eq.false,created_by.eq.${userId}`)
-            .order('created_at', { ascending: false }).limit(60);
+        const BASE = 'id, title, meeting_date, created_by, attendee_ids, extra_names, confidential, status, error, duration_seconds, created_at';
+        const query = (cols: string, hideInterviews = true) => {
+            let q = supabaseAdmin.from('meeting_notes').select(cols).eq('workspace', space);
+            // Owner 2026-11-19: interviews made from Recruitment live there only ("hide it"; column from migration 20261119000002)
+            if (hideInterviews) q = q.is('purpose', null);
+            return q.neq('status', 'discarded').or(`confidential.eq.false,created_by.eq.${userId}`)
+                .order('created_at', { ascending: false }).limit(60);
+        };
+        // Owner 2026-11-18: online meetings carry their kind and planned time (columns from migration 20261118000001)
+        let { data, error } = await query(`${BASE}, kind, scheduled_for`);
+        if (error && isMissingSchema(error)) ({ data, error } = await query(`${BASE}, kind, scheduled_for`, false));
+        if (error && isMissingSchema(error)) ({ data, error } = await query(BASE, false));
         if (error) dbFail(error, 'Could not load meetings');
-        const rows = (data ?? []) as Array<Pick<MeetingRow, 'id' | 'title' | 'meeting_date' | 'created_by' | 'attendee_ids' | 'extra_names' | 'confidential' | 'status' | 'error' | 'duration_seconds' | 'created_at'>>;
+        const rows = (data ?? []) as unknown as Array<Pick<MeetingRow, 'id' | 'title' | 'meeting_date' | 'created_by' | 'attendee_ids' | 'extra_names' | 'confidential' | 'status' | 'error' | 'duration_seconds' | 'created_at' | 'kind' | 'scheduled_for'>>;
         const ids = rows.map(r => r.id);
         const [tasksRes, namesRes] = await Promise.all([
             ids.length ? supabaseAdmin.from('meeting_note_tasks').select('meeting_id, status').in('meeting_id', ids).neq('status', 'deleted') : Promise.resolve({ data: [], error: null }),
@@ -209,6 +226,7 @@ export class MeetingService {
             durationSeconds: r.duration_seconds, createdAt: r.created_at, createdByName: nameOf.get(r.created_by) || 'Someone', mine: r.created_by === userId,
             peopleCount: (r.attendee_ids?.length ?? 0) + (r.extra_names?.length ?? 0),
             tasks: counts.get(r.id) ?? { total: 0, sent: 0 },
+            kind: (r.kind ?? 'room') as MeetingKind, scheduledFor: r.scheduled_for ?? null,
         }));
     }
 
@@ -271,6 +289,22 @@ export class MeetingService {
                 // Time on the clock so far (the recorder continues from here after "Continue recording")
                 elapsedSeconds: capture.elapsedSeconds ?? 0,
                 segments: Object.keys(capture.segments ?? {}).length,
+            } : null,
+            // Owner 2026-11-18: online meetings — the link and the call's times (the video is never recorded)
+            // Owner 2026-11-19: false when "Find tasks in this meeting" was unticked
+            findTasks: m.llm?.findTasks !== false,
+            kind: (m.kind ?? 'room') as MeetingKind,
+            scheduledFor: m.scheduled_for ?? null,
+            online: m.kind === 'online' ? {
+                // Owner 2026-11-18: one link for everyone (team straight in, others wait to be let in)
+                joinPath: meetingLinkPath(m.id, m.online?.guestToken),
+                startedAt: m.online?.startedAt ?? null, endedAt: m.online?.endedAt ?? null,
+                problem: m.online?.problem ?? null, joinedCount: m.online?.joined?.length ?? 0,
+                // Stage 2: the guest link and who asked to join through it (never a guest's own key)
+                guests: OnlineMeetingService.guestsView(m),
+                externalContacts: m.online?.externalContacts ?? [],
+                linkSentAt: m.online?.linkSentAt ?? null,
+                linkSentCount: m.online?.linkSentCount ?? null,
             } : null,
         };
     }
@@ -340,17 +374,41 @@ export class MeetingService {
 
     // ── recording ─────────────────────────────────────────────────────────────
 
-    static async create(userId: string, input: { title?: unknown; attendeeIds?: unknown; extraNames?: unknown; confidential?: unknown }, space: MeetingSpace) {
+    /**
+     * Owner 2026-11-18: `kind` 'online' makes a video call with its own link instead of a phone recording; it may be
+     * planned for later (`scheduledFor`, an ISO date-time). It starts as 'scheduled' and goes live when someone joins.
+     */
+    static async create(userId: string, input: { title?: unknown; attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown; confidential?: unknown; kind?: unknown; scheduledFor?: unknown; findTasks?: unknown; purpose?: unknown }, space: MeetingSpace, interviewOrgId?: string) {
         const title = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
         if (title.length < 1 || title.length > 150) throw new MeetingError(400, 'Give the meeting a name (up to 150 characters).');
-        const { attendeeIds, extraNames } = await this.checkPeople(input);
-        const { data, error } = await supabaseAdmin.from('meeting_notes').insert({
-            title, created_by: userId, attendee_ids: attendeeIds, extra_names: extraNames, confidential: input.confidential === true,
-            meeting_date: todayIST(), status: 'recording', workspace: space,
-        }).select('id').single();
+        const online = input.kind === 'online';
+        let scheduledFor: string | null = null;
+        if (online) {
+            const gaps = onlineSetupGaps();
+            if (gaps.length) throw new MeetingError(503, `Online meetings are not set up yet. ${gaps.join(' ')}`, 'NOT_READY');
+            try { scheduledFor = parseScheduledFor(input.scheduledFor); } catch (e) { throw new MeetingError(400, e instanceof Error ? e.message : 'The meeting time is not valid.'); }
+        }
+        const { attendeeIds, extraNames, externalContacts } = await this.checkPeople(input, undefined, interviewOrgId);
+        // The meeting's date is the planned day (India time) when it is scheduled, else today
+        const meetingDate = scheduledFor ? new Date(Date.parse(scheduledFor) + 330 * 60_000).toISOString().slice(0, 10) : todayIST();
+        const id = randomUUID();
+        // Owner 2026-11-18: the meeting's one link — a secret nobody can guess, made with the meeting
+        const linkSecret = online ? randomBytes(24).toString('base64url') : null;
+        const row = {
+            id, title, created_by: userId, attendee_ids: attendeeIds, extra_names: extraNames, confidential: input.confidential === true,
+            meeting_date: meetingDate, status: online ? 'scheduled' : 'recording', workspace: space,
+            // Owner 2026-11-19: "Find tasks in this meeting" (ticked by default); kept in `llm`, which the notes step keeps
+            ...(input.findTasks === false ? { llm: { findTasks: false } } : {}),
+            ...(online ? { kind: 'online', scheduled_for: scheduledFor, online: { room: roomNameFor(id), guestToken: linkSecret, ...(externalContacts.length ? { externalContacts } : {}) } satisfies OnlineState } : {}),
+        };
+        // Owner 2026-11-19: an interview made from Recruitment is not listed in the Meeting Assistant (`purpose`,
+        // migration 20261119000002; before it, the meeting is made without it and shows in the list as before)
+        const insert = (values: Record<string, unknown>) => supabaseAdmin.from('meeting_notes').insert(values).select('id').single();
+        let { data, error } = await insert(input.purpose === 'interview' ? { ...row, purpose: 'interview' } : row);
+        if (error && input.purpose === 'interview' && isMissingSchema(error)) ({ data, error } = await insert(row));
         if (error || !data) dbFail(error, 'Could not start the meeting');
-        await TaskDatabaseService.logAudit({ eventType: 'meeting_created', actorId: userId, details: { meetingId: data.id, people: attendeeIds.length + extraNames.length } });
-        return { id: data.id as string };
+        await TaskDatabaseService.logAudit({ eventType: 'meeting_created', actorId: userId, details: { meetingId: data.id, people: attendeeIds.length + extraNames.length, kind: online ? 'online' : 'room' } });
+        return { id: data.id as string, joinPath: online ? meetingLinkPath(data.id as string, linkSecret) : null };
     }
 
     /** The recordings already stored for a meeting: folder s00, s01, … — one per continuous recording. */
@@ -414,6 +472,14 @@ export class MeetingService {
     static async uploadUrls(userId: string, id: string, input: { segment?: unknown; from?: unknown; count?: unknown; mimeType?: unknown }) {
         const m = await this.owned(userId, id);
         this.stillRecording(m);
+        return this.pieceUploadUrls(id, input);
+    }
+
+    /**
+     * The upload links themselves, after the caller has checked who may upload. Owner 2026-11-19: also used by an online
+     * call's recording browser (OnlineMeetingService.uploadUrls), so call pieces land exactly where phone pieces do.
+     */
+    static async pieceUploadUrls(id: string, input: { segment?: unknown; from?: unknown; count?: unknown; mimeType?: unknown }) {
         const { segment, seq: from, ext } = this.checkPieceNumbers({ segment: input.segment, seq: input.from, mimeType: input.mimeType });
         const count = Math.min(UPLOAD_URL_BATCH, Math.max(1, Number(input.count) || 1));
         const urls: Array<{ seq: number; path: string; token: string; signedUrl: string }> = [];
@@ -480,7 +546,9 @@ export class MeetingService {
     }
 
     static async discard(userId: string, id: string) {
-        await this.owned(userId, id);
+        const m = await this.owned(userId, id);
+        // Owner 2026-11-18: an online meeting's call and its sound recording are stopped too (the sound is deleted below)
+        if (m.kind === 'online') await OnlineMeetingService.cleanup(m);
         // Deleting removes the transcript and notes too; tasks already sent stay with the people
         const { error } = await supabaseAdmin.from('meeting_notes')
             .update({ status: 'discarded', transcript: null, summary: null, updated_at: new Date().toISOString() }).eq('id', id);
@@ -521,13 +589,25 @@ export class MeetingService {
     }
 
     /** The people picked for a meeting, checked the same way at creation and when changed later. */
-    private static async checkPeople(input: { attendeeIds?: unknown; extraNames?: unknown }) {
+    private static async checkPeople(
+        input: { attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown },
+        existingContacts?: ExternalContact[],
+        interviewOrgId?: string,
+    ) {
         const wanted = Array.isArray(input.attendeeIds) ? input.attendeeIds.filter(isUuid) : [];
-        const known = new Set((await this.people()).map(p => p.id));
+        const directory = interviewOrgId && wanted.length
+            ? await (await import('@/backend/lib/candidates/interviewer-directory')).directoryInterviewers(supabaseAdmin, interviewOrgId, wanted) : [];
+        const known = new Set((interviewOrgId ? directory.filter(p => !p.guest) : await this.people()).map(p => p.id));
         const attendeeIds = [...new Set(wanted.filter(id => known.has(id)))];
-        const extraNames = [...new Set((Array.isArray(input.extraNames) ? input.extraNames : [])
+        const extraNames = [...new Set([...(Array.isArray(input.extraNames) ? input.extraNames : []), ...directory.filter(p => p.guest).map(p => p.name)]
             .map(n => (typeof n === 'string' ? n.replace(/\s+/g, ' ').trim() : '')).filter(n => n.length >= 1 && n.length <= 80))].slice(0, 30);
-        return { attendeeIds, extraNames };
+        let externalContacts: ExternalContact[] = [];
+        try {
+            externalContacts = normalizeExternalContacts(extraNames, input.extraContacts, existingContacts);
+        } catch (e) {
+            throw new MeetingError(400, e instanceof Error ? e.message : 'Check the external guest phone or email.');
+        }
+        return { attendeeIds, extraNames, externalContacts };
     }
 
     /**
@@ -535,16 +615,27 @@ export class MeetingService {
      * can open the meeting, like rename. While recording, the new names reach the speech service and the notes as
      * usual; after the notes exist, "rewrite_notes" writes them again with the new people.
      */
-    static async updateAttendees(userId: string, id: string, input: { attendeeIds?: unknown; extraNames?: unknown }) {
+    static async updateAttendees(userId: string, id: string, input: { attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown }) {
         const m = await this.visible(userId, id);
-        const { attendeeIds, extraNames } = await this.checkPeople(input);
-        const { error } = await supabaseAdmin.from('meeting_notes').update({ attendee_ids: attendeeIds, extra_names: extraNames, updated_at: new Date().toISOString() }).eq('id', id);
+        const { attendeeIds, extraNames, externalContacts } = await this.checkPeople(input, m.online?.externalContacts);
+        const patch: Record<string, unknown> = { attendee_ids: attendeeIds, extra_names: extraNames, updated_at: new Date().toISOString() };
+        const { error } = await supabaseAdmin.from('meeting_notes').update(patch).eq('id', id);
         if (error) dbFail(error, 'Could not change who is present');
+        if (m.kind === 'online') {
+            const patched = (m.status === 'scheduled' || m.status === 'live')
+                ? await OnlineMeetingService.patchOnline(id, online => ({ ...online, externalContacts }))
+                : false;
+            if (!patched) {
+                await supabaseAdmin.from('meeting_notes')
+                    .update({ online: { room: roomNameFor(id), ...(m.online ?? {}), externalContacts }, updated_at: new Date().toISOString() })
+                    .eq('id', id);
+            }
+        }
         const added = attendeeIds.filter(a => !m.attendee_ids.includes(a)).length + extraNames.filter(n => !m.extra_names.includes(n)).length;
         const removed = m.attendee_ids.filter(a => !attendeeIds.includes(a)).length + m.extra_names.filter(n => !extraNames.includes(n)).length;
         await TaskDatabaseService.logAudit({ eventType: 'meeting_attendees_changed', actorId: userId, details: { meetingId: id, added, removed, people: attendeeIds.length + extraNames.length } });
         const nameOf = new Map((await this.people()).map(p => [p.id, p.name]));
-        return { attendees: attendeeIds.map(a => ({ id: a, name: nameOf.get(a) || 'Former employee' })), extraNames, canRewrite: m.status === 'ready' && !!m.transcript?.length };
+        return { attendees: attendeeIds.map(a => ({ id: a, name: nameOf.get(a) || 'Former employee' })), extraNames, externalContacts, canRewrite: m.status === 'ready' && !!m.transcript?.length };
     }
 
     /**
@@ -613,6 +704,132 @@ export class MeetingService {
         }
         await TaskDatabaseService.logAudit({ eventType: 'meeting_notes_sent', actorId: userId, details: { meetingId: id, sent, failed, noPhone } });
         return { sent, failed, noPhone };
+    }
+
+    /**
+     * Owner 2026-11-26: sends the online meeting join link via WhatsApp (Meta-approved AiSensy template) and/or Email
+     * to picked Task Manager attendees and any external guests with phone/email details.
+     */
+    static async sendLink(userId: string, id: string, input: { whatsapp?: unknown; email?: unknown; origin?: unknown }) {
+        const m = await this.visible(userId, id);
+        if (m.kind !== 'online') throw new MeetingError(409, 'Only online meetings have a link to send.');
+        if ((m.status !== 'scheduled' && m.status !== 'live') || m.online?.endedAt) {
+            throw new MeetingError(409, 'This meeting has already ended.');
+        }
+        const sendWa = input.whatsapp === true;
+        const sendEmail = input.email === true;
+        if (!sendWa && !sendEmail) throw new MeetingError(400, 'Tick WhatsApp, Email, or both to send the link.');
+
+        const totalRecipients = m.attendee_ids.length + m.extra_names.length;
+        if (!totalRecipients) throw new MeetingError(409, 'Nobody is picked for this meeting yet. Click Change to add people first.');
+
+        const origin = typeof input.origin === 'string' && /^https?:\/\//i.test(input.origin) ? input.origin.replace(/\/+$/, '') : '';
+        if (!origin) throw new MeetingError(500, 'Could not build the meeting link.');
+        const joinUrl = `${origin}${meetingLinkPath(m.id, m.online?.guestToken)}`;
+
+        const userIds = [...new Set([m.created_by, ...m.attendee_ids])];
+        const [{ data: userRows }, { data: profileRows }] = await Promise.all([
+            supabaseAdmin.from('users').select('id, full_name, email').in('id', userIds),
+            m.attendee_ids.length
+                ? supabaseAdmin.from('employee_profiles').select('user_id, email').in('user_id', m.attendee_ids)
+                : Promise.resolve({ data: [] }),
+        ]);
+        const userMap = new Map(((userRows ?? []) as Array<{ id: string; full_name: string | null; email: string | null }>).map(u => [u.id, u]));
+        const profileEmailMap = new Map(((profileRows ?? []) as Array<{ user_id: string; email: string | null }>).map(p => [p.user_id, p.email]));
+        const hostName = userMap.get(m.created_by)?.full_name || 'Your team';
+        const when = meetingWhenLabel(m.scheduled_for, m.meeting_date);
+
+        type Recipient = { key: string; name: string; phone: string | null; email: string | null; departmentId?: string; isExternal: boolean };
+        const recipients: Recipient[] = [];
+        for (const personId of m.attendee_ids) {
+            const person = await TaskDatabaseService.getEmployeeById(personId).catch(() => null);
+            const u = userMap.get(personId);
+            const active = person ? person.active : Boolean(u);
+            recipients.push({
+                key: `u:${personId}`,
+                name: person?.name || u?.full_name || 'Team member',
+                phone: active ? (person?.phone_number || null) : null,
+                email: active ? (u?.email || profileEmailMap.get(personId) || null) : null,
+                departmentId: person?.department_id || undefined,
+                isExternal: false,
+            });
+        }
+        const extMap = new Map((m.online?.externalContacts ?? []).map(c => [c.name.toLowerCase(), c]));
+        for (const extName of m.extra_names) {
+            const c = extMap.get(extName.toLowerCase());
+            recipients.push({
+                key: `x:${extName.toLowerCase()}`,
+                name: extName,
+                phone: c?.phone || null,
+                email: c?.email || null,
+                isExternal: true,
+            });
+        }
+
+        const wa = sendWa ? { sent: 0, failed: 0, noContact: 0 } : undefined;
+        const em = sendEmail ? { sent: 0, failed: 0, noContact: 0 } : undefined;
+        const seenPhones = new Set<string>();
+        const seenEmails = new Set<string>();
+        const reached = new Set<string>();
+
+        for (const r of recipients) {
+            if (wa) {
+                const digits = (r.phone ?? '').replace(/\D/g, '');
+                if (digits.length < 10) {
+                    wa.noContact++;
+                } else {
+                    const dedupePhone = digits.length === 10 ? `91${digits}` : digits;
+                    if (!seenPhones.has(dedupePhone)) {
+                        seenPhones.add(dedupePhone);
+                        const params = linkParams({ recipientName: r.name, meetingTitle: m.title, hostName, when, joinUrl });
+                        try {
+                            const ok = await TaskMessagingService.sendMessage(r.phone!, linkPreview(params), {
+                                messageType: 'meeting_link',
+                                departmentId: r.departmentId,
+                                campaignName: MEETING_LINK_CAMPAIGN,
+                                templateParams: params,
+                                templateOnly: true,
+                            });
+                            if (ok) { wa.sent++; reached.add(r.key); } else wa.failed++;
+                        } catch (err) {
+                            wa.failed++;
+                            console.error('[MeetingService] meeting link WhatsApp failed:', err instanceof Error ? err.message : err);
+                        }
+                    }
+                }
+            }
+
+            if (em) {
+                const addr = (r.email ?? '').trim().toLowerCase();
+                if (!addr || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(addr)) {
+                    em.noContact++;
+                } else if (!seenEmails.has(addr)) {
+                    seenEmails.add(addr);
+                    try {
+                        const ok = await EmailService.sendEmail({
+                            to: addr,
+                            subject: linkEmailSubject(m.title, when),
+                            html: linkEmailHtml({ recipientName: r.name, meetingTitle: m.title, hostName, when, joinUrl, isExternal: r.isExternal }),
+                        });
+                        if (ok) { em.sent++; reached.add(r.key); } else em.failed++;
+                    } catch (err) {
+                        em.failed++;
+                        console.error('[MeetingService] meeting link email failed:', err instanceof Error ? err.message : err);
+                    }
+                }
+            }
+        }
+
+        if (reached.size > 0) {
+            const stamp = new Date().toISOString();
+            await OnlineMeetingService.patchOnline(id, online => ({
+                ...online,
+                linkSentAt: stamp,
+                linkSentCount: reached.size,
+            }));
+        }
+        await TaskDatabaseService.logAudit({ eventType: 'meeting_link_sent', actorId: userId, details: { meetingId: id, whatsapp: wa, email: em, totalRecipients } });
+        return { whatsapp: wa, email: em, totalRecipients };
     }
 
     static async retry(userId: string, id: string) {
@@ -729,8 +946,10 @@ export class MeetingService {
      * closed. Takes the few meetings that are processing and not currently leased (oldest first), one step each, then
      * the usual sweep. The review screen's polling still works alongside: the lease stops both running the same step.
      */
-    static async tick(limit = 3): Promise<{ advanced: string[]; swept: boolean }> {
+    static async tick(limit = 3): Promise<{ advanced: string[]; swept: boolean; live?: string[] }> {
         const swept = await this.sweep().then(() => true).catch(err => { console.warn('[MeetingService] sweep failed:', err instanceof Error ? err.message : err); return false; });
+        // Owner 2026-11-18: online calls that ended are handed to the steps below once their recordings are saved
+        const live = await OnlineMeetingService.tickLive().catch(err => { console.warn('[MeetingService] live check failed:', err instanceof Error ? err.message : err); return [] as string[]; });
         const { data, error } = await supabaseAdmin.from('meeting_notes').select('id')
             .in('status', PROCESSING as MeetingStatus[]).or(`lease_until.is.null,lease_until.lt.${new Date().toISOString()}`)
             .order('updated_at', { ascending: true }).limit(limit);
@@ -740,7 +959,7 @@ export class MeetingService {
             await this.advance(r.id);
             advanced.push(r.id);
         }
-        return { advanced, swept };
+        return { advanced, swept, live };
     }
 
     /** Moves a processing meeting forward by one step. Safe to call from several polls at once. Never throws. */
@@ -946,7 +1165,10 @@ export class MeetingService {
         }
         // A retry replaces earlier drafts that were never sent
         await supabaseAdmin.from('meeting_note_tasks').delete().eq('meeting_id', m.id).eq('status', 'draft').eq('source', 'ai');
-        if (result.tasks.length) {
+        // Owner 2026-11-19: "Find tasks in this meeting" was unticked — the notes are written the same way (same AI call,
+        // same prompt), only the tasks it found are not kept. Tasks added by hand still work.
+        const findTasks = m.llm?.findTasks !== false;
+        if (findTasks && result.tasks.length) {
             const { error } = await supabaseAdmin.from('meeting_note_tasks').insert(result.tasks.map((t, i) => ({
                 meeting_id: m.id, position: i, title: t.title, note: t.note, owner_name: t.ownerName, owner_user_id: t.ownerUserId, owner_user_ids: t.ownerUserId ? [t.ownerUserId] : [],
                 due_date: t.dueDate, due_time: t.dueTime, quote: t.quote, quote_at_seconds: t.quoteAtSeconds, quote_found: t.quoteFound,
@@ -957,9 +1179,17 @@ export class MeetingService {
         }
         await this.update(m.id, {
             status: 'ready', error: null, summary: result.summary,
-            llm: { model: result.model, tokensIn: result.tokensIn, tokensOut: result.tokensOut, failures: result.failures, tasks: result.tasks.length },
+            llm: { model: result.model, tokensIn: result.tokensIn, tokensOut: result.tokensOut, failures: result.failures, tasks: findTasks ? result.tasks.length : 0, ...(findTasks ? {} : { findTasks: false }) },
         });
-        await TaskDatabaseService.logAudit({ eventType: 'meeting_ready', details: { meetingId: m.id, tasks: result.tasks.length, model: result.model, provider: m.stt?.provider ?? null } });
+        await TaskDatabaseService.logAudit({ eventType: 'meeting_ready', details: { meetingId: m.id, tasks: findTasks ? result.tasks.length : 0, findTasks, model: result.model, provider: m.stt?.provider ?? null } });
+        if (m.purpose === 'interview') {
+            try {
+                const { ensureInterviewAnalysis } = await import('@/backend/lib/candidates/interview-analysis');
+                await ensureInterviewAnalysis(supabaseAdmin, m.id);
+            } catch (err) {
+                console.error('[MeetingService] interview analysis failed:', err instanceof Error ? err.message : err);
+            }
+        }
     }
 
     // ── the task list ─────────────────────────────────────────────────────────

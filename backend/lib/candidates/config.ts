@@ -3,11 +3,9 @@ import { EMBEDDING_MODEL as GEMINI_EMBEDDING_MODEL } from "@/backend/lib/hr-assi
 
 import type { CriterionKey } from "./types";
 
-/**
- * Who may use Candidate Search: these active organization_memberships roles in THAT organisation, or a master admin.
- * Owner 2026-11-02: every HR login can search, add, edit and delete; the tab lives in the Tech console for now.
- */
-export const CANDIDATE_ACCESS_ROLES = ["hr", "hr_head", "hr_manager", "hr_ops", "org_super_admin", "tech"] as const;
+import { HR_ROLES } from "@/backend/lib/users/managementRoles";
+export { HR_ROLES };
+export const CANDIDATE_ACCESS_ROLES = [...HR_ROLES, "recruiter"] as const;
 
 /**
  * Meaning-search embeddings: which provider is chosen by the environment variable EMBEDDING_PROVIDER (owner
@@ -96,6 +94,7 @@ export const MAX_QUERY_LENGTH = 4000;
 export const MAX_JD_LENGTH = 20_000;
 /** An uploaded JD file (PDF, Word or text): 5 MB is far past any real one. */
 export const MAX_JD_BYTES = 5 * 1024 * 1024;
+export const MAX_REQUISITION_JD_BYTES = 4 * 1024 * 1024;
 
 /** Records the search hands to the ranker: about 3 x N, at least 20, at most 45 (one prompt stays small and fast). */
 export function comparePoolSize(topN: number): number {
@@ -209,7 +208,7 @@ export const RESUME_EXTRACT_BUDGET_MS = { cron: 20_000, afterUpload: 25_000, nud
  * Scanned resumes (owner 2026-11-11): only a PDF with no text layer is sent to the model as the PDF itself (same
  * Control Center job as the details, 'candidate_extract'), which types out the pages. One call per scan, a few at a
  * time; a call is not started with less than RESUME_SCAN_MIN_START_MS of the run left, so a slow read is not cut off
- * and counted as a failure. A scan longer than RESUME_SCAN_MAX_PAGES is not a resume worth paying to read.
+ * and counted as a failure. The page-count cutoff applies only to unclassified imports.
  */
 export const SCAN_CALL = { effort: "low", maxTokens: 12_000, otherMaxTokens: 4000, timeoutMs: 40_000 } as const;
 export const RESUME_SCAN_MAX_PAGES = 6;

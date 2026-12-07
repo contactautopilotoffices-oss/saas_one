@@ -1,5 +1,6 @@
 'use client';
 
+import { useDraftState } from './useDraftState';
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Copy, FileUp, FolderPlus, History, Search, Trash2 } from 'lucide-react';
 import type { JdDetail, JdSummary } from '@/backend/lib/candidates/types';
@@ -106,9 +107,9 @@ function UseButton({ orgId, jd, onUse }: { orgId: string; jd: JdSummary; onUse: 
 /** A new JD: the role, the department, and the text pasted or read from a file. */
 function AddJd({ orgId, onCancel, onSaved }: { orgId: string; onCancel: () => void; onSaved: (jd: JdDetail) => void }) {
     const { notify, reportError } = useUi();
-    const [title, setTitle] = useState('');
-    const [department, setDepartment] = useState('');
-    const [content, setContent] = useState('');
+    const [title,setTitle,clearTitle]=useDraftState(`${orgId}:jd:new:title`,'');
+    const [department,setDepartment,clearDepartment]=useDraftState(`${orgId}:jd:new:department`,'');
+    const [content,setContent,clearContent]=useDraftState(`${orgId}:jd:new:content`,'');
     const [busy, setBusy] = useState(false);
     const fileRef = useRef<HTMLInputElement | null>(null);
     const save = async (file?: File) => {
@@ -126,6 +127,7 @@ function AddJd({ orgId, onCancel, onSaved }: { orgId: string; onCancel: () => vo
         if (fileRef.current) fileRef.current.value = '';
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         notify(`${res.data.jd.title} added to the library as v1`, 'success');
+        clearTitle();clearDepartment();clearContent();
         onSaved(res.data.jd);
     };
     return (
@@ -139,7 +141,7 @@ function AddJd({ orgId, onCancel, onSaved }: { orgId: string; onCancel: () => vo
                 </label>
             </div>
             <label className="block text-xs font-medium text-text-secondary">Job description
-                <textarea value={content} onChange={e => setContent(e.target.value)} rows={6} maxLength={20000} placeholder="Paste the JD here, or upload the file" className={`${INPUT} mt-1 h-auto min-h-[120px] resize-y py-2.5 leading-relaxed`} />
+                <textarea value={content} onChange={e => setContent(e.target.value)} rows={8} maxLength={20000} placeholder="Paste the JD here, or upload the file" className={`${INPUT} mt-1 h-auto min-h-[120px] resize-y py-2.5 leading-relaxed`} />
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2">
                 <input ref={fileRef} type="file" accept={JD_FILE_TYPES} className="sr-only" aria-label="Upload a JD file" onChange={e => { const f = e.target.files?.[0]; if (f) void save(f); }} />
@@ -159,7 +161,7 @@ function JdDialog({ orgId, jdId, onClose, onChanged, onOpened, onUse }: {
     const [jd, setJd] = useState<JdDetail | null>(null);
     const [viewing, setViewing] = useState<number | null>(null);
     const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState({ title: '', department: '', content: '', note: '' });
+    const [draft,setDraft,clearDraft]=useDraftState(`${orgId}:jd:${jdId}`,{ title: '', department: '', content: '', note: '' });
     const [busy, setBusy] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
     useEffect(() => {
@@ -188,6 +190,7 @@ function JdDialog({ orgId, jdId, onClose, onChanged, onOpened, onUse }: {
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         notify(res.data.jd.currentVersion > shown.currentVersion ? `Saved as v${res.data.jd.currentVersion}; earlier versions are kept` : 'Saved (the text did not change, so no new version)', 'success');
+        clearDraft();
         setJd(res.data.jd); setEditing(false); setViewing(null);
         onChanged();
     };
@@ -247,7 +250,7 @@ function JdDialog({ orgId, jdId, onClose, onChanged, onOpened, onUse }: {
                         <textarea value={draft.content} onChange={e => setDraft(d => ({ ...d, content: e.target.value }))} rows={14} maxLength={20000} className={`${INPUT} mt-1 h-auto min-h-[260px] resize-y py-2.5 leading-relaxed`} />
                     </label>
                     <label className="block text-xs font-medium text-text-secondary">What changed (optional)
-                        <input value={draft.note} onChange={e => setDraft(d => ({ ...d, note: e.target.value }))} maxLength={200} placeholder="e.g. Licence requirement added" className={`${INPUT} mt-1`} />
+                        <textarea rows={4} value={draft.note} onChange={e => setDraft(d => ({ ...d, note: e.target.value }))} maxLength={200} placeholder="e.g. Licence requirement added" className={`${INPUT} mt-1`} />
                     </label>
                     <p className="text-xs text-text-tertiary">A changed text is saved as v{shown.currentVersion + 1}. v{shown.currentVersion} and every earlier version stay as they are.</p>
                 </div>

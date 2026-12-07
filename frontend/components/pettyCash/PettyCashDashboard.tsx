@@ -42,21 +42,29 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const closeDetail=()=>{setDetailTarget(undefined);if(linkedRequest!==null){const remaining=new URLSearchParams(searchParams.toString());remaining.delete('request_id');router.replace(`${pathname}${remaining.size?`?${remaining}`:''}`,{scroll:false});}};
     const [selected, setSelected] = useState<string[]>([]); const [amounts, setAmounts] = useState<Record<string, string>>({}); const [message, setMessage] = useState(''); const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [revision, setRevision] = useState(0);
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearch, setDebouncedSearch] = useState('');
+    useEffect(() => {
+        const t = setTimeout(() => { setDebouncedSearch(searchQuery.trim()); }, 250);
+        return () => clearTimeout(t);
+    }, [searchQuery]);
     // Typed once in the bulk bar; used by both the bulk button and the per-row buttons.
     const [bulkRemark, setBulkRemark] = useState(''); const [payMode, setPayMode] = useState('Cash'); const [payDate, setPayDate] = useState(pettyCashToday()); const [refs, setRefs] = useState<Record<string, string>>({});
     const [loading,setLoading]=useState(true);const [contextLoading,setContextLoading]=useState(true);const [contextError,setContextError]=useState('');const [requestError,setRequestError]=useState('');const [requestsOrg,setRequestsOrg]=useState('');
-    const contextSequence=useRef(0);const requestSequence=useRef(0);
-    const loadContext=useCallback(async(signal?:AbortSignal)=>{const sequence=++contextSequence.current;setContextLoading(true);setContextError('');try{const data=await pcFetch<Context>(`/api/petty-cash/context?org_id=${orgId}`,{signal});if(!signal?.aborted&&sequence===contextSequence.current)setContext(data);}catch(reason){if(!signal?.aborted&&sequence===contextSequence.current){setContext(undefined);setContextError(reason instanceof Error?reason.message:'Could not load wallet and permissions');}}finally{if(!signal?.aborted&&sequence===contextSequence.current)setContextLoading(false);}},[orgId]);
-    const loadRequests=useCallback(async(signal?:AbortSignal)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}setLoading(true);try{const data=await pcFetch<{requests:PettyCashRequest[];pagination:{total_pages:number}}>(`/api/petty-cash?org_id=${orgId}&tab=${tab}&page=${page}`,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current)setLoading(false);}},[orgId,tab,page,Boolean(context)]);
+    const contextSequence=useRef(0);const requestSequence=useRef(0);const lastMutationAt=useRef(0);
+    const loadContext=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++contextSequence.current;if(!silent)setContextLoading(true);setContextError('');try{const data=await pcFetch<Context>(`/api/petty-cash/context?org_id=${orgId}`,{signal});if(!signal?.aborted&&sequence===contextSequence.current)setContext(data);}catch(reason){if(!signal?.aborted&&sequence===contextSequence.current&&!silent){setContext(undefined);setContextError(reason instanceof Error?reason.message:'Could not load wallet and permissions');}}finally{if(!signal?.aborted&&sequence===contextSequence.current&&!silent)setContextLoading(false);}},[orgId]);
+    const loadRequests=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}if(!silent)setLoading(true);try{const searchParam=debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:'';const data=await pcFetch<{requests:PettyCashRequest[];pagination:{total_pages:number}}>(`/api/petty-cash?org_id=${orgId}&tab=${tab}&page=${page}${searchParam}`,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current&&!silent){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current&&!silent)setLoading(false);}},[orgId,tab,page,debouncedSearch,Boolean(context)]);
     useEffect(()=>{const controller=new AbortController();setContext(undefined);setError('');setRequests([]);setRequestsOrg('');setSelected([]);setTab(null);setPage(1);void loadContext(controller.signal);return()=>{controller.abort();contextSequence.current++;};},[loadContext]);
     useEffect(()=>{const controller=new AbortController();void loadRequests(controller.signal);return()=>{controller.abort();requestSequence.current++;};},[loadRequests]);
-    const refresh=useCallback(async()=>{setError('');await Promise.all([loadContext(),loadRequests()]);setRevision(n=>n+1);},[loadContext,loadRequests]);
+    const refresh=useCallback(async(silent = false)=>{setError('');if(silent)lastMutationAt.current=Date.now();await Promise.all([loadContext(undefined,silent),loadRequests(undefined,silent)]);if(!silent)setRevision(n=>n+1);},[loadContext,loadRequests]);
     const visibleError=invalidLink?'Invalid petty cash request link. Open a request from the table or use a valid notification link.':error||contextError||requestError;
     const refreshRef = useRef(refresh);
     useEffect(() => { refreshRef.current = refresh; }, [refresh]);
     useEffect(() => {
         const client = createClient();let timer:ReturnType<typeof setTimeout>|undefined;
-        const channel = client.channel(`pc_${orgId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'petty_cash_requests', filter: `organization_id=eq.${orgId}` }, () => {clearTimeout(timer);timer=setTimeout(()=>{void refreshRef.current();},300);}).subscribe();
+        const channel = client.channel(`pc_${orgId}`).on('postgres_changes', { event: '*', schema: 'public', table: 'petty_cash_requests', filter: `organization_id=eq.${orgId}` }, () => {
+            if (Date.now() - lastMutationAt.current < 1500) return;
+            clearTimeout(timer);timer=setTimeout(()=>{void refreshRef.current(true);},350);
+        }).subscribe();
         return () => {clearTimeout(timer);void client.removeChannel(channel);};
     }, [orgId]);
     const tabs = [...(context?.caps.isAdmin ? [{key:'overview',label:'Overview'}] : []),{ key: 'mine', label: 'My Wallet & Requests' }, { key: 'expenses', label: 'My Expenses' },
@@ -72,18 +80,36 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const me = context?.user_id;
     // Mirrors the database rules so a row only offers what will succeed; the database still decides.
     const rowCan = (r: PettyCashRequest) => ({
-        allocate: r.workflow_version === 2 && r.status === 'submitted' && r.assigned_allocator_id === me && r.requester_id !== me,
+        allocate: r.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === me && r.requester_id !== me,
         approve: r.workflow_version === 2 && r.status === 'pending_approval' && r.assigned_approver_id === me && r.requester_id !== me,
         pay: tab === 'disbursements' && !!context?.caps.canDisburse && r.status === 'approved' && r.requester_id !== me && r.allocated_by !== me && r.approver_id !== me,
     });
     const allocationOf = (r: PettyCashRequest) => amounts[r.id] || String(r.amount_requested);
     const payableOf = (r: PettyCashRequest) => Number(r.approved_amount ?? r.amount_requested);
     const missingRefs = (rows: PettyCashRequest[]) => payMode === 'Cash' ? [] : rows.filter(r => !(refs[r.id] || '').trim()).map(r => r.request_no);
+    const visibleRequests = searchQuery.trim()
+        ? requests.filter(r => {
+            const q = searchQuery.trim().toLowerCase();
+            return (
+                (r.request_no || '').toLowerCase().includes(q) ||
+                (r.purpose || '').toLowerCase().includes(q) ||
+                (r.requester?.full_name || '').toLowerCase().includes(q) ||
+                (r.requester?.email || '').toLowerCase().includes(q) ||
+                (r.assigned_allocator?.full_name || '').toLowerCase().includes(q) ||
+                (r.assigned_approver?.full_name || '').toLowerCase().includes(q) ||
+                (r.recipient_name || '').toLowerCase().includes(q) ||
+                (r.property?.name || '').toLowerCase().includes(q) ||
+                (r.property?.code || '').toLowerCase().includes(q) ||
+                (r.department || '').toLowerCase().includes(q)
+            );
+        })
+        : requests;
+
     const actOnRow = async (r: PettyCashRequest, action: string, extra: Record<string, unknown> = {}) => {
         setBusy(true); setError(''); setMessage('');
         try {
             await pcFetch(`/api/petty-cash/${r.id}`, pcJson({ organization_id: orgId, action, expected_version: r.version, ...extra }, 'PATCH'));
-            setMessage(`${r.request_no} ${DONE[action] || 'updated'}.`); setSelected(prev => prev.filter(id => id !== r.id)); await refresh();
+            setMessage(`${r.request_no} ${DONE[action] || 'updated'}.`); setSelected(prev => prev.filter(id => id !== r.id)); await refresh(true);
         } catch (e) { setError(`${r.request_no}: ${e instanceof Error ? e.message : 'Action failed'}`); } finally { setBusy(false); }
     };
     const askReason = (r: PettyCashRequest, action: 'send_back' | 'reject') => {
@@ -100,7 +126,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                 id={detailId}
                 initialAction={detailAction}
                 onClose={closeDetail}
-                onChanged={() => { void refresh(); }}
+                onChanged={() => { void refresh(true); }}
             />
         ) : (
             <>
@@ -193,24 +219,50 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                             const failed = data.results.filter(r => !r.ok);
                             setSelected(failed.map(r => r.id));
                             setMessage(`${data.results.length - failed.length} of ${data.results.length} ${DONE[bulkAction]}.${failed.length ? ` Not done: ${failed.map(r => `${numberOf(r.id)} (${r.error})`).join('; ')}` : ''}`);
-                            await refresh();
+                            await refresh(true);
                         } catch (e) { setError(e instanceof Error ? e.message : 'Bulk action failed'); } finally { setBusy(false); }
                     }}>{bulkAction === 'allocate' ? 'Allocate' : bulkAction === 'approve' ? 'Approve' : 'Pay'} selected ({selected.length})</button>
                     <p className="w-full text-xs text-text-secondary">{tab === 'allocations' ? 'Allocation amounts can be edited in each row.' : tab === 'disbursements' ? 'Payment proof is optional; add a reference (UTR) in each row for non-cash payments. You cannot pay a request you allocated or approved.' : 'Approves the allocated amount; to change it, send the request back.'} Each row also has its own buttons.</p>
                 </div>}
                 {message && <p role="status" className="pc-success"><CheckCircle2 size={18} />{message}</p>}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="relative flex-1 min-w-[240px] max-w-md">
+                        <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                        <input
+                            type="search"
+                            value={searchQuery}
+                            onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
+                            placeholder="Search request #, requester, property, or purpose..."
+                            aria-label="Search petty cash requests"
+                            className="pc-input !pl-9 !pr-8 text-xs font-medium"
+                        />
+                        {searchQuery && (
+                            <button
+                                type="button"
+                                aria-label="Clear search"
+                                onClick={() => { setSearchQuery(''); setPage(1); }}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                            >
+                                <X size={14} />
+                            </button>
+                        )}
+                    </div>
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        {visibleRequests.length} {visibleRequests.length === 1 ? 'request' : 'requests'}{searchQuery ? ' matching filter' : ''}
+                    </span>
+                </div>
                 <div className="pc-table-wrap rounded-2xl border border-slate-200/80 dark:border-[#30363d] bg-white dark:bg-[#161b22] shadow-sm overflow-hidden" aria-busy={loading}>
                     <table className="w-full text-sm min-w-[850px]">
                         <thead>
                             <tr className="bg-slate-50/70 dark:bg-[#1c2128] border-b border-slate-100 dark:border-[#30363d]">
-                                {isBulk && <th className="p-3.5"><input type="checkbox" aria-label="Select all visible requests" disabled={loading || busy} checked={!!requests.length && requests.every(r => selected.includes(r.id))} onChange={e => setSelected(e.target.checked ? requests.map(r => r.id) : [])} /></th>}
-                                {['Request & Purpose', 'Property', 'Requester', 'Stage / Status', 'Requested', 'Allocated', 'Available Balance', 'Action Required By', 'Actions'].map(h => (
+                                {isBulk && <th className="p-3.5"><input type="checkbox" aria-label="Select all visible requests" disabled={loading || busy} checked={!!visibleRequests.length && visibleRequests.every(r => selected.includes(r.id))} onChange={e => setSelected(e.target.checked ? visibleRequests.map(r => r.id) : [])} /></th>}
+                                {['Request & Purpose', 'Property', 'Requester', 'Stage / Status', 'Requested', 'Allocated', tab === 'allocations' ? 'Requester Wallet' : 'Available Balance', 'Action Required By', 'Actions'].map(h => (
                                     <th className={`p-3.5 text-left text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500${h === 'Actions' ? ' sticky right-0 z-10 bg-slate-50 dark:bg-[#1c2128]' : ''}`} key={h}>{h}</th>
                                 ))}
                             </tr>
                         </thead>
                         <tbody>
-                            {!loading && requests.map(r => {
+                            {!loading && visibleRequests.map(r => {
                                 const isPaidStage = ['paid', 'settlement_submitted', 'settled'].includes(r.status);
                                 const advancePaid = Number(r.paid_amount ?? r.allocated_amount ?? 0);
                                 const spentAmt = Number(r.actual_spent ?? 0);
@@ -289,6 +341,22 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                                     Spent: {inr(spentAmt)} ({percentSpent}%)
                                                 </span>
                                             </div>
+                                        ) : r.requester_wallet ? (
+                                            <div className="flex flex-col gap-0.5 min-w-[130px]">
+                                                <div className="flex items-center gap-1.5">
+                                                    <span className={`text-xs font-black ${r.requester_wallet.balance > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                                                        {inr(r.requester_wallet.balance)}
+                                                    </span>
+                                                    {r.requester_wallet.balance > 0 && (
+                                                        <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                                                            In Wallet
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <span className="text-[10px] text-slate-400 font-medium">
+                                                    {r.requester_wallet.received > 0 ? `Held across requests` : 'Empty wallet'}
+                                                </span>
+                                            </div>
                                         ) : (
                                             <span className="text-xs text-slate-400 dark:text-slate-500 italic">— Pending payment</span>
                                         )}
@@ -314,6 +382,16 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Custodian</span>
                                                 <span className="font-semibold text-emerald-600 dark:text-emerald-400">{r.requester?.full_name || 'Requester'}</span>
                                             </div>
+                                        ) : r.status === 'sent_back' && r.sent_back_stage === 'approval' ? (
+                                            <div>
+                                                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase block">Allocator (Reallocate)</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-200">{r.assigned_allocator?.full_name || 'Assigned Allocator'}</span>
+                                            </div>
+                                        ) : r.status === 'sent_back' ? (
+                                            <div>
+                                                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase block">Requester (Revise)</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-200">{r.requester?.full_name || 'Requester'}</span>
+                                            </div>
                                         ) : (
                                             <span>{r.assigned_approver?.full_name || r.assigned_approver?.email || '—'}</span>
                                         )}
@@ -337,7 +415,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                             })}
                         </tbody>
                     </table>
-                    {loading ? <p role="status" className="pc-empty"><Loader2 size={24} className="animate-spin text-primary" />Loading requests…</p> : !requests.length && <div className="pc-empty"><Inbox size={32} className="text-slate-400" /><h3>No requests in this queue</h3><p>{tab === 'mine' ? 'Your petty cash requests will appear here. Create a request to get started.' : 'Requests will appear here when they reach this stage.'}</p></div>}
+                    {loading ? <p role="status" className="pc-empty"><Loader2 size={24} className="animate-spin text-primary" />Loading requests…</p> : !visibleRequests.length && <div className="pc-empty"><Inbox size={32} className="text-slate-400" /><h3>{searchQuery ? 'No matching requests' : 'No requests in this queue'}</h3><p>{searchQuery ? 'Try clearing or changing your search query.' : tab === 'mine' ? 'Your petty cash requests will appear here. Create a request to get started.' : 'Requests will appear here when they reach this stage.'}</p></div>}
                 </div>
                 <div className="flex gap-2 justify-end items-center pt-2">
                     <Button variant="solid" size="sm" disabled={loading || page <= 1} onClick={() => { setPage(p => p - 1); setSelected([]); }} className="gap-1 rounded-xl font-bold"><ChevronLeft size={14} />Previous</Button>
