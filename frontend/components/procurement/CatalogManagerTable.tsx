@@ -1319,7 +1319,7 @@ export default function CatalogManagerTable({
                                     </th>
 
                                     {/* Name / Description Filter */}
-                                    <th className="py-1.5 px-2 align-top">
+                                    <th className="py-1.5 px-2 align-top min-w-[210px]">
                                         <div className="relative">
                                             <input
                                                 type="text"
@@ -1436,8 +1436,8 @@ export default function CatalogManagerTable({
                                     </th>
 
                                     {/* Assigned Properties Filter */}
-                                    <th className="py-1.5 px-3 align-top min-w-[200px]">
-                                        <div className="space-y-1.5">
+                                    <th className="py-1.5 px-2 align-top w-[185px] max-w-[195px]">
+                                        <div className="space-y-1">
                                             <select
                                                 value={filters.property}
                                                 onChange={e => {
@@ -1477,7 +1477,7 @@ export default function CatalogManagerTable({
                                                 )}
                                             </select>
 
-                                            {/* Dynamic Flexible Property Count Filter (=, >=, <=) */}
+                                            {/* Compact Property Count Filter (=, >=, <=) */}
                                             <div className="flex items-center gap-1">
                                                 <select
                                                     value={filters.propertyCountOp}
@@ -1489,7 +1489,7 @@ export default function CatalogManagerTable({
                                                             ...(f.property.startsWith('count_') ? { property: 'all' } : {})
                                                         }));
                                                     }}
-                                                    className="h-6 px-1 text-[10px] font-black rounded border border-slate-200 bg-white text-slate-700"
+                                                    className="h-6 w-full px-1.5 text-[10px] font-semibold rounded border border-slate-200 bg-white text-slate-600 focus:outline-none"
                                                     title="Filter by count of assigned properties"
                                                 >
                                                     <option value="any">Count Filter…</option>
@@ -1497,15 +1497,15 @@ export default function CatalogManagerTable({
                                                     <option value="gte">≥ (At least)</option>
                                                     <option value="lte">≤ (At most)</option>
                                                 </select>
-                                                {filters.propertyCountOp !== 'any' ? (
-                                                    <div className="flex items-center gap-0.5 flex-1">
+                                                {filters.propertyCountOp !== 'any' && (
+                                                    <div className="flex items-center gap-0.5 shrink-0">
                                                         <input
                                                             type="number"
                                                             min="0"
                                                             placeholder="Count"
                                                             value={filters.propertyCountValue}
                                                             onChange={e => setFilters(f => ({ ...f, propertyCountValue: e.target.value }))}
-                                                            className="w-14 h-6 px-1.5 text-[10px] font-black rounded border border-emerald-300 bg-emerald-50/50 text-emerald-950 focus:outline-none"
+                                                            className="w-12 h-6 px-1.5 text-[10px] font-bold rounded border border-emerald-300 bg-emerald-50/50 text-emerald-950 focus:outline-none"
                                                         />
                                                         {filters.propertyCountValue && (
                                                             <button
@@ -1518,36 +1518,16 @@ export default function CatalogManagerTable({
                                                             </button>
                                                         )}
                                                     </div>
-                                                ) : (
-                                                    /* Dynamic Quick Count Badges from Catalog */
-                                                    propertyCountOptions.length > 0 && (
-                                                        <div className="flex items-center gap-1 overflow-x-auto scrollbar-hide py-0.5">
-                                                            {propertyCountOptions.map(pc => (
-                                                                <button
-                                                                    key={pc.count}
-                                                                    type="button"
-                                                                    onClick={() => setFilters(f => ({
-                                                                        ...f,
-                                                                        propertyCountOp: 'exact',
-                                                                        propertyCountValue: String(pc.count),
-                                                                        ...(f.property.startsWith('count_') ? { property: 'all' } : {})
-                                                                    }))}
-                                                                    className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200/80 whitespace-nowrap transition-colors"
-                                                                    title={`Filter to items with exactly ${pc.count} properties assigned (${pc.numItems} items)`}
-                                                                >
-                                                                    ={pc.count} ({pc.numItems})
-                                                                </button>
-                                                            ))}
-                                                        </div>
-                                                    )
                                                 )}
                                             </div>
                                         </div>
                                     </th>
 
-                                    {/* Assigned Vendors Filter Placeholder */}
-                                    <th className="py-1.5 px-3 align-top text-[10px] font-medium text-slate-400">
-                                        {availableVendors.length} vendors
+                                    {/* Assigned Vendors Info */}
+                                    <th className="py-1.5 px-2 align-middle w-[170px]">
+                                        <span className="inline-flex items-center h-6 px-2 rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold whitespace-nowrap">
+                                            {availableVendors.length} vendors available
+                                        </span>
                                     </th>
 
                                     {/* Actions Column Filter Reset */}
