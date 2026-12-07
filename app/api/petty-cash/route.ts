@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
     const pageSize = Math.min(100, Math.max(1, Number(q.get('page_size')) || 50));
     let query = supabaseAdmin.rpc('pc_requests', { actor: access.user.id, org: access.organizationId }, { count: 'exact' }).select(PC_SELECT);
     switch (q.get('tab')) {
-        case 'allocations': query = query.eq('assigned_allocator_id', access.user.id).eq('status', 'submitted'); break;
+        case 'allocations': query = query.eq('assigned_allocator_id', access.user.id).or('status.eq.submitted,and(status.eq.sent_back,sent_back_stage.eq.approval)'); break;
         case 'approvals': query = query.eq('assigned_approver_id', access.user.id).eq('workflow_version', 2).eq('status', 'pending_approval'); break;
         case 'disbursements':
             if (!access.canDisburse) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });

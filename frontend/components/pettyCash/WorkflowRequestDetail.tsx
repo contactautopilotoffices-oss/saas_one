@@ -132,7 +132,7 @@ export default function WorkflowRequestDetail({
 
     const r = detail?.request;
     const owner = r?.requester_id === context.user_id;
-    const canAllocate = r?.workflow_version === 2 && r.status === 'submitted' && r.assigned_allocator_id === context.user_id && !owner;
+    const canAllocate = r?.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === context.user_id && !owner;
     const canApprove = r?.workflow_version === 2 && r.status === 'pending_approval' && r?.assigned_approver_id === context.user_id && !owner;
     const finance = (context.caps.canDisburse || context.caps.isAdmin) && r && !owner;
     const isWalletHolder = (context.wallet?.balance ?? 0) > 0 || (context.wallet?.received ?? 0) > 0;
@@ -143,7 +143,7 @@ export default function WorkflowRequestDetail({
     const nothingSpent = !(detail?.expenses || []).some(entry => entry.review_status !== 'withdrawn');
 
     const actions: { key: string; label: string; primary?: boolean; danger?: boolean }[] = [];
-    if (canAllocate) actions.push({ key: 'allocate', label: 'Allocate Cash', primary: true });
+    if (canAllocate) actions.push({ key: 'allocate', label: r?.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', primary: true });
     if (canApprove) actions.push({ key: 'approve', label: 'Approve Allocation', primary: true });
     if (canAllocate || canApprove) {
         actions.push({ key: 'send_back', label: 'Send Back' }, { key: 'reject', label: 'Reject', danger: true });
@@ -456,7 +456,7 @@ export default function WorkflowRequestDetail({
                                             {status === 'paid' && currentBalance <= 0 && 'Float Fully Spent · Ready for Reconciliation'}
                                             {status === 'settlement_submitted' && 'Settlement Submitted · In Audit'}
                                             {status === 'closed' && 'Settled & Closed'}
-                                            {status === 'sent_back' && 'Action Required: Revision Requested'}
+                                            {status === 'sent_back' && (r?.sent_back_stage === 'approval' ? `Sent Back to Allocator (${r?.assigned_allocator?.full_name || 'Allocator'})` : 'Action Required: Revision Requested')}
                                             {status === 'rejected' && 'Request Declined'}
                                         </span>
                                     </div>
