@@ -124,6 +124,8 @@ export async function verifyDirectorVendor(browser, port, folder) {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     let signedIn = false;
+    const sharedJobs = structuredClone(jobs);
+    const uploads = [];
     await page.route('**/api/**', async (route) => {
       const p = new URL(route.request().url());
       let json = {};
@@ -132,8 +134,22 @@ export async function verifyDirectorVendor(browser, port, folder) {
       if (p.pathname === '/api/recruitment/director') json = report;
       if (p.pathname === '/api/recruitment-vendor') {
         if (!signedIn) return route.fulfill({ status: 401, json: { error: 'Sign in.' } });
-        if (route.request().method() === 'POST') return route.fulfill({ json: { ok: true } });
-        json = { email: 'agency@example.test', jobs };
+        if (route.request().method() === 'POST') {
+          const req = route.request();
+          const form = await new Response(req.postDataBuffer(), { headers: req.headers() }).formData();
+          const email = form.get('email'), job = sharedJobs.find(j => j.id === form.get('job'));
+          assert.ok(job?.open);
+          assert.equal(form.get('consent'), 'true');
+          uploads.push({ email, id: form.get('id'), job: job.id, file: form.get('resume').name });
+          if (email === 'mira@example.test') {
+            const attempts = uploads.filter(item => item.email === email).length;
+            if (attempts === 1) return route.fulfill({ status: 503, json: { error: 'Try again.' } });
+            if (attempts === 2) return route.fulfill({ status: 429, json: { error: 'Please wait.' } });
+          }
+          job.submissions.push({ id: form.get('id'), name: form.get('name'), stage: 'Received', at: day(0) });
+          return route.fulfill({ json: { ok: true } });
+        }
+        json = { email: 'agency@example.test', jobs: sharedJobs };
       }
       return route.fulfill({ json });
     });
@@ -194,6 +210,54 @@ export async function verifyDirectorVendor(browser, port, folder) {
     if (folder && width === 1440) await page.screenshot({ path: resolve(folder, 'vendor-submit.png') });
     await form.getByRole('button', { name: 'Submit candidate' }).click();
     await page.getByRole('status').filter({ hasText: 'Candidate submitted' }).waitFor();
+    await page.getByText('Sam Patel', { exact: true }).waitFor();
+    assert.equal(uploads[0].job, 'job-a');
+
+    await page.getByRole('button', { name: /Financial Analyst/ }).click();
+    await page.getByRole('button', { name: 'Bulk upload résumés' }).click();
+    const bulk = page.getByRole('dialog', { name: 'Bulk upload résumés' });
+    const chosen = [
+      { name: 'first.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-fixture') },
+      { name: 'second.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: Buffer.from('docx fixture') },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('invalid') },
+    ];
+    await bulk.getByLabel(/Choose résumés/).setInputFiles(chosen);
+    await bulk.getByText(/Skipped: notes.txt/).waitFor();
+    const first = bulk.getByRole('group', { name: 'first.pdf' });
+    const second = bulk.getByRole('group', { name: 'second.docx' });
+    await first.getByLabel('Candidate name').fill('Ravi Shah');
+    await first.getByLabel('Candidate email').fill('ravi@example.test');
+    await second.getByLabel('Candidate name').fill('Mira Rao');
+    await second.getByLabel('Candidate email').fill('RAVI@example.test');
+    await bulk.getByRole('button', { name: 'Submit résumés' }).click();
+    assert.equal(await bulk.getByRole('checkbox').evaluate(el => el.validity.valueMissing), true);
+    await bulk.getByRole('checkbox').check();
+    await bulk.getByRole('button', { name: 'Submit résumés' }).click();
+    await bulk.getByText('Use a different candidate email for each résumé.').waitFor();
+    assert.equal(uploads.length, 1);
+    await second.getByLabel('Candidate email').fill('mira@example.test');
+    await bulk.getByRole('button', { name: 'Submit résumés' }).click();
+    await bulk.getByText('1 of 2 submitted').waitFor();
+    await second.getByRole('alert').getByText('Try again.').waitFor();
+    assert.ok(await first.getByLabel('Candidate email').isDisabled());
+    assert.ok(await second.getByLabel('Candidate email').isDisabled());
+    await page.clock.install();
+    await bulk.getByRole('button', { name: 'Submit remaining résumés' }).click();
+    await bulk.getByText('Upload paused. It will resume in one minute.').waitFor();
+    await page.clock.fastForward(61_000);
+    await page.getByText('2 résumés submitted for Financial Analyst.').waitFor();
+    await page.getByText('Ravi Shah', { exact: true }).waitFor();
+    await page.getByText('Mira Rao', { exact: true }).waitFor();
+    assert.deepEqual(uploads.slice(1).map(item => [item.job, item.email, item.file]), [
+      ['job-b', 'ravi@example.test', 'first.pdf'],
+      ...Array(3).fill(['job-b', 'mira@example.test', 'second.docx']),
+    ]);
+    assert.notEqual(uploads[1].id, uploads[2].id);
+    assert.ok(uploads.slice(2).every(item => item.id === uploads[2].id));
+    sharedJobs[1].open = false;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await page.getByText('Closed for submissions').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Bulk upload résumés' }).count(), 0);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
     assert.deepEqual(errors, []);
     await page.close();

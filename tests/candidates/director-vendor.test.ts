@@ -33,7 +33,7 @@ test('vendor submissions enter the real pipeline, with isolated stage visibility
           [user, email],
         )
       ).rows[0].jobs;
-    const submit = (job: string, user: string, email: string, id: string) =>
+    const submit = (job: string, user: string, email: string, id: string, name = 'Asha Rao', candidateEmail = 'asha@example.com', sha = 'a'.repeat(64)) =>
       db.query(
         "select recruitment_vendor_submit($1,$2,$3,$4,$5,$6,'cv.pdf','application/pdf',15,'sourced')",
         [
@@ -41,8 +41,8 @@ test('vendor submissions enter the real pipeline, with isolated stage visibility
           user,
           email,
           id,
-          JSON.stringify({ full_name: 'Asha Rao', email: 'asha@example.com', email_key: 'asha@example.com' }),
-          'a'.repeat(64),
+          JSON.stringify({ full_name: name, email: candidateEmail, email_key: candidateEmail }),
+          sha,
         ],
       );
     assert.equal((await portal(a, 'a@example.com'))[0].jd, 'Shared A');
@@ -76,6 +76,15 @@ test('vendor submissions enter the real pipeline, with isolated stage visibility
       ).rows[0].data.positions,
       [],
     );
+    const secondId = randomUUID();
+    await submit(grant, a, 'a@example.com', secondId, 'Mira Rao', 'mira@example.com', 'b'.repeat(64));
+    await submit(grant, a, 'a@example.com', secondId, 'Mira Rao', 'mira@example.com', 'b'.repeat(64));
+    assert.deepEqual((await portal(a, 'a@example.com'))[0].submissions.map(row => row.name).sort(), ['Asha Rao', 'Mira Rao']);
+    assert.equal((await portal(b, 'b@example.com'))[0].submissions.length, 1);
+    assert.equal((await db.query('select id from candidate_position_members where position_id=$1', [pos])).rows.length, 2);
+    assert.equal((await db.query('select id from candidate_resume_files')).rows.length, 2);
+    await db.query("update candidate_positions set status='closed' where id=$1", [pos]);
+    await assert.rejects(submit(grant, a, 'a@example.com', randomUUID()), /Role is closed/);
     await db.query('update recruitment_vendor_jobs set active=false where id=$1', [grant]);
     assert.deepEqual(await portal(a, 'a@example.com'), []);
     await assert.rejects(submit(grant, a, 'a@example.com', randomUUID()));

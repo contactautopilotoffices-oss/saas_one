@@ -4,7 +4,8 @@ import { ArrowUpRight, Building2, FileText, Mail, Users } from 'lucide-react';
 import { api } from '../candidates/api';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { K_CARD, K_BTN, K_BTN_PRIMARY } from '../candidates/page-kit';
-import { Dialog, INPUT, LABEL, Spinner } from '../candidates/ui';
+import { INPUT, LABEL, Spinner } from '../candidates/ui';
+import VendorSubmissionDialog from './VendorSubmissionDialog';
 
 type Job = {
   id: string;
@@ -26,11 +27,10 @@ export default function VendorPortal() {
     [sent, setSent] = useState(false);
   const [selected, setSelected] = useState(''),
     [version, refresh] = useState(0),
-    [modal, setModal] = useState(false),
+    [submission, setSubmission] = useState<{ jobId: string; title: string; bulk: boolean } | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [notice, setNotice] = useState(''),
-    [responseId, setResponseId] = useState('');
+    [notice, setNotice] = useState('');
   useEffect(() => {
     const c = new AbortController();
     void api<Account>(endpoint, { signal: c.signal }).then((r) => {
@@ -69,23 +69,11 @@ export default function VendorPortal() {
     }
   }
   const job = account?.jobs.find((j) => j.id === selected) ?? account?.jobs[0];
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!job || busy) return;
-    const form = new FormData(e.currentTarget);
-    form.set('job', job.id);
-    form.set('id', responseId);
-    setBusy(true);
+  function openSubmission(bulk: boolean) {
+    if (!job?.open) return;
+    setNotice('');
     setError('');
-    const r = await api(endpoint, { form });
-    setBusy(false);
-    if (!r.ok) {
-      setError(r.error);
-      return;
-    }
-    setModal(false);
-    setNotice('Candidate submitted for ' + job.title + '.');
-    refresh((n) => n + 1);
+    setSubmission({ jobId: job.id, title: job.title, bulk });
   }
   async function signOut() {
     const r = await createClient().auth.signOut({ scope: 'local' });
@@ -94,6 +82,7 @@ export default function VendorPortal() {
       return;
     }
     setAccount(null);
+    setSubmission(null);
     setSelected('');
     setCode('');
     setSent(false);
@@ -232,16 +221,14 @@ export default function VendorPortal() {
                     </h3>
                     <p className="whitespace-pre-wrap break-words text-sm leading-6">{job.jd}</p>
                     {job.open && (
-                      <button
-                        className={K_BTN_PRIMARY + ' mt-5'}
-                        onClick={() => {
-                          setResponseId(crypto.randomUUID());
-                          setModal(true);
-                          setError('');
-                        }}
-                      >
-                        Submit candidate <ArrowUpRight size={16} />
-                      </button>
+                      <div className="mt-5 flex flex-wrap gap-2">
+                        <button type="button" className={K_BTN_PRIMARY} onClick={() => openSubmission(false)}>
+                          Submit candidate <ArrowUpRight size={16} />
+                        </button>
+                        <button type="button" className={K_BTN} onClick={() => openSubmission(true)}>
+                          Bulk upload résumés
+                        </button>
+                      </div>
                     )}
                   </section>
                   <section className={K_CARD + ' p-5'}>
@@ -280,53 +267,21 @@ export default function VendorPortal() {
             )}
           </>
         )}
-        {error && !modal && (
+        {error && !submission && (
           <p role="alert" className="text-error">
             {error}
           </p>
         )}
         {notice && <p role="status">{notice}</p>}
-        {modal && job && (
-          <Dialog
-            open
-            onClose={() => {
-              if (!busy) setModal(false);
-            }}
-            title="Submit candidate"
-            description={job.title}
-            labelId="vendor-submit"
-          >
-            <form onSubmit={submit} className="space-y-3">
-              <label className={LABEL + ' block'}>
-                Candidate name
-                <input name="name" required maxLength={120} className={INPUT + ' w-full'} />
-              </label>
-              <label className={LABEL + ' block'}>
-                Candidate email
-                <input name="email" required type="email" maxLength={250} className={INPUT + ' w-full'} />
-              </label>
-              <label className={LABEL + ' block'}>
-                Mobile number (optional)
-                <input name="phone" type="tel" className={INPUT + ' w-full'} />
-              </label>
-              <label className={LABEL + ' block'}>
-                Résumé (PDF or DOCX, up to 4 MB)
-                <input required name="resume" type="file" accept=".pdf,.docx" className={INPUT + ' w-full'} />
-              </label>
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" required name="consent" value="true" />I have the candidate’s
-                permission to share these details and résumé for this role.
-              </label>
-              {error && (
-                <p role="alert" className="text-error">
-                  {error}
-                </p>
-              )}
-              <button disabled={busy} className={K_BTN_PRIMARY}>
-                {busy ? 'Submitting…' : 'Submit candidate'}
-              </button>
-            </form>
-          </Dialog>
+        {account && submission && (
+          <VendorSubmissionDialog {...submission} onClose={count => {
+            setSubmission(null);
+            if (count) {
+              const label = submission.bulk ? `${count} ${count === 1 ? 'résumé' : 'résumés'}` : 'Candidate';
+              setNotice(label + ' submitted for ' + submission.title + '.');
+              refresh(n => n + 1);
+            }
+          }} />
         )}
       </div>
     </main>
