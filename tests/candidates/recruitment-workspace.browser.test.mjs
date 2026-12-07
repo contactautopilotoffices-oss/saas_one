@@ -638,7 +638,22 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     if(id==='outreach') { await screen.getByRole('button',{name:'Choose candidates',exact:true}).click(); assert.equal(await page.locator('#recruitment-nav-search').getAttribute('aria-current'),'page'); await page.locator('#recruitment-nav-outreach').click(); }
     if(id==='sheets') { assert.equal(await screen.getByRole('button',{name:'Clear all data',exact:true}).count(),0); await screen.getByRole('button',{name:'Import a sheet',exact:true}).click(); await screen.getByRole('heading',{name:'Bring your sourcing data together'}).waitFor(); }
     if(id==='dashboard') { await screen.getByRole('button',{name:'Role health',exact:true}).click(); await screen.getByRole('region',{name:'Roles',exact:true}).waitFor(); }
-    if(id==='settings') { await screen.getByRole('button',{name:'Offer letters',exact:true}).click(); await screen.getByRole('heading',{name:'Offer letters',exact:true}).waitFor(); }
+    if(id==='settings') {
+     const vendorUrl = new URL('/recruitment-vendor', page.url()).href;
+     let copied;
+     await page.exposeFunction('copyVendorLink', text => {
+      if (width === 390) throw Error('Clipboard unavailable');
+      copied = text;
+     });
+     await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {value:{writeText:window.copyVendorLink}});
+     });
+     await screen.getByRole('button',{name:'Copy vendor login link',exact:true}).click();
+     await screen.getByRole('status').filter({hasText:width === 390 ? vendorUrl : 'Portal link copied.'}).waitFor();
+     if (width === 1440) assert.equal(copied, vendorUrl);
+     await screen.getByRole('button',{name:'Offer letters',exact:true}).click();
+     await screen.getByRole('heading',{name:'Offer letters',exact:true}).waitFor();
+    }
     if(id==='requisitions') { await screen.getByRole('button',{name:/Waiting on you/}).click(); await screen.getByRole('region',{name:'Approval inbox'}).waitFor(); }
     if(id==='pipeline') {
      await screen.getByRole('region',{name:'Role brief'}).waitFor();
