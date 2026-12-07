@@ -87,7 +87,7 @@ export default function DashboardLayout({
     }
 
     const isFullDashboard = pathname?.endsWith('/dashboard');
-    const isPettyCashWorkspace = !!pathname && /\/petty-cash(\/|$)/.test(pathname);
+    const isPettyCashWorkspace = !!pathname && /\/(petty-cash|reimbursements)(\/|$)/.test(pathname);
     // The Accounts (Finance) workspace renders its OWN chrome via its nested
     // layout — same pattern as the FMS dashboard — so skip the shared sidebar.
     const isAccountsWorkspace = !!pathname && /\/(accounts|aop)(\/|$)/.test(pathname);

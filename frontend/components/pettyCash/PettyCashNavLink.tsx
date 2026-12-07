@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useParams, usePathname, useSearchParams } from 'next/navigation';
-import { Wallet } from 'lucide-react';
+import { Wallet, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
 import { pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
@@ -37,17 +37,34 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
         }
     };
 
+    const reimbHref = typeof params?.orgId === 'string'
+        ? (inCrm ? `/${org}/reimbursements?from=crm` : `/${org}/reimbursements`)
+        : (inCrm ? `/reimbursements?from=crm` : `/reimbursements`);
+    const reimbActive = !!pathname && /\/reimbursements(\/|$)/.test(pathname);
+
     return (
-        <Link
-            onClick={handleClick}
-            aria-current={active ? 'page' : undefined}
-            title="Petty Cash"
-            href={href}
-            className={`flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
-        >
-            <Wallet className="w-4 h-4 shrink-0" />
-            <span>Petty Cash</span>
-        </Link>
+        <>
+            <Link
+                onClick={handleClick}
+                aria-current={active ? 'page' : undefined}
+                title="Petty Cash"
+                href={href}
+                className={`flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+            >
+                <Wallet className="w-4 h-4 shrink-0" />
+                <span>Petty Cash</span>
+            </Link>
+            <Link
+                onClick={() => onNavigate?.()}
+                aria-current={reimbActive ? 'page' : undefined}
+                title="Reimbursements"
+                href={reimbHref}
+                className={`flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${reimbActive ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+            >
+                <Receipt className="w-4 h-4 shrink-0" />
+                <span>Reimbursements</span>
+            </Link>
+        </>
     );
 }
 

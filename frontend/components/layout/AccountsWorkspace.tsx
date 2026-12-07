@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useParams } from 'next/navigation';
-import { Wallet, IndianRupee, ArrowLeft, LogOut, Menu, X, Lock, Target, Siren, Crosshair } from 'lucide-react';
+import { Wallet, Receipt, IndianRupee, ArrowLeft, LogOut, Menu, X, Lock, Target, Siren, Crosshair } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { accountsCaps } from '@/frontend/lib/accounts/roles';
 import { canSeeAop } from '@/frontend/lib/aop/access';
@@ -81,6 +81,7 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
                 })}
                 {canSeePettyCash && <>
                     <Link href={`/${orgId}/petty-cash`} onClick={() => setMobileOpen(false)} aria-current={pettyCashWorkspace ? 'page' : undefined} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold ${pettyCashWorkspace ? 'bg-primary text-white' : 'text-text-secondary hover:bg-surface-elevated'}`}><Wallet className="w-4 h-4" />Petty Cash</Link>
+                    <Link href={`/${orgId}/reimbursements`} onClick={() => setMobileOpen(false)} aria-current={!!pathname && /\/reimbursements(\/|$)/.test(pathname) ? 'page' : undefined} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold ${!!pathname && /\/reimbursements(\/|$)/.test(pathname) ? 'bg-primary text-white' : 'text-text-secondary hover:bg-surface-elevated'}`}><Receipt className="w-4 h-4" />Reimbursements</Link>
                 </>}
             </nav>
 
