@@ -3,11 +3,7 @@
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState } from 'react';
 import { usePathname, useParams } from 'next/navigation';
-<<<<<<< HEAD
-import { Wallet, Receipt, IndianRupee, ArrowLeft, LogOut, Menu, X, Lock, Target, Siren, Crosshair } from 'lucide-react';
-=======
-import { Wallet, IndianRupee, ArrowLeft, Lock, Target, Siren, Crosshair, ShieldCheck, Briefcase } from 'lucide-react';
->>>>>>> origin/main
+import { Wallet, Receipt, IndianRupee, ArrowLeft, Lock, Target, Siren, Crosshair, ShieldCheck, Briefcase } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { accountsCaps } from '@/frontend/lib/accounts/roles';
 import { canSeeAop } from '@/frontend/lib/aop/access';
