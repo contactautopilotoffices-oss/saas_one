@@ -1799,8 +1799,7 @@ const DieselSphere = ({ percentage }: { percentage: number }) => {
 };
 
 const PROPERTY_CITIES = [
-    'Bangalore', 'Mumbai', 'Delhi', 'Noida', 'Indore', 'Kolkata',
-    'Pune', 'Hyderabad', 'Chennai', 'Ahmedabad', 'Thane', 'Navi Mumbai', 'Gurgaon'
+    'Bangalore', 'Delhi', 'Indore', 'Kolkata', 'Mumbai', 'Navi Mumbai', 'Noida', 'Thane'
 ];
 
 // Sub-components
@@ -1809,6 +1808,11 @@ const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete, on
     const [cityFilter, setCityFilter] = useState('all');
     const [savingCityId, setSavingCityId] = useState<string | null>(null);
     const [dbCities, setDbCities] = useState<string[]>([]);
+    const [showAddCityModal, setShowAddCityModal] = useState(false);
+    const [addCityTargetPropId, setAddCityTargetPropId] = useState<string | null>(null);
+    const [newCityName, setNewCityName] = useState('');
+    const [addCityError, setAddCityError] = useState('');
+    const [isAddingCity, setIsAddingCity] = useState(false);
 
     useEffect(() => {
         fetch('/api/cities')
@@ -1841,26 +1845,47 @@ const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete, on
         return matchesSearch && matchesCity;
     });
 
-    const addNewCity = async (propId?: string) => {
-        const raw = window.prompt('Enter new city name:');
-        const name = raw?.trim();
-        if (!name) return;
-        const res = await fetch('/api/cities', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name }),
-        });
-        const data = await res.json().catch(() => ({}));
-        const canonical = data?.city?.name || name;
-        setDbCities(prev => (prev.includes(canonical) ? prev : [...prev, canonical]));
-        if (propId) {
-            await handleCitySelect(propId, canonical);
+    const openAddCityDialog = (propId: string | null = null) => {
+        setAddCityTargetPropId(propId);
+        setNewCityName('');
+        setAddCityError('');
+        setShowAddCityModal(true);
+    };
+
+    const handleCreateCity = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const name = newCityName.trim();
+        if (!name) {
+            setAddCityError('Please enter a city name.');
+            return;
+        }
+        setIsAddingCity(true);
+        setAddCityError('');
+        try {
+            const res = await fetch('/api/cities', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name }),
+            });
+            const data = await res.json().catch(() => ({}));
+            const canonical = data?.city?.name || name;
+            setDbCities(prev => (prev.includes(canonical) ? prev : [...prev, canonical]));
+            const targetPropId = addCityTargetPropId;
+            setShowAddCityModal(false);
+            setAddCityTargetPropId(null);
+            if (targetPropId) {
+                await handleCitySelect(targetPropId, canonical);
+            }
+        } catch {
+            setAddCityError('Failed to add city. Please try again.');
+        } finally {
+            setIsAddingCity(false);
         }
     };
 
     const handleCitySelect = async (propId: string, value: string) => {
         if (value === '__add_new__') {
-            await addNewCity(propId);
+            openAddCityDialog(propId);
             return;
         }
         setSavingCityId(propId);
@@ -1902,7 +1927,7 @@ const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete, on
                     </select>
                     <button
                         type="button"
-                        onClick={() => addNewCity()}
+                        onClick={() => openAddCityDialog(null)}
                         className="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-black text-slate-700 uppercase tracking-wider transition-colors"
                     >
                         + Add City
@@ -2020,6 +2045,65 @@ const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete, on
                     </div>
                 ))}
             </div>
+
+            {showAddCityModal && (
+                <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[9998] p-4">
+                    <motion.div
+                        initial={{ scale: 0.95, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        className="bg-white rounded-[2rem] p-8 max-w-md w-full shadow-2xl relative border border-slate-100"
+                    >
+                        <button
+                            type="button"
+                            onClick={() => setShowAddCityModal(false)}
+                            className="absolute right-6 top-5 text-slate-300 hover:text-slate-900 transition-colors"
+                        >
+                            <X className="w-5 h-5" />
+                        </button>
+                        <div className="flex items-center gap-3 mb-6">
+                            <div className="w-11 h-11 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600">
+                                <MapPin className="w-5 h-5" />
+                            </div>
+                            <div>
+                                <h3 className="text-xl font-black text-slate-900">Add New City</h3>
+                                <p className="text-slate-400 text-xs font-medium">
+                                    {addCityTargetPropId ? 'Create a city and map it to this property.' : 'Add a city to map properties.'}
+                                </p>
+                            </div>
+                        </div>
+                        <form onSubmit={handleCreateCity} className="space-y-4">
+                            <div>
+                                <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1.5 block">City Name</label>
+                                <input
+                                    type="text"
+                                    autoFocus
+                                    value={newCityName}
+                                    onChange={(e) => { setNewCityName(e.target.value); setAddCityError(''); }}
+                                    placeholder="e.g. Pune"
+                                    className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-all"
+                                />
+                                {addCityError && <p className="text-xs font-bold text-rose-600 mt-1.5">{addCityError}</p>}
+                            </div>
+                            <div className="flex gap-3 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowAddCityModal(false)}
+                                    className="flex-1 py-3.5 font-black text-slate-500 bg-slate-50 rounded-2xl hover:bg-slate-100 transition-colors uppercase text-xs tracking-widest"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isAddingCity}
+                                    className="flex-1 py-3.5 font-black text-white bg-slate-900 rounded-2xl hover:bg-slate-800 transition-colors uppercase text-xs tracking-widest disabled:opacity-50"
+                                >
+                                    {isAddingCity ? 'Adding...' : 'Add City'}
+                                </button>
+                            </div>
+                        </form>
+                    </motion.div>
+                </div>
+            )}
         </div>
     );
 };
