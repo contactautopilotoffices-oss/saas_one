@@ -51,6 +51,7 @@ const DASHBOARD_MODULES = new Set([
     'flow-map',
     'hiring-requests',
     'hr-assistant',
+    'hr-forms',
     'hr-tickets',
     'meera',
     'meetings',
@@ -160,6 +161,7 @@ export async function proxy(request: NextRequest) {
         '/t/',         // Public proctored-test links (/t/<token>) — no sign-in by design
         '/apply/',     // Job application form links (/apply/<token>): candidates have no login (owner 2026-11-24).
                        // Keep the trailing slash. The token is the only key; the page can only submit an application.
+        '/f/',         // Respondent links. HR management stays under /hr-forms.
         '/interview/', // A candidate's interview page (/interview/<token>): the job, how to join, Yes / No (owner 2026-11-24).
                        // Keep the trailing slash. The token is the only key; it shows only that interview.
         '/offer/',     // A candidate's letter of intent (/offer/<token>): the letter, the breakup, Accept / Decline (owner 2026-11-24).
