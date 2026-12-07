@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { CalendarDays, ChevronDown, FileCheck2, MessageSquareText, Users } from 'lucide-react';
 import { api, qs } from '@/frontend/components/candidates/api';
 import { K_CARD, K_BTN, K_BTN_PRIMARY, K_WELL } from '@/frontend/components/candidates/page-kit';
 import { Dialog } from '@/frontend/components/candidates/ui';
 import type { InterviewFeedback } from '@/backend/lib/candidates/interview-feedback';
 import type { Requisition } from '@/backend/lib/candidates/types';
+import HiringManagerCandidates from './HiringManagerCandidates';
 
 export interface HiringInterview {
   card_id: string;
@@ -38,24 +40,60 @@ const status = (i: HiringInterview) =>
       ? 'Feedback due'
       : ({ no_show: 'No-show', cancelled: 'Cancelled', scheduled: 'Scheduled' }[i.status] ?? 'Awaiting feedback');
 
-export function HiringInterviews({
+export default function InterviewHistory({ orgId, interviewId }: { orgId: string; interviewId: string | null }) {
+  const [interviews, setInterviews] = useState<HiringInterview[] | null>(null);
+  const [requests, setRequests] = useState<Requisition[]>([]);
+  const [page, setPage] = useState(0);
+  const [more, setMore] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void api<{ requisitions: Requisition[] }>('/api/recruitment/requisitions' + qs({ orgId }), { signal: ctrl.signal }).then(res => {
+      if (res.ok && !ctrl.signal.aborted) setRequests(res.data.requisitions);
+    });
+    return () => ctrl.abort();
+  }, [orgId]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const load = (query: Record<string, string | number>) => api<{ interviews: HiringInterview[] }>(
+      '/api/recruitment/interview-history' + qs({ orgId, ...query }), { signal: ctrl.signal });
+    void Promise.all([load({ page }), !page && interviewId ? load({ interview: interviewId }) : null]).then(([result, linked]) => {
+      if (ctrl.signal.aborted) return;
+      if (!result.ok) { setError(result.error); return; }
+      setError(linked && !linked.ok ? linked.error : '');
+      setInterviews(current => [...new Map([...(page ? current ?? [] : []), ...result.data.interviews,
+        ...(linked?.ok ? linked.data.interviews : [])].map(i => [i.card_id, i])).values()]);
+      setMore(result.data.interviews.length === 100);
+    });
+    return () => ctrl.abort();
+  }, [orgId, interviewId, page]);
+  return <div className="space-y-4">
+    {error && <p role="alert">{error}</p>}
+    {!error && !interviews?.length && <p role="status">{interviews ? 'No interviews to show.' : 'Loading interviews…'}</p>}
+    {interviews && <HiringInterviews orgId={orgId} interviews={interviews} requests={requests} interviewId={interviewId} />}
+    {more && <button className={K_BTN} onClick={() => setPage(p => p + 1)}>Load older interviews</button>}
+    <HiringManagerCandidates orgId={orgId} />
+  </div>;
+}
+
+function HiringInterviews({
   orgId,
   interviews,
   requests,
-  onRequest,
+  interviewId,
 }: {
   orgId: string;
   interviews: HiringInterview[];
   requests: Requisition[];
-  onRequest: (id: string) => void;
+  interviewId: string | null;
 }) {
   const [selected, setSelected] = useState<HiringInterview | null>(null);
   const followed = useRef('');
   useEffect(()=>{
-    const id=new URLSearchParams(window.location.search).get('interview');
+    const id=interviewId;
     const match=id && interviews.find(i=>i.interview_id===id);
     if(match && followed.current!==id) {followed.current=id;setSelected(match);}
-  },[interviews]);
+  },[interviews, interviewId]);
   const groups = new Map<string, HiringInterview[]>();
   for (const interview of interviews) {
     const key = interview.position_id ?? interview.role_title ?? 'Interview';
@@ -91,9 +129,9 @@ export function HiringInterviews({
                 </p>
               </div>
               {req && (
-                <button className={K_BTN} onClick={() => onRequest(req.id)}>
+                <Link className={K_BTN} href={`/${orgId}/recruitment` + qs({ view: 'requisitions', request: req.id })}>
                   Open request
-                </button>
+                </Link>
               )}
             </div>
             <div className="divide-y divide-border">

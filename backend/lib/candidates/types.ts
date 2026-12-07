@@ -644,6 +644,22 @@ export interface SearchResponse {
   searchId: string | null;
 }
 
+export type MatchChannel = "whatsapp" | "email" | "both";
+export interface MatchOverview {
+  open: boolean;
+  positionId: string | null;
+  due: boolean;
+  job: { status: string; revision: string; last_error: string | null } | null;
+  progress: { reviewed: number; total: number };
+  unsent: number;
+  resendable: number;
+  total: number;
+  rows: {
+    id: string; applicationId: string; name: string; score: number; unsent: boolean; resendable: boolean;
+    deliveries: Partial<Record<"whatsapp" | "email", { status: string | null; reason: string | null }>>;
+  }[];
+}
+
 /** POST /api/candidates/reindex: the Sheets page's quiet nudge to the background worker (always 200). */
 // Resume files (owner 2026-11-07, phase 1) --------------------------------------------------------------------------------
 

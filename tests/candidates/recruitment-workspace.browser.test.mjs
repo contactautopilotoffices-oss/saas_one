@@ -28,9 +28,11 @@ async function verifyHiring(browser, port, screenshots) {
   status:'submitted',currentLevel:'hr_head',ageDays:1,canDecide:true,raisedByName:'Karan Mehta'};
  for(const width of [1440,390]) {
   const page=await browser.newPage({viewport:{width,height:width===390?844:1000},reducedMotion:'reduce'});
+  page.setDefaultTimeout(12000);
   try {
    const actions=[];
-   let delivery=null, ranking=false;
+   let delivery=null, ranking=true, interviewReads=0, saved=false, failMatchesOnce=true, independentRanks=0;
+   const confirmation=Promise.withResolvers(), refresh=Promise.withResolvers();
    const errors=[]; page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
    await page.route('**/api/**',async route=>{
     const u=new URL(route.request().url());
@@ -38,6 +40,7 @@ async function verifyHiring(browser, port, screenshots) {
     if(u.pathname.endsWith('/access')) data={hr:width===1440,configure:false,reports:width===1440,audit:false,requests:true};
     else if(u.pathname.endsWith('/can-raise')) data={canOpen:true,canRaise:width===1440};
     else if(u.pathname.endsWith('/interview-history')) {
+     interviewReads++;
      const id=u.searchParams.get('card');
      data=id ? {notes:{summary:'The panel discussed how the candidate handles vendor escalations, tracks site budgets and plans staffing across properties.',
        sections:[{topic:'Workplace operations',points:['Reviewed an example of restoring a critical service with two vendors.']}],
@@ -46,18 +49,42 @@ async function verifyHiring(browser, port, screenshots) {
         overallSentiment:'Positive',interestLevel:'High',suggestedNextStep:'Explore budget ownership in the next round.'}:null} :
       {interviews:[card,future,submitted]};
     } else if(u.pathname.endsWith('/matches')){
+     if(route.request().method()==='GET' && failMatchesOnce) {
+       failMatchesOnce=false;
+       return route.fulfill({status:503,json:{error:'Could not load candidate matches'}});
+     }
      if(route.request().method()==='POST') {
        const body=route.request().postDataJSON();
        actions.push(body);
        if(body.action==='rerun') ranking=true; else delivery='queued';
        data={queued:true};
-     } else data={open:true,job:{status:ranking?'ranking':delivery?'sent':'ready',revision:'rev-'+actions.length},total:1,
-       unsent:delivery?0:1,resendable:delivery==='sent'?1:0,rows:ranking?[]:[{id:'person-1',name:'Ananya Rao',score:94,status:delivery}]};
-    } else if(u.pathname.endsWith('/positions')) {
+     } else {
+       const channels=u.searchParams.get('channel')==='both'?['email','whatsapp']:[u.searchParams.get('channel')||'whatsapp'];
+       data={open:true,positionId:request.positionId,job:{status:ranking?'ranking':delivery?'sent':'ready',revision:'rev-'+actions.length},total:1,
+         progress:{reviewed:ranking?8:12,total:12},unsent:delivery?0:1,resendable:delivery==='sent'?1:0,
+         rows:[{id:'person-1',applicationId:'application-1',name:'Ananya Rao',score:94,unsent:!delivery,resendable:delivery==='sent',
+           deliveries:Object.fromEntries(channels.map(c=>[c,{status:delivery}]))}]};
+     }
+    } else if(u.pathname.endsWith('/application-1')){
+      data={record:{id:'application-1',candidateId:'person-1',fullName:'Ananya Rao',status:'new',location:'Mumbai',email:'ananya@example.test',
+        phone:null,sheetId:null,role:'Manager',currentInhand:null,expectedInhand:null,totalExpMonths:null,relevantExpMonths:null,noticePeriodDays:null,deletedAt:null}};
+    } else if(u.pathname.endsWith('/filter')) data={records:[],total:0,blankCount:0};
+    else if(u.pathname.endsWith('/rank')) {independentRanks++;data={results:[]};}
+    else if(u.pathname.endsWith('/understand')) data={approvedRequest:{id:request.id,title:request.roleTitle},filters:{},prefer:{},preferred:[],aiParsed:true,notices:[],summary:'Manage workplace operations.'};
+    else if(u.pathname.endsWith('/positions/position-1')) data={position:{id:request.positionId,title:request.roleTitle,status:'open',approvedRequisitionId:request.id,filters:{},prefer:{},jdText:'Manage workplace operations.'}};
+    else if(u.pathname.endsWith('/positions')) {
       data={positions:[{id:'position-1',title:request.roleTitle,approvedRequisitionId:request.id,department:'Operations',location:'Mumbai',status:'open',
         daysOpen:3,targetDays:30,inPipeline:0,openings:1,closedAt:null,counts:{},filters:{},prefer:{},budgetMaxInhand:null}]};
     } else if(u.pathname.endsWith('/recruiters')) {data={people:[]};
-    } else if(u.pathname.endsWith('/requisitions')) data={requisitions:width===1440?[request,nextRequest]:[],access:width===1440?access:{...access,canRaise:false,canOpenPosition:false,canContactMatches:false,seesAll:false}};
+    } else if(u.pathname.endsWith('/requisitions')) {
+      if(saved) await refresh.promise;
+      data={requisitions:width===1440?(saved?[request]:[request,nextRequest]):[],access:width===1440?access:{...access,canRaise:false,canOpenPosition:false,canContactMatches:false,seesAll:false}};
+    } else if(u.pathname.endsWith('/request-2')) data={requisition:{...nextRequest,currentLevel:'manager'},access,approvals:[],canDecide:true};
+    else if(u.pathname.endsWith('/request-2/decide')){
+      await confirmation.promise;
+      saved=true;
+      data={requisition:{...nextRequest,canDecide:false,currentApproverName:'HR reviewer'},visible:false};
+    }
     else if(u.pathname.endsWith('/request-1')) data={requisition:request,access,approvals:[]};
     else if(u.pathname.endsWith('/last-change')) data={name:'Aditi Rao',at:'2026-12-05T10:00:00Z'};
     else if(u.pathname.endsWith('/stages')) data={stages:[],changes:[],counts:{}};
@@ -65,6 +92,24 @@ async function verifyHiring(browser, port, screenshots) {
     await route.fulfill(data?{json:data}:{status:503,json:{error:'Unavailable in test environment'}});
    });
    await page.goto('http://127.0.0.1:'+port+'/test-org/recruitment?view=requisitions');
+   await page.getByRole('group',{name:'Request priorities'}).waitFor();
+   assert.equal(await page.getByRole('region',{name:'Interview history'}).count(),0);
+   assert.equal(interviewReads,0);
+   const nav=page.getByRole('navigation',{name:'Recruitment sections'});
+   if(width===1440) {
+    for(const label of ['Hiring','Onboarding','Exit Management']) await nav.getByRole('button',{name:label,exact:true}).waitFor();
+    await page.getByRole('button',{name:'Decide on Facilities Coordinator'}).click();
+    const decision=page.getByRole('region',{name:'Your decision'});
+    await decision.getByRole('button',{name:'Approve',exact:true}).click();
+    await decision.getByRole('button',{name:'Approve',exact:true}).last().click();
+    await decision.getByRole('button',{name:'Saving decision…'}).waitFor();
+    confirmation.resolve();
+    await decision.waitFor({state:'hidden'});
+    await page.getByText('Approved. Waiting on HR reviewer.',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Decide on Facilities Coordinator'}).waitFor({state:'detached'});
+    refresh.resolve();
+   }
+   await nav.getByRole('button',{name:'Interviews',exact:true}).click();
    await page.getByRole('button',{name:/Ananya Rao/}).waitFor();
    await page.evaluate(()=>document.fonts.ready);
    if(screenshots) await page.screenshot({path:resolve(screenshots,width===390?'hiring-mobile.png':'hiring-desktop.png')});
@@ -83,27 +128,64 @@ async function verifyHiring(browser, port, screenshots) {
    await page.getByText('Explore budget ownership in the next round.').waitFor();
    if(screenshots && width===1440) { await page.waitForTimeout(400); await page.screenshot({path:resolve(screenshots,'submitted-scorecard.png')}); }
    await page.keyboard.press('Escape');
-   if(width===390){assert.equal(await page.getByRole('button',{name:'Raise a request'}).count(),0);assert.deepEqual(errors,[]);continue;}
-   await page.getByRole('button',{name:'Open request'}).click();
-   const send=page.getByRole('button',{name:'Send to all matches'});
+   if(width===390){
+    assert.equal(await page.getByRole('button',{name:'Raise a request'}).count(),0);
+    await page.goto('http://127.0.0.1:'+port+'/test-org/hiring-requests?interview=round-2');
+    await page.getByRole('dialog',{name:/Dev Iyer/}).waitFor();
+    await page.keyboard.press('Escape');
+    await nav.getByRole('button',{name:'Hiring',exact:true}).click();
+    await page.getByRole('group',{name:'Request priorities'}).waitFor();
+    assert.equal(new URL(page.url()).searchParams.has('interview'),false);
+    assert.equal(await page.getByRole('region',{name:'Interview history'}).count(),0);
+    assert.deepEqual(errors,[]);continue;
+   }
+   await page.getByRole('link',{name:'Open request'}).click();
+   const shortlist=page.getByRole('region',{name:'Candidate matches'});
+   await shortlist.getByRole('alert').waitFor();
+   assert.equal(await shortlist.getByText('Loading matches…',{exact:true}).count(),0);
+   await shortlist.getByRole('button',{name:'Retry fetching matches'}).click();
+   await shortlist.getByText('94%',{exact:true}).waitFor();
+   assert.deepEqual(actions,[]);
+   await shortlist.getByRole('button',{name:'Open profile for Ananya Rao'}).click();
+   await page.getByRole('button',{name:'Refresh profile'}).waitFor();
+   await page.keyboard.press('Escape');
+   await page.getByRole('button',{name:'Refresh profile'}).waitFor({state:'detached'});
+   await shortlist.getByRole('combobox',{name:'Send via'}).selectOption('both');
+   const send=shortlist.getByRole('button',{name:'Send to available matches'});
    await send.waitFor();
+   assert.equal(await shortlist.getByRole('progressbar').getAttribute('value'),'8');
    await page.getByRole('region',{name:'Candidate matches'}).scrollIntoViewIfNeeded();
    if(screenshots && width===1440) await page.screenshot({path:resolve(screenshots,'requisition-matches.png')});
    await send.click();
-   await page.getByText('queued',{exact:true}).first().waitFor();
-   assert.deepEqual(actions,[{action:'send',revision:'rev-0'}]);
+   await page.getByText('Email · queued',{exact:true}).waitFor();
+   assert.deepEqual(actions,[{action:'send',channel:'both',revision:'rev-0'}]);
+   ranking=false;
    delivery='sent';
    await page.goto('http://127.0.0.1:'+port+'/test-org/recruitment?view=positions');
    await page.getByRole('button',{name:'Open requisition for '+request.roleTitle}).click();
    const matches=page.getByRole('region',{name:'Candidate matches'});
    await matches.getByText('94%',{exact:true}).waitFor();
    await matches.getByRole('button',{name:'Resend application to Ananya Rao'}).click();
-   await matches.getByText('queued',{exact:true}).waitFor();
-   assert.deepEqual(actions[1],{action:'resend',candidateId:'person-1',revision:'rev-1'});
+   await matches.getByText('WhatsApp · queued',{exact:true}).waitFor();
+   assert.deepEqual(actions[1],{action:'resend',channel:'whatsapp',candidateId:'person-1',revision:'rev-1'});
    await matches.getByRole('button',{name:'Rerun AI analysis'}).click();
-   await matches.getByText('AI analysis is running…',{exact:true}).waitFor();
+   await matches.getByText('Reviewed 8 of 12 résumés · 1 above 80%.',{exact:true}).waitFor();
    assert.deepEqual(actions[2],{action:'rerun',revision:'rev-2'});
    assert.equal(actions.length,3);
+   await page.goto('http://127.0.0.1:'+port+'/test-org/recruitment?view=search');
+   await page.getByText('Start from a role or a saved search').click();
+   await page.getByLabel('Search for a saved position').selectOption('position-1');
+   await matches.getByText('94%',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Show filtered résumés'}).click();
+   await page.getByRole('button',{name:'Rank with AI'}).click();
+   await matches.getByText('94%',{exact:true}).waitFor();
+   await page.goto('http://127.0.0.1:'+port+'/test-org/recruitment?view=search');
+   await page.getByRole('button',{name:'Paste a job description'}).click();
+   await page.locator('#cand-job').fill('Manage workplace operations.');
+   await page.getByRole('button',{name:'Fill in the filters'}).click();
+   await matches.getByRole('button',{name:'Open profile for Ananya Rao'}).waitFor();
+   await matches.getByText('94%',{exact:true}).waitFor();
+   assert.equal(independentRanks,0,'Search reads the same stored score instead of starting another AI run');
    assert.deepEqual(errors,[]);
   } finally { await page.close(); }
  }

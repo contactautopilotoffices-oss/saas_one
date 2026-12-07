@@ -3,7 +3,6 @@
 import { defaultForm, missingFields, sections, sectionKeys, type FieldKey, type FormContext } from '@/backend/lib/candidates/request-form';
 import LastChanged from '@/frontend/components/candidates/LastChanged';
 import RequestMatches from './RequestMatches';
-import { HiringInterviews,type HiringInterview } from './HiringInterviews';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Briefcase, Check, CircleCheck, ClipboardList, FileText, Hourglass, Plus, Send, ThumbsUp, X } from 'lucide-react';
 import {
@@ -95,10 +94,6 @@ const OTHER_ROLE = '__other__';
 export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allowCreate = false }: { orgId: string; mode: 'hr' | 'manager'; refreshVersion?: number; allowCreate?: boolean }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionListResponse | null>(null);
-    const [history,setHistory]=useState<HiringInterview[]>([]);
-    const [historyPage,setHistoryPage]=useState(0);
-    const [moreHistory,setMoreHistory]=useState(false);
-    const [historyError,setHistoryError]=useState('');
     const [nonce, setNonce] = useState(0);
     const [filter, setFilter] = useState<'open' | 'all' | 'mine'>('open');
     const [dept, setDept] = useState('');
@@ -120,21 +115,6 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
         });
         return () => ctrl.abort();
     }, [orgId, nonce, refreshVersion, notify, reportError]);
-    useEffect(() => {
-        const ctrl = new AbortController();
-        const load = (query: Record<string,string | number>) => api<{interviews: HiringInterview[]}>(
-            '/api/recruitment/interview-history' + qs({orgId,...query}), {signal:ctrl.signal});
-        const interview = !historyPage && new URLSearchParams(window.location.search).get('interview');
-        void Promise.all([load({page:historyPage}), interview ? load({interview}) : null]).then(([page, linked]) => {
-            if (ctrl.signal.aborted) return;
-            if (!page.ok) { setHistoryError(page.error); return; }
-            setHistoryError(linked && !linked.ok ? linked.error : '');
-            setHistory(current => [...new Map([...(historyPage ? current : []), ...page.data.interviews,
-                ...(linked?.ok ? linked.data.interviews : [])].map(i => [i.card_id,i])).values()]);
-            setMoreHistory(page.data.interviews.length === 100);
-        });
-        return () => ctrl.abort();
-    }, [orgId, historyPage, refreshVersion, nonce]);
     const refresh = () => setNonce(n => n + 1);
     const access = state?.access;
     const all = state?.requisitions ?? [];
@@ -174,7 +154,11 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                     if (r.status === 'draft' || form.editor) setOpenId(r.id);
                     if (form.editor) refresh();
                 }} />
-            <RequisitionDrawer orgId={orgId} id={openId} onClose={() => setOpenId(null)} onChanged={refresh}
+            <RequisitionDrawer orgId={orgId} id={openId} onClose={() => setOpenId(null)} onChanged={saved => {
+                if (saved) setState(current => current && ({ ...current, requisitions: current.requisitions.flatMap(item =>
+                    item.id !== saved.requisition.id ? [item] : saved.visible ? [saved.requisition] : []) }));
+                refresh();
+            }}
                 onEdit={(r,editor) => { setOpenId(null); setForm({ open: true, requisition: r,editor }); }} />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -182,10 +166,6 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                 {(mode === 'manager' || allowCreate) && access?.canRaise && <button type="button" onClick={() => setForm({ open: true, requisition: null })} className={K_BTN_PRIMARY}><Plus className="h-4 w-4" aria-hidden />Raise a request</button>}
             </div>
 
-            {historyError && <p role="alert">{historyError}</p>}
-            <HiringInterviews orgId={orgId} interviews={history} requests={all} onRequest={setOpenId}/>
-            {moreHistory && <button className={K_BTN} onClick={()=>setHistoryPage(v=>v+1)}>Load older interviews</button>}
-            {(mode==='hr' || !!all.length || access?.canRaise || !history.length) && <>
             <div className="grid gap-3 sm:grid-cols-3" role="group" aria-label="Request priorities">
                 {priorities.map(({ label, count, icon: Icon, color, selected, run }) => (
                     <button key={label} type="button" aria-pressed={selected} onClick={run} className={`${K_CARD} grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${selected ? 'border-primary/50 ring-1 ring-primary/25' : ''}`}>
@@ -199,7 +179,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
             <div className="mt-3 flex gap-x-3" aria-label="How hiring requests work">
                 <Briefcase className="mt-0.5 hidden h-4 w-4 shrink-0 text-primary sm:block" aria-hidden />
                 <div className="min-w-0 space-y-1 text-sm text-text-secondary">
-                    <p>{mode === 'hr' ? 'Every request raised from the “Hiring requests” page in people’s sidebars: who raised it, where it stands and who it waits on. ' : ''}A request to hire goes to its department head, then the HR Head, and to the Director when the role is out of plan or above the CTC level. Approved, it becomes an open position. Nothing is approved by the system.</p>
+                    <p>A hiring request goes to its department head, then the HR Head, and to the Director when the role is out of plan or above the CTC level. Final approval opens the position.</p>
                     {access && !access.configured && <p className="flex items-center gap-x-1.5 text-xs font-medium text-amber-800 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />The approvers are not set yet: ask the Tech team to set them in the Tech dashboard → HR Configs. Requests can be drafted but not submitted.</p>}
                     {mode === 'manager' && access && !access.canRaise && <p className="text-xs text-text-tertiary">{headOf.length ? 'You see the requests raised for the departments you head, and can endorse them. ' : 'You can follow your earlier requests here. '}Raising a new one is not switched on for your login: the Tech team decides who can.</p>}
                     {mode === 'manager' && access?.canRaise && headOf.length > 0 && <p className="text-xs text-text-tertiary">You also see the requests raised for the departments you head, and can endorse them.</p>}
@@ -232,7 +212,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                 {!state ? (
                     <div className="px-4"><Loading /></div>
                 ) : shown.length === 0 ? (
-                    <EmptyBlock icon={ClipboardList} title={all.length ? 'Nothing here' : 'No hiring requests yet'}>{all.length ? 'Try another filter.' : mode === 'hr' ? 'Requests appear here when someone raises one from “Hiring requests” in their sidebar.' : 'Raise the first one: the role, the budget band and why it is needed.'}</EmptyBlock>
+                    <EmptyBlock icon={ClipboardList} title={all.length ? 'Nothing here' : 'No hiring requests yet'}>{all.length ? 'Try another filter.' : 'Submitted hiring requests appear here.'}</EmptyBlock>
                 ) : (
                     <>
                     <ul className="divide-y divide-border md:hidden" aria-label="Hiring requests">
@@ -300,7 +280,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
                     </div>
                     </>
                 )}
-            </section></>}
+            </section>
         </div>
     );
 }
@@ -536,11 +516,14 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
 }
 
 /** One request: the details, the history, and (for its approver) the decision. */
-export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initialDecision = null }: { orgId: string; id: string | null; onClose: () => void; onChanged: () => void; onEdit?: (r: Requisition, editor?: RequisitionResponse["departmentEditor"]) => void; initialDecision?: RequisitionDecision | null }) {
+type SavedDecision = { requisition: Requisition; visible: boolean };
+export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initialDecision = null }: { orgId: string; id: string | null; onClose: () => void; onChanged: (saved?: SavedDecision) => void; onEdit?: (r: Requisition, editor?: RequisitionResponse["departmentEditor"]) => void; initialDecision?: RequisitionDecision | null }) {
     const { notify, reportError } = useUi();
     const [state, setState] = useState<RequisitionResponse | null>(null);
+    const activeId = useRef(id);
     const [nonce, setNonce] = useState(0);
     useEffect(() => {
+        activeId.current = id;
         if (!id) return;
         const ctrl = new AbortController();
         void api<RequisitionResponse>(`/api/recruitment/requisitions/${encodeURIComponent(id)}${qs({ orgId })}`, { signal: ctrl.signal }).then(res => {
@@ -565,14 +548,20 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
     const act = async (path: string, json: Record<string, unknown>, done: string) => {
         if (!r) return;
         setBusy(true);
-        const res = await api<{ requisition: Requisition }>(path, { method: path.endsWith('/decide') ? 'POST' : 'PATCH', json: { orgId, ...json } });
+        const deciding = path.endsWith('/decide');
+        const res = await api<SavedDecision>(path, { method: deciding ? 'POST' : 'PATCH', json: { orgId, ...json } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
-        notify(done, 'success');
-        setDecision(null); setReason(''); setInPlan(null); setConfirmWithdraw(false); setEndorseNote('');
-        setNonce(n => n + 1);
+        const next = res.data.requisition;
+        notify(deciding && json.decision === 'approve' && next.currentLevel
+            ? `Approved. Waiting on ${next.currentApproverName || APPROVAL_LEVEL_LABELS[next.currentLevel]}.` : done, 'success');
+        if (activeId.current === r.id) {
+            setDecision(null); setReason(''); setInPlan(null); setConfirmWithdraw(false); setEndorseNote('');
+            if (deciding) { setState(null); onClose(); }
+            else setNonce(n => n + 1);
+        }
         window.dispatchEvent(new Event('hiring-permissions-changed'));
-        onChanged();
+        onChanged(deciding ? res.data : undefined);
     };
     // Takes the decision directly when given (Resume sends at once; reading it back from state in the same click would
     // still see the previous render's null and do nothing).
@@ -654,7 +643,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                                 <>
                                     <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                                         {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).filter(([d])=>r.status !== "sent_back" || d==="send_back").map(([d, label]) => (
-                                            <button key={d} type="button" onClick={() => setDecision(d)} aria-pressed={decision === d}
+                                            <button key={d} type="button" disabled={busy} onClick={() => setDecision(d)} aria-pressed={decision === d}
                                                 className={`h-10 rounded-lg px-3 text-sm font-semibold ring-1 ring-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${decision === d ? (d === 'reject' ? 'bg-red-50 text-red-800 ring-red-600 dark:bg-red-500/15 dark:text-red-300' : 'bg-primary/10 text-primary-dark ring-primary dark:text-primary-light') : 'bg-surface text-text-primary ring-border hover:bg-surface-elevated'}`}>{label}</button>
                                         ))}
                                     </div>
@@ -676,7 +665,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                                             <textarea id="req-reason" rows={2} value={reason} onChange={e => setReason(e.target.value)} maxLength={2000} className={`${K_AREA} mt-1 min-h-[64px]`} />
                                             <div className="mt-3 flex justify-end gap-x-2">
                                                 <button type="button" onClick={() => { setDecision(null); setReason(''); }} disabled={busy} className={K_BTN_GHOST}>Cancel</button>
-                                                <button type="button" onClick={() => decide()} disabled={busy} className={decision === 'reject' ? K_BTN_DANGER : K_BTN_PRIMARY}>{busy && <Spinner />}{{ approve: 'Approve', reject: 'Reject', send_back: 'Send back', hold: 'Put on hold', resume: 'Resume' }[decision]}</button>
+                                                <button type="button" onClick={() => decide()} disabled={busy} className={decision === 'reject' ? K_BTN_DANGER : K_BTN_PRIMARY}>{busy ? <><Spinner />Saving decision…</> : { approve: 'Approve', reject: 'Reject', send_back: 'Send back', hold: 'Put on hold', resume: 'Resume' }[decision]}</button>
                                             </div>
                                         </>
                                     )}

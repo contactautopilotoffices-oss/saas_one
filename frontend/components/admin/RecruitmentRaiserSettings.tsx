@@ -64,14 +64,14 @@ export default function RecruitmentRaiserSettings({ organizationId }: { organiza
         setSaved(data.raisers);
         setRoles(data.raisers.roles);
         setUserIds(data.raisers.userIds);
-        setNote({ text: 'Saved. Those picked see “Hiring requests” in their sidebar the next time they open the app.', ok: true });
+        setNote({ text: 'Saved. The selected people can raise requests in Recruitment → Hiring.', ok: true });
     };
 
     return (
         <section className="space-y-3">
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-5" aria-label="Who can raise hiring requests">
                 <h3 className="text-sm font-bold text-slate-900 md:text-base">Who can raise hiring requests</h3>
-                <p className="mt-0.5 text-xs text-slate-500">The roles and people picked here get <span className="font-semibold">Hiring requests</span> in their sidebar, to raise a request and follow it. Nobody else can raise one; HR follows every request in Recruitment → Requisitions. Nobody is picked until you save.</p>
+                <p className="mt-0.5 text-xs text-slate-500">The people you select can raise and follow hiring requests in <span className="font-semibold">Recruitment → Hiring</span>. HR can track every request there. Save to apply your selection.</p>
                 {!saved ? <p className="mt-3 flex items-center gap-2 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading</p> : (
                     <>
                         <p className="mt-4 text-xs font-semibold text-slate-600">Roles <span className="font-normal text-slate-400">· everyone with the role (on the organisation or on a property)</span></p>

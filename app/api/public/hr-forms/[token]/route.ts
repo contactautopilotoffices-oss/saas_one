@@ -9,7 +9,7 @@ const json = (body: unknown, status = 200) => Response.json(body, { status, head
 const unavailable = () => json({ error: 'This form is closed or the link is unavailable.' }, 404);
 async function lookup(token: string) {
   if (!z.uuid().safeParse(token).success) return { error: unavailable() };
-  const { data, error } = await getCandidatesAdmin().from('hr_forms').select('id,status,title,description,questions,version')
+  const { data, error } = await getCandidatesAdmin().from('hr_forms').select('id,status,title,description,welcome_message,thank_you_message,questions,version')
     .eq('share_token', token).maybeSingle();
   if (error) return { error: json({ error: 'Could not load this form. Try again.' }, 503) };
   return data ? { form: data as PublicForm & { id: string; status: string } } : { error: unavailable() };
@@ -17,8 +17,8 @@ async function lookup(token: string) {
 export async function GET(_request: Request, { params }: Context) {
   const result = await lookup((await params).token);
   if (result.error) return result.error;
-  const { title, description, questions, version, status } = result.form;
-  return status === 'open' ? json({ title, description, questions, version }) : unavailable();
+  const { title, description, welcome_message, questions, version, status } = result.form;
+  return status === 'open' ? json({ title, description, welcome_message, questions, version }) : unavailable();
 }
 const submission = z.object({ id: z.uuid(), version: z.number().int().positive(), answers: answerBody }).strict();
 export async function POST(request: Request, { params }: Context) {
@@ -38,12 +38,13 @@ export async function POST(request: Request, { params }: Context) {
   const parsed = submission.safeParse(body);
   if (!parsed.success) return json({ error: 'Check your answers and try again.' }, 400);
   const changed = () => json({ error: 'HR updated this form. Reload it to answer the current questions.' }, 409);
+  const received = () => json({ received: true, thank_you_message: result.form.thank_you_message });
   if (result.form.version !== parsed.data.version || result.form.status !== 'open') {
     // A successful submission can lose its acknowledgement just before HR edits or closes the form.
     const receipt = await getCandidatesAdmin().from('hr_form_responses').select('number')
       .eq('form_id', result.form.id).eq('submission_id', parsed.data.id).maybeSingle();
     if (receipt.error) return json({ error: 'Could not confirm your response. Please try again.' }, 503);
-    if (receipt.data) return json({ received: true });
+    if (receipt.data) return received();
     return result.form.status === 'open' ? changed() : unavailable();
   }
   let answers;
@@ -54,5 +55,5 @@ export async function POST(request: Request, { params }: Context) {
   });
   if (saved.error) return json({ error: 'Could not confirm your response. Please try again.' }, 503);
   if (saved.data === 'changed') return changed();
-  return saved.data === 'received' ? json({ received: true }) : unavailable();
+  return saved.data === 'received' ? received() : unavailable();
 }

@@ -1,6 +1,6 @@
 'use client';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
-import { isChoice, kinds, labels, newQuestion, type Definition, type Question } from '@/backend/lib/hr-forms/schema';
+import { isChoice, kinds, labels, MAX_QUESTIONS, newQuestion, type Definition, type Question } from '@/backend/lib/hr-forms/schema';
 import { button, card, field, label, muted } from './styles';
 
 export default function QuestionEditor({ form, onChange }: { form: Definition; onChange: (next: Definition) => void }) {
@@ -19,6 +19,12 @@ export default function QuestionEditor({ form, onChange }: { form: Definition; o
         value={form.title} onChange={e => onChange({ ...form, title: e.target.value })} /></label>
       <label className={label}><span>Description</span><textarea className={field} rows={2} maxLength={3000}
         value={form.description} onChange={e => onChange({ ...form, description: e.target.value })} /></label>
+      <label className={label}><span>Welcome message</span><textarea className={field} rows={2} maxLength={3000}
+        placeholder="Optional introduction shown at the top of the form" value={form.welcome_message ?? ''}
+        onChange={e => onChange({ ...form, welcome_message: e.target.value })} /></label>
+      <label className={label}><span>Thank-you message</span><textarea className={field} rows={2} maxLength={3000}
+        placeholder="Optional message shown after submission" value={form.thank_you_message ?? ''}
+        onChange={e => onChange({ ...form, thank_you_message: e.target.value })} /></label>
     </section>
     {form.questions.map((q, i) => <section key={q.id} className={card + ' space-y-4 p-5'} aria-label={'Question ' + (i + 1)}>
       <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
@@ -48,13 +54,13 @@ export default function QuestionEditor({ form, onChange }: { form: Definition; o
         </label>
         <button type="button" aria-label="Move question up" className={button} disabled={!i} onClick={() => move(i, -1)}><ArrowUp size={15} /></button>
         <button type="button" aria-label="Move question down" className={button} disabled={i === form.questions.length - 1} onClick={() => move(i, 1)}><ArrowDown size={15} /></button>
-        <button type="button" aria-label="Duplicate question" className={button} disabled={form.questions.length >= 60}
+        <button type="button" aria-label="Duplicate question" className={button} disabled={form.questions.length >= MAX_QUESTIONS}
           onClick={() => { const next = [...form.questions]; next.splice(i + 1, 0, { ...q, id: crypto.randomUUID() }); setQuestions(next); }}><Copy size={15} /></button>
         <button type="button" aria-label="Remove question" className={button}
           onClick={() => setQuestions(form.questions.filter(item => item.id !== q.id))}><Trash2 size={15} /></button>
       </div>
     </section>)}
-    <button type="button" className={button} disabled={form.questions.length >= 60}
+    <button type="button" className={button} disabled={form.questions.length >= MAX_QUESTIONS}
       onClick={() => setQuestions([...form.questions, newQuestion()])}><Plus size={16} />Add question</button>
   </div>;
 }

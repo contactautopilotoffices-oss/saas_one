@@ -259,7 +259,10 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.getByRole('button', { name: 'Find available 60-minute slots' }).click();
             await page.getByRole('button', { name: /Tue.*1 Dec.*11:00/ }).click();
             assert.equal(await page.locator('input[type="datetime-local"]').inputValue(), '2026-12-01T11:00');
-            assert.equal(await page.getByRole('combobox', { name: /^Round/ }).inputValue(), 'Manager');
+            const round = page.getByRole('combobox', { name: /^Round/ });
+            assert.equal(await round.inputValue(), 'L1');
+            assert.deepEqual(await round.locator('option').allTextContents(), ['L1', 'L2', 'L3', 'Director', 'Final', 'Manager', 'HR']);
+            await round.selectOption('Manager');
             const invite = page.getByRole('region',{name:'Candidate invitation preview'});
             await invite.getByText('Interview for Engineer', {exact:true}).waitFor();
             await invite.getByText(/See Engineer at Tue, 1 Dec/).waitFor();

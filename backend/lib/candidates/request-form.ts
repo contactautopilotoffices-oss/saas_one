@@ -217,32 +217,10 @@ export function missingFields(
     .map((f) => f.label);
 }
 
-export type DirectoryPerson = Choice & {
-  user_id: string | null;
-  department: string | null;
-  manager_id: string | null;
-};
-export function directoryChoices(people: DirectoryPerson[], user: string, department: string | null) {
-  const reports = new Map<string, string[]>();
-  for (const p of people)
-    if (p.manager_id) {
-      const list = reports.get(p.manager_id) ?? [];
-      list.push(p.id);
-      reports.set(p.manager_id, list);
-    }
-  const stack = people.filter((p) => p.user_id === user).map((p) => p.id);
-  const team = new Set<string>();
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (team.has(id)) continue;
-    team.add(id);
-    for (const child of reports.get(id) ?? []) stack.push(child);
-  }
-  const choice = ({ id, name }: Choice) => ({ id, name });
-  return {
-    managers: people.filter((p) => team.has(p.id)).map(choice),
-    nominees: people
-      .filter((p) => department && p.department?.trim().toLowerCase() === department.trim().toLowerCase())
-      .map(choice),
-  };
+export type DirectoryPerson = Choice & { department: string | null };
+export function directoryChoices(people: DirectoryPerson[], department: string | null) {
+  const key = department?.trim().toLowerCase();
+  const members = people.filter(p => key && p.department?.trim().toLowerCase() === key)
+    .map(({ id, name }) => ({ id, name }));
+  return { managers: members, nominees: members };
 }

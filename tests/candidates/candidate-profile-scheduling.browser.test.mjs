@@ -86,6 +86,9 @@ test('the Candidates profile opens the Pipeline scheduler for the position just 
         await hiring.getByText('Technology', { exact: true }).waitFor();
         const schedule = hiring.getByRole('button', { name: 'Schedule interview', exact: true });
         await schedule.click();
+        const round = hiring.getByRole('combobox', { name: /^Round/ });
+        assert.equal(await round.inputValue(), 'L1');
+        await round.selectOption('Technology round');
         await schedule.last().click();
         await hiring.getByText(/Interview scheduled: Technology round/).waitFor();
         assert.equal(scheduled.applicationId, 'application');

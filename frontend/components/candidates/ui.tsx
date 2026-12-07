@@ -218,13 +218,21 @@ export function Marked({ parts }: { parts: { text: string; hit?: true }[] }) {
 }
 
 /** Closes on Escape. */
-function useEscape(open: boolean, onClose: () => void) {
+function useEscape<T extends HTMLElement>(open: boolean, onClose: () => void) {
+    const panel = useRef<T>(null);
     useEffect(() => {
         if (!open) return;
-        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+            if (dialogs.item(dialogs.length - 1) !== panel.current) return;
+            e.preventDefault();
+            onClose();
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
     }, [open, onClose]);
+    return panel;
 }
 
 /** Centred dialog. Below sm it docks to the bottom edge as a sheet. */
@@ -234,7 +242,7 @@ export function Dialog({
     open: boolean; onClose: () => void; title: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode;
     footer?: React.ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl'; labelId: string;
 }) {
-    useEscape(open, onClose);
+    const panel = useEscape<HTMLDivElement>(open, onClose);
     const width = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl' }[size];
     return (
         <ModalPortal>
@@ -247,7 +255,7 @@ export function Dialog({
                         onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
                     >
                         <motion.div
-                            role="dialog" aria-modal="true" aria-labelledby={labelId}
+                            ref={panel} role="dialog" aria-modal="true" aria-labelledby={labelId}
                             initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 16 }}
                             transition={{ duration: 0.22, ease: EASE_PATIENT }}
                             className={`${OVERLAY} flex max-h-[calc(92dvh/var(--app-zoom,1))] w-full flex-col overflow-hidden rounded-t-3xl sm:rounded-[24px] ${width}`}
@@ -304,7 +312,7 @@ export function Drawer({
      */
     resize?: { storeKey: string; initial: number; min: number };
 }) {
-    useEscape(open && closeOnEscape, onClose);
+    const panel = useEscape<HTMLElement>(open && closeOnEscape, onClose);
     const [width, setWidth] = useState(() => (resize ? readDrawerWidth(resize) : 0));
     const dragRef = useRef<{ x: number; width: number; max: number } | null>(null);
     const maxWidth = () => Math.max(resize?.min ?? 0, window.innerWidth - 64);
@@ -346,6 +354,7 @@ export function Drawer({
                         onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}
                     >
                         <motion.aside
+                            ref={panel}
                             role="dialog" aria-modal="true" aria-labelledby={labelId}
                             initial={{ x: 48, opacity: 0 }} animate={{ x: 0, opacity: 1 }} exit={{ x: 48, opacity: 0 }}
                             transition={{ duration: 0.36, ease: EASE_PATIENT }}

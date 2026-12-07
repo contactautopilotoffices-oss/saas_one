@@ -75,7 +75,7 @@ describe("schedule interview", () => {
     await db.query("insert into employee_profiles(organization_id,user_id,employee_code,first_name,last_name) values ($1,$2,'P','Priya','Shah'), ($1,$3,'K','Kunal','Rao')", [ORG, PRIYA, NOMAIL]);
     await installScreeningWorkflow(db);
     client = pgliteSupabase(db);
-    positionId = (await createPosition(client, ORG, ME, { title: "Assistant Manager – Accounts", location: "Vadodara" })).id;
+    positionId = (await createPosition(client, ORG, ME, { title: "Assistant Manager – Accounts", location: "Vadodara", interviewRounds: ["HR"] })).id;
     const { record } = await createRecord(client, ORG, USER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accountant" });
     farah = { id: record.id, candidateId: record.candidateId };
     await addMembers(client, ORG, ME, positionId, [farah.id]);
@@ -286,6 +286,7 @@ describe("schedule interview", () => {
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, at: "tomorrow" }, deps), /date and time/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, at: "2026-11-18T11:00" }, deps), /in the past/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, round: " " }, deps), /which round/);
+    await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, round: "Unlisted round" }, deps), /interview plan/);
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, mode: "phone" }, deps), /./);
     // Owner 2026-11-19: no hybrid.
     await assert.rejects(scheduleInterview(client, ORG, ME, { ...base, mode: "hybrid" }, deps), /./);

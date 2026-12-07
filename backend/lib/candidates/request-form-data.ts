@@ -27,73 +27,43 @@ export async function readFormSettings(db: SupabaseClient, org: string) {
     version: data?.requisition_form_version ?? 0,
   };
 }
-type Property = { id: string; name: string; city: string | null; address: string | null };
-type SiteCity = { property_id: string | null; city: string };
+type Property = { id: string; name: string; city: string | null };
 
-export function requisitionSites(properties: Property[], siteCities: SiteCity[]): Site[] {
-  const cityName = (raw: string) => /^bengaluru$/i.test(raw.trim()) ? 'Bangalore' : raw.trim();
-  const linked = new Map<string, Set<string>>();
-  const cities = new Set<string>();
-  for (const site of siteCities) {
-    const city = cityName(site.city);
-    if (!city) continue;
-    cities.add(city);
-    if (site.property_id) {
-      const choices = linked.get(site.property_id) ?? new Set<string>();
-      choices.add(city);
-      linked.set(site.property_id, choices);
-    }
-  }
-  for (const p of properties) if (p.city?.trim()) cities.add(cityName(p.city));
-  return properties.flatMap(p => {
-    if (!p.name) return [];
-    let city = p.city?.trim() ? cityName(p.city) : null;
-    const options = linked.get(p.id);
-    if (!city && options?.size === 1) city = [...options][0];
-    if (!city && !options?.size) {
-      const words = (' ' + p.name + ' ' + (p.address ?? '') + ' ').toLowerCase()
-        .replace(/[\s,./()_-]+/g, ' ').replace(/\bbengaluru\b/g, 'bangalore');
-      const matches = [...cities].filter(c => words.includes(' '+c.toLowerCase()+' '));
-      // Navi Mumbai includes Mumbai. Keep the most specific complete city name.
-      const distinct = matches.filter(c => !matches.some(other => other !== c && other.toLowerCase().endsWith(' '+c.toLowerCase())));
-      if (distinct.length === 1) city = distinct[0];
-    }
-    return city ? [{ id:p.id, name:p.name, city }] : [];
+export function requisitionSites(properties: Property[]): Site[] {
+  return properties.flatMap(({ id, name, city }) => {
+    const savedCity = city?.trim();
+    if (!name || !savedCity) return [];
+    return [{ id, name, city: /^bengaluru$/i.test(savedCity) ? 'Bangalore' : savedCity }];
   });
 }
 
 export async function loadFormContext(
   db: SupabaseClient,
   org: string,
-  user: string,
   department: string | null,
 ): Promise<FormContext> {
-  const [{ settings }, people, properties, siteCities] = await Promise.all([
+  const [{ settings }, people, properties] = await Promise.all([
     readFormSettings(db, org),
     allRows<DirectoryPerson>((a, b) =>
-      db.rpc('requisition_form_people', { p_org: org }).order('name').order('id').range(a, b),
+      db.rpc('requisition_form_people', { p_org: org }).select('id,name,department').order('name').order('id').range(a, b),
     ),
     allRows<Property>((a, b) =>
       db
         .from('properties')
-        .select('id,name,city,address')
+        .select('id,name,city')
         .eq('organization_id', org)
         .is('deleted_at', null)
+        .not('city','is',null)
         .or('is_active.is.null,is_active.eq.true')
         .order('name')
         .order('id')
         .range(a, b),
     ),
-    allRows<SiteCity>((a,b) => db.from('aop_sites').select('property_id,city').eq('organization_id',org)
-      .eq('is_active',true).not('city','is',null).order('id').range(a,b)).catch(error => {
-        if (error?.code === '42P01' || error?.code === 'PGRST205') return [];
-        throw error;
-      }),
   ]);
   return {
     settings,
-    sites: requisitionSites(properties, siteCities),
-    ...directoryChoices(people, user, department),
+    sites: requisitionSites(properties),
+    ...directoryChoices(people, department),
   };
 }
 type FormRow = Record<string, unknown>;
@@ -150,7 +120,7 @@ export function resolveFormDetails(
           )
         : null,
     manager: shown('reportingManager')
-      ? pick(managerId, ctx.managers, 'manager from your reporting tree')
+      ? pick(managerId, ctx.managers, 'reporting manager in this department')
       : null,
     nominees: [...new Set(ids)].map((id) => pick(id, ctx.nominees, 'nominee in your department')!),
   };

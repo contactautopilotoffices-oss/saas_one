@@ -82,6 +82,24 @@ export const STAGE_MESSAGE_MAX = 400;
 export const MAX_STAGES = 60;
 export const CANDIDATE_APPROVAL_STAGES = ['pending_approval', 'approval_granted', 'salary_pending', 'salary_completed'] as const;
 
+export const REQUIRED_INTERVIEW_ROUNDS = ['L1', 'L2', 'L3', 'Director', 'Final'] as const;
+
+export function interviewRoundKey(label: string): string {
+  return label.trim().toLowerCase().replace(/^(l[123]|director|final)( round)?( · .+)?$/, '$1');
+}
+
+export function interviewRoundOptions(plan: readonly string[] = []): string[] {
+  const options = new Map([...REQUIRED_INTERVIEW_ROUNDS, ...plan].map(round => [interviewRoundKey(round), round]));
+  return [...options.values()];
+}
+
+export function defaultInterviewRound(stages: StageDef[], key: string, plan: readonly string[] = []): string {
+  const stage = DEFAULT_STAGES.find(stage => stage.key === key) ?? findStage(stages, key);
+  const round = interviewRoundKey(stage?.column ?? '');
+  const options = interviewRoundOptions(plan);
+  return options.find(option => interviewRoundKey(option) === round) ?? options[0];
+}
+
 export function canManuallyMoveStage(from: string, to: string): boolean {
   if (to === 'approval_granted' || to === 'salary_pending') return false;
   if (to === 'salary_completed') return from === 'salary_pending';

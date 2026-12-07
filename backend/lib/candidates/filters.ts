@@ -523,6 +523,7 @@ export interface OptionItem {
 
 /** POST /api/candidates/understand: a job description read into filters. */
 export interface UnderstandResponse {
+  approvedRequest?: { id: string; title: string };
   filters: Partial<SearchFilters>;
   prefer: Preferences;
   preferred: PreferredItem[];

@@ -27,6 +27,7 @@ import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireInterviewSlot } from "./interview-availability";
+import { interviewRoundKey, interviewRoundOptions } from "./stage-list";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { z } from "zod";
 
@@ -144,7 +145,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
-  if (pos.interview_rounds?.length && !pos.interview_rounds.some((r: string) => r.toLowerCase() === input.round.toLowerCase())) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
+  if (pos.interview_rounds?.length && !interviewRoundOptions(pos.interview_rounds).some(round => interviewRoundKey(round) === interviewRoundKey(input.round))) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
   const role = (pos as { title: string }).title;
 
   const ids = [...new Set(input.interviewerIds.map(id => id.toLowerCase()))];

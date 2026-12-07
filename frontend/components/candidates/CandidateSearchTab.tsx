@@ -257,7 +257,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                       {/* Resume and sheet imports finish even when their tabs are hidden. */}
                       <Activity mode={(view === id && refreshingView !== id) || id === 'resumes' || id === 'sheets' ? 'visible' : 'hidden'}>
                         <Suspense fallback={<p role="status" className="flex items-center gap-2 py-4 text-sm text-text-secondary"><Spinner />Loading {label.toLowerCase()}…</p>}>
-                        {id === 'search' && <SearchView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
+                        {id === 'search' && <SearchView orgId={orgId} activeTab={view === 'search'} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
                         {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
                         {id === 'requisitions' && <HiringRequestsPage key={requisitionVersion} orgId={orgId} embedded mode="hr" />}
                         {id === 'offers' && <OffersView orgId={orgId} />}

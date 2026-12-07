@@ -9,6 +9,7 @@ import { APPROVAL_FIELDS, DEFAULT_APPROVAL_FORM, type ApprovalDetails } from '..
 import { DEFAULT_CTC_FORM, ctcTotals } from '../../backend/lib/candidates/ctc-calculator';
 import { attachOfferPdf, decideOffer, instantToIst, publicOffer, publicOfferPdf, respondOnPage, sendFinalOfferEmail, staffOfferPdf, type FlowDeps } from '../../backend/lib/candidates/hiring';
 import { addMembers, createPosition, listMembers, moveMember } from '../../backend/lib/candidates/positions';
+import { DEFAULT_STAGES, defaultInterviewRound } from '../../backend/lib/candidates/stage-list';
 import { CandidateActionError, createRecord } from '../../backend/lib/candidates/records';
 import { loadRecruitmentConfig, saveCandidateApprovalForm, saveCtcForm, saveDepartmentHeads } from '../../backend/lib/candidates/requisitions';
 import { freshDb } from './db-stub';
@@ -20,7 +21,7 @@ const hr = { id: '33333333-3333-4333-8333-333333333333', name: 'Recruiter' };
 const tech = { id: '44444444-4444-4444-8444-444444444444', name: 'Tech Reviewer' };
 const tech2 = { id: '55555555-5555-4555-8555-555555555555', name: 'Second Tech Reviewer' };
 
-it('routes approval to the department HOD, revises candidate approval, moves stages on replies, and sends the editable LOI through the selected channel', async () => {
+it('routes approval to the department HOD, revises candidate approval, moves stages on replies, and sends the editable LOI through the selected channel', async t => {
   const db = await freshDb();
   try {
     await db.exec('create role service_role');
@@ -110,6 +111,8 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     await assert.rejects(move('pending_approval'),/collect their scorecards/);
     await feedback(position.id);
     await move('pending_approval');
+    // This candidate reached approval before rollout, with only a historical L1.
+    await db.exec(readFileSync('supabase/migrations/20261207000005_recruitment_required_interview_rounds.sql', 'utf8'));
     await assert.rejects(approvalAction(client, org, hr, { ...request, details: { ...details, reason: '' } }, deps), /Fill in Hiring reason/);
     await approvalAction(client, org, hr, { ...request, channels: { email: true, whatsapp: true } }, deps);
     assert.equal(email.at(-1)?.to, 'manager@example.test');
@@ -304,8 +307,62 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     const direct = await createPosition(client, org, hr, { title: 'Standalone position' });
     await addMembers(client, org, hr, direct.id, [record.id]);
     const [directMember] = await listMembers(client, org, direct.id);
-    await feedback(direct.id);
-    await moveMember(client, org, hr, direct.id, directMember.id, 'pending_approval', null);
+    await t.test('enforces all five named interviews and every panel scorecard before approval', async () => {
+      const advance = (stage: string) => moveMember(client, org, hr, direct.id, directMember.id, stage, null);
+      const schedule = async (round: string, panel = [hr.id]) => {
+        const id = randomUUID();
+        await db.query("insert into recruitment_interviews(id,organization_id,candidate_id,position_id,round,at,at_local,interviewer_ids) values ($1,$2,$3,$4,$5,now(),'2026-12-07T11:00',$6)", [id, org, record.candidateId, direct.id, round, panel]);
+        return id;
+      };
+      const done = (id: string) => db.query("update recruitment_interviews set status='done' where id=$1", [id]);
+      const score = (id: string) => db.query('insert into recruitment_scorecards(organization_id,interview_id,panel_user_id,submitted_at,overall) values ($1,$2,$3,now(),4)', [org,id,hr.id]);
+      await db.query('update recruitment_stages set sort_order=sort_order*1000 where organization_id=$1', [org]);
+      const stages = DEFAULT_STAGES.filter(s => ['l1_pending','l1_select','l2_pending','l3_pending','director_pending','final_select'].includes(s.key));
+      stages.push({ ...DEFAULT_STAGES.find(s => s.key === 'pending_approval')!, key: 'approval_23bcec' });
+      for (const [index, stage] of stages.entries()) {
+        await db.query("insert into recruitment_stages(organization_id,key,name,column_name,kind,sort_order) select $1,$2,$3,$4,'progress',sort_order+$5 from recruitment_stages where organization_id=$1 and key='sourced'",
+          [org, stage.key, stage.name, stage.column, index+1]);
+      }
+      const second = await createRecord(client, org, hr.id, { fullName: 'New applicant' });
+      await assert.rejects(db.query("insert into candidate_position_members(organization_id,position_id,candidate_id,stage) values ($1,$2,$3,'approval_23bcec')",
+        [org,direct.id,second.record.candidateId]), /Complete the L1 interview/);
+      await advance('l1_pending');
+      await assert.rejects(advance('l1_select'), /Complete the L1 interview/);
+      await feedback(direct.id);
+      await advance('l1_select');
+      await advance('l2_pending');
+      for (const [round, next] of [['L2','l3_pending'], ['L3','director_pending']]) {
+        await assert.rejects(advance(next), new RegExp('Complete the '+round+' interview'));
+        const id = await schedule(round);
+        await done(id);
+        await score(id);
+        await advance(next);
+      }
+      await assert.rejects(advance('pending_approval'), /Complete the Director interview/);
+      const director = await schedule('Director Round');
+      await assert.rejects(advance('final_select'), /Mark the Director Round interview Done/);
+      await done(director);
+      await assert.rejects(advance('final_select'), /submit a scorecard/);
+      await score(director);
+      const guest = randomUUID();
+      const final = await schedule('Final', [hr.id, guest]);
+      await advance('final_select');
+      assert.equal(defaultInterviewRound(stages, 'final_select', ['Functional']), 'Final');
+      await assert.rejects(advance('approval_23bcec'), /Mark the Final interview Done/);
+      await db.query("update recruitment_interviews set status='cancelled' where id=$1", [final]);
+      await assert.rejects(advance('pending_approval'), /Complete the Final interview/);
+      const replacement = await schedule('Final', [hr.id, guest]);
+      await done(replacement);
+      await score(replacement);
+      await assert.rejects(advance('pending_approval'), /submit a scorecard for Final/);
+      await db.query('insert into recruitment_scorecards(organization_id,interview_id,panel_profile_id,submitted_at,overall) values ($1,$2,$3,now(),4)', [org,replacement,guest]);
+      await db.query("update candidate_positions set interview_rounds=array['Functional'] where id=$1", [direct.id]);
+      await assert.rejects(advance('pending_approval'), /Complete the Functional interview/);
+      const extra = await schedule('Functional');
+      await done(extra);
+      await score(extra);
+      await advance('pending_approval');
+    });
     const directRequest = { ...request, memberId: directMember.id };
     const sentBeforeDirect = email.length;
     await assert.rejects(approvalAction(client, org, hr, directRequest, deps), /Record the hiring department/);

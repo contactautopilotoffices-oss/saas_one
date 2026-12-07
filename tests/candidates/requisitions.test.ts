@@ -689,11 +689,16 @@ describe("manpower requisitions", () => {
 
   it("returns a submitted hiring request before running its deliveries", async () => {
     const deferred: Array<() => Promise<void>> = [];
-    const notify = requisitionNotifier(client, ORG, { ...deps, deferDelivery: work => deferred.push(work) });
+    let recipientLookups = 0;
+    const notify = requisitionNotifier(client, ORG, { ...deps, deferDelivery: work => deferred.push(work),
+      matrixRecipients: async (...args) => { recipientLookups++; return deps.matrixRecipients(...args); },
+    });
     const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Deferred delivery", submit: true }, { notify });
     assert.equal(r.status, "submitted");
     assert.equal(sent.length, 0);
+    assert.equal(recipientLookups, 0);
     await Promise.all(deferred.map(work => work()));
+    assert.ok(recipientLookups > 0);
     assert.ok(sent.some(message => message.to === "anita@example.com" && message.subject.includes("awaits your approval")));
   });
 });

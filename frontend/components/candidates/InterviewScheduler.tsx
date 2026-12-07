@@ -9,7 +9,7 @@ import LastChanged from './LastChanged';
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { CalendarClock, Check, Copy, Mic, Search, Video, X } from 'lucide-react';
-import { boardColumns, columnIndexOf, findStage, stageGroups, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { defaultInterviewRound, findStage, interviewRoundOptions, stageGroups, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { INTERVIEW_MODE_LABELS, INTERVIEW_MODES, INTERVIEW_STATUS_LABELS, RECOMMENDATION_LABELS, type CandidateRecord, type Interview, type InterviewMode, type InterviewSend, type Position, type PositionMember } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { updateInterview } from './interview-updates';
@@ -41,13 +41,6 @@ function tomorrowAt11(): string {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T11:00`;
 }
 
-/** "L1 · Hiring Manager" -> "L1": the round's short name, from the column the person is in. */
-function roundFor(stages: StageDef[], stageKey: string): string {
-    const at = columnIndexOf(stages, stageKey);
-    const column = at >= 0 ? boardColumns(stages, s => s.key === stageKey)[at]?.name : null;
-    return (column ?? 'Interview').split(' · ')[0].trim().slice(0, 60);
-}
-
 /** "Fri, 21 Nov, 11:00 am": the form's India time, shown back. */
 export function interviewWhen(local: string): string {
     const d = new Date(`${local}:00+05:30`);
@@ -75,7 +68,9 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     onSaved: (moved: string | null) => void;
 }) {
     const { notify, reportError } = useUi();
-    const [round,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:round`,() => position.interviewRounds?.[0] ?? roundFor(stages, member.stage));
+    const roundOptions = interviewRoundOptions(position.interviewRounds);
+    const roundListId = React.useId();
+    const [round,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => defaultInterviewRound(stages, member.stage, position.interviewRounds));
     const [at,setAt,clearat]=useDraftState(`${orgId}:interview:${member.id}:at`,tomorrowAt11);
     const [slots, setSlots] = useState<string[]>([]);
     const [findingSlots, setFindingSlots] = useState(false);
@@ -185,7 +180,10 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             <FormGroup step={1} title="When and how">
             <div className="grid gap-2 sm:grid-cols-2">
                 <label className="block"><span className={K_FORM_LABEL}>Round</span>
-                    {position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}><option value="">Choose the planned round</option>{position.interviewRounds.map(r => <option key={r}>{r}</option>)}</select> : <input value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />}
+                    {position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}>{roundOptions.map(r => <option key={r}>{r}</option>)}</select> : <>
+                        <input list={roundListId} value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />
+                        <datalist id={roundListId}>{roundOptions.map(r => <option key={r} value={r} />)}</datalist>
+                    </>}
                 </label>
                 <label className="block"><span className={K_FORM_LABEL}>When (India time)</span>
                     <input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1`} />

@@ -2,11 +2,10 @@
 
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
-import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
-    BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, Briefcase, MessageSquarePlus,
+    BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, MessageSquarePlus,
     Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, Zap,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -249,11 +248,7 @@ export default function TechDashboard() {
                 caption="Tech Console"
                 ariaLabel="Tech console"
                 quickActions={[{ id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreate(true) }]}
-                items={[
-                    ...NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
-                    // Owner 2026-11-21: shown only to the people HR Configs picks
-                    { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-                ]}
+                items={NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) }))}
                 accountItems={[
                     ...ACCOUNT_NAV.map(item => ({ id: item.id, label: item.label, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
                     { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedback(true) },

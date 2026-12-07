@@ -18,24 +18,26 @@ import {
 import { freshDb } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
 
-test('the roster includes self and descendants, and nominations stay in department', () => {
+test('reporting managers and nominees include the whole department, including peers without logins', () => {
   const people = [
     { id: 'manager', user_id: 'login', name: 'Manager', department: 'HR', manager_id: 'head' },
     { id: 'head', user_id: 'head-login', name: 'Head', department: 'HR', manager_id: null },
     { id: 'child', user_id: null, name: 'Child', department: 'hr', manager_id: 'manager' },
     { id: 'grandchild', user_id: null, name: 'Grandchild', department: 'Operations', manager_id: 'child' },
-    { id: 'peer', user_id: null, name: 'Peer', department: 'HR', manager_id: 'head' },
+    { id: 'peer', user_id: null, name: 'Peer', department: ' HR ', manager_id: 'head' },
+    { id: 'unknown', user_id: null, name: 'Unknown', department: null, manager_id: null },
   ];
-  const choices = directoryChoices(people, 'login', 'HR');
+  const choices = directoryChoices(people, 'HR');
   assert.deepEqual(
     choices.managers.map((p) => p.id),
-    ['manager', 'child', 'grandchild'],
+    ['manager', 'head', 'child', 'peer'],
   );
   assert.deepEqual(
     choices.nominees.map((p) => p.id),
     ['manager', 'head', 'child', 'peer'],
   );
-  assert.deepEqual(directoryChoices(people, 'missing', null), { managers: [], nominees: [] });
+  assert.deepEqual(directoryChoices(people, null), { managers: [], nominees: [] });
+  assert.deepEqual(directoryChoices(people, ' '), { managers: [], nominees: [] });
   assert.deepEqual(pastedOptions('Retail\r\n workplace \tWorkplace\n', ['retail']), {
     added: ['workplace'],
     duplicates: ['Retail', 'Workplace'],
@@ -55,15 +57,16 @@ test('saved form rules, directory boundaries and Management director decisions u
     const org = randomUUID(),
       other = randomUUID(),
       management = randomUUID();
-    const [raiser, hr, saniel, rushabh, external] = Array.from({ length: 5 }, () => randomUUID());
+    const [raiser, peer, hr, saniel, rushabh, external] = Array.from({ length: 6 }, () => randomUUID());
     await db.query('insert into organizations(id) values ($1),($2)', [org, other]);
     await db.query("insert into departments(id,name) values ($1,'Management')", [management]);
     for (const [id, name, role, dept, company] of [
       [raiser, 'Requester', 'staff', 'Operations', org],
+      [peer, 'Department peer', 'staff', 'Operations', org],
       [hr, 'Reviewer', 'hr_head', 'HR', org],
       [saniel, 'Saniel Golechha', 'staff', 'Management', org],
       [rushabh, 'Rushabh Shah', 'staff', null, org],
-      [external, 'Another company', 'staff', 'Management', other],
+      [external, 'Another company', 'staff', 'Operations', other],
     ]) {
       await db.query('insert into auth.users(id) values ($1)', [id]);
       await db.query('insert into users(id,full_name) values ($1,$2)', [id, name]);
@@ -90,7 +93,7 @@ test('saved form rules, directory boundaries and Management director decisions u
       otherSite = randomUUID();
     const ctx = {
       settings: defaultForm,
-      ...directoryChoices(people, raiser, 'Operations'),
+      ...directoryChoices(people, 'Operations'),
       sites: [
         { id: site, name: 'SS Plaza', city: 'Bangalore' },
         { id: otherSite, name: 'Lower Parel Centre', city: 'Mumbai' },
@@ -101,7 +104,8 @@ test('saved form rules, directory boundaries and Management director decisions u
       () => resolveFormDetails(ctx, row, { propertyId: otherSite }, false, false),
       /property in this city/,
     );
-    assert.throws(() => resolveFormDetails(ctx, row, { managerId: saniel }, false, false), /reporting tree/);
+    assert.throws(() => resolveFormDetails(ctx, row, { managerId: saniel }, false, false), /in this department/);
+    assert.throws(() => resolveFormDetails(ctx, row, { managerId: external }, false, false), /in this department/);
     assert.throws(() => resolveFormDetails(ctx, row, { nomineeIds: [hr] }, false, false), /your department/);
     assert.throws(
       () => resolveFormDetails(ctx, row, { industry: 'Invented' }, false, false),
@@ -156,7 +160,7 @@ test('saved form rules, directory boundaries and Management director decisions u
         positions: 1,
         location: 'Bangalore',
         propertyId: site,
-        managerId: raiser,
+        managerId: peer,
         industries: ['Real Estate','Retail'],
         qualifications: ['Diploma','Any Graduate'],
         jdText: 'Hidden field',
@@ -176,7 +180,7 @@ test('saved form rules, directory boundaries and Management director decisions u
     );
     assert.deepEqual(request.formDetails, {
       property: { id: site, name: 'SS Plaza' },
-      manager: { id: raiser, name: 'Requester' },
+      manager: { id: peer, name: 'Department peer' },
       industry: 'Real Estate, Retail',
       industries: ['Real Estate','Retail'],
       qualifications: ['Diploma','Any Graduate'],
@@ -200,12 +204,13 @@ test('saved form rules, directory boundaries and Management director decisions u
   }
 });
 
-test('requisition cities retain recorded values and resolve blank properties from linked sites or an explicit city name',()=>{
-  const property=(id:string, name:string,city:string|null=null)=>({id,name,city,address:null});
-  const sites=requisitionSites([property('r','Rabale','Mumbai'),property('p','RUPA SOLITAIRE'),property('d','Mahindra Finance - Delhi'),
-    property('s','SS Plaza'),property('b','Bengaluru Annex'),property('n','Navi Mumbai office'),property('u','Unknown'),property('c','Ambiguous')],
-    [{property_id:'r',city:'Navi Mumbai'},{property_id:'p',city:'Navi Mumbai'},{property_id:null,city:'Delhi'},
-      {property_id:'s',city:'Bengaluru'},{property_id:'c',city:'Mumbai'},{property_id:'c',city:'Delhi'}]);
-  assert.deepEqual(sites.map(p=>[p.name,p.city]),[['Rabale','Mumbai'],['RUPA SOLITAIRE','Navi Mumbai'],['Mahindra Finance - Delhi','Delhi'],
-    ['SS Plaza','Bangalore'],['Bengaluru Annex','Bangalore'],['Navi Mumbai office','Navi Mumbai']]);
+test('the requisition dropdown requires a saved property city even when the property name contains a city', () => {
+  const sites = requisitionSites([
+    { id: 'r', name: 'Rabale', city: ' Mumbai ' },
+    { id: 's', name: 'SS Plaza', city: 'Bengaluru' },
+    { id: 'b', name: 'Radical Mind - Bangalore', city: null },
+    { id: 'n', name: 'Navi Mumbai office', city: '   ' },
+    { id: 'u', name: 'Unknown', city: '' },
+  ]);
+  assert.deepEqual(sites.map(p => [p.name, p.city]), [['Rabale','Mumbai'], ['SS Plaza','Bangalore']]);
 });
