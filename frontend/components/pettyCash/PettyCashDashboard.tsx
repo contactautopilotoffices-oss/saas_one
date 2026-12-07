@@ -72,7 +72,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const me = context?.user_id;
     // Mirrors the database rules so a row only offers what will succeed; the database still decides.
     const rowCan = (r: PettyCashRequest) => ({
-        allocate: r.workflow_version === 2 && r.status === 'submitted' && r.assigned_allocator_id === me && r.requester_id !== me,
+        allocate: r.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === me && r.requester_id !== me,
         approve: r.workflow_version === 2 && r.status === 'pending_approval' && r.assigned_approver_id === me && r.requester_id !== me,
         pay: tab === 'disbursements' && !!context?.caps.canDisburse && r.status === 'approved' && r.requester_id !== me && r.allocated_by !== me && r.approver_id !== me,
     });
@@ -313,6 +313,16 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                             <div>
                                                 <span className="text-[10px] font-bold text-slate-400 uppercase block">Custodian</span>
                                                 <span className="font-semibold text-emerald-600 dark:text-emerald-400">{r.requester?.full_name || 'Requester'}</span>
+                                            </div>
+                                        ) : r.status === 'sent_back' && r.sent_back_stage === 'approval' ? (
+                                            <div>
+                                                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase block">Allocator (Reallocate)</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-200">{r.assigned_allocator?.full_name || 'Assigned Allocator'}</span>
+                                            </div>
+                                        ) : r.status === 'sent_back' ? (
+                                            <div>
+                                                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase block">Requester (Revise)</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-200">{r.requester?.full_name || 'Requester'}</span>
                                             </div>
                                         ) : (
                                             <span>{r.assigned_approver?.full_name || r.assigned_approver?.email || '—'}</span>

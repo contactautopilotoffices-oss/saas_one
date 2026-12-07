@@ -87,6 +87,7 @@ export interface PettyCashRequest {
     approved_amount?: number | null;
     approved_at?: string | null;
     approval_remarks?: string | null;
+    sent_back_stage?: string | null;
     paid_amount?: number | null;
     paid_mode?: string | null;
     payment_ref?: string | null;
