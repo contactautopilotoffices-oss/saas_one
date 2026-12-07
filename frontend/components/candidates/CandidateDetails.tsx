@@ -409,7 +409,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {/* Change status */}
                 {statusOpen && (
                     <section className={`${CARD} px-4 py-4`} aria-label="Change status">
-                        <div className="flex items-center justify-between"><span className="font-semibold text-text-primary">Change status</span><span className="text-xs text-text-secondary">a remark is required only for Others</span></div>
+                        <div className="flex items-center justify-between"><span className="font-semibold text-text-primary">Change status</span><span className="text-xs text-text-secondary">Rejected and Others require a reason</span></div>
                         <div className="mt-3 grid grid-cols-2 gap-x-2 gap-y-1">
                             {RECORD_STATUSES.map(s => (
                                 <button key={s} type="button" onClick={() => setNextStatus(s)} aria-pressed={nextStatus === s}
@@ -420,7 +420,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                             ))}
                         </div>
                         <label htmlFor="cand-status-remark" className="mt-3 block text-xs font-medium text-text-secondary">Remark {statusNeedsRemark(nextStatus) ? <span className="text-error">*</span> : <span>(optional)</span>}</label>
-                        <textarea id="cand-status-remark" rows={2} maxLength={REMARK_MAX} value={statusRemark} onChange={e => setStatusRemark(e.target.value)} placeholder={statusNeedsRemark(nextStatus) ? 'Why Others? e.g. Candidate moved to the Bengaluru requirement.' : 'Why, if it helps the next person'} className={`${INPUT} mt-1.5 h-auto min-h-[72px] resize-y py-2.5 leading-relaxed`} />
+                        <textarea id="cand-status-remark" rows={2} maxLength={REMARK_MAX} value={statusRemark} onChange={e => setStatusRemark(e.target.value)} placeholder={statusNeedsRemark(nextStatus) ? 'Give the reason for this status change.' : 'Why, if it helps the next person'} className={`${INPUT} mt-1.5 h-auto min-h-[72px] resize-y py-2.5 leading-relaxed`} />
                         <div className="mt-3 flex justify-end gap-x-2">
                             <button type="button" onClick={() => setPanel(null)} disabled={busy} className={BTN_GHOST}>Cancel</button>
                             <button type="button" onClick={() => void saveStatus()} disabled={busy || nextStatus === r.status || (statusNeedsRemark(nextStatus) && !statusRemark.trim())} className={BTN_PRIMARY}>{busy && <Spinner />}Save status</button>

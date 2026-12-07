@@ -64,7 +64,7 @@ export async function POST(request: Request) {
   delete fields.orgId;
   try {
     const { record, matchedExisting } = await createRecord(auth.admin, auth.orgId, auth.user.id, fields);
-    if (record.remark) {
+    if (record.remark && record.status !== 'rejected') {
       try {
         await addRemark(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), record.id, record.remark);
       } catch (error) {

@@ -183,6 +183,8 @@ export interface RequestDetails {
   property: Choice | null;
   manager: Choice | null;
   industry: string | null;
+  industries?: string[];
+  qualifications?: string[];
   nominees: Choice[];
 }
 export const emptyDetails: RequestDetails = { property: null, manager: null, industry: null, nominees: [] };

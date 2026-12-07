@@ -7,6 +7,7 @@ import { EMPLOYMENT_TYPE_LABELS, PRIORITY_LABELS, type Position, type PositionRe
 import { api, qs } from './api';
 import { formatCount, formatDate, formatInr } from './format';
 import JdLibrary, { type JdPick } from './JdLibrary';
+import { RequisitionDrawer } from '../recruitment/RequisitionsView';
 import PositionForm, { type PositionJdLink, type PositionSeed } from './PositionForm';
 import { BTN_DANGER_FILLED } from './Remarks';
 import { useStages } from './stage-ui';
@@ -174,6 +175,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
     const [busy, setBusy] = useState(false);
     // The form: a new position (optionally seeded by a JD read), or one being edited (with its JD text fetched first).
     const [form, setForm] = useState<{ open: boolean; seed?: PositionSeed; position?: Position | null }>({ open: false });
+    const [requestId, setRequestId] = useState<string | null>(null);
     const [pasteOpen, setPasteOpen] = useState(false);
     // Owner 2026-11-17: the JD library sits beside the positions; a position opened from it remembers the JD and version.
     const [view, setView] = useState<'positions' | 'library'>('positions');
@@ -204,7 +206,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
 
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: statusFilter })}`, { signal: ctrl.signal }).then(res => {
+        void api<{ positions: Position[] }>(`/api/candidates/positions${qs({ orgId, status: statusFilter, view: 'cards' })}`, { signal: ctrl.signal }).then(res => {
             if (ctrl.signal.aborted) return;
             if (!res.ok) { if (res.noAccess) reportError(res); else notify(res.error, 'error'); setPositions([]); return; }
             setPositions(res.data.positions);
@@ -299,6 +301,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
 
     return (
         <div className="space-y-5">
+            {requestId && <RequisitionDrawer orgId={orgId} id={requestId} onClose={() => setRequestId(null)} onChanged={refresh} />}
             <PositionForm
                 open={form.open} orgId={orgId} seed={form.seed} position={form.position} draft={draft} jdLink={jdLink}
                 onClose={() => setForm(s => ({ ...s, open: false }))}
@@ -534,6 +537,8 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                     </div>
                                 </div>
 
+                                {p.approvedRequisitionId && <button type="button" className={`mx-5 mb-2 w-fit rounded text-sm font-semibold text-primary hover:underline ${FOCUS}`}
+                                    onClick={() => setRequestId(p.approvedRequisitionId!)} aria-label={`Open requisition for ${p.title}`}>Open requisition</button>}
                                 {/* Footer: the recruiter, and the way into the pipeline. */}
                                 <div className="flex items-center justify-between gap-x-3 border-t border-border-subtle px-5 pb-4 pt-3">
                                     <div className="flex min-w-0 flex-1 items-center gap-x-1.5 text-[13px]">

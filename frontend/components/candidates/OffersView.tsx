@@ -239,7 +239,7 @@ export function OfferCard({ orgId, offer: o, canManage, onChanged, compact = fal
             {step === 'reject' && box('Reason', true, () => void act({ action: 'decide', approvalRevision: o.approvalRevision, expectedLevel: o.currentLevel, decision: 'reject', reason: text }, 'Rejected'), 'Reject', true)}
             {step === 'revise' && box('What to revise', true, () => void act({ action: 'decide', approvalRevision: o.approvalRevision, expectedLevel: o.currentLevel, decision: 'revise', reason: text }, 'Sent back to revise'), 'Send back')}
 
-            {canManage && o.status === 'rejected' && !step && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_PRIMARY}>Revise offer</button>}
+            {canManage && !o.managedLoi && o.status === 'rejected' && !step && <button type="button" onClick={() => setBreakupOpen(true)} className={K_BTN_PRIMARY}>Revise offer</button>}
             {o.letterFileName && <a className="inline-block max-w-full break-all text-sm font-medium text-primary underline-offset-2 hover:underline" href={letterPath}>{o.letterFileName}</a>}
 
             {canManage && o.status === 'approved' && o.releaseFromProfile && <p className="mt-2 text-sm text-text-secondary">Send the LOI from the candidate’s Approval &amp; Offer tab at Salary Discussion Completed.</p>}

@@ -39,7 +39,7 @@ import { defaultFlowDeps, fileInterview, instantToIst, getScorecard, interviewEx
 import { loadInterviewAnalyses } from "./interview-analysis";
 import { listMemberships } from './positions';
 import { interviewPageUrl, newInterviewToken } from "./interview-page";
-import { guidelinesLine, whatsappParams, type PlaceholderValues } from "./outreach-settings";
+import { type PlaceholderValues } from "./outreach-settings";
 import { loadRecruitmentConfig } from "./requisitions";
 import { directoryInterviewers } from "./interviewer-directory";
 import { CandidateActionError, getRecord } from "./records";
@@ -102,21 +102,8 @@ const Input = z.object({
   notify: z.object({ whatsapp: z.boolean().default(false), email: z.boolean().default(false), interviewers: z.boolean().default(false), panelWhatsApp:z.boolean().optional(), managerWhatsApp:z.boolean().optional(), managerEmail:z.boolean().optional() }).default({ whatsapp: false, email: false, interviewers: false }),
 });
 
-/** "2026-11-21T11:00" (India time) as an instant. */
-export function istInstant(local: string): Date {
-  return new Date(`${local}:00+05:30`);
-}
-
-/** "Fri, 21 Nov 2026 at 11:00 am (IST)". */
-export function istLabel(local: string): string {
-  // Built by hand: the runtime's own date formatting differs between machines (commas, "am" or "AM").
-  const d = new Date(istInstant(local).getTime() + 330 * 60_000);
-  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const h = d.getUTCHours();
-  const time = `${h % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
-  return `${DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} at ${time} (IST)`;
-}
+export { istLabel, istInstant } from './interview-invite';
+import { istLabel, istInstant, inviteSettings, candidateInvite } from './interview-invite';
 
 const esc = (s: string | null | undefined) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 const firstName = (name: string) => name.trim().split(/\s+/)[0] || "there";
@@ -206,7 +193,6 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const { data: filed } = await client.from("recruitment_interviews").select("public_token").eq("id", interviewId).maybeSingle();
   const pageUrl = (filed as { public_token?: string | null } | null)?.public_token ? interviewPageUrl(publicToken, deps.appUrl) : null;
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
-  const guidelines = online ? settings.interview.guidelinesOnline : settings.interview.guidelinesInPerson;
   const cardLinks = cards.size && deps.scorecardLink
     ? await scorecardLinks(client, orgId, { sendEmail: deps.sendEmail, scorecardLink: deps.scorecardLink, appUrl: deps.appUrl }, interviewId, cards,
       { candidate: record.fullName, role, round: input.round, when: istLabel(input.at), designation: record.currentDesignation ?? null }, new Map(interviewers.map((p) => [p.id, p.name])), when, interviewers.filter(p => p.guest).map(p => p.id))
@@ -220,26 +206,18 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     loadBlacklist(client, orgId, record.candidateId), canContactCandidate(client, orgId, record.candidateId),
   ]);
   const blacklisted = Boolean(blacklist) || !contactable;
-  const where = online ? `Join the video call here: ${joinUrl}` : `Please come to: ${venue ?? "our office"}`;
+  const invite = candidateInvite(inviteSettings(settings, by.name), record.fullName, role, input.round, input.at, online, venue, pageUrl, joinUrl);
+  const where = invite.where;
 
   if (input.notify.whatsapp && channelEnabled(settings,"interview_invite","whatsapp")) {
-    // Owner 2026-11-24: HR's invite template (Outreach → Templates), pointing to the interview page; the older fixed
-    // template when there is no page yet or no template set.
-    const t = settings.interview.inviteTemplateId ? settings.templates.find((x) => x.id === settings.interview.inviteTemplateId && x.channel === "whatsapp") : undefined;
-    const configured = t && pageUrl ? whatsappParams(t, {
-      first_name: firstName(record.fullName), full_name: record.fullName, round: input.round, role, company: settings.companyName, interview_time: label,
-      interview_page: pageUrl, location: venue, company_profile: settings.companyProfileUrl || null, guidelines: guidelinesLine(guidelines), recruiter_name: by.name,
-    }) : null;
-    const message = configured && !configured.gaps.length && t
-      ? { campaign: t.campaign ?? "", params: configured.params }
-      : { campaign: campaignFor("interview_invite"), params: [firstName(record.fullName), param(input.round), param(role), param(label), param(where)] };
+    const message = { campaign: invite.campaign ?? campaignFor("interview_invite"), params: invite.params };
     deliveries.push(inviteOnWhatsApp(client, orgId, by, deps, { record, positionId, role, interviewId, round: input.round, where, blacklisted, now, ...message }));
   }
   if (input.notify.email) {
     if (blacklisted) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "This person is blacklisted. No message goes to them." });
     else if (!record.email) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "No email address on record." });
     else {
-      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,{role,round:input.round,interview_time:label,interview_page:pageUrl || joinUrl || settings.companyProfileUrl,location:venue},[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
+      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,invite.values,[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
     }
   }
   const inviteStaff = async (p: {name:string;phone:string|null}, to:InterviewSend["to"]):Promise<InterviewSend> => {

@@ -1,3 +1,4 @@
+import { canActAtApprovalLevel, candidateRoleFacts } from './access';
 import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, textHtml } from './workflow-email';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -10,7 +11,7 @@ import { DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalCompensatio
 import { CANDIDATE_ACCESS_ROLES } from './config';
 import { approvedPayIssue, calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, ctcSnapshot, ctcTotals, type CtcMode } from './ctc-calculator';
 import { interviewCalendar } from './flow-message';
-import { breakupGroups, DEFAULT_OFFER_LETTER, instantToIst, istText, istToInstant, letterGaps, releaseOffer, type FlowDeps } from './hiring';
+import { breakupGroups, DEFAULT_OFFER_LETTER, instantToIst, istText, istToInstant, letterGaps, notifyProfileOfferReviewer, releaseOffer, type FlowDeps } from './hiring';
 import type { InterviewDeps } from './interviews';
 import { managerReviews } from './interview-plan';
 import { parsePhone } from './normalize';
@@ -23,15 +24,12 @@ import { stageName } from './stage-list';
 import { loadStages } from './stages';
 
 const TABLE = 'recruitment_candidate_approvals';
-const TEST_TABLE = 'recruitment_approval_test_reviews';
-const TEST_PREFIX = 'test-';
-const testColumns = 'id, organization_id, member_id, state, details, reviewer_id, reviewer_name, reviewed_at, review_reason, review_expires_at';
-const columns = 'id, organization_id, member_id, state, details, reviewer_id, reviewer_name, reviewed_at, review_reason, review_expires_at, salary_hash, salary_expires_at, meeting_url, salary_meeting_id, salary_meeting_at, breakup, salary_response, salary_reason, salary_responded_at';
+const columns = 'id, organization_id, member_id, requisition_id, state, details, reviewer_id, reviewer_name, reviewed_at, review_reason, review_expires_at, salary_hash, salary_expires_at, meeting_url, salary_meeting_id, salary_meeting_at, breakup, salary_response, salary_reason, salary_responded_at';
 const hash = (token: string) => createHash('sha256').update(token).digest('hex');
 const newToken = () => randomBytes(32).toString('base64url');
 const validToken = (token: string) => /^[A-Za-z0-9_-]{43}$/.test(token);
 type PacketRow = {
-  id: string; organization_id: string; member_id: string; state: ApprovalPacket['state'];
+  id: string; organization_id: string; member_id: string; requisition_id: string | null; state: ApprovalPacket['state'];
   details: ApprovalDetails & { _form?: ApprovalFormField[]; _compensation?: ApprovalCompensation; _salaryDraft?: SalaryCtcDraft };
   reviewer_id: string | null; reviewer_name: string | null; reviewed_at: string | null; review_reason: string | null; review_expires_at: string;
   salary_hash: string | null; salary_expires_at: string | null; meeting_url: string | null; salary_meeting_id: string | null;
@@ -40,9 +38,6 @@ type PacketRow = {
 };
 
 function checked<T>({ data, error }: { data: T; error: { code?: string; message?: string } | null }): T {
-  if (error && /recruitment_approval_test_reviews/.test(error.message ?? '') && ['PGRST205', '42P01'].includes(error.code ?? '')) {
-    throw new CandidateActionError(503, 'Apply the approval test reviews migration to send test requests.');
-  }
   if (error?.code === 'P4201') throw new CandidateActionError(409, error.message ?? 'Refresh and try again.');
   if (error && /salary_meeting|share_salary_meeting/.test(error.message ?? '') && ['42703', '42883', 'PGRST202', 'PGRST204'].includes(error.code ?? '')) {
     throw new CandidateActionError(503, 'Apply the salary meeting database migration to schedule the discussion.');
@@ -77,49 +72,52 @@ function toPacket(row: PacketRow): ApprovalPacket {
     meetingUrl: row.meeting_url, meetingAt: row.salary_meeting_at, breakup: row.breakup, salaryResponse: row.salary_response, salaryReason: row.salary_reason, salaryRespondedAt: row.salary_responded_at };
 }
 
-const reqColumns = 'id, position_id, raised_by, raised_by_name, department, location, role_title, budget_min_ctc, budget_max_ctc, replacing_name, request_type, reporting_manager, target_joining_date, justification';
+type DepartmentHod = { position_id: string; requisition_id: string | null; department: string | null; reviewer_id: string | null; reviewer_name: string | null };
+
+async function departmentHods(client: SupabaseClient, orgId: string, positionIds: string[]): Promise<DepartmentHod[]> {
+  return checked(await client.rpc('recruitment_candidate_hods', { p_org: orgId, p_positions: positionIds })) ?? [];
+}
+
+function addressedToHod(row: PacketRow, hod: DepartmentHod | undefined) {
+  return !!hod?.reviewer_id && hod.reviewer_id === row.reviewer_id && hod.requisition_id === row.requisition_id;
+}
+
+const reqColumns = 'id, location, role_title, budget_min_ctc, budget_max_ctc, replacing_name, request_type, reporting_manager, target_joining_date, justification';
 export async function candidateApprovalOverview(client: SupabaseClient, orgId: string, candidateId: string): Promise<ApprovalPosition[]> {
   if (!canUseCandidate(await candidateConsent(client, orgId, candidateId))) return [];
   const memberships = await listMemberships(client, orgId, candidateId);
   if (!memberships.length) return [];
   const ids = memberships.map(row => row.position.id);
-  const [packets, requests, offers, { stages }, tests] = await Promise.all([
+  const [packets, hods, offers, { stages }] = await Promise.all([
     client.from(TABLE).select(columns).eq('organization_id', orgId).in('member_id', memberships.map(row => row.member.id)).order('created_at', { ascending: false }).order('id', { ascending: false }),
-    client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).in('position_id', ids)
-      .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }),
+    departmentHods(client, orgId, ids),
     client.from('recruitment_offers').select('id,position_id,status,response_reason,candidate_approval_id,final_offer_file_name,final_offer_email_state,final_offer_emailed_at').eq('organization_id', orgId).eq('candidate_id', candidateId)
       .in('position_id', ids).order('created_at', { ascending: false }),
     loadStages(client, orgId),
-    client.from(TEST_TABLE).select('id, member_id, reviewer_id, reviewer_name, state, review_reason, details').eq('organization_id', orgId)
-      .in('member_id', memberships.map(row => row.member.id))
-      .or(`state.neq.pending,review_expires_at.gt.${new Date().toISOString()}`).order('created_at', { ascending: false }).limit(60),
   ]);
   const packetRows = (checked(packets) ?? []) as unknown as PacketRow[];
-  const requestRows = checked(requests) ?? [];
+  const requestIds = hods.flatMap(hod => hod.requisition_id ? [hod.requisition_id] : []);
+  const requestRows = requestIds.length ? checked(await client.from('recruitment_requisitions').select(reqColumns)
+    .eq('organization_id', orgId).in('id', requestIds)) ?? [] : [];
   const offerRows = checked(offers) ?? [];
-  const testRows = (tests.error && ['PGRST205', '42P01'].includes(tests.error.code ?? '') ? [] : checked(tests) ?? []) as (NonNullable<ApprovalPosition['testReviews']>[number] & {
-    member_id: string; reviewer_id: string; details: PacketRow['details'];
-  })[];
   const replies = packetRows.length ? (checked(await client.from('candidate_actions').select('id,position_id,to_value,remark,created_by_name,created_at')
     .eq('organization_id', orgId).eq('candidate_id', candidateId).in('position_id', ids)
     .contains('meta', { kind: 'candidate_approval' }).in('to_value', ['Candidate approval granted', 'Candidate approval rejected', 'Candidate approval returned for changes', 'Candidate agreed to the proposed salary', 'Candidate requested salary changes'])
     .order('created_at', { ascending: false }).limit(100)) ?? []) : [];
   return Promise.all(memberships.map(async ({ member, position }) => {
-    const requisition = requestRows.find(r => r.position_id === position.id);
+    const hod = hods.find(row => row.position_id === position.id);
+    const requisition = requestRows.find(r => r.id === hod?.requisition_id);
     const packet = packetRows.find(r => r.member_id === member.id);
     const loi = offerRows.find(r => r.position_id === position.id && r.candidate_approval_id && r.candidate_approval_id === packet?.id)
       ?? offerRows.find(r => r.position_id === position.id);
     const selection = member.stage === 'pending_approval' && !packet
       ? (await managerReviews(client, orgId, position.id)).find(r => r.meta.memberId === member.id && r.meta.reviewStage === 'final_select' && r.meta.decision === 'select') : null;
-    const raiser = requisition?.raised_by_name || (requisition?.raised_by ? (await people(client, [requisition.raised_by]))[0]?.name : null);
     return { memberId: member.id, positionId: position.id, title: position.title, stage: member.stage, stageName: stageName(stages, member.stage),
-      raiser: raiser ?? null, raiserId: requisition?.raised_by ?? null, packet: packet ? toPacket(packet) : null,
-      testReviews: testRows.filter(review => review.member_id === member.id).map(({ id, reviewer_name, state, review_reason, reviewer_id, details }) => ({
-        id, reviewer_name, state, review_reason, ...(state === 'changes' ? { revision: { reviewerId: reviewer_id, details: formDetails(details) } } : {}),
-      })),
+      hod: hod?.reviewer_name ?? null, requiresResend: packet?.state === 'pending' && !addressedToHod(packet, hod),
+      packet: packet ? toPacket(packet) : null,
       responses: replies.filter(reply => reply.position_id === position.id).map(reply => ({ id: reply.id, message: reply.to_value,
         reason: reply.remark, byName: reply.created_by_name, at: reply.created_at })),
-      defaults: { profile: requisition?.role_title ?? position.title, department: requisition?.department ?? '', location: requisition?.location ?? position.location ?? '',
+      defaults: { profile: requisition?.role_title ?? position.title, department: hod?.department ?? '', location: requisition?.location ?? position.location ?? '',
         budgetMin: String(requisition?.budget_min_ctc ?? ''), budgetMax: String(requisition?.budget_max_ctc ?? ''),
         replacement: requisition?.replacing_name ?? '', replacementOf: requisition?.replacing_name ?? '', reportingTo: requisition?.reporting_manager ?? '',
         joiningDate: requisition?.target_joining_date ?? '', reason: requisition?.justification ?? '', status: stageName(stages, member.stage),
@@ -137,30 +135,6 @@ async function people(client: SupabaseClient, ids: string[]) {
   const rows = checked(await client.from('users').select('id,full_name,email,phone').in('id', [...new Set(ids)]));
   return (rows ?? []).map(row => ({ id: row.id as string, name: (row.full_name || row.email || 'Team member') as string,
     email: row.email as string | null, phone: row.phone as string | null }));
-}
-
-export async function approvalTeams(client: SupabaseClient, orgId: string, testReviewer?: string) {
-  let membership = client.from('organization_memberships').select('user_id,role').eq('organization_id', orgId).eq('is_active', true);
-  let employees = client.from('employee_profiles').select('user_id,department,department_id').eq('organization_id', orgId).eq('is_active', true);
-  if (testReviewer) { membership = membership.eq('user_id', testReviewer); employees = employees.eq('user_id', testReviewer); }
-  const [memberships, profiles, departments] = await Promise.all([
-    membership, employees, client.from('departments').select('id,code').in('code', ['HR', 'TECH']).eq('is_active', true),
-  ]);
-  const roles = checked(memberships) ?? [];
-  const active = new Set(roles.map(row => row.user_id));
-  const hr = new Set(roles.filter(row => (CANDIDATE_ACCESS_ROLES as readonly string[]).includes(row.role)).map(row => row.user_id));
-  const tech = new Set(roles.filter(row => row.role === 'tech').map(row => row.user_id));
-  const codes = new Map((checked(departments) ?? []).map(department => [department.id, department.code]));
-  for (const profile of checked(profiles) ?? []) {
-    if (!active.has(profile.user_id)) continue;
-    const name = profile.department?.trim().toLowerCase();
-    const code = codes.get(profile.department_id);
-    if (code === 'HR' || !profile.department_id && (name === 'hr' || name === 'human resources')) hr.add(profile.user_id);
-    if (code === 'TECH' || !profile.department_id && name === 'tech') tech.add(profile.user_id);
-  }
-  const users = await people(client, [...hr, ...tech]);
-  users.sort((a, b) => a.name.localeCompare(b.name));
-  return { hr: users.filter(u => hr.has(u.id)), tech: users.filter(u => tech.has(u.id)) };
 }
 
 const dated = z.iso.date();
@@ -202,7 +176,7 @@ const compensationSchema = z.object({
     performanceBonus: z.number().min(0).max(1_000_000_000).optional(), joiningBonus: z.number().min(0).max(1_000_000_000).optional() }),
 });
 const actions = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'member', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
+  z.object({ action: z.literal('request'), details: detailsSchema, channels: channelsSchema }),
   z.object({ action: z.literal('draft'), draftId: z.uuid().nullish(), compensation: compensationSchema }),
   z.object({ action: z.literal('share'), meetingAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick the salary discussion date and time.').optional(),
     draftId: z.uuid().nullish(), breakup: z.record(z.string().max(60), z.number().min(0).max(1_000_000_000)).optional(), email: z.boolean(),
@@ -224,6 +198,9 @@ export interface ApprovalWorkflowDeps extends FlowDeps {
 }
 
 export async function approvalAction(client: SupabaseClient, orgId: string, by: Actor, body: Record<string, unknown>, deps: ApprovalWorkflowDeps) {
+  if (body.action === 'request' && ('target' in body || 'reviewerId' in body)) {
+    throw new CandidateActionError(400, 'Candidate approvals go directly to the department HOD. Refresh the profile before sending.');
+  }
   const parsed = actions.safeParse(body);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? 'Check the form.');
   const input = parsed.data;
@@ -271,30 +248,14 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     if (missing) throw new CandidateActionError(400, `Fill in ${missing.label}.`);
     const positionTitle = (await getPosition(client, orgId, member.position_id)).title;
     const context = { candidateName: details.candidateName, positionTitle, details, recruiter: by.name ?? 'Recruitment' };
-    if (input.target === 'hr' || input.target === 'tech') {
-      if (!input.reviewerId) throw new CandidateActionError(400, 'Select an individual HR or Tech member for this test.');
-      const team = (await approvalTeams(client, orgId, input.reviewerId))[input.target];
-      const reviewer = team.find(person => person.id === input.reviewerId);
-      if (!reviewer) throw new CandidateActionError(400, 'Select an active HR or Tech member for this test.');
-      const token = TEST_PREFIX + newToken();
-      const deliver = approvalDelivery(config.outreach, input.channels, reviewer, `${base}/api/recruitment/candidate-approval/${token}`,
-        context, deps, true);
-      checked(await client.from(TEST_TABLE).insert({ organization_id: orgId, member_id: member.id,
-        reviewer_id: reviewer.id, reviewer_name: reviewer.name, details, review_hash: hash(token) }));
-      return { warnings: await deliver() };
-    }
-    const req = checked(await client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).eq('position_id', member.position_id)
-      .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle());
-    const reviewerId = input.target === 'member' ? input.reviewerId : req?.raised_by;
-    if (!reviewerId) throw new CandidateActionError(400, 'Choose the person who should review this candidate.');
-    const active = checked(await client.from('organization_memberships').select('user_id').eq('organization_id', orgId)
-      .eq('user_id', reviewerId).eq('is_active', true).limit(1).maybeSingle());
-    const reviewer = active && (await people(client, [reviewerId]))[0];
-    if (!reviewer) throw new CandidateActionError(400, 'Choose an active reviewer in this organization.');
+    const [hod] = await departmentHods(client, orgId, [member.position_id]);
+    if (!hod?.department?.trim()) throw new CandidateActionError(409, 'Record the hiring department before sending approval.');
+    const reviewer = hod.reviewer_id && (await people(client, [hod.reviewer_id]))[0];
+    if (!reviewer) throw new CandidateActionError(409, 'Assign an active department HOD in HR Configs before sending candidate approval.');
     const token = newToken();
     const url = `${base}/api/recruitment/candidate-approval/${token}`;
     const deliver = approvalDelivery(config.outreach, input.channels, reviewer, url, context, deps);
-    await step(client, member, orgId, expected, 'request', by, { hash: hash(token), requisition: req?.id, reviewer: reviewer.id, reviewerName: reviewer.name, details });
+    await step(client, member, orgId, expected, 'request', by, { hash: hash(token), requisition: hod.requisition_id, reviewer: reviewer.id, details });
     return { warnings: await deliver() };
   }
 
@@ -388,10 +349,22 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   if (input.channels.email && !person.email) throw new CandidateActionError(400, 'Add the candidate’s email address first.');
   if (input.channels.whatsapp && (!deps.sendWhatsApp || !parsePhone(person.phone ?? '').key)) throw new CandidateActionError(400, 'Add a valid candidate WhatsApp number first.');
   if (!salaryDraft && !packet.breakup) throw new CandidateActionError(400, 'Save the salary draft before sending the LOI.');
-  const offerId = await salaryStep('loi', { letter, joiningDate: input.joiningDate, draftId: salaryDraft?.id ?? null,
-    annualCtc: salaryDraft ? ctcTotals(salaryDraft.lines).annual : null });
+  const { hrHead } = await loadRecruitmentConfig(client, orgId);
+  let hr: string | null = null;
+  for (const id of [hrHead.userId, hrHead.backupUserId]) {
+    if (id && id !== by.id && canActAtApprovalLevel(await candidateRoleFacts(id, orgId, client), 'hr_head')) { hr = id; break; }
+  }
+  const prepared = checked(await client.rpc('recruitment_prepare_profile_offer', {
+    p_org: orgId, p_member: member.id, p_latest: expected, p_by: by.id, p_name: by.name, p_draft: salaryDraft?.id ?? null,
+    p_amount: salaryDraft ? ctcTotals(salaryDraft.lines).annual : Number(packet.details.proposedCtc),
+    p_letter: letter, p_joining: input.joiningDate, p_hr: hr ?? null,
+  }));
+  if (!prepared.ready) {
+    if (prepared.notify) await notifyProfileOfferReviewer(client, orgId, deps, prepared.id, prepared.notify);
+    return { awaitingApproval: true, warnings: [] };
+  }
   const warnings: string[] = [];
-  await releaseOffer(client, orgId, by, offerId, deps, input.channels, warnings);
+  await releaseOffer(client, orgId, by, prepared.id, deps, input.channels, warnings);
   return { warnings };
 }
 
@@ -405,8 +378,8 @@ async function contact(client: SupabaseClient, orgId: string, candidateId: strin
 type ApprovalOutreach = Awaited<ReturnType<typeof loadRecruitmentConfig>>['outreach'];
 type Reviewer = Awaited<ReturnType<typeof people>>[number];
 function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels, reviewer: Reviewer, url: string,
-  { candidateName, positionTitle, details, recruiter }: { candidateName: string; positionTitle: string; details: ApprovalDetails; recruiter: string }, deps: FlowDeps, test = false) {
-  const event = test ? 'test_approval' : 'candidate_approval';
+  { candidateName, positionTitle, details, recruiter }: { candidateName: string; positionTitle: string; details: ApprovalDetails; recruiter: string }, deps: FlowDeps) {
+  const event = 'candidate_approval';
   channels = {email:channels.email && channelEnabled(outreach,event,'email'),whatsapp:channels.whatsapp && channelEnabled(outreach,event,'whatsapp')};
   if (!channels.email && !channels.whatsapp) throw new CandidateActionError(409,'The selected approval channels are disabled in HR Configs.');
   if (channels.email && !reviewer.email) throw new CandidateActionError(400, 'This reviewer has no email address.');
@@ -422,7 +395,7 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
   }
   const rows = [['Department', details.department], ['Location', details.location], ['Proposed joining date', details.joiningDate]]
     .filter(([, value]) => value).map(([label, value]) => `<p><strong>${esc(label)}</strong> · ${esc(value)}</p>`).join('');
-  const mail = channels.email && workflowEmail(outreach, test ? 'test_approval' : 'candidate_approval', '', rows,
+  const mail = channels.email && workflowEmail(outreach, event, '', rows,
     { url, label: 'Review candidate' }, { candidate_name: candidateName, role: positionTitle, reviewer_name: reviewer.name,
       recruiter_name: recruiter, department: details.department, location: details.location, joining_date: details.joiningDate, approval_link: url });
   return async () => {
@@ -458,15 +431,6 @@ export async function approvalLetter(client: SupabaseClient, orgId: string, memb
 }
 
 export async function openApprovalLink(client: SupabaseClient, token: string, kind: 'review' | 'salary') {
-  if (kind === 'review' && token.startsWith(TEST_PREFIX) && validToken(token.slice(TEST_PREFIX.length))) {
-    const row = checked(await client.from(TEST_TABLE).select(testColumns).eq('review_hash', hash(token))
-      .gt('review_expires_at', new Date().toISOString()).maybeSingle()) as unknown as PacketRow | null;
-    if (!row || !row.reviewer_id) return null;
-    const teams = await approvalTeams(client, row.organization_id, row.reviewer_id);
-    if (!teams.hr.length && !teams.tech.length) return null;
-    const member = await memberFor(client, row.organization_id, row.member_id);
-    return { row, member, test: true };
-  }
   if (!validToken(token)) return null;
   const row = checked(await client.from(TABLE).select(columns).eq(kind === 'review' ? 'review_hash' : 'salary_hash', hash(token)).maybeSingle()) as unknown as PacketRow | null;
   if (!row || !(Date.parse((kind === 'review' ? row.review_expires_at : row.salary_expires_at) ?? '') > Date.now())) return null;
@@ -474,7 +438,11 @@ export async function openApprovalLink(client: SupabaseClient, token: string, ki
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle());
   if (latest?.id !== row.id) return null;
   const member = await memberFor(client, row.organization_id, row.member_id);
-  return { row, member, test: false };
+  if (kind === 'review') {
+    const [hod] = await departmentHods(client, row.organization_id, [member.position_id]);
+    if (!addressedToHod(row, hod)) return null;
+  }
+  return { row, member };
 }
 
 export async function respondToApprovalLink(client: SupabaseClient, link: NonNullable<Awaited<ReturnType<typeof openApprovalLink>>>,
@@ -483,19 +451,10 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
   const decision = kind === 'review' ? z.enum(['approved', 'rejected', 'changes']) : z.enum(['agreed', 'changes']);
   const result = z.object({ decision, reason: z.string().trim().max(2000) }).safeParse(body);
   if (!result.success) throw new CandidateActionError(400, 'Choose a response and use up to 2,000 characters for the reason.');
-  let advanced = false;
-  if (link.test) {
-    if (kind !== 'review' || !by || by.id !== row.reviewer_id) throw new CandidateActionError(409, 'Open the test link with the assigned account.');
-    if (result.data.decision !== 'approved' && !result.data.reason) throw new CandidateActionError(409, 'Enter a reason to reject or send back for changes.');
-    const teams = await approvalTeams(client, row.organization_id, by.id);
-    if (!teams.hr.length && !teams.tech.length) throw new CandidateActionError(409, 'The assigned reviewer is no longer active.');
-    advanced = !!await step(client, member, row.organization_id, row.id, 'review_test', by, { hash: hash(token), ...result.data });
-  } else {
-    await step(client, member, row.organization_id, row.id, kind === 'review' ? 'review' : 'respond', by,
-      { hash: hash(token), ...result.data });
-  }
+  await step(client, member, row.organization_id, row.id, kind === 'review' ? 'review' : 'respond', by,
+    { hash: hash(token), ...result.data });
   const state = result.data.decision;
-  const message = kind === 'review' ? `${link.test ? 'Test candidate approval' : 'Candidate approval'} ${state === 'changes' ? 'returned for changes' : state}`
+  const message = kind === 'review' ? `Candidate approval ${state === 'changes' ? 'returned for changes' : state}`
     : state === 'agreed' ? 'Candidate agreed to the proposed salary' : 'Candidate requested salary changes';
   try {
     const memberships = checked(await client.from('organization_memberships').select('user_id').eq('organization_id', row.organization_id)
@@ -509,9 +468,9 @@ export async function respondToApprovalLink(client: SupabaseClient, link: NonNul
           { reviewer_name: u.name, decision: message, role: row.details.profile, candidate_name: row.details.candidateName });
         await deps.sendEmail(u.email!, mail.subject, mail.html);
       }),
-      ...((!link.test || advanced) && channelEnabled(outreach,'approval_response','app') ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
+      ...(channelEnabled(outreach,'approval_response','app') ? [deps.notifyInApp?.(hr.map(u => u.id), { organizationId: row.organization_id, title: message, message: `${row.details.candidateName} · ${row.details.profile}`, deepLink: `/recruitment?view=pipeline&position=${member.position_id}` })] : []),
     ]);
     if (attempts.some(attempt => attempt.status === 'rejected')) console.error('[candidates] Some approval notifications failed');
   } catch { console.error('[candidates] Could not notify HR about the candidate response'); }
-  return link.test ? advanced ? 'Test approval saved. The candidate moved to Approval Granted.' : 'Test response saved.' : message;
+  return message;
 }

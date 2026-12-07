@@ -466,6 +466,58 @@ Sent with the email when HR releases an approved offer. The link opens the lette
 
 ---
 
+### Recruitment staff notifications
+
+Activate these two English utility templates as AiSensy API campaigns before using WhatsApp for staff notifications.
+
+**Director’s offer decision — `hr_director_offer_decision_v2`**
+
+```text
+Hello {{1}},
+
+The Director has reviewed the recruitment offer and recorded the following decision.
+
+{{2}}
+
+Please open the offer in Recruitment to review the details and take the next step.
+
+Autopilot Offices Recruitment Team
+```
+
+| Variable | Meaning | Sample value |
+| --- | --- | --- |
+| `{{1}}` | HR recipient’s name | Roohi Idrishi |
+| `{{2}}` | Director’s decision, including the reason when applicable | The Director requested changes to the offer for Priya Shah (Facility Manager). Please revise the joining date. |
+
+**Staff interview update — `hr_staff_interview_update_v1`**
+
+```text
+Hello {{1}},
+
+Here is the latest update for your scheduled interview.
+
+Interview update: {{2}}
+Candidate name: {{3}}
+Position: {{4}}
+Scheduled date and time: {{5}}
+Interview details: {{6}}
+
+Please refer to these details when planning your schedule.
+
+Autopilot Offices Recruitment Team
+```
+
+| Variable | Sample value |
+| --- | --- |
+| `{{1}}` | Neha Mehta |
+| `{{2}}` | Rescheduled |
+| `{{3}}` | Priya Shah |
+| `{{4}}` | Facility Manager |
+| `{{5}}` | 11 Dec 2026, 3:00 PM IST |
+| `{{6}}` | Conference Room 2, Mumbai office · Candidate requested a later time |
+
+If the active API campaign names differ, set `AISENSY_DIRECTOR_OFFER_DECISION_CAMPAIGN` and `AISENSY_STAFF_INTERVIEW_UPDATE_CAMPAIGN` to their names.
+
 ### Candidate assessment invite (22 Nov 2026)
 
 Template and default AiSensy API campaign: `candidate_assessment_invite_v2` (owner 2026-11-24; `_v1` is no longer used).

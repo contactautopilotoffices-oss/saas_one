@@ -6,6 +6,7 @@ import { INTERVIEW_STATUS_LABELS, OFFER_STATUS_LABELS, type RecruitmentDashboard
 import { useUi } from './ui';
 import { api, qs } from './api';
 import { downloadCsv as saveCsv,csvRecordCount, rowsToCsv as csv } from './export-csv';
+import { exportWorkbook, databaseOverviewRows } from './export-xlsx';
 import { AuditLog } from './PrivacyControls';
 import MonthlyRecruitmentView from './MonthlyRecruitmentView';
 import { EmptyBlock, K_BTN, K_BTN_GHOST, K_CARD, K_LABEL, K_SECTION_TITLE, K_TABLE, K_TABLE_WRAP, K_TD, K_TH, K_TR, KpiTile, Loading, PageHeader, Segmented, StatusPill } from './page-kit';
@@ -28,6 +29,7 @@ function useAuditedCsv(orgId:string){
 }
 export default function RecruitmentDashboardView({ orgId, restricted = false }: { orgId: string; restricted?: boolean }) {
     const downloadCsv=useAuditedCsv(orgId);
+    const { notify } = useUi();
     const [report, setReport] = useState<'overview' | 'roles' | 'funnel' | 'sources' | 'monthly' | 'audit' | 'database'>('overview');
     const [role, setRole] = useState('');
     const [roleFunnel, setRoleFunnel] = useState<{ id: string; funnel: RecruitmentReport['funnel'] } | null>(null);
@@ -86,7 +88,8 @@ export default function RecruitmentDashboardView({ orgId, restricted = false }: 
                 actions={refresh} />
 
             <Segmented label="Report sections" value={report} onChange={setReport} options={[{value:'overview',label:'Hiring overview'}, {value:'roles',label:'Role health'}, {value:'funnel',label:'Conversion funnel'}, {value:'sources',label:'Sources'}, {value:'monthly',label:'Monthly pack'},{value:'database',label:'Database'}, ...(data.canViewAudit ? [{value:'audit' as const,label:'Activity & audit'}] : [])]} />
-            {report==='database' && <section className={`${K_CARD} grid gap-3 p-4 sm:grid-cols-3`} aria-label="Database overview"><KpiTile icon={BriefcaseBusiness} label="Total candidates" value={data.database?.total??'—'}/><KpiTile icon={CalendarClock} label="Added this month" value={data.database?.addedThisMonth??'—'}/><KpiTile icon={Percent} label="Database reuse" value={data.metrics?.databaseReuse.ratePct==null?'—':`${data.metrics.databaseReuse.ratePct}%`}/></section>}
+            {report==='database' && <section className={`${K_CARD} grid gap-3 p-4 sm:grid-cols-3`} aria-label="Database overview">
+                <div className="sm:col-span-3">{head('Database overview', () => void exportWorkbook(orgId, 'recruitment-database.xlsx', databaseOverviewRows(data), message => notify(message, 'error')))}</div><KpiTile icon={BriefcaseBusiness} label="Total candidates" value={data.database?.total??'—'}/><KpiTile icon={CalendarClock} label="Added this month" value={data.database?.addedThisMonth??'—'}/><KpiTile icon={Percent} label="Database reuse" value={data.metrics?.databaseReuse.ratePct==null?'—':`${data.metrics.databaseReuse.ratePct}%`}/></section>}
             {!restricted && <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" role="group" aria-label="Today at a glance">
                 <KpiTile icon={CalendarClock} label="Interviews today" value={t.interviews.length} />
                 <KpiTile icon={ClipboardList} label="Scorecards pending" value={t.scorecardsPending.length} />

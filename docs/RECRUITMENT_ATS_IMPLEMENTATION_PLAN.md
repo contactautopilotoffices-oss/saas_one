@@ -1,5 +1,30 @@
 # Recruitment Module (ATS): Implementation Plan
 
+**6 Dec 2026 — offer approval update.** Offers sent from the candidate profile must have HR Head approval and, when the proposed pay exceeds the approved band, Director approval. Changing the proposed pay requires fresh approval. Whenever the Director approves, asks for changes or rejects an offer, notify the HR team by both email and WhatsApp. Include the Director’s requested changes or rejection reason when applicable.
+
+**6 Dec 2026 — hiring request approval update.** When the HR Head raises a hiring request, route it directly to an authorised Director, even if no second HR reviewer is configured. Only an authorised Director may approve that request. Enforce approval roles when choosing approvers and when recording decisions so a recruiter or Tech role alone cannot grant HR Head or Director approval.
+
+**6 Dec 2026 — Excel import update.** When an otherwise valid candidate row has neither a phone number nor an email address, retain it as an incomplete profile and count it as imported in the import report. Exclude it from default candidate searches while both contact details are missing. HR can find it using the incomplete-profile filter and add the missing details.
+
+**6 Dec 2026 — candidate status updates.** Require HR to give a reason when marking a candidate profile as Rejected and save it in the history. When an offer is released, show Offered for that application. If the candidate declines, show Declined and keep the reason. Make both Offered and Declined available as candidate search filters.
+
+**6 Dec 2026 — interview scheduling updates.** Before HR clicks Schedule interview, show a preview of the invitation the candidate will receive on each selected channel, with the entered time and meeting details. Preserve the entire unsent booking across a page refresh, including the selected interviewers and delivery channels.
+
+**6 Dec 2026 — interview messages and follow-ups.**
+
+- Send interviewers WhatsApp reminders and WhatsApp updates when HR reschedules or cancels the interview, alongside the email notifications.
+- When an interviewer’s scorecard is overdue, remind them both by email and inside the app.
+- If WhatsApp confirms that a candidate’s interview reminder failed, record the failure and retry the reminder. Show both attempts and their outcomes in the candidate’s message history so HR can follow up.
+
+**6 Dec 2026 — dashboard exports.**
+
+- Add an Excel export to HR’s Database overview showing total candidates, candidates added this month, and database reuse rate.
+- Add an Excel export to the Director’s **Waiting for my approval** list for the hiring requests and offers visible under the current filters. Include who raised each item and how long it has been waiting.
+
+The branch also supports selecting multiple qualifications and industries on a hiring request. The property list uses the property's recorded city, then its linked active AOP sites or a city explicitly named in the property record.
+
+Apply `20261206000016_recruitment_workflow_completion.sql` followed by `20261206000017_recruitment_profile_offer_approval.sql` before deploying these changes. The staff campaign names and message parameters are in [the WhatsApp template guide](whatsapp_templates_hr.md#recruitment-staff-notifications).
+
 **22 Nov 2026: assessment invitations and interview notes (local implementation).** The candidate panel now has **Send assessment**: select an active assessment from the existing Assessments module, select a connected sending mailbox for email, and click **Send by email** or **Send on WhatsApp**. Existing Recruitment and assessment-author permissions both apply. Links use the assessment's existing `/t/<public_token>` page; questions, answer keys, test-taking and results stay in the Assessments module. Candidates enter their own name/email there. This does not introduce candidate-specific attempt tokens or automatic result matching.
 
 Apply `20261122000005_candidate_assessments.sql` after the assessment tables and Stage 3 email migration, then deploy. Email reuses the connected Recruitment Zoho mailbox and appears in its outgoing history. WhatsApp requires the approved `candidate_assessment_invite_v1` template and an active AiSensy API campaign; its body and four parameters are documented in `docs/whatsapp_templates_hr.md`. The optional `AISENSY_CANDIDATE_ASSESSMENT_CAMPAIGN` overrides the campaign name. No credentials or production configuration were changed.

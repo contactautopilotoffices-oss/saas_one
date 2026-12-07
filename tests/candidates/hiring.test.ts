@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 
-import type { PGlite } from "@electric-sql/pglite";
+import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { resetHistoryCheck } from "../../backend/lib/candidates/actions";
@@ -94,6 +94,62 @@ describe("the hiring flow after booking", () => {
     assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Interview outcome requested/.test(s.subject)), "the person who booked it is asked to mark it");
   });
 
+  it("logs a refused candidate WhatsApp reminder, retries once, and delivers panel updates and scorecard chasers", async () => {
+    const copy = new PGlite({loadDataDir: await db.dumpDataDir()});
+    const client = pgliteSupabase(copy);
+    const q = async <T>(sql: string, params: unknown[] = []) => (await copy.query<T>(sql,params)).rows;
+    try {
+      const id = '33333333-3333-4333-8333-333333333333';
+      const at = '2026-12-02T11:00';
+      await fileInterview(client, ORG, ME, { id, candidateId: farah.candidateId, applicationId: farah.id, positionId,
+        round: 'Panel', atLocal: at, mode: 'in_person', venue: 'Main office',
+        interviewers: [{id:PANEL,name:'Priya Shah'}, {id:PANEL2,name:'Kunal Rao'}], publicToken:'a'.repeat(48), joinPath:null });
+      await q("update users set phone='9876500044' where id=$1",[PANEL]);
+      await q("update users set phone='9876500045' where id=$1",[PANEL2]);
+      const panelNames = new Map([['919876500044','Priya Shah'], ['919876500045','Kunal Rao']]);
+      const panel: {phone:string; params:string[]}[] = [], app: string[] = [];
+      let attempts = 0;
+      const delivery: FlowDeps = {...deps, now: () => istToInstant('2026-12-01T12:00'),
+        async sendWhatsApp(o) {
+          if (panelNames.has(o.phone)) { panel.push({phone:o.phone, params:o.templateParams}); return {success:true}; }
+          return {success: ++attempts > 1, error:'Provider refusal'};
+        }, async notifyInApp(ids) { app.push(...ids); }};
+      await runInterviewJobs(client,ORG,delivery);
+      await runInterviewJobs(client,ORG,delivery);
+      await runInterviewJobs(client,ORG,delivery);
+      assert.equal(attempts,2);
+      assert.deepEqual((await q<{status:string}>("select status from recruitment_message_log where channel='whatsapp' and kind='interview_reminder' order by source_ref")).map(r=>r.status),['failed','sent']);
+      await rescheduleInterview(client,ORG,ME,id,{at:'2026-12-03T11:00'},delivery);
+      let uncertainAttempts = 0;
+      const uncertain: FlowDeps = { ...delivery, now: () => istToInstant('2026-12-02T12:00'), async sendWhatsApp(o) {
+        if (panelNames.has(o.phone)) return delivery.sendWhatsApp!(o);
+        uncertainAttempts++;
+        return {success:false, ambiguous:true, error:'Connection lost after sending'};
+      }};
+      await runInterviewJobs(client,ORG,uncertain);
+      await runInterviewJobs(client,ORG,uncertain);
+      assert.equal(uncertainAttempts,1);
+      assert.equal((await q("select id from recruitment_message_log where status='unknown' and channel='whatsapp'")).length,1);
+      await setInterviewStatus(client,ORG,ME,id,{status:'cancelled',reason:'Panel unavailable'},delivery);
+      for (const [phone,name] of panelNames) {
+        const messages = panel.filter(message => message.phone === phone).map(message => message.params);
+        assert.deepEqual(messages.map(params => params[1]), ['Reminder','Rescheduled','Reminder','Cancelled']);
+        for (const params of messages) {
+          assert.equal(params.length,6);
+          assert.equal(params[0],name);
+          assert.deepEqual(params.slice(2,4),['Farah Naik','Accounts Executive']);
+          assert.match(params[4],/IST/);
+          assert.ok(params[5]);
+        }
+        assert.equal(messages.at(-1)?.[5],'Panel unavailable');
+      }
+      await q("update recruitment_interviews set status='done' where id=$1",[id]);
+      await runInterviewJobs(client,ORG,delivery,istToInstant('2026-12-04T12:00'));
+      assert.ok(app.includes(PANEL));
+      assert.ok(sent.some(m => m.to==='priya@example.com' && /scorecard/i.test(m.subject)));
+    } finally { await copy.close(); }
+  });
+
   it("moves an interview (everyone told, reminders again) and marks it done", async () => {
     await assert.rejects(rescheduleInterview(client, ORG, ME, interviewId, { at: "2020-01-01T10:00" }, deps), /past/);
     const moved = await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:00", reason: "Panel travelling" }, deps);
@@ -172,6 +228,37 @@ describe("the hiring flow after booking", () => {
     } finally { await db.exec("rollback"); }
     await q("update public.recruitment_interviews set status = 'cancelled' where id = $1", ["22222222-2222-4222-8222-222222222223"]);
     assert.equal(await scorecardContext(client, token), null);
+  });
+
+  it("tells HR by email and WhatsApp for each Director decision, including the reason",async () => {
+    for (const decision of ['approve','revise','reject'] as const) {
+      const copy = new PGlite({loadDataDir: await db.dumpDataDir()});
+      const client = pgliteSupabase(copy);
+      const q = (sql: string, params: unknown[]) => copy.query(sql,params);
+      try {
+        await q("update users set phone=case when id=$1 then '9876500042' else '9876500043' end where id in ($1,$2)",[HR_HEAD,RECRUITER]);
+        if (decision === 'reject') await q("update users set full_name=' ' where id=$1",[RECRUITER]);
+        const messages: {phone:string; campaignName:string; templateParams:string[]}[] = [];
+        const channels: FlowDeps = {...deps, sendWhatsApp: async o => { messages.push(o); return {success:true}; }};
+        const offer = await createOffer(client,ORG,ME,{applicationId:farah.id,positionId,proposedCtc:460000},channels);
+        await decideOffer(client,ORG,by(HR_HEAD,'HR Head'),offer.id,{decision:'approve'},channels);
+        sent.length=0;
+        await decideOffer(client,ORG,by(DIRECTOR,'Director'),offer.id,{decision,reason:decision==='approve' ? undefined : 'Check the allowance'},channels);
+        const notices=sent.filter(m=>m.subject==='Director decision on recruitment offer');
+        assert.deepEqual(notices.map(m=>m.to).sort(),['anita@example.com','roohi@example.com']);
+        assert.deepEqual(messages.map(m=>[m.phone,m.templateParams[0]]).sort(),[
+          ['919876500042','Anita Verma'], ['919876500043',decision==='reject'?'there':'Roohi'],
+        ]);
+        for (const message of messages) {
+          assert.equal(message.campaignName,process.env.AISENSY_DIRECTOR_OFFER_DECISION_CAMPAIGN || 'hr_director_offer_decision_v2');
+          assert.equal(message.templateParams.length,2);
+        }
+        for (const content of [...messages.map(m=>m.templateParams[1]),...notices.map(m=>m.html)]) {
+          assert.match(content,/Farah Naik/);
+          assert.match(content, decision==='approve' ? /approved/ : /Check the allowance/);
+        }
+      } finally { await copy.close(); }
+    }
   });
 
   it("routes an offer above the band to the HR Head then the Director; never the proposer; the letter's blanks block release", async () => {

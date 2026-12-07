@@ -61,28 +61,29 @@ function writeDraft(key: string, f: FormState | null) {
 }
 
 interface FormState {
-    propertyId:string; managerId:string; industry:string; nomineeIds:string[];
+    propertyId:string; managerId:string; industry:string | string[]; nomineeIds:string[];
     roleTitle: string; location: string; positions: string; requestType: 'new' | 'replacement'; replacingName: string;
-    budgetMin: string; budgetMax: string; requiredSkills: string; goodToHaveSkills: string; jdText: string; minExperience: string; maxExperience: string; qualification: string; targetJoiningDate: string; justification: string; reportingManager: string;
+    budgetMin: string; budgetMax: string; requiredSkills: string; goodToHaveSkills: string; jdText: string; minExperience: string; maxExperience: string; qualification: string | string[]; targetJoiningDate: string; justification: string; reportingManager: string;
     roleIsNew: boolean; internalMobility: '' | 'yes' | 'no'; requestedInPlan: '' | 'yes' | 'no'; removeJd: boolean;
 }
 const EMPTY_FORM: FormState = { propertyId:'',managerId:'',industry:'',nomineeIds:[], roleTitle: '', location: '', positions: '1', requestType: 'new', replacingName: '', budgetMin: '', budgetMax: '', requiredSkills: '', goodToHaveSkills: '', jdText: '', minExperience: '', maxExperience: '', qualification: '', targetJoiningDate: '', justification: '', reportingManager: '', roleIsNew: false, internalMobility: '', requestedInPlan: '', removeJd: false };
 const toForm = (r: Requisition): FormState => ({
-    propertyId:r.formDetails?.property?.id ?? '', managerId:r.formDetails?.manager?.id ?? '', industry:r.formDetails?.industry ?? '',
+    propertyId:r.formDetails?.property?.id ?? '', managerId:r.formDetails?.manager?.id ?? '', industry:r.formDetails?.industries ?? r.formDetails?.industry ?? '',
     nomineeIds:r.formDetails?.nominees.map(p=>p.id) ?? [],
     roleTitle: r.roleTitle, location: r.location ?? '', positions: String(r.positions), requestType: r.requestType, replacingName: r.replacingName ?? '',
     budgetMin: toLakhs(r.budgetMinCtc), budgetMax: toLakhs(r.budgetMaxCtc), requiredSkills: r.requiredSkills.join(', '), minExperience: r.minExperienceYears === null ? '' : String(r.minExperienceYears),
     goodToHaveSkills: r.goodToHaveSkills?.join(', ') ?? '', jdText: r.jdText ?? '',
     maxExperience: r.maxExperienceYears == null ? '' : String(r.maxExperienceYears),
-    qualification: r.qualification ?? '', targetJoiningDate: r.targetJoiningDate ?? '', justification: r.justification ?? '', reportingManager: r.reportingManager ?? '',
+    qualification: r.formDetails?.qualifications ?? r.qualification ?? '', targetJoiningDate: r.targetJoiningDate ?? '', justification: r.justification ?? '', reportingManager: r.reportingManager ?? '',
     roleIsNew: r.roleIsNew, internalMobility: r.internalMobility === true ? 'yes' : r.internalMobility === false ? 'no' : '',
     requestedInPlan: r.requestedInPlan === true ? 'yes' : r.requestedInPlan === false ? 'no' : '', removeJd: false,
 });
+const selections = (value: string | string[]) => Array.isArray(value) ? value : value ? [value] : [];
 const toBody = (f: FormState) => ({
-    propertyId:f.propertyId || null, managerId:f.managerId || null, industry:f.industry || null, nomineeIds:f.internalMobility==='yes' ? f.nomineeIds : [],
+    propertyId:f.propertyId || null, managerId:f.managerId || null, industries: selections(f.industry), nomineeIds:f.internalMobility==='yes' ? f.nomineeIds : [],
     roleTitle: f.roleTitle.trim(), location: f.location.trim() || null, positions: num(f.positions) ?? 1, requestType: f.requestType,
     replacingName: f.replacingName.trim() || null, budgetMinCtc: fromLakhs(f.budgetMin), budgetMaxCtc: fromLakhs(f.budgetMax),
-    requiredSkills: f.requiredSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean), minExperienceYears: num(f.minExperience), maxExperienceYears: num(f.maxExperience), qualification: f.qualification.trim() || null,
+    requiredSkills: f.requiredSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean), minExperienceYears: num(f.minExperience), maxExperienceYears: num(f.maxExperience), qualifications: selections(f.qualification),
     goodToHaveSkills: f.goodToHaveSkills.split(/[,\n]/).map(s => s.trim()).filter(Boolean),
     targetJoiningDate: f.targetJoiningDate || null, justification: f.justification.trim() || null, reportingManager: f.reportingManager.trim() || null,
     roleIsNew: f.roleIsNew, internalMobility: f.internalMobility === 'yes' ? true : f.internalMobility === 'no' ? false : null,
@@ -373,13 +374,13 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
         experience:f.minExperience.trim() && f.maxExperience.trim(), jd:jd || f.jdText.trim() || (!f.removeJd && requisition?.jdFileName) || null,
         requestedInPlan:f.requestedInPlan || null, internalMobility:f.internalMobility ? f.internalMobility === 'yes' : null,
         nominees:(context?.nominees ?? []).filter(p=>f.nomineeIds.includes(p.id)), requiredSkills:bodyValues.requiredSkills, goodToHaveSkills:bodyValues.goodToHaveSkills,
-        qualification:settings.qualification.includes(f.qualification) ? f.qualification:null, industry:settings.industry.includes(f.industry) ? f.industry:null,
+        qualification:selections(f.qualification).filter(v => settings.qualification.includes(v)), industry:selections(f.industry).filter(v => settings.industry.includes(v)),
     },planAutomatic);
     const canSubmit = !!context && missing.length === 0 && (!jd || !!f.jdText.trim());
 
     const save = async (submit: boolean) => {
         if (!department || !f.roleTitle.trim() || busy) return;
-        const body = { ...toBody(f), orgId, department, roleIsNew: roleIsOther, submit:departmentEdit ? false : submit, ...(departmentEdit && {action:"department_edit", expectedUpdatedAt:requisition?.updatedAt}),
+        const body = { ...toBody(f), qualification: selections(f.qualification).join(', '), orgId, department, roleIsNew: roleIsOther, submit:departmentEdit ? false : submit, ...(departmentEdit && {action:"department_edit", expectedUpdatedAt:requisition?.updatedAt}),
             jdText: jd || f.removeJd || f.jdText !== (requisition?.jdText ?? '') ? f.jdText.trim() || null : undefined };
         if (body.budgetMinCtc !== null && body.budgetMaxCtc !== null && body.budgetMinCtc > body.budgetMaxCtc) { notify("The budget band's minimum is above its maximum.", 'error'); return; }
         if (body.minExperienceYears !== null && body.maxExperienceYears !== null && body.minExperienceYears > body.maxExperienceYears) { notify('Maximum experience must be at least the minimum.', 'error'); return; }
@@ -402,7 +403,7 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
         if (generating || !f.roleTitle.trim()) return;
         setGenerating(true);
         const draft = f.jdText;
-        const res = await api<{ jdText: string }>('/api/recruitment/requisitions/generate-jd', { json: { ...toBody(f), orgId, department } });
+        const res = await api<{ jdText: string }>('/api/recruitment/requisitions/generate-jd', { json: { ...toBody(f), qualification: selections(f.qualification).join(', '), orgId, department } });
         setGenerating(false);
         if (res.ok) {
             setF(s => s.jdText === draft ? { ...s, jdText: res.data.jdText } : s);
@@ -420,6 +421,21 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
         </div>
     );
     const label = (key:FieldKey) => (options.get(key)?.label ?? key) + (options.get(key)?.required ? ' *' : '');
+    const checkboxes = (key: 'qualification' | 'industry', id: string) => {
+        const selected = selections(f[key]);
+        return field(label(key), id, <details className="relative">
+            <summary id={id} className={`${INPUT} cursor-pointer h-auto`} aria-label={label(key)}>
+                {selected.join(', ') || `Select ${options.get(key)?.label.toLowerCase()}…`}
+            </summary>
+            <div role="group" aria-label={label(key)} className="max-h-52 overflow-y-auto rounded-lg border border-border bg-surface p-2">
+                {[...new Set([...settings[key], ...selected])].map(value => <label key={value} className="flex cursor-pointer items-center gap-2 p-2 text-sm">
+                    <input type="checkbox" checked={selected.includes(value)} onChange={e =>
+                        set(key, e.target.checked ? [...selected, value] : selected.filter(v => v !== value))} />
+                    {value}{!settings[key].includes(value) && ' (no longer available)'}
+                </label>)}
+            </div>
+        </details>);
+    };
     const select = (key:FieldKey, id:string, value:string, choices:{id:string;name:string}[], change:(value:string)=>void, disabled=false) =>
         field(label(key),id,<select id={id} className={INPUT} value={value} disabled={disabled} onChange={e=>change(e.target.value)}>
             <option value="">Select {options.get(key)?.label.toLowerCase()}…</option>
@@ -440,8 +456,8 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
         location:select('location','req-loc',f.location,strings([...new Set(sites.map(p=>p.city))].sort()),city=>setF(prev=>({...prev,location:city,propertyId:''}))),
         property:visible('location') && select('property','req-property',f.propertyId,citySites,id=>set('propertyId',id),!f.location),
         reportingManager:select('reportingManager','req-rm',f.managerId,context?.managers ?? [],id=>set('managerId',id)),
-        qualification:select('qualification','req-qual',f.qualification,strings(settings.qualification),v=>set('qualification',v)),
-        industry:select('industry','req-industry',f.industry,strings(settings.industry),v=>set('industry',v)),
+        qualification:checkboxes('qualification','req-qual'),
+        industry:checkboxes('industry','req-industry'),
         positions:field(label('positions'), 'req-n', <input id="req-n" type="number" min={1} max={500} value={f.positions} onChange={e => set('positions', e.target.value)} className={INPUT} />),
         requestType:field(label('requestType'), 'req-type', (
                         <select id="req-type" value={f.requestType} onChange={e => set('requestType', e.target.value as 'new' | 'replacement')} className={INPUT}>

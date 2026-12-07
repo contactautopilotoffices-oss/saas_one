@@ -19,7 +19,7 @@ const table = (values: [string, unknown][]) => `<table>${values.map(([label, val
 async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, kind: 'review' | 'salary', error?: string, status = 200) {
   const { row, member } = link;
   const review = kind === 'review';
-  const title = link.test ? 'Candidate approval test' : review ? 'Candidate approval' : 'Salary discussion';
+  const title = review ? 'Candidate approval' : 'Salary discussion';
   const calculated = ctcSnapshot(row.breakup);
   const g = !review && row.breakup
     ? breakupGroups(row.breakup, calculated ? CTC_ROWS : (await loadRecruitmentConfig(client, row.organization_id)).outreach.offer) : null;
@@ -38,7 +38,7 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
     if (configured) values.push(['First-year CTC', formatValue('proposedCtc')]);
   }
   if (!configured && hike !== null) values.push(['CTC hike', `${hike.toFixed(1)}%`]);
-  const open = review ? row.state === 'pending' && (link.test || member.stage === 'pending_approval') : row.state === 'approved' && !row.salary_response && member.stage === 'approval_granted';
+  const open = review ? row.state === 'pending' && member.stage === 'pending_approval' : row.state === 'approved' && !row.salary_response && member.stage === 'approval_granted';
   const choices = review ? [['approved', 'Approve'], ['rejected', 'Reject'], ['changes', 'Send back for changes']] : [['agreed', 'I agree to the proposed salary'], ['changes', 'I’d like to discuss changes']];
   const form = `<section class="rf-card"><form method="POST" action=""><fieldset><legend>Your response</legend>
     ${choices.map(([value, label]) => `<label class="opt"><input type="radio" name="decision" value="${value}" required><span>${esc(label)}</span></label>`).join('')}
@@ -56,7 +56,6 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
     : row.salary_response === 'agreed' ? 'You agreed to the proposed salary.' : row.salary_response === 'changes' ? 'HR received your request to discuss changes.' : 'This discussion is closed.';
   const heading = review ? !configured || configured.some(field => field.key === 'candidateName') ? d.candidateName : title : d.profile;
   return html(title, `<section class="rf-card rf-hero"><p class="rf-kicker">${title}</p><h1>${esc(heading)}</h1>
-    ${link.test ? '<p>Approving moves a candidate who is pending approval to Approval Granted.</p>' : ''}
     ${error ? `<p role="alert" class="err">${esc(error)}</p>` : ''}${!open ? `<p role="status">${esc(response)}</p>` : ''}</section>
     <section class="rf-card"><h2>${review ? 'Details for review' : 'Proposed salary'}</h2>${table(values)}</section>${salary}${open ? form : ''}`, status, review ? 'Reviewer portal' : 'Candidate portal');
 }
@@ -75,7 +74,7 @@ export async function candidateApprovalPage(request: NextRequest, token: string,
     const { row } = link;
     if (kind === 'review') {
       if (!row.reviewer_id) return notice('This link is closed', 'Ask HR to assign a new reviewer.', 410);
-      const blocked = await requireAssignedReviewer(request, { userId: row.reviewer_id, organizationId: row.organization_id });
+      const blocked = await requireAssignedReviewer(request, { userId: row.reviewer_id, organizationId: row.organization_id }, 'hod');
       if (blocked) return blocked;
     }
     if (!posting) return await page(client, link, kind);

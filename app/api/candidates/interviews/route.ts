@@ -1,5 +1,7 @@
 import { after, NextResponse } from "next/server";
 
+import { inviteSettings } from '@/backend/lib/candidates/interview-invite';
+import { loadRecruitmentConfig } from '@/backend/lib/candidates/requisitions';
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
 import { canApproveOrganizationAccess } from "@/backend/lib/users/managementRoles";
@@ -43,7 +45,12 @@ export async function GET(request: Request) {
     if (["1", "organization"].includes(params.get("people") ?? "")) {
       const includeInactive = params.get("includeInactive") === "1";
       const canReactivate = auth.roles.isMasterAdmin || auth.roles.orgRoles.some(canApproveOrganizationAccess);
-      return NextResponse.json({ people: await interviewPanelPeople(auth.admin, auth.orgId, includeInactive, canReactivate) });
+      const people = await interviewPanelPeople(auth.admin, auth.orgId, includeInactive, canReactivate);
+      if (params.get('invitePreview') === '1') {
+        const [{outreach}, by] = await Promise.all([loadRecruitmentConfig(auth.admin, auth.orgId), actorFor(auth.admin, auth.user)]);
+        return NextResponse.json({ people, settings: inviteSettings(outreach, by.name) });
+      }
+      return NextResponse.json({ people });
     }
     const from = params.get("from");
     const to = params.get("to");

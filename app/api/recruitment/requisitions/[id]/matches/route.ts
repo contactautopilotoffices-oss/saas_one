@@ -1,20 +1,34 @@
 import { after, NextResponse } from 'next/server';
-import { actorFor, errorResponse, requireOrgMember, UUID } from '../../../_lib/auth';
-import { resolveCandidateAccess } from '@/backend/lib/candidates/access';
-import { matchOverview, sendRequestMatches } from '@/backend/lib/candidates/request-matches';
+import { actorFor, errorResponse, readJson, requireOrgMember, UUID } from '../../../_lib/auth';
+import { matchOverview, rankMatchBatch, restartRequestMatches, sendRequestMatches } from '@/backend/lib/candidates/request-matches';
 import { defaultCampaignSenders, processCampaign } from '@/backend/lib/candidates/outreach-campaigns';
 type Params = { params: Promise<{ id: string }> };
 async function handle(request: Request, { params }: Params) {
   const query = new URL(request.url).searchParams;
   const auth = await requireOrgMember(query.get('orgId'));
   if (auth.error) return auth.error;
-  if (!resolveCandidateAccess(auth.roles, 'candidate_data'))
+  if (!auth.access.canContactMatches)
     return NextResponse.json({ error: 'HR access is required.' }, { status: 403 });
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ error: 'Invalid request.' }, { status: 400 });
   try {
     if (request.method === 'POST') {
-      const campaign = await sendRequestMatches(auth.admin, auth.orgId, id, await actorFor(auth.admin, auth.user));
+      // Earlier clients post an empty body to send only to new matches.
+      const body = request.body ? await readJson(request) : { action: 'send' };
+      if (body instanceof NextResponse) return body;
+      const { action, candidateId, revision } = body;
+      if ((action !== 'send' && action !== 'resend' && action !== 'rerun') ||
+          (candidateId !== undefined && (typeof candidateId !== 'string' || !UUID.test(candidateId))) ||
+          (revision != null && (typeof revision !== 'string' || !UUID.test(revision))) ||
+          (action === 'resend' && !revision) || (action === 'rerun' && candidateId !== undefined))
+        return NextResponse.json({ error: 'Invalid shortlist action.' }, { status: 400 });
+      if (action === 'rerun') {
+        await restartRequestMatches(auth.admin, auth.orgId, id, revision ?? null);
+        after(async () => { await rankMatchBatch(auth.admin, id); });
+        return NextResponse.json({ queued: true });
+      }
+      const campaign = await sendRequestMatches(auth.admin, auth.orgId, id, await actorFor(auth.admin, auth.user),
+        { resend: action === 'resend', candidateId, revision });
       after(async () => {
         await processCampaign(auth.admin, auth.orgId, campaign, defaultCampaignSenders(auth.admin, auth.orgId));
       });

@@ -160,7 +160,7 @@ export async function previewImport(client:SupabaseClient,orgId:string,parsed:Pa
       await queueIdentityReview(client,orgId,'spreadsheet',createHash('sha256').update(JSON.stringify(c)).digest('hex'),{...personValues(c),_input:c,_raw:row.raw},candidates.map(p=>p.id),'Contacts match different candidate profiles');
       row.clean=null; row.issues.push('Saved for HR identity review in Candidates → Duplicate review.');
     } else if (candidates[0]) matches.set(row.rowNumber,candidates[0]);
-    else if (!c.emailKey && !c.phoneKey) {
+    else if (!c.emailKey && !c.phoneKey && born.length) {
       await queueIdentityReview(client,orgId,'spreadsheet',createHash('sha256').update(JSON.stringify(c)).digest('hex'),{...personValues(c),_input:c,_raw:row.raw},born.map(p=>p.id),'No reliable contact details; HR must review this profile');
       row.clean=null;row.issues.push('Saved for HR identity review; a name/date-of-birth match needs reliable contact details.');
     }

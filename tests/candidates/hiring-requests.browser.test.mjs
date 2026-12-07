@@ -108,8 +108,12 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await form.getByLabel(/^New hire’s reporting manager/).selectOption('sanil');
             if(screenshotDir && width===1440) await page.screenshot({path:resolve(screenshotDir,'03-hiring-request.png')});
             await form.getByLabel(/^Required skills/).fill('HVAC');
-            await form.getByLabel(/^Qualification/).selectOption('B.Tech/B.E.');
-            await form.getByLabel(/^Industry experience/).selectOption('Facility Management Services');
+            for (const [id, values] of [['req-qual',['B.Tech/B.E.','Diploma']],['req-industry',['Facility Management Services','Retail']]]) {
+                await form.locator('#'+id).click();
+                for (const value of values) await form.getByRole('checkbox',{name:value,exact:true}).check();
+                await form.locator('#'+id).click();
+                assert.equal(await form.locator('#'+id).textContent(), values.join(', '));
+            }
             await form.getByLabel(/^Target joining date/).fill('2027-01-20');
             await form.getByLabel(/^Minimum budget/).fill('4');
             if (screenshotDir && width===1440) {
@@ -142,6 +146,8 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             assert.match(submitted, /"minExperienceYears":0,"maxExperienceYears":1/);
             assert.match(submitted, /"propertyId":"ss-plaza"/);
             assert.match(submitted, /"nomineeIds":\["ravi","naina"\]/);
+            assert.match(submitted, /"qualifications":\["B.Tech\/B.E.","Diploma"\]/);
+            assert.match(submitted, /"industries":\["Facility Management Services","Retail"\]/);
             assert.match(submitted, /"managerId":"sanil"/);
             assert.match(submitted, /"requestedInPlan":false/);
             assert.match(submitted, /filename="training.pdf"/);

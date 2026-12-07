@@ -96,7 +96,8 @@ export async function listOnboarding(client: SupabaseClient, orgId: string, acto
   const rows: OnboardingRow[] = [];
   const pageSize = 200;
   for (let offset = 0; ; offset += pageSize) {
-    const query = actorId ? client.rpc("mh2_hr_queue",{p_org:orgId,p_actor:actorId}).select(columns) : client.from(QUEUE).select(columns).eq("organization_id", orgId);
+    // PostgREST can only sort this RPC's result by fields in its projection.
+    const query = actorId ? client.rpc("mh2_hr_queue",{p_org:orgId,p_actor:actorId}).select(`${columns}, created_at`) : client.from(QUEUE).select(columns).eq("organization_id", orgId);
     const { data, error } = await query
       .order("created_at", { ascending: false }).order("id").range(offset, offset + pageSize - 1);
     check(error);

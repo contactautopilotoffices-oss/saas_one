@@ -14,6 +14,7 @@ import {
 import type { DirectorReport, Scope } from '@/backend/lib/candidates/director';
 import type { Offer } from '@/backend/lib/candidates/types';
 import { indiaDay, workingDaysBetween, DAY } from '@/backend/lib/candidates/workdays';
+import { exportWorkbook, approvalRows } from '../candidates/export-xlsx';
 import { api, qs } from '../candidates/api';
 import { K_CARD, K_BTN, K_BTN_PRIMARY, K_WELL } from '../candidates/page-kit';
 import { Dialog, Spinner, UiProvider } from '../candidates/ui';
@@ -261,6 +262,7 @@ export default function DirectorDashboard({
             <ClipboardCheck className="text-primary" />
             <h2 className="text-xl font-bold">Waiting for my approval</h2>
             <strong className="rounded-full bg-primary px-2.5 text-sm text-white">{inbox.length}</strong>
+            <button type="button" className={K_BTN} onClick={() => void exportWorkbook(orgId, 'director-approvals.xlsx', approvalRows(inbox), setMessage)}>Export to Excel</button>
           </div>
           {inbox.length ? (
             <ul className="mt-4 divide-y divide-border">

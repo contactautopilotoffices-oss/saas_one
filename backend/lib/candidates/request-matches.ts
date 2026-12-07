@@ -121,58 +121,32 @@ export async function rankMatchBatch(client: SupabaseClient, requestId?: string,
 }
 
 export async function matchOverview(client: SupabaseClient, org: string, id: string, page: number) {
-  const job = await client
-    .from(jobs)
-    .select('status,campaign_id,last_error')
-    .eq('organization_id', org)
-    .eq('requisition_id', id)
-    .maybeSingle();
-  if (job.error) throw job.error;
-  if (!job.data) return { job: null, rows: [], total: 0 };
-  const list = await client
-    .from(matches)
-    .select(
-      'candidate_id,score,candidates!inner(full_name,organization_id,removed_at,do_not_contact_at,blacklisted_at,merged_into)',
-      { count: 'exact' },
-    )
-    .eq('requisition_id', id)
-    .eq('candidates.organization_id', org)
-    .is('candidates.removed_at', null)
-    .is('candidates.do_not_contact_at', null)
-    .is('candidates.blacklisted_at', null)
-    .is('candidates.merged_into', null)
-    .gte('score', 80)
-    .order('score', { ascending: false })
-    .order('candidate_id')
-    .range(page * 40, page * 40 + 39);
-  if (list.error) throw list.error;
-  const deliveries = new Map<string, { status: string; reason: string | null }>();
-  if (job.data.campaign_id && list.data.length) {
-    const sent = await client
-      .from('recruitment_outreach_sends')
-      .select('candidate_id,status,error,skip_reason')
-      .eq('organization_id', org)
-      .eq('campaign_id', job.data.campaign_id)
-      .in(
-        'candidate_id',
-        list.data.map((r) => r.candidate_id),
-      );
-    if (sent.error) throw sent.error;
-    for (const r of sent.data) deliveries.set(r.candidate_id, { status: r.status, reason: r.error || r.skip_reason });
-  }
+  const shortlist = () => client.from('recruitment_match_shortlist').select('candidate_id,full_name,score,status,reason', { count: 'exact' })
+    .eq('organization_id', org).eq('requisition_id', id);
+  const count = () => client.from('recruitment_match_shortlist').select('candidate_id', { count: 'exact', head: true })
+    .eq('organization_id', org).eq('requisition_id', id);
+  const [position, job, list, unsent, resendable] = await Promise.all([
+    client.from('recruitment_match_positions').select('position_status').eq('organization_id', org).eq('requisition_id', id).maybeSingle(),
+    client.from(jobs).select('status,revision,last_error').eq('organization_id', org).eq('requisition_id', id).maybeSingle(),
+    shortlist().order('score', { ascending: false }).order('candidate_id').range(page * 40, page * 40 + 39),
+    count().is('status', null), count().in('status', ['sent', 'failed', 'skipped']),
+  ]);
+  for (const response of [position, job, list, unsent, resendable]) if (response.error) throw response.error;
+  if (!position.data) throw new CandidateActionError(404, 'Approved hiring request not found.');
   return {
-    job: job.data,
-    total: list.count ?? 0,
-    rows: list.data.map((r) => ({
-      id: r.candidate_id,
-      name: (Array.isArray(r.candidates) ? r.candidates[0] : r.candidates)?.full_name,
-      score: r.score,
-      ...deliveries.get(r.candidate_id),
-    })),
+    open: position.data.position_status === 'open', job: job.data, total: list.count ?? 0,
+    unsent: unsent.count ?? 0, resendable: resendable.count ?? 0,
+    rows: (list.data ?? []).map(row => ({ id: row.candidate_id, name: row.full_name, score: row.score, status: row.status, reason: row.reason })),
   };
 }
 
-export async function sendRequestMatches(client: SupabaseClient, org: string, id: string, by: Actor) {
+export async function restartRequestMatches(client: SupabaseClient, org: string, id: string, revision: string | null) {
+  const { error } = await client.rpc('recruitment_restart_matches', { p_org: org, p_request: id, p_revision: revision });
+  if (error) throw new CandidateActionError(error.code === 'P4201' ? 409 : 500, error.message);
+}
+
+export async function sendRequestMatches(client: SupabaseClient, org: string, id: string, by: Actor,
+  options: { resend?: boolean; candidateId?: string; revision?: string | null } = {}) {
   const settings = (await loadRecruitmentConfig(client, org)).outreach;
   if (!channelEnabled(settings, 'campaign_manual', 'whatsapp'))
     throw new CandidateActionError(409, 'WhatsApp outreach is disabled in HR Configs.');
@@ -184,7 +158,8 @@ export async function sendRequestMatches(client: SupabaseClient, org: string, id
       409,
       'Choose a WhatsApp job-opening template with an application link in Outreach settings.',
     );
-  const send = await client.rpc('recruitment_send_matches', {
+  const send = await client.rpc('recruitment_dispatch_matches', {
+    p_resend: options.resend ?? false, p_candidate: options.candidateId ?? null, p_revision: options.revision ?? null,
     p_org: org,
     p_request: id,
     p_user: by.id,

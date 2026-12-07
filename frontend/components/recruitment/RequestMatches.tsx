@@ -5,7 +5,10 @@ import { api, qs } from '@/frontend/components/candidates/api';
 import { K_BTN, K_BTN_PRIMARY, K_CARD } from '@/frontend/components/candidates/page-kit';
 
 type Overview = {
-  job: { status: string; last_error: string | null } | null;
+  open: boolean;
+  job: { status: string; revision: string; last_error: string | null } | null;
+  unsent: number;
+  resendable: number;
   total: number;
   rows: { id: string; name: string; score: number; status?: string; reason?: string }[];
 };
@@ -13,6 +16,7 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
   const [data, setData] = useState<Overview | null>(null),
     [page, setPage] = useState(0),
     [error, setError] = useState(''),
+    [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false),
     [version, setVersion] = useState(0);
   useEffect(() => {
@@ -28,7 +32,8 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
         setData(response.data);
         setError('');
         const status = response.data.job?.status;
-        const delivering = status === 'sent' && response.data.rows.some(row => row.status === 'queued' || row.status === 'sending');
+        if (page > 0 && !response.data.rows.length) setPage(0);
+        const delivering = response.data.rows.some(row => row.status === 'queued' || row.status === 'sending');
         if (status === 'ranking' || status === 'queued' || delivering) timer = setTimeout(read, 12000);
       } else {
         setError(response.error);
@@ -41,14 +46,21 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
       clearTimeout(timer);
     };
   }, [org, id, page, version]);
-  const send = async () => {
+  const ready = data?.open && (data.job?.status === 'ready' || data.job?.status === 'sent');
+  const ranking = data?.job?.status === 'queued' || data?.job?.status === 'ranking';
+  const act = async (action: 'send' | 'resend' | 'rerun', candidateId?: string) => {
+    if (busy || !data) return;
     setBusy(true);
-    const r = await api('/api/recruitment/requisitions/' + id + '/matches' + qs({ orgId: org }), { method: 'POST' });
-    if (!r.ok) setError(r.error);
+    setMessage('');
+    const r = await api('/api/recruitment/requisitions/' + id + '/matches' + qs({ orgId: org }), {
+      method: 'POST', json: { action, candidateId, revision: data.job?.revision ?? null },
+    });
+    if (!r.ok) setMessage(r.error);
     else {
-      setData((prev) => (prev?.job ? { ...prev, job: { ...prev.job, status: 'sent' } } : prev));
-      setVersion((v) => v + 1);
+      setMessage(action === 'rerun' ? 'AI analysis queued.' : 'WhatsApp application links queued.');
+      if (action === 'rerun') setPage(0);
     }
+    setVersion(v => v + 1);
     setBusy(false);
   };
   return (
@@ -58,26 +70,24 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
           <Users className="text-primary" size={18} />
           Candidate matches
         </h3>
-        {data?.job?.status === 'ready' && data.total > 0 && (
-          <button type="button" onClick={send} disabled={busy} className={K_BTN_PRIMARY}>
-            <Send size={15} />
-            {busy ? 'Queuing…' : 'Send to all matches'}
-          </button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {data?.open && <button type="button" className={K_BTN} disabled={busy || ranking} onClick={() => void act('rerun')}>
+            {data.job ? 'Rerun AI analysis' : 'Run AI analysis'}
+          </button>}
+          {ready && data.unsent > 0 && <button type="button" onClick={() => void act('send')} disabled={busy} className={K_BTN_PRIMARY}>
+            <Send size={15} />{data.unsent === data.total ? 'Send to all matches' : 'Send to new matches'}
+          </button>}
+          {ready && data.resendable > 0 && <button type="button" onClick={() => void act('resend')} disabled={busy} className={K_BTN}>Resend to previous recipients</button>}
+        </div>
       </div>
       {error && <p role="alert">{error}</p>}
+      {message && <p role="status">{message}</p>}
       <p className="text-sm text-text-secondary">
-        {!data
-          ? 'Loading matches…'
-          : !data.job
-            ? 'This request has no background match run.'
-            : data.job.status === 'closed'
-              ? 'This position is closed.'
-              : data.job.status === 'ready'
-                ? data.total + ' candidates scored 80% or higher. Review and send via WhatsApp.'
-                : data.job.status === 'sent'
-                  ? 'WhatsApp outreach · ' + data.total + ' matches'
-                  : data.job.last_error || 'Matching candidates in the background…'}
+        {!data ? 'Loading matches…' : ranking ? data.job?.last_error || 'AI analysis is running…'
+          : !data.open ? 'An open position is required to run matching or send applications.'
+          : !data.job ? 'Run the AI analysis to find matching candidates.'
+          : data.total ? data.total + ' scored above 80%. Send application links via WhatsApp.'
+          : 'No candidates scored above 80%.'}
       </p>
       {data?.rows.map((r) => (
         <div key={r.id} className="flex flex-wrap items-center gap-3 border-t border-border py-2 text-sm">
@@ -86,6 +96,10 @@ export default function RequestMatches({ org, id }: { org: string; id: string })
             {r.score}%
           </span>
           <span>{r.status ?? 'Matched'}</span>
+          {ready && (!r.status || ['sent', 'failed', 'skipped'].includes(r.status)) && (
+            <button type="button" disabled={busy} className={K_BTN} aria-label={`${r.status ? 'Resend' : 'Send'} application to ${r.name}`}
+              onClick={() => void act(r.status ? 'resend' : 'send', r.id)}>{r.status ? 'Resend application' : 'Send application'}</button>
+          )}
           {r.reason && <small className="w-full">{r.reason}</small>}
         </div>
       ))}

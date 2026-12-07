@@ -74,17 +74,17 @@ export const notificationEvents = [
   ...group(
     'Recruitment',
     email,
-    'panel_cancelled panel_rescheduled panel_reminder interview_outcome interview_escalation scorecard_overdue scorecard_reminder rsvp_declined offer_approval offer_revision offer_approved offer_declined offer_accepted offer_approval_overdue release_escalation release_reminder offer_unanswered joining_followup contact_escalation contact_overdue joining_soon joining_confirm recruiter_assigned onboarding_checklist onboarding_document_welcome onboarding_document_reminder onboarding_document_correction mailbox_message salary_discussion final_offer joining_instructions',
+    'interview_outcome interview_escalation scorecard_overdue rsvp_declined offer_approval offer_revision offer_approved offer_declined offer_accepted offer_approval_overdue release_escalation release_reminder offer_unanswered joining_followup contact_escalation contact_overdue joining_soon joining_confirm recruiter_assigned onboarding_checklist onboarding_document_welcome onboarding_document_reminder onboarding_document_correction mailbox_message salary_discussion final_offer joining_instructions',
   ),
   ...group(
     'Recruitment',
     both,
-    'panel_invite scorecard_request candidate_approval test_approval loi interview_invite interview_reminder interview_rescheduled interview_cancelled offer_reminder assessment screening prejoining stage_update campaign_manual campaign_auto',
+    'panel_cancelled panel_rescheduled panel_reminder panel_invite scorecard_request candidate_approval test_approval loi interview_invite interview_reminder interview_rescheduled interview_cancelled offer_reminder assessment screening prejoining stage_update campaign_manual campaign_auto',
   ),
   ...group(
     'Recruitment',
     mailApp,
-    'integration_alert onboarding_ready joining_dropped approval_response',
+    'scorecard_reminder integration_alert onboarding_ready joining_dropped approval_response',
   ),
   ...group('Recruitment', deliveryChannels, 'scorecard_submitted director_interview_report stakeholder_update'),
   ...group('Recruitment',['app'],'application_unanswered'),
