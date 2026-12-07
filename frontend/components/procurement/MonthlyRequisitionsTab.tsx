@@ -966,10 +966,10 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                 setSelectedYearFilter('all');
                                 setSelectedStatusFilter('all');
                             }}
-                            className="px-2.5 py-1.5 rounded-lg text-xs font-bold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-colors flex items-center gap-1 cursor-pointer"
+                            className="h-9 px-3 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:bg-rose-100 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
                         >
                             <span>Clear Filters</span>
-                            <X className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                         </button>
                     )}
                 </div>
@@ -1256,23 +1256,15 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                         </span>
                                                     </span>
                                                     {editInfo && (
-                                                        <div
-                                                            className="inline-flex flex-col items-start gap-0.5 px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-200 dark:border-indigo-800 text-[10px] leading-tight whitespace-normal max-w-[210px]"
+                                                        <span
+                                                            className="inline-flex items-center gap-1 h-5 px-2 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800 text-[10px] font-semibold whitespace-nowrap max-w-[200px] truncate"
                                                             title={`Edited ${editInfo.edit_count > 1 ? `(${editInfo.edit_count} times) ` : ''}by ${editInfo.edited_by_name}${editInfo.edited_at ? ` on ${formatEditDateTime(editInfo.edited_at)}` : ''}`}
                                                         >
-                                                            <span className="inline-flex items-center gap-1 font-black uppercase tracking-wider text-indigo-700 dark:text-indigo-300">
-                                                                <Pencil className="w-2.5 h-2.5 shrink-0" />
-                                                                Edited{editInfo.edit_count > 1 ? ` #${editInfo.edit_count}` : ''}
+                                                            <Pencil className="w-2.5 h-2.5 shrink-0" />
+                                                            <span className="truncate">
+                                                                Edited{editInfo.edit_count > 1 ? ` #${editInfo.edit_count}` : ''} · {editInfo.edited_by_name}
                                                             </span>
-                                                            <span className="font-semibold text-slate-700 dark:text-slate-300">
-                                                                By {editInfo.edited_by_name}
-                                                            </span>
-                                                            {editInfo.edited_at && (
-                                                                <span className="text-slate-500 dark:text-slate-400 font-medium tabular-nums">
-                                                                    {formatEditDateTime(editInfo.edited_at)}
-                                                                </span>
-                                                            )}
-                                                        </div>
+                                                        </span>
                                                     )}
                                                     {req.status === 'pending_approval' && siteVendorQuotation(req)?.is_reapproval && (
                                                         <span
@@ -1321,19 +1313,19 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                 </div>
                                             </td>
 
-                                            <td className="py-3 px-3 text-right align-middle">
-                                                <div className="flex flex-wrap items-center justify-end gap-1.5 min-w-[240px]">
+                                            <td className="py-3.5 px-4 text-right align-middle">
+                                                <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
                                                     {/* Download Formatted Excel */}
                                                     <a
                                                         href={`/api/procurement/requisitions/${req.id}/export`}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
                                                         download
-                                                        className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold whitespace-nowrap transition-all shadow-2xs shrink-0 cursor-pointer"
+                                                        className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
                                                         title="Download color-coded Excel spreadsheet matching site format"
                                                     >
                                                         <Download className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                                        <span>Download .xlsx</span>
+                                                        <span>.xlsx</span>
                                                     </a>
 
                                                     {/* Edit & Re-upload Uploaded Monthly Requisition */}
@@ -1344,10 +1336,10 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                                 setEditingRequisition(req);
                                                                 setViewMode('create_sheet');
                                                             }}
-                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 text-xs font-bold whitespace-nowrap transition-all shadow-2xs shrink-0 cursor-pointer"
+                                                            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
                                                             title="Edit this monthly requisition and re-upload updated sheet"
                                                         >
-                                                            <Pencil className="w-3.5 h-3.5 shrink-0" />
+                                                            <Pencil className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                                                             <span>Edit</span>
                                                         </button>
                                                     )}
@@ -1360,21 +1352,21 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                                 setVendorName(req.vendor_quotation?.vendor_name || '');
                                                                 setVendorQuotedAmount(String(siteVendorQuotation(req)?.total_quoted_amount ?? siteEstimatedAmount(req)));
                                                             }}
-                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold whitespace-nowrap transition-all shadow-xs shrink-0 cursor-pointer"
+                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
                                                         >
                                                             <Upload className="w-3.5 h-3.5 text-white shrink-0" />
-                                                            <span>Upload Quote & Approver</span>
+                                                            <span>Upload Quote</span>
                                                         </button>
                                                     )}
                                                     {/* Procurement: correct the comparison file already sent and ask for re-approval */}
                                                     {canReplaceFile(req) && (
                                                         <button
                                                             onClick={() => openReplaceForRow(req)}
-                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold whitespace-nowrap transition-all shadow-xs shrink-0 cursor-pointer"
+                                                            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
                                                             title={quoteBatchId(req) ? 'Replace the comparison file for every site in this upload and send for re-approval' : 'Replace the attached file and send for re-approval'}
                                                         >
-                                                            <RefreshCw className="w-3.5 h-3.5 text-white shrink-0" />
-                                                            <span>Replace File</span>
+                                                            <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                                                            <span>Replace</span>
                                                         </button>
                                                     )}
 
@@ -1390,7 +1382,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                                 setPoNotes('');
                                                                 setPoFile(null);
                                                             }}
-                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold whitespace-nowrap transition-all shadow-xs shrink-0 cursor-pointer"
+                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
                                                             title="Issue formal Purchase Order to vendor and alert site team"
                                                         >
                                                             <ShoppingCart className="w-3.5 h-3.5 text-white shrink-0" />
@@ -1402,11 +1394,11 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                     {(isPropertyAdmin || userRoleLower === 'ops_super_admin') && (req.status === 'approved' || req.status === 'ordered') && (
                                                         <button
                                                             onClick={() => setChallanModalReq(req)}
-                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold whitespace-nowrap transition-all shadow-xs shrink-0 cursor-pointer"
+                                                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer"
                                                             title="Upload the delivery challan and add received items to stock"
                                                         >
                                                             <Truck className="w-3.5 h-3.5 text-white shrink-0" />
-                                                            <span>Delivery Challan</span>
+                                                            <span>Challan</span>
                                                         </button>
                                                     )}
 
@@ -1419,10 +1411,10 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                         return (
                                                             <button
                                                                 onClick={() => setApproverModalReq(req)}
-                                                                className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl text-xs font-bold whitespace-nowrap transition-all shadow-xs shrink-0 cursor-pointer ${
+                                                                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors shrink-0 cursor-pointer ${
                                                                     canApproveThisReq
                                                                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                                                        : 'border border-slate-800 dark:border-slate-700 bg-slate-900 hover:bg-slate-800 dark:bg-slate-800 dark:hover:bg-slate-700 text-white'
+                                                                        : 'bg-slate-900 hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600 text-white'
                                                                 }`}
                                                             >
                                                                 {canApproveThisReq ? (
@@ -1450,7 +1442,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
                                                         return (
                                                             <button
                                                                 onClick={() => handleDeleteRequisition(req)}
-                                                                className="inline-flex items-center justify-center h-8 w-8 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-all shrink-0 cursor-pointer"
+                                                                className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200/80 dark:border-slate-700 text-slate-400 hover:text-rose-600 hover:border-rose-200 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors shrink-0 cursor-pointer"
                                                                 title="Delete Requisition"
                                                             >
                                                                 <Trash2 className="w-3.5 h-3.5" />
