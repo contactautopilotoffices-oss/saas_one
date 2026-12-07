@@ -74,6 +74,14 @@ CREATE TABLE IF NOT EXISTS reimbursement_items (
 CREATE INDEX IF NOT EXISTS idx_reimb_claims_org_emp ON reimbursement_claims (organization_id, employee_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reimb_claims_org_mgr ON reimbursement_claims (organization_id, manager_id, status);
 CREATE INDEX IF NOT EXISTS idx_reimb_items_claim ON reimbursement_items (claim_id, row_order);
+
+-- Idempotent column additions in case tables were created before AI check / cost mapping
+ALTER TABLE reimbursement_settings ADD COLUMN IF NOT EXISTS cost_mappings JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE reimbursement_items ADD COLUMN IF NOT EXISTS bill_hash TEXT;
+ALTER TABLE reimbursement_items ADD COLUMN IF NOT EXISTS ai_check JSONB;
+ALTER TABLE reimbursement_items ADD COLUMN IF NOT EXISTS cost_center TEXT;
+ALTER TABLE reimbursement_items ADD COLUMN IF NOT EXISTS gl_code TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_reimb_items_bill_hash ON reimbursement_items (organization_id, bill_hash) WHERE bill_hash IS NOT NULL;
 
 ALTER TABLE reimbursement_settings ENABLE ROW LEVEL SECURITY;
