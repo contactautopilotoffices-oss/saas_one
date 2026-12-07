@@ -80,15 +80,30 @@ export interface CreditEstimate {
     breakdown: { label: string; credits: number; confirmed: boolean }[];
 }
 
+export interface EstimateOptions {
+    /**
+     * Also look up email addresses, charged per address found. OFF by
+     * default, and off is honest twice over: the run never fetched emails in
+     * the first place (the old estimate charged for a step that did not
+     * exist), and the 8-day sequence sends on WhatsApp and LinkedIn, never
+     * email, so a found address is credits spent on a column nobody uses.
+     */
+    emails?: boolean;
+}
+
 /** Upper-bound estimate for a band. Always estimates against the band's max. */
-export function estimateCredits(band: OutreachBand | string, custom?: number | null): CreditEstimate | null {
+export function estimateCredits(
+    band: OutreachBand | string,
+    custom?: number | null,
+    options?: EstimateOptions
+): CreditEstimate | null {
     const b = resolveBand(band, custom);
     if (!b) return null;
 
     const a = CREDIT_ASSUMPTIONS;
     const discoveryPages = Math.max(1, Math.ceil(b.max / a.discoveryPageSize));
     const discovery = discoveryPages * a.discoveryCreditsPerPage;
-    const email = b.max * a.emailLookupCreditsPerLead;
+    const email = options?.emails ? b.max * a.emailLookupCreditsPerLead : 0;
     const phone = b.max * a.phoneLookupCreditsPerLead;
 
     return {
@@ -100,7 +115,9 @@ export function estimateCredits(band: OutreachBand | string, custom?: number | n
                 credits: discovery,
                 confirmed: true,
             },
-            { label: `Email lookup, up to ${b.max} leads`, credits: email, confirmed: false },
+            ...(options?.emails
+                ? [{ label: `Email lookup, up to ${b.max} leads`, credits: email, confirmed: false }]
+                : []),
             { label: `Phone lookup, up to ${b.max} leads`, credits: phone, confirmed: false },
         ],
     };
@@ -276,3 +293,15 @@ export const NON_CREDIT_WARNINGS = [
     'WhatsApp sends bill through AiSensy per message, on its own plan.',
     'Everyone sourced enters an 8-day sequence that messages them automatically once the Make scenarios are on.',
 ];
+
+/**
+ * A phone reduced to the form the ABM database stores: digits only, country
+ * code 91 added to a bare 10-digit Indian mobile. Used to match a scraped or
+ * uploaded contact to the live lead it became, however either side spelled
+ * the number. Empty string when it cannot be a match key.
+ */
+export function phoneKey(phone: string | null | undefined): string {
+    let d = String(phone ?? '').replace(/[^0-9]/g, '').replace(/^0+/, '');
+    if (d.length === 10) d = `91${d}`;
+    return d.length >= 11 && d.length <= 15 ? d : '';
+}

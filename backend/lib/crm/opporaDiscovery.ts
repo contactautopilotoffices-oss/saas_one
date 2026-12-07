@@ -141,6 +141,53 @@ export async function enrichPhones(
 }
 
 /**
+ * Fill in email addresses, for the runs that opted in.
+ *
+ * OFF unless the launch form's "also look up email addresses" box was
+ * ticked: Oppora charges per address found, and the 8-day sequence sends on
+ * WhatsApp and LinkedIn only, so for most runs an email is credits spent on
+ * a column nobody acts on. Same shape as enrichPhones: a miss is free and
+ * never blocks the import, and a lookup that goes asynchronous is left
+ * alone rather than re-called, which would start a second charged job.
+ */
+export async function enrichEmails(
+    leads: CsvLead[],
+    cap = 25
+): Promise<{ leads: CsvLead[]; found: number; pending: number; failed: number }> {
+    let found = 0;
+    let pending = 0;
+    let failed = 0;
+
+    const out = [...leads];
+    const targets = out
+        .map((l, i) => ({ l, i }))
+        .filter(({ l }) => !l.email && l.linkedin_url)
+        .slice(0, cap);
+
+    for (const { l, i } of targets) {
+        const res = await callOpporaTool('email_search', { linkedin_url: l.linkedin_url }, 45_000);
+        if (!res.ok) { failed++; continue; }
+
+        const content = (res.data as { content?: { type: string; text?: string }[] })?.content;
+        const text = Array.isArray(content)
+            ? content.filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n')
+            : '';
+
+        if (/status:\s*pending/i.test(text) || /job_id/i.test(text)) { pending++; continue; }
+
+        const match = text.match(/email:\s*"?([^\s",]+@[^\s",]+?)"?(?:,|\s|$)/i);
+        if (match?.[1]) {
+            out[i] = { ...out[i], email: match[1] };
+            found++;
+        } else {
+            failed++;
+        }
+    }
+
+    return { leads: out, found, pending, failed };
+}
+
+/**
  * Run one page of discovery.
  *
  * Deliberately one page: each page is charged, so a single call with a known

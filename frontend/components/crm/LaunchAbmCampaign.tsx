@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Papa from 'papaparse';
-import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText, Sparkles, Play, ChevronDown } from 'lucide-react';
+import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, FileText, Sparkles, Play, ChevronDown, ExternalLink } from 'lucide-react';
 import AbmCsvGuide from '@/frontend/components/crm/AbmCsvGuide';
 import PlaceAutocompleteInput from '@/frontend/components/crm/PlaceAutocompleteInput';
 import AbmRequestDetail, { type RequestDetail } from '@/frontend/components/crm/AbmRequestDetail';
@@ -78,6 +78,9 @@ export default function LaunchAbmCampaign() {
     // 'oppora' = scrape leads (spends credits). 'csv' = bring your own file.
     const [leadSource, setLeadSource] = React.useState<'oppora' | 'csv'>('oppora');
     const [csvName, setCsvName] = React.useState('');
+    // Emails are opt-in: they cost credits per address found, and the 8-day
+    // sequence never sends one. LinkedIn and the phone are what matter.
+    const [fetchEmails, setFetchEmails] = React.useState(false);
     const [csvRows, setCsvRows] = React.useState<Record<string, unknown>[]>([]);
     const [csvParsed, setCsvParsed] = React.useState<CsvParseResult | null>(null);
     const [csvError, setCsvError] = React.useState<string | null>(null);
@@ -122,7 +125,7 @@ export default function LaunchAbmCampaign() {
         band !== 'custom' ||
         (customNum !== null && Number.isInteger(customNum) && customNum >= 1 && customNum <= CUSTOM_MAX);
     // A CSV spends no Oppora credits, so no estimate is shown for it.
-    const estimate = !usingCsv && band ? estimateCredits(band, customNum) : null;
+    const estimate = !usingCsv && band ? estimateCredits(band, customNum, { emails: fetchEmails }) : null;
     const csvReady = usingCsv && (csvParsed?.leads.length || 0) > 0;
     const canSubmit =
         campaignName.trim().length > 0 &&
@@ -234,6 +237,7 @@ export default function LaunchAbmCampaign() {
                     lead_source: leadSource,
                     outreach_band: usingCsv ? undefined : band,
                     outreach_custom: !usingCsv && band === 'custom' ? customNum : undefined,
+                    fetch_emails: usingCsv ? undefined : fetchEmails,
                     csv_rows: usingCsv ? csvRows : undefined,
                     csv_filename: usingCsv ? csvName : undefined,
                 }),
@@ -631,6 +635,19 @@ export default function LaunchAbmCampaign() {
                                     <p className="text-sm font-bold text-text-primary">
                                         This will use about {estimate.credits} Oppora credits
                                     </p>
+                                    <label className="mt-2.5 flex items-start gap-2 cursor-pointer select-none">
+                                        <input
+                                            type="checkbox"
+                                            checked={fetchEmails}
+                                            onChange={(e) => setFetchEmails(e.target.checked)}
+                                            className="mt-0.5 h-3.5 w-3.5 rounded border-border accent-amber-600"
+                                        />
+                                        <span className="text-xs text-text-primary leading-snug">
+                                            <span className="font-bold">Also look up email addresses</span> — charged per
+                                            address found, and the sequence never sends email, so leave this off unless
+                                            you need the column. LinkedIn and the phone are found either way.
+                                        </span>
+                                    </label>
                                     <ul className="mt-2 space-y-0.5">
                                         {estimate.breakdown.map((row) => (
                                             <li key={row.label} className="text-xs text-text-primary flex justify-between gap-3">
@@ -645,7 +662,7 @@ export default function LaunchAbmCampaign() {
                                     <p className="text-xs text-text-secondary mt-2">
                                         An upper-bound estimate against the top of the range, not a quote. Only the
                                         discovery rate of {CREDIT_ASSUMPTIONS.discoveryCreditsPerPage} credits per page is
-                                        confirmed; the per-lead email and phone rates are assumptions in
+                                        confirmed; the per-lead lookup rates are assumptions in
                                         <span className="font-mono"> frontend/lib/crm/abmOutreach.ts</span>. Lookups that
                                         find nothing are not charged, so the real figure is usually lower.
                                     </p>
@@ -763,7 +780,12 @@ export default function LaunchAbmCampaign() {
                                 {requests.map((r) => (
                                   <React.Fragment key={r.id}>
                                     <tr className="hover:bg-surface-elevated transition-colors">
-                                        <td className="py-2.5 px-4 font-bold text-text-primary">{r.campaign_name}</td>
+                                        <td className="py-2.5 px-4">
+                                            <a href={`/crm/abm/requests/${r.id}`} title="Open this run: every contact scraped, with full details"
+                                                className="font-bold text-text-primary hover:text-violet-700 dark:hover:text-violet-300 hover:underline">
+                                                {r.campaign_name}
+                                            </a>
+                                        </td>
                                         <td className="py-2.5 px-4 text-text-primary">{r.target_property_name || '—'}</td>
                                         <td className="py-2.5 px-4 text-text-primary">{r.target_area || '—'}</td>
                                         <td className="py-2.5 px-4 text-text-primary text-xs">
@@ -806,9 +828,14 @@ export default function LaunchAbmCampaign() {
                                                         ? (r.lead_source === 'csv' ? 'Sending…' : 'Finding…')
                                                         : (r.lead_source === 'csv' ? 'Run intake' : 'Find & run')}
                                                 </button>
-                                            ) : (
-                                                <span className="text-xs text-text-secondary">—</span>
-                                            )}
+                                            ) : null}
+                                            <a
+                                                href={`/crm/abm/requests/${r.id}`}
+                                                title="Every contact in this run, with full details and live progress"
+                                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg border border-border bg-surface text-text-primary hover:border-violet-400 hover:bg-surface-elevated transition-colors ${r.status === 'queued' ? 'ml-1.5' : ''}`}
+                                            >
+                                                Open <ExternalLink className="w-3 h-3" />
+                                            </a>
                                         </td>
                                     </tr>
                                     {openDetail === r.id && (

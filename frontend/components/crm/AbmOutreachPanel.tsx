@@ -28,6 +28,10 @@ export interface AbmPerson {
     has_phone: boolean;
     has_email: boolean;
     has_linkedin: boolean;
+    email?: string | null;
+    linkedin_url?: string | null;
+    /** The words of their latest reply, read from the reply_in event. */
+    reply_text?: string | null;
     touches: Record<string, boolean>;
     touch_count: number;
     replied_at: string | null;
@@ -231,9 +235,17 @@ export default function AbmOutreachPanel({ people }: { people: AbmPerson[] }) {
                                     <td className="py-3 px-4">
                                         {p.has_phone || p.has_email || p.has_linkedin ? (
                                             <span className="flex items-center gap-1.5 text-text-secondary">
-                                                {p.has_phone && <Phone className="w-3.5 h-3.5 text-emerald-500" aria-label="Phone" />}
-                                                {p.has_email && <Mail className="w-3.5 h-3.5 text-blue-500" aria-label="Email" />}
-                                                {p.has_linkedin && <Linkedin className="w-3.5 h-3.5 text-sky-600" aria-label="LinkedIn" />}
+                                                {p.has_phone && (
+                                                    <a href={`tel:+${(p.phone || '').replace(/[^0-9]/g, '')}`} title={`Call ${p.phone}`} aria-label={`Call ${p.phone}`}>
+                                                        <Phone className="w-3.5 h-3.5 text-emerald-500 hover:scale-110 transition-transform" />
+                                                    </a>
+                                                )}
+                                                {p.has_email && <Mail className="w-3.5 h-3.5 text-blue-500" aria-label={p.email || 'Email'} />}
+                                                {p.has_linkedin && (
+                                                    <a href={p.linkedin_url || '#'} target="_blank" rel="noreferrer noopener" title="Open LinkedIn profile" aria-label="Open LinkedIn profile">
+                                                        <Linkedin className="w-3.5 h-3.5 text-sky-600 hover:scale-110 transition-transform" />
+                                                    </a>
+                                                )}
                                             </span>
                                         ) : (
                                             <span className="text-xs font-bold text-rose-500">unreachable</span>
