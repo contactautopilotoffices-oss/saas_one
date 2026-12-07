@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCaller, isCallerError, forbidden, isOrgAdmin, allPropertyIds, propertyOrgId } from '@/backend/lib/auth/callerAccess';
+import { ensureCity } from '@/backend/lib/cities';
 
 /**
  * POST /api/properties
@@ -59,6 +60,8 @@ export async function POST(request: NextRequest) {
         // Auto-set status based on is_active
         const status = is_active ? 'active' : 'inactive';
 
+        const resolvedCity = await ensureCity(city);
+
         // Create property
         const { data: property, error: insertError } = await supabaseAdmin
             .from('properties')
@@ -67,7 +70,8 @@ export async function POST(request: NextRequest) {
                 name,
                 code: property_code,
                 address: address || null,
-                city: city || null,
+                city: resolvedCity?.name ?? (city || null),
+                ...(resolvedCity ? { city_id: resolvedCity.id } : {}),
                 capacity: capacity || null,
                 image_url: image_url || null,
                 is_active,
