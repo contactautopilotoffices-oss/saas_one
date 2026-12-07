@@ -161,50 +161,80 @@ export default function CatalogManagerTable({
         legacy: items.filter(i => i.lifecycle === 'legacy').length,
     }), [items]);
 
-    // Derived category options with item counts
+    // Derived category options with item counts (scoped to active section, case-insensitive)
     const categoryOptions = useMemo(() => {
-        const countsMap: Record<string, number> = {};
+        const canonicalByKey: Record<string, string> = {};
+        CATEGORIES.forEach(c => { canonicalByKey[c.toLowerCase()] = c; });
+        const groups = new Map<string, { name: string; count: number }>();
         let uncategorized = 0;
-        items.forEach(i => {
-            const cat = (i.category || '').trim();
-            if (cat) countsMap[cat] = (countsMap[cat] || 0) + 1;
-            else uncategorized++;
-        });
-        CATEGORIES.forEach(c => {
-            if (!(c in countsMap)) countsMap[c] = 0;
-        });
-        const list = Object.entries(countsMap)
-            .sort((a, b) => a[0].localeCompare(b[0]))
-            .map(([name, count]) => ({ name, count }));
+
+        items
+            .filter(i => (i.lifecycle || 'standard') === section)
+            .forEach(i => {
+                const raw = (i.category || '').trim();
+                if (!raw) {
+                    uncategorized++;
+                    return;
+                }
+                const key = raw.toLowerCase();
+                const existing = groups.get(key);
+                if (existing) {
+                    existing.count += 1;
+                    // Prefer capitalized label over all-lowercase
+                    if (existing.name === existing.name.toLowerCase() && raw !== raw.toLowerCase()) {
+                        existing.name = raw;
+                    }
+                } else {
+                    groups.set(key, { name: canonicalByKey[key] || raw, count: 1 });
+                }
+            });
+
+        const list = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
         return { list, uncategorized };
-    }, [items]);
+    }, [items, section]);
 
-    // Derived unit options with item counts
+    // Derived unit options with item counts (scoped to active section, case-insensitive)
     const unitOptions = useMemo(() => {
-        const countsMap: Record<string, number> = {};
-        items.forEach(i => {
-            const u = (i.unit || '').trim();
-            if (u) countsMap[u] = (countsMap[u] || 0) + 1;
-        });
-        return Object.entries(countsMap)
-            .sort((a, b) => b[1] - a[1])
-            .map(([name, count]) => ({ name, count }));
-    }, [items]);
+        const groups = new Map<string, { name: string; count: number }>();
+        items
+            .filter(i => (i.lifecycle || 'standard') === section)
+            .forEach(i => {
+                const raw = (i.unit || '').trim();
+                if (!raw) return;
+                const key = raw.toLowerCase();
+                const existing = groups.get(key);
+                if (existing) {
+                    existing.count += 1;
+                } else {
+                    groups.set(key, { name: raw, count: 1 });
+                }
+            });
+        return [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    }, [items, section]);
 
-    // Derived brand options with item counts
+    // Derived brand options with item counts (scoped to active section, case-insensitive)
     const brandOptions = useMemo(() => {
-        const countsMap: Record<string, number> = {};
+        const groups = new Map<string, { name: string; count: number }>();
         let noBrand = 0;
-        items.forEach(i => {
-            const b = (i.brand || '').trim();
-            if (b) countsMap[b] = (countsMap[b] || 0) + 1;
-            else noBrand++;
-        });
-        const list = Object.entries(countsMap)
-            .sort((a, b) => a[0].localeCompare(b[0]))
-            .map(([name, count]) => ({ name, count }));
+        items
+            .filter(i => (i.lifecycle || 'standard') === section)
+            .forEach(i => {
+                const raw = (i.brand || '').trim();
+                if (!raw) {
+                    noBrand++;
+                    return;
+                }
+                const key = raw.toLowerCase();
+                const existing = groups.get(key);
+                if (existing) {
+                    existing.count += 1;
+                } else {
+                    groups.set(key, { name: raw, count: 1 });
+                }
+            });
+        const list = [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
         return { list, noBrand };
-    }, [items]);
+    }, [items, section]);
 
     // Derived property count options (e.g. 22 properties assigned, 1 property assigned, etc.)
     const propertyCountOptions = useMemo(() => {
