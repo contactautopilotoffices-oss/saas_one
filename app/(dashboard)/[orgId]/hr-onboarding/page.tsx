@@ -1,4 +1,5 @@
-import OnboardingWorkspace from '@/frontend/components/candidates/OnboardingWorkspace';
+import { redirect } from 'next/navigation';
+import { onboardingCasesHref } from '@/frontend/components/candidates/onboarding-href';
 export default async function Page(
   { params, searchParams }: {
     params: Promise<{ orgId: string }>;
@@ -6,5 +7,5 @@ export default async function Page(
   },
 ) {
   const [{ orgId }, query] = await Promise.all([params, searchParams]);
-  return <OnboardingWorkspace org={orgId} initialId={query.case} legacyId={query.legacy} />;
+  redirect(`/${encodeURIComponent(orgId)}/recruitment${onboardingCasesHref(query)}`);
 }

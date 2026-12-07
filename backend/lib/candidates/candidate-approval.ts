@@ -183,7 +183,7 @@ const actions = z.discriminatedUnion('action', [
     payrollConfirmed: z.literal(true).optional(),
     payrollReview: z.object({ state: z.enum(CTC_STATES), skill: z.enum(CTC_SKILLS), basicFloor: z.number().positive().max(1_000_000),
       vdaFloor: z.number().min(0).max(1_000_000), confirmed: z.literal(true) }).optional() }),
-  z.object({ action: z.literal('loi'), draftId: z.uuid().nullish(), letter: z.string().trim().min(20).max(20_000), joiningDate: dated, channels: channelsSchema }),
+  z.object({ action: z.literal('loi'), draftId: z.uuid().nullish(), letter: z.string().trim().min(20).max(20_000), joiningDate: dated, channels: channelsSchema, allowDirect: z.boolean().optional() }),
 ]);
 
 async function step(client: SupabaseClient, member: { id: string }, orgId: string, latest: string | null, action: string, by: Pick<Actor, 'id' | 'name'> | null, values: object) {
@@ -357,7 +357,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   const prepared = checked(await client.rpc('recruitment_prepare_profile_offer', {
     p_org: orgId, p_member: member.id, p_latest: expected, p_by: by.id, p_name: by.name, p_draft: salaryDraft?.id ?? null,
     p_amount: salaryDraft ? ctcTotals(salaryDraft.lines).annual : Number(packet.details.proposedCtc),
-    p_letter: letter, p_joining: input.joiningDate, p_hr: hr ?? null,
+    p_letter: letter, p_joining: input.joiningDate, p_hr: hr, p_allow_direct: input.allowDirect === true,
   }));
   if (!prepared.ready) {
     if (prepared.notify) await notifyProfileOfferReviewer(client, orgId, deps, prepared.id, prepared.notify);

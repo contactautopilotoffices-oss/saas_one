@@ -307,7 +307,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
         const input = step === 'request' ? { details, channels }
             : step === 'calculate' ? { draftId, compensation: calculation?.compensation }
             : step === 'share' ? { draftId, ...(upcomingMeetingAt ? {} : { meetingAt }), email, payrollConfirmed }
-            : { draftId: preview!.draftId, letter, joiningDate, channels };
+            : { draftId: preview!.draftId, letter, joiningDate, channels, allowDirect: true };
         setBusy(true); setError('');
         const res = await api<{ url?: string; warnings: string[]; awaitingApproval?: boolean }>(PATH, {
             json: { orgId, memberId: p.memberId, latestId: preview?.approvalId ?? packet?.id ?? null, action: step === 'calculate' ? 'draft' : step, ...input },
@@ -394,6 +394,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
                         </dl>
                     </section>
                 </> : !error && <p role="status">Loading the LOI and salary annexure…</p>)}
+                {step === 'loi' && <p className="text-sm">An LOI within the approved budget goes directly to the candidate. An offer above budget goes to the HR Head and Director. If no budget maximum is set, the HR Head reviews it.</p>}
                 {step !== 'calculate' && <div className="flex flex-wrap gap-4 text-sm" role="group" aria-label="Delivery channels">
                     <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email{step === 'share' && ' the calendar invite and salary annexure to the candidate'}</label>
                     {step !== 'share' && <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>}
@@ -406,7 +407,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
                     || (step === 'loi' || step === 'request') && !email && !whatsapp || step === 'loi' && !preview
                     || step === 'request' && !p.hod || step === 'share' && (!packet?.salaryDraft || !payrollConfirmed)}>
                     {busy ? 'Saving…' : step === 'request' ? 'Send approval request'
-                        : step === 'calculate' ? 'Save salary draft' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : p.loi?.status === 'approved' ? 'Send LOI and annexure' : 'Submit offer for approval'}
+                        : step === 'calculate' ? 'Save salary draft' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : p.loi?.status === 'approved' ? 'Send LOI and annexure' : 'Send LOI or request approval'}
                 </button>
             </div>
         </form>

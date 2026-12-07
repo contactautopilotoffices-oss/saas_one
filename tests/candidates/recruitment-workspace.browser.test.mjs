@@ -191,9 +191,9 @@ async function verifyHiring(browser, port, screenshots) {
  }
 }
 
-test('recruitment navigation, layouts, theme and responsive error states', { timeout: 180000 }, async () => {
+async function buildWorkspace() {
  const root = process.cwd();
- const bundle = await build({
+ return build({
   stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client'; import {usePathname} from 'next/navigation';
    import Workspace from './frontend/components/recruitment/workspace/RecruitmentWorkspace';
    import VendorPortal from './frontend/components/recruitment/VendorPortal';
@@ -222,6 +222,55 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     `import {useSyncExternalStore} from 'react'; const sub=f=>{addEventListener('popstate',f);return()=>removeEventListener('popstate',f)}; const replace=history.replaceState.bind(history); history.replaceState=(...args)=>{replace(...args);dispatchEvent(new PopStateEvent('popstate'))}; const router={replace(url){history.replaceState(null,'',url)},push(url){this.replace(url)}}; export const useRouter=()=>router; export const usePathname=()=>useSyncExternalStore(sub,()=>location.pathname); export const useSearchParams=()=>new URLSearchParams(useSyncExternalStore(sub,()=>location.search)); export const useParams=()=>({orgId:'test-org'});` }));
   }}]
  });
+}
+
+test('onboarding case links stay in Recruitment and survive reload', {timeout:90000}, async () => {
+ const bundle = await buildWorkspace();
+ const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || ['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
+ try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  let caseOnly = false;
+  const row = {id:'current',started_at:'2026-12-01',person:{name:'Current hire'},checklist:[],managed:true};
+  await page.route('https://recruitment.test/**', async route => {
+   const url = new URL(route.request().url());
+   if (url.pathname==='/recruitment') return route.fulfill({contentType:'text/html',body:`<div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}</script>`});
+   if (url.pathname==='/api/recruitment/access') return route.fulfill({status:caseOnly?403:200,json:caseOnly?{error:'Forbidden'}:{hr:true}});
+   if (url.pathname==='/api/candidates/onboarding') return route.fulfill({json:{workflowEnabled:true,rows:[row,{...row,id:'earlier',managed:false,finalized_at:'2026-12-02'}]}});
+   if (url.pathname==='/api/hr/onboarding') return route.fulfill({json:url.searchParams.has('id')
+    ? {id:'current',profile:{name:'Current hire'},flow:{phase:'documents'},permissions:{},documents:[],tasks:[],letters:[],history:[]}
+    : {rows:[{id:'current',name:'Current hire',phase:'documents'}],counts:{documents:1},total:1,canAdd:!caseOnly,people:[],sites:[]}});
+   await route.fulfill({status:404,json:{error:'Unavailable in test'}});
+  });
+  await page.goto('https://recruitment.test/recruitment?view=onboarding');
+  const rail = page.locator('#recruitment-nav-onboarding');
+  await page.getByRole('link',{name:'Open onboarding cases'}).click();
+  await page.getByRole('button',{name:/Current hire/}).click();
+  await page.reload();
+  await page.getByRole('heading',{name:'Current hire'}).waitFor();
+  assert.equal(new URL(page.url()).pathname,'/recruitment');
+  assert.equal(await rail.getAttribute('aria-current'),'page');
+  await rail.click();
+  await page.getByRole('link',{name:'Open case',exact:true}).click();
+  await page.getByRole('heading',{name:'Current hire'}).waitFor();
+  await rail.click();
+  await page.getByRole('button',{name:'Onboarding Status',exact:true}).click();
+  await page.getByRole('button',{name:'Review status'}).click();
+  await page.getByRole('link',{name:'Continue joining case'}).click();
+  await page.getByRole('button',{name:'Review selected historical handoff'}).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('legacy'),'earlier');
+  await page.locator('#recruitment-nav-offers').click();
+  assert.equal(new URL(page.url()).search,'?view=offers');
+  caseOnly=true;
+  await page.goto('https://recruitment.test/recruitment?view=onboarding&onboarding=cases&case=current');
+  await page.getByRole('heading',{name:'Current hire'}).waitFor();
+  assert.equal(await rail.getAttribute('aria-current'),'page');
+  assert.equal(await page.locator('#recruitment-nav-candidates').count(),0);
+ } finally {await browser.close();}
+});
+
+test('recruitment navigation, layouts, theme and responsive error states', { timeout: 180000 }, async () => {
+ const bundle=await buildWorkspace();
  const css=(await postcss([tailwind()]).process((await readFile('app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../frontend/components";\n@source "./(auth)/login/page.tsx";'),{from:resolve('app/globals.css')})).css;
  const manrope=await readFile('public/fonts/manrope/Manrope-Variable.ttf');
  const logo=await readFile('public/autopilot-logo-new.png');

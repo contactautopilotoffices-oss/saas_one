@@ -28,6 +28,7 @@ const InterviewHistory = lazy(() => import('../HiringInterviews'));
 const HiringRequestsPage = lazy(() => import('../HiringRequestsPage'));
 const ExitManagement = lazy(() => import('@/frontend/components/hr/ExitManagement'));
 const ExitWorkspace = lazy(() => import('@/frontend/components/hr/ExitWorkspace'));
+const OnboardingWorkspace = lazy(() => import('@/frontend/components/candidates/OnboardingWorkspace'));
 
 /*
  * The Recruitment workspace (owner 2026-11-25): the base of the HRMS. The sidebar's Recruitment item opens it, the way
@@ -44,10 +45,11 @@ type WorkspaceView = 'home' | 'director' | 'exit-management' | 'interviews' | Re
 import { useHiringRequestsStatus } from '../HiringRequestsNavLink';
 
 type Access = { hr: boolean; configure: boolean; reports: boolean; audit: boolean; requests: boolean; director?: boolean };
-const EXIT_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
+const CASE_ONLY: Access = { hr: false, configure: false, reports: false, audit: false, requests: false };
 
 interface RailItem { id: WorkspaceView; label: string; icon: React.ComponentType<{ className?: string }> }
 const EXIT_NAV: RailItem = { id: 'exit-management', label: 'Exit Management', icon: DoorOpen };
+const ONBOARDING_NAV: RailItem = { id: 'onboarding', label: 'Onboarding', icon: ClipboardCheck };
 const INTERVIEW_NAV: RailItem = { id: 'interviews', label: 'Interviews', icon: CalendarDays };
 const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
     { title: null, items: [{ id: 'home', label: 'Home', icon: LayoutDashboard }] },
@@ -62,7 +64,7 @@ const RAIL_GROUPS: Array<{ title: string | null; items: RailItem[] }> = [
         { id: 'positions', label: 'Positions', icon: FolderKanban },
         { id: 'pipeline', label: 'Pipeline', icon: Layers },
         { id: 'offers', label: 'Offers', icon: BadgeIndianRupee },
-        { id: 'onboarding', label: 'Onboarding', icon: ClipboardCheck },
+        ONBOARDING_NAV,
         EXIT_NAV,
     ] },
     { title: 'Reach', items: [
@@ -188,8 +190,9 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         return () => {ctrl.abort();window.clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('recruitment-applications-read',refresh);};
     },[orgId,hrAccess]);
     const exitView = viewParam === 'exit-management';
-    // Property-only assignees can open exit links under the exit API's own access checks.
-    const access = currentAccess?.access ?? (exitView && currentAccess?.status === 403 ? EXIT_ONLY : null);
+    const onboardingCases = viewParam === 'onboarding' && searchParams?.get('onboarding') === 'cases';
+    // Assigned case work has its own API permissions, including for people outside Recruitment.
+    const access = currentAccess?.access ?? ((exitView || onboardingCases) && currentAccess?.status === 403 ? CASE_ONLY : null);
     const interviewId = searchParams?.get('interview') ?? null;
     const view: WorkspaceView = exitView ? 'exit-management'
         : viewParam === 'interviews' || (viewParam === 'requisitions' && interviewId) ? 'interviews'
@@ -211,14 +214,16 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
         const url = new URL(window.location.href);
         if (next !== 'interviews') url.searchParams.delete('interview');
         if (next !== 'requisitions') url.searchParams.delete('request');
+        if (next !== 'onboarding' || hrAccess) url.searchParams.delete('onboarding');
+        url.searchParams.delete('legacy');
+        if (next !== 'exit-management' || url.searchParams.get('view') !== next) url.searchParams.delete('case');
         if (next !== 'exit-management') {
             url.searchParams.delete('exitTab');
             url.searchParams.delete('exitCase');
-            url.searchParams.delete('case');
         }
         if (next === 'home') url.searchParams.delete('view'); else url.searchParams.set('view', next);
         if (url.href !== window.location.href) window.history.replaceState(null, '', url);
-    }, []);
+    }, [hrAccess]);
 
     // Ctrl+K (⌘K on a Mac) opens Search, as the sidebar's search box says.
     useEffect(() => {
@@ -256,13 +261,14 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
     // sidebar and header as HR, with only the screens their access allows: the hiring requests, and for the people
     // who see reports, the reports and offer approvals. The screens themselves are the ones they had before.
     const restricted = !access.hr;
-    const section: WorkspaceView | 'audit' = !restricted || exitView || view === 'director' ? view
+    const section: WorkspaceView | 'audit' = !restricted || exitView || onboardingCases || view === 'director' ? view
         : view === 'offers' && access.reports ? 'offers' : (view === 'requisitions' || view === 'interviews') && (access.requests || access.reports)
             ? view : access.reports ? 'dashboard' : access.requests ? 'requisitions' : 'audit';
     const shown: WorkspaceView = section === 'audit' ? 'home' : section;
     const hireItems: RailItem[] = [];
     const overview: RailItem = { id: 'director', label: TITLES.director, icon: LayoutDashboard };
     if (access.director) hireItems.push(overview);
+    if (onboardingCases) hireItems.push(ONBOARDING_NAV);
     if (access.requests || access.reports) hireItems.push({ id: 'requisitions', label: 'Hiring', icon: ClipboardList }, INTERVIEW_NAV);
     if (exitView || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(role) || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(membership?.org_role ?? '')) hireItems.push(EXIT_NAV);
     const railGroups: typeof RAIL_GROUPS = restricted
@@ -407,6 +413,9 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                     )}
                 </header>
 
+                {onboardingCases && refreshingView !== 'onboarding' && <Suspense fallback={<Spinner />}>
+                    <OnboardingWorkspace key={orgId} org={orgId} initialId={searchParams?.get('case') ?? undefined} legacyId={searchParams?.get('legacy') ?? undefined} />
+                </Suspense>}
                 {exitView && <Activity mode={refreshingView === view ? 'hidden' : 'visible'}>
                     <Suspense fallback={<Spinner />}>
                         {exitTab || exitCase ? <ExitManagement key={`${orgId}:${exitTab}:${exitCase}`} orgId={orgId} initialTab={exitTab} initialCase={exitCase} /> : <ExitWorkspace key={orgId} org={orgId} initialCase={searchParams?.get('case') ?? undefined} />}
@@ -437,7 +446,7 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         key={orgId}
                         orgId={orgId}
                         collapseStyle="chevron"
-                        view={isView(view) ? view : null}
+                        view={!onboardingCases && isView(view) ? view : null}
                         onViewChange={go}
                         initialPositionId={echoPosition ?? searchParams?.get('position') ?? undefined}
                         refreshingView={isView(refreshingView) ? refreshingView : null}

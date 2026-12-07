@@ -1,6 +1,18 @@
 begin;
 
-create function public.recruitment_candidate_hods(p_org uuid, p_positions uuid[])
+-- This version of candidate_step delegates LOI creation to the profile offer workflow.
+do $$
+begin
+  if to_regclass('public.recruitment_candidate_approvals') is null then
+    raise exception 'Apply 20261201000002_recruitment_candidate_approval.sql and subsequent recruitment migrations in order.';
+  end if;
+  if to_regprocedure('public.recruitment_prepare_profile_offer(uuid,uuid,uuid,uuid,text,uuid,numeric,text,date,uuid)') is null then
+    raise exception 'Apply the pending recruitment migrations through 20261206000017_recruitment_profile_offer_approval.sql first.';
+  end if;
+end;
+$$;
+
+create or replace function public.recruitment_candidate_hods(p_org uuid, p_positions uuid[])
 returns table(position_id uuid, requisition_id uuid, department text, reviewer_id uuid, reviewer_name text)
 language sql stable set search_path=public as $$
   select p.id, r.id, d.department, u.id, coalesce(nullif(u.full_name,''),u.email)
@@ -109,4 +121,8 @@ begin
 end;
 $$;
 
+revoke all on function public.recruitment_candidate_step(uuid,uuid,uuid,text,uuid,text,jsonb) from public,anon,authenticated;
+grant execute on function public.recruitment_candidate_step(uuid,uuid,uuid,text,uuid,text,jsonb) to service_role;
+
+notify pgrst,'reload schema';
 commit;

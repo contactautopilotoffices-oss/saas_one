@@ -1,6 +1,7 @@
 import { recordAction } from '../../backend/lib/candidates/actions';
 import { listInterviews } from '../../backend/lib/candidates/interviews';
 import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
@@ -21,6 +22,27 @@ const hr = { id: '33333333-3333-4333-8333-333333333333', name: 'Recruiter' };
 const tech = { id: '44444444-4444-4444-8444-444444444444', name: 'Tech Reviewer' };
 const tech2 = { id: '55555555-5555-4555-8555-555555555555', name: 'Second Tech Reviewer' };
 
+it('repairs missing offer approval functions and can replay on an existing approvals table', async () => {
+  const db = await freshDb();
+  try {
+    await db.exec('create role service_role');
+    for (const name of ['20261129000005_recruitment_joining', '20261201000002_recruitment_candidate_approval']) {
+      await db.exec(readFileSync(`supabase/migrations/${name}.sql`, 'utf8'));
+    }
+    await db.exec('alter table recruitment_offers drop column profile_approved_revision');
+    const repair = readFileSync('scripts/recruitment/repair_candidate_approval.sql', 'utf8');
+    await db.exec(repair);
+    await db.exec(repair);
+    await db.exec(readFileSync('supabase/migrations/20261206000017_recruitment_profile_offer_approval.sql', 'utf8'));
+    const result = await db.query(`select
+      to_regprocedure('recruitment_prepare_profile_offer(uuid,uuid,uuid,uuid,text,uuid,numeric,text,date,uuid)') is not null as offer,
+      to_regprocedure('recruitment_candidate_hods(uuid,uuid[])') is not null as hod,
+      not has_function_privilege('anon', 'recruitment_candidate_step(uuid,uuid,uuid,text,uuid,text,jsonb)', 'execute') as restricted,
+      exists(select from pg_attribute where attrelid='recruitment_offers'::regclass and attname='profile_approved_revision' and not attisdropped) as revision`);
+    assert.deepEqual(result.rows, [{ offer: true, hod: true, restricted: true, revision: true }]);
+  } finally { await db.close(); }
+});
+
 it('routes approval to the department HOD, revises candidate approval, moves stages on replies, and sends the editable LOI through the selected channel', async t => {
   const db = await freshDb();
   try {
@@ -29,6 +51,9 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     await db.query('insert into organizations(id) values ($1)', [org]);
     await db.query("insert into recruitment_stages(organization_id,key,name,column_name,kind,sort_order) values ($1,'sourced','Sourced','Sourced','progress',10),($1,'salary_pending','Salary discussion pending','Salary discussion','progress',20),($1,'offer','Offer','Offer','progress',30)", [org]);
     await db.exec(readFileSync('supabase/migrations/20261201000002_recruitment_candidate_approval.sql', 'utf8'));
+    const hodMigration = readFileSync('supabase/migrations/20261207000001_recruitment_candidate_hod.sql', 'utf8');
+    await assert.rejects(db.exec(hodMigration), /20261206000017_recruitment_profile_offer_approval/);
+    await db.exec('rollback');
     await db.exec(readFileSync('supabase/migrations/20261201000003_recruitment_offer_letter_stage.sql', 'utf8'));
     await db.exec(readFileSync('supabase/migrations/20261201000005_recruitment_offer_letter_email.sql', 'utf8'));
     await db.exec(readFileSync('supabase/migrations/20261202000001_recruitment_approval_test_reviews.sql', 'utf8'));
@@ -36,6 +61,7 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates','20261206000008_recruitment_scorecard_gates','20261206000009_recruitment_match_jobs','20261206000017_recruitment_profile_offer_approval','20261207000001_recruitment_candidate_hod']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
+    await db.exec(readFileSync('supabase/migrations/20261207000007_recruitment_loi_budget.sql', 'utf8'));
     const stages = (await db.query<{ key: string }>('select key from recruitment_stages where organization_id=$1 order by sort_order', [org])).rows;
     assert.deepEqual(stages.map(x => x.key), ['sourced', 'pending_approval', 'approval_granted', 'salary_pending', 'salary_completed', 'offer']);
     for (const [user, role, email] of [[manager, 'manager', 'manager@example.test'], [hr, 'hr', 'hr@example.test'], [tech, 'tech', 'tech@example.test'], [tech2, 'staff', 'tech2@example.test']] as const) {
@@ -119,6 +145,7 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     assert.ok(!email.at(-1)?.html.includes('Internal note'));
     const getToken = (html: string) => /href="[^\"]+\/([\w-]+)"/.exec(html)?.[1] ?? '';
     const reviewToken = getToken(email.at(-1)!.html);
+    await db.exec(readFileSync('scripts/recruitment/repair_candidate_approval.sql', 'utf8'));
     assert.deepEqual(whatsappRecipients, ['919876500003']);
     assert.deepEqual(wa.shift(), ['Hiring', record.fullName, position.title, `https://app.test/api/recruitment/candidate-approval/${reviewToken}`]);
     const review = (await openApprovalLink(client, reviewToken, 'review'))!;
@@ -229,14 +256,38 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     const letter = 'Dear Candidate Name, your agreed terms include the joining date {{joining_date}}.';
     await assert.rejects(approvalAction(client, org, hr, { action: 'loi', memberId: member.id, latestId: second.row.id,
       draftId: firstDraft.id, letter, joiningDate: '2026-12-15', channels: { email: false, whatsapp: true } }, deps), /draft changed/);
+    const loiInput = { action: 'loi', memberId: member.id, latestId: second.row.id, draftId: corrected.id,
+      letter, joiningDate: '2026-12-15', channels: { email: false, whatsapp: true }, allowDirect: true };
+    const submit = (draftId = corrected.id) => approvalAction(client, org, hr, { ...loiInput, draftId }, deps);
+    const annual = ctcTotals(corrected.lines).annual;
+    const setBudget = (target: PGlite, cap: number | null) => target.query('update recruitment_requisitions set budget_max_ctc=$1 where id=$2', [cap, second.row.requisition_id]);
+    async function checkDirect(cap: number, existingOffer?: string) {
+      const copy = new PGlite({loadDataDir: await db.dumpDataDir()});
+      const copyClient = pgliteSupabase(copy);
+      const send = () => approvalAction(copyClient, org, hr, loiInput, deps);
+      try {
+        await setBudget(copy, cap);
+        const emailCount = email.length;
+        assert.deepEqual((await send()).warnings, []);
+        const offers = (await copy.query<{id:string;status:string}>('select id,status from recruitment_offers')).rows;
+        assert.equal(offers.length, 1);
+        assert.equal(offers[0].status, 'released');
+        if (existingOffer) assert.equal(offers[0].id, existingOffer);
+        assert.equal(email.length, emailCount);
+        assert.equal(wa.length, 1);
+        await assert.rejects(send(), /already been sent/);
+        assert.equal(wa.length, 1);
+      } finally { await copy.close(); wa.length = 0; }
+    }
+    await checkDirect(annual + 1);
     await db.query("insert into organization_memberships(organization_id,user_id,role) values ($1,$2,'hr_head')", [org, manager.id]);
     await db.query("update organization_settings set recruitment_config=recruitment_config || jsonb_build_object('hrHead',jsonb_build_object('userId',$2::text)) where organization_id=$1", [org,manager.id]);
-    const submit = (draftId = corrected.id) => approvalAction(client, org, hr, { action: 'loi', memberId: member.id, latestId: second.row.id,
-      draftId, letter, joiningDate: '2026-12-15', channels: { email: false, whatsapp: true } }, deps);
+    await setBudget(db, null);
     assert.equal('awaitingApproval' in await submit(), true);
     assert.equal(wa.length, 0);
     const waiting = (await db.query<{id:string;current_level:string}>('select id,current_level from recruitment_offers where candidate_approval_id=$1',[second.row.id])).rows[0];
     assert.equal(waiting.current_level, 'hr_head');
+    await checkDirect(annual, waiting.id);
     await decideOffer(client,org,manager,waiting.id,{decision:'approve'},deps);
     // Editing pay after approval invalidates the revision, even when HR restores the agreed amount.
     const changed=(await save(48000, corrected.id)).draft!;

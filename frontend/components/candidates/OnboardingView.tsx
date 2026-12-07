@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { onboardingCasesHref } from './onboarding-href';
 import { ClipboardCheck, Plus, X } from 'lucide-react';
 import type { OnboardingAction, OnboardingItem, OnboardingRow } from '@/backend/lib/candidates/onboarding';
 import { api, qs } from './api';
@@ -146,7 +147,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
         {queue ? <>
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <SearchBox value={query} onChange={setQuery} placeholder="Search by name, role or department" label="Search onboarding candidates" className="w-full max-w-sm" />
-                {queue.workflowEnabled && <Link className={K_BTN_PRIMARY} href={`/${orgId}/hr-onboarding`}>Open onboarding cases</Link>}
+                {queue.workflowEnabled && <Link className={K_BTN_PRIMARY} href={onboardingCasesHref()}>Open onboarding cases</Link>}
                 {!queue.workflowEnabled && stage !== 'status' && <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => setShowAdd(true)}>
                     <Plus className="h-4 w-4" aria-hidden /> Add candidate
                 </button>}
@@ -179,7 +180,7 @@ export default function OnboardingView({ orgId }: { orgId: string }) {
                                         <StatusPill tone={state.tone}>{state.label}</StatusPill>
                                         {progress}
                                     </td>
-                                    <td className={K_TD}><div className="flex flex-wrap gap-1.5">{row.managed ? <Link className={K_BTN} href={`/${orgId}/hr-onboarding?case=${row.id}`}>Open case</Link> : stage === 'offered'
+                                    <td className={K_TD}><div className="flex flex-wrap gap-1.5">{row.managed ? <Link className={K_BTN} href={onboardingCasesHref({ case: row.id })}>Open case</Link> : stage === 'offered'
                                         ? <button type="button" className={`${K_BTN_PRIMARY} whitespace-nowrap`} disabled={busy} onClick={() => void save(row.offer_id
                                             ? { action: 'start', offerId: row.offer_id } : { action: 'start', id: row.id })}>Start onboarding</button>
                                         : <button type="button" className={`${K_BTN} whitespace-nowrap`} disabled={busy} aria-pressed={row.id === selected}
@@ -385,7 +386,7 @@ function Status({ orgId, row, today, canActivate, workflowEnabled, busy, save, r
             {!canActivate && <p className="text-xs text-text-secondary">HR Operations confirms the actual joining date.</p>}
             <div className="flex flex-wrap gap-2">
                 {owesItems && row.person.email && !row.contact_blocked && <button type="button" className={K_BTN} disabled={busy} onClick={() => setConfirm('remind')}>Send reminder</button>}
-                {workflowEnabled ? <Link className={K_BTN_PRIMARY} href={`/${orgId}/hr-onboarding?legacy=${row.id}`}>Continue joining case</Link> : <button type="button" className={K_BTN_PRIMARY} disabled={busy || !canActivate || !readyToActivate(row)}
+                {workflowEnabled ? <Link className={K_BTN_PRIMARY} href={onboardingCasesHref({ legacy: row.id })}>Continue joining case</Link> : <button type="button" className={K_BTN_PRIMARY} disabled={busy || !canActivate || !readyToActivate(row)}
                     onClick={() => setConfirm('activate')}>Activate employee</button>}
             </div>
         </>}

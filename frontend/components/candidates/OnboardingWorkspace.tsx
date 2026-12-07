@@ -82,6 +82,11 @@ export default function OnboardingWorkspace(
   const [existing, setExisting] = useState<Choice[] | null>(null);
   const url = base + '&id=' + encodeURIComponent(caseData?.caseId || id);
   useEffect(() => {
+    setId(initialId || '');
+    if (legacyId) setScreen('intake');
+    else if (initialId) setScreen('cases');
+  }, [initialId, legacyId]);
+  useEffect(() => {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       read(base + '&offset=' + offset + '&search=' + encodeURIComponent(filter), {
@@ -158,10 +163,10 @@ export default function OnboardingWorkspace(
   const upload = (url: string, file: File) => write(url, { method: 'PUT', body: file });
   const shown = caseData, f = shown?.flow;
   return (
-    <main className='mx-auto max-w-6xl space-y-5 p-4 sm:p-7'>
+    <section aria-label='Onboarding cases' className='min-w-0 space-y-5'>
       <header className='flex flex-wrap items-center justify-between gap-3'>
         <div>
-          <h1 className='text-2xl font-semibold'>Onboarding</h1>
+          <h2 className='text-xl font-semibold'>Onboarding cases</h2>
           <p className='text-sm text-text-secondary'>
             {screen === 'settings'
               ? 'Company rules and assignments'
@@ -614,7 +619,7 @@ export default function OnboardingWorkspace(
           </article>
         )}
       </fieldset>
-    </main>
+    </section>
   );
 }
 

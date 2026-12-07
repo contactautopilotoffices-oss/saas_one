@@ -81,9 +81,9 @@ end $$;
 revoke all on function recruitment_claim_interview_reminder(uuid,uuid,timestamptz,text,text,text) from public,anon,authenticated;
 grant execute on function recruitment_claim_interview_reminder(uuid,uuid,timestamptz,text,text,text) to service_role;
 
-alter table recruitment_offers add column profile_approved_revision integer;
-alter table recruitment_offers add column director_decision text check (director_decision in ('approve','reject','revise'));
-create table recruitment_director_notices(
+alter table recruitment_offers add column if not exists profile_approved_revision integer;
+alter table recruitment_offers add column if not exists director_decision text check (director_decision in ('approve','reject','revise'));
+create table if not exists recruitment_director_notices(
  id uuid primary key default gen_random_uuid(), organization_id uuid not null references organizations(id) on delete cascade,
  offer_id uuid not null references recruitment_offers(id) on delete cascade, revision integer not null,
  user_id uuid not null references users(id) on delete cascade, channel text not null check(channel in ('email','whatsapp')),
@@ -92,7 +92,7 @@ create table recruitment_director_notices(
 );
 alter table recruitment_director_notices enable row level security;
 grant select,update,insert on recruitment_director_notices to service_role;
-create function recruitment_claim_director_notice(p_org uuid,p_id uuid) returns boolean
+create or replace function recruitment_claim_director_notice(p_org uuid,p_id uuid) returns boolean
 language sql set search_path=public as $$
  update recruitment_director_notices n set status=case when exists(
    select 1 from recruitment_internal_roles(p_org,n.user_id) where role in ('hr','hr_head','hr_manager','hr_ops','recruiter')
@@ -102,7 +102,7 @@ language sql set search_path=public as $$
 $$;
 revoke all on function recruitment_claim_director_notice(uuid,uuid) from public,anon,authenticated;
 grant execute on function recruitment_claim_director_notice(uuid,uuid) to service_role;
-create function recruitment_queue_director_notices() returns trigger language plpgsql set search_path=public as $$
+create or replace function recruitment_queue_director_notices() returns trigger language plpgsql set search_path=public as $$
 declare message text;
 begin
  select concat('The Director ',case new.director_decision when 'approve' then 'approved' when 'revise' then 'requested changes to' else 'rejected' end,
@@ -114,7 +114,7 @@ begin
  where m.role in ('hr','hr_head','hr_manager','hr_ops','recruiter') on conflict do nothing;
  return new;
 end $$;
-create trigger recruitment_director_decided after update on recruitment_offers for each row when
+create or replace trigger recruitment_director_decided after update on recruitment_offers for each row when
  (old.status='pending' and old.current_level='director' and new.status in ('approved','rejected') and new.director_decision is not null)
  execute function recruitment_queue_director_notices();
 notify pgrst,'reload schema';
