@@ -26,18 +26,13 @@ END $$;
 -- Seed standard cities
 INSERT INTO public.cities (name)
 VALUES
-    ('Ahmedabad'),
     ('Bangalore'),
-    ('Chennai'),
     ('Delhi'),
-    ('Gurgaon'),
-    ('Hyderabad'),
     ('Indore'),
     ('Kolkata'),
     ('Mumbai'),
     ('Navi Mumbai'),
     ('Noida'),
-    ('Pune'),
     ('Thane')
 ON CONFLICT (name) DO NOTHING;
 

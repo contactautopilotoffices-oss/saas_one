@@ -24,8 +24,7 @@ interface Property {
 }
 
 const PROPERTY_CITIES = [
-    'Bangalore', 'Mumbai', 'Delhi', 'Noida', 'Indore', 'Kolkata',
-    'Pune', 'Hyderabad', 'Chennai', 'Ahmedabad', 'Thane', 'Navi Mumbai', 'Gurgaon'
+    'Bangalore', 'Delhi', 'Indore', 'Kolkata', 'Mumbai', 'Navi Mumbai', 'Noida', 'Thane'
 ];
 
 interface PropertyManagementProps {
