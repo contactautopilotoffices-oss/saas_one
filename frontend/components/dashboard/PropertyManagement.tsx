@@ -13,6 +13,7 @@ interface Property {
     id: string;
     name: string;
     code: string;
+    city?: string | null;
     location?: string;
     units?: number;
     floors?: number;
@@ -21,6 +22,11 @@ interface Property {
     image_url?: string;
     approver?: string | null;
 }
+
+const PROPERTY_CITIES = [
+    'Bangalore', 'Mumbai', 'Delhi', 'Noida', 'Indore', 'Kolkata',
+    'Pune', 'Hyderabad', 'Chennai', 'Ahmedabad', 'Thane', 'Navi Mumbai', 'Gurgaon'
+];
 
 interface PropertyManagementProps {
     orgId: string;
@@ -112,7 +118,7 @@ const PropertyManagement = ({ orgId, properties, onRefresh }: PropertyManagement
                         <div className="space-y-4 mb-8 text-zinc-400">
                             <div className="flex items-center gap-2">
                                 <MapPin size={14} className="text-zinc-600" />
-                                <span className="text-xs italic">{prop.location || 'Location Pending'}</span>
+                                <span className="text-xs italic">{prop.city || prop.location || 'City Pending'}</span>
                             </div>
                             <div className="flex gap-6">
                                 <div className="flex items-center gap-2">
@@ -178,6 +184,7 @@ const CreatePropertyModal = ({ orgId, onClose, onCreated }: {
             organization_id: orgId,
             name,
             code: code.toLowerCase().replace(/\s+/g, '-'),
+            city: location.trim() || null,
             status: 'active'
         });
 
@@ -295,6 +302,7 @@ const EditPropertyModal = ({ property, onClose, onUpdated }: {
     onUpdated: () => void;
 }) => {
     const [name, setName] = useState(property.name);
+    const [city, setCity] = useState(property.city || '');
     const [status, setStatus] = useState(property.status);
     const [imageUrl, setImageUrl] = useState(property.image_url || '');
     const [isUpdating, setIsUpdating] = useState(false);
@@ -333,7 +341,7 @@ const EditPropertyModal = ({ property, onClose, onUpdated }: {
             const res = await fetch(`/api/properties/${property.id}`, {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ name, status, image_url: imageUrl || null }),
+                body: JSON.stringify({ name, city: city.trim() || null, status, image_url: imageUrl || null }),
             });
             const data = await res.json();
             if (res.ok) {
@@ -362,6 +370,19 @@ const EditPropertyModal = ({ property, onClose, onUpdated }: {
                             onChange={(e) => setName(e.target.value)}
                             className="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl text-white outline-none focus:ring-2 focus:ring-blue-500/50"
                         />
+                    </div>
+                    <div className="space-y-2">
+                        <label className="text-xs font-black text-zinc-500 uppercase tracking-widest">City</label>
+                        <input
+                            list="pm-property-cities"
+                            value={city}
+                            onChange={(e) => setCity(e.target.value)}
+                            placeholder="Select or type city"
+                            className="w-full px-4 py-3 bg-zinc-950 border border-zinc-800 rounded-xl text-white outline-none focus:ring-2 focus:ring-blue-500/50"
+                        />
+                        <datalist id="pm-property-cities">
+                            {PROPERTY_CITIES.map(c => <option key={c} value={c} />)}
+                        </datalist>
                     </div>
                     <div className="space-y-2">
                         <label className="text-xs font-black text-zinc-500 uppercase tracking-widest">Status</label>

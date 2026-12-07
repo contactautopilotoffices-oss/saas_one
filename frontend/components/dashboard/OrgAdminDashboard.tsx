@@ -148,6 +148,7 @@ interface Property {
     name: string;
     code: string;
     address: string;
+    city?: string | null;
     image_url?: string;
     created_at: string;
     /** 'opex' = operational (default), 'capex' = CAPEX only. Missing until the migration is applied. */
@@ -834,6 +835,21 @@ const OrgAdminDashboard = () => {
         }
     };
 
+    const handleUpdatePropertyCity = async (id: string, city: string | null) => {
+        const res = await fetch(`/api/properties/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ city }),
+        });
+        const resData = await res.json();
+        if (!res.ok) {
+            alert('Failed to update city: ' + (resData.error || 'Unknown error'));
+            return;
+        }
+        if (org?.id) invalidateCache(`org-properties-${org.id}`);
+        setProperties(prev => prev.map(p => p.id === id ? { ...p, city } : p));
+    };
+
     const handleDeleteProperty = async (id: string) => {
         if (!confirm('Are you sure you want to delete this property? This cannot be undone.')) return;
         const { error } = await supabase
@@ -1237,6 +1253,7 @@ const OrgAdminDashboard = () => {
                                     setShowFeaturesModal(true);
                                 }}
                                 onDelete={handleDeleteProperty}
+                                onUpdateCity={handleUpdatePropertyCity}
                             />
                         )}
                         <div className="w-full min-w-0 max-w-full overflow-x-hidden max-lg:pt-3" style={{ display: activeTab === 'requests' ? 'block' : 'none' }}>
@@ -1781,107 +1798,231 @@ const DieselSphere = ({ percentage }: { percentage: number }) => {
     );
 };
 
+const PROPERTY_CITIES = [
+    'Bangalore', 'Mumbai', 'Delhi', 'Noida', 'Indore', 'Kolkata',
+    'Pune', 'Hyderabad', 'Chennai', 'Ahmedabad', 'Thane', 'Navi Mumbai', 'Gurgaon'
+];
+
 // Sub-components
-const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete }: any) => (
-    <div className="space-y-5">
-        <div className="flex justify-between items-center bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
-            <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-                <input
-                    type="text"
-                    placeholder="Search properties..."
-                    className="pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-100 w-64"
-                />
+const PropertiesTab = ({ properties, onCreate, onEdit, onConfigure, onDelete, onUpdateCity }: any) => {
+    const [searchQuery, setSearchQuery] = useState('');
+    const [cityFilter, setCityFilter] = useState('all');
+    const [savingCityId, setSavingCityId] = useState<string | null>(null);
+    const [dbCities, setDbCities] = useState<string[]>([]);
+
+    useEffect(() => {
+        fetch('/api/cities')
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => {
+                if (Array.isArray(d?.cities)) {
+                    setDbCities(d.cities.map((c: any) => c.name).filter(Boolean));
+                }
+            })
+            .catch(() => {});
+    }, []);
+
+    const cityOptions = Array.from(new Set([
+        ...PROPERTY_CITIES,
+        ...dbCities,
+        ...properties.map((p: any) => p.city).filter(Boolean)
+    ])).sort();
+
+    const filteredProperties = properties.filter((prop: any) => {
+        const q = searchQuery.trim().toLowerCase();
+        const matchesSearch = !q ||
+            prop.name?.toLowerCase().includes(q) ||
+            prop.code?.toLowerCase().includes(q) ||
+            prop.address?.toLowerCase().includes(q) ||
+            prop.city?.toLowerCase().includes(q);
+        const matchesCity =
+            cityFilter === 'all' ? true :
+            cityFilter === 'unmapped' ? !prop.city :
+            prop.city === cityFilter;
+        return matchesSearch && matchesCity;
+    });
+
+    const addNewCity = async (propId?: string) => {
+        const raw = window.prompt('Enter new city name:');
+        const name = raw?.trim();
+        if (!name) return;
+        const res = await fetch('/api/cities', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+        const data = await res.json().catch(() => ({}));
+        const canonical = data?.city?.name || name;
+        setDbCities(prev => (prev.includes(canonical) ? prev : [...prev, canonical]));
+        if (propId) {
+            await handleCitySelect(propId, canonical);
+        }
+    };
+
+    const handleCitySelect = async (propId: string, value: string) => {
+        if (value === '__add_new__') {
+            await addNewCity(propId);
+            return;
+        }
+        setSavingCityId(propId);
+        try {
+            await onUpdateCity(propId, value || null);
+            if (value && !dbCities.includes(value)) {
+                setDbCities(prev => [...prev, value]);
+            }
+        } finally {
+            setSavingCityId(null);
+        }
+    };
+
+    return (
+        <div className="space-y-5">
+            <div className="flex flex-wrap justify-between items-center gap-3 bg-white p-4 rounded-2xl border border-slate-100 shadow-sm">
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative">
+                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                        <input
+                            type="text"
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            placeholder="Search properties or city..."
+                            className="pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-100 w-64"
+                        />
+                    </div>
+                    <select
+                        value={cityFilter}
+                        onChange={(e) => setCityFilter(e.target.value)}
+                        aria-label="Filter properties by city"
+                        className="px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-100"
+                    >
+                        <option value="all">All Cities ({properties.length})</option>
+                        <option value="unmapped">Unmapped ({properties.filter((p: any) => !p.city).length})</option>
+                        {cityOptions.map(c => (
+                            <option key={c} value={c}>{c}</option>
+                        ))}
+                    </select>
+                    <button
+                        type="button"
+                        onClick={() => addNewCity()}
+                        className="px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-black text-slate-700 uppercase tracking-wider transition-colors"
+                    >
+                        + Add City
+                    </button>
+                </div>
+                <button
+                    onClick={onCreate}
+                    className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 text-white font-bold text-xs rounded-xl uppercase tracking-widest hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200"
+                >
+                    <Plus className="w-4 h-4" /> Add Property
+                </button>
             </div>
-            <button
-                onClick={onCreate}
-                className="flex items-center gap-2 px-5 py-2.5 bg-slate-900 text-white font-bold text-xs rounded-xl uppercase tracking-widest hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200"
-            >
-                <Plus className="w-4 h-4" /> Add Property
-            </button>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {properties.map((prop: any) => (
-                <div key={prop.id} className="bg-white rounded-[2.5rem] border border-slate-100 shadow-sm hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 group overflow-hidden flex flex-col">
-                    {/* Image Header with aspect-ratio handling */}
-                    <div className="relative h-56 bg-slate-50 overflow-hidden">
-                        {prop.image_url ? (
-                            <img
-                                src={prop.image_url}
-                                alt={prop.name}
-                                className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
-                            />
-                        ) : (
-                            <div className="w-full h-full flex flex-col items-center justify-center text-slate-200 gap-2">
-                                <Building2 className="w-16 h-16" />
-                                <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">Standard Asset View</span>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+                {filteredProperties.map((prop: any) => (
+                    <div key={prop.id} className="bg-white rounded-[2.5rem] border border-slate-100 shadow-sm hover:shadow-2xl hover:-translate-y-1 transition-all duration-300 group overflow-hidden flex flex-col">
+                        {/* Image Header with aspect-ratio handling */}
+                        <div className="relative h-56 bg-slate-50 overflow-hidden">
+                            {prop.image_url ? (
+                                <img
+                                    src={prop.image_url}
+                                    alt={prop.name}
+                                    className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110"
+                                />
+                            ) : (
+                                <div className="w-full h-full flex flex-col items-center justify-center text-slate-200 gap-2">
+                                    <Building2 className="w-16 h-16" />
+                                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-300">Standard Asset View</span>
+                                </div>
+                            )}
+
+                            {/* Overlay Controls */}
+                            <div className="absolute top-4 right-4 flex gap-2 translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500">
+                                <button
+                                    onClick={() => onEdit(prop)}
+                                    className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-blue-500 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                >
+                                    <Edit className="w-4 h-4" />
+                                </button>
+                                <button
+                                    onClick={() => onConfigure(prop)}
+                                    title="Configure Features"
+                                    className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-slate-900 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                >
+                                    <Settings className="w-4 h-4" />
+                                </button>
+                                <button
+                                    onClick={() => onDelete(prop.id)}
+                                    className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-rose-500 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                >
+                                    <Trash2 className="w-4 h-4" />
+                                </button>
                             </div>
-                        )}
 
-                        {/* Overlay Controls */}
-                        <div className="absolute top-4 right-4 flex gap-2 translate-y-2 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-500">
-                            <button
-                                onClick={() => onEdit(prop)}
-                                className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-blue-500 hover:text-white shadow-xl shadow-black/5 transition-all"
-                            >
-                                <Edit className="w-4 h-4" />
-                            </button>
+                            {/* Property Tag */}
+                            <div className="absolute bottom-4 left-4 flex items-center gap-2">
+                                <span className="px-3 py-1.5 bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-black rounded-xl uppercase tracking-widest border border-white/10 shadow-lg">
+                                    {prop.code}
+                                </span>
+                                {prop.city && (
+                                    <span className="px-3 py-1.5 bg-emerald-600/90 backdrop-blur-md text-white text-[10px] font-black rounded-xl uppercase tracking-widest border border-white/10 shadow-lg">
+                                        {prop.city}
+                                    </span>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="p-8 flex-1 flex flex-col">
+                            <h3 className="text-xl font-black text-slate-900 leading-tight mb-2 truncate decoration-blue-500 decoration-4">{prop.name}</h3>
+                            <div className="flex items-start gap-2.5 text-slate-500 text-xs font-medium mb-4">
+                                <MapPin className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" />
+                                <span className="line-clamp-2 leading-relaxed">{prop.address || 'No physical address registered'}</span>
+                            </div>
+
+                            {/* Quick City Mapping */}
+                            <div className="mb-4">
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-1 block">
+                                    City {savingCityId === prop.id ? '(Saving...)' : ''}
+                                </label>
+                                <select
+                                    value={prop.city || ''}
+                                    disabled={savingCityId === prop.id}
+                                    onChange={(e) => handleCitySelect(prop.id, e.target.value)}
+                                    aria-label={`Map city for ${prop.name}`}
+                                    className={`w-full px-3 py-2 rounded-xl border text-xs font-bold focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-colors ${prop.city ? 'bg-slate-50 border-slate-200 text-slate-800' : 'bg-amber-50/60 border-amber-200 text-amber-800'}`}
+                                >
+                                    <option value="">-- Select City --</option>
+                                    {cityOptions.map(c => (
+                                        <option key={c} value={c}>{c}</option>
+                                    ))}
+                                    <option value="__add_new__">+ Add New City...</option>
+                                </select>
+                            </div>
+
+                            {/* Validation badge */}
+                            <div className="mb-6 flex flex-wrap gap-x-2 gap-y-2">
+                                {prop.operation_type === 'capex' && (
+                                    <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border bg-amber-50 text-amber-700 border-amber-200">
+                                        CAPEX only
+                                    </span>
+                                )}
+                                <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${prop.validation_enabled !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
+                                    <span className={`w-1.5 h-1.5 rounded-full ${prop.validation_enabled !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                                    {prop.validation_enabled !== false ? 'Validation On' : 'Validation Off'}
+                                </span>
+                            </div>
+
                             <button
                                 onClick={() => onConfigure(prop)}
-                                title="Configure Features"
-                                className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-slate-900 hover:text-white shadow-xl shadow-black/5 transition-all"
+                                className="w-full py-4 bg-slate-50 border border-slate-100 text-slate-900 font-bold rounded-2xl text-[10px] hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-all mt-auto uppercase tracking-[0.2em] shadow-sm flex items-center justify-center gap-2"
                             >
-                                <Settings className="w-4 h-4" />
-                            </button>
-                            <button
-                                onClick={() => onDelete(prop.id)}
-                                className="p-3 bg-white/90 backdrop-blur-xl text-slate-600 rounded-2xl hover:bg-rose-500 hover:text-white shadow-xl shadow-black/5 transition-all"
-                            >
-                                <Trash2 className="w-4 h-4" />
+                                <Settings className="w-3.5 h-3.5" /> Configure Property
                             </button>
                         </div>
-
-                        {/* Property Tag */}
-                        <div className="absolute bottom-4 left-4">
-                            <span className="px-3 py-1.5 bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-black rounded-xl uppercase tracking-widest border border-white/10 shadow-lg">
-                                {prop.code}
-                            </span>
-                        </div>
                     </div>
-
-                    <div className="p-8 flex-1 flex flex-col">
-                        <h3 className="text-xl font-black text-slate-900 leading-tight mb-2 truncate decoration-blue-500 decoration-4">{prop.name}</h3>
-                        <div className="flex items-start gap-2.5 text-slate-500 text-xs font-medium mb-4">
-                            <MapPin className="w-4 h-4 mt-0.5 text-slate-400 shrink-0" />
-                            <span className="line-clamp-2 leading-relaxed">{prop.address || 'No physical address registered'}</span>
-                        </div>
-
-                        {/* Validation badge */}
-                        <div className="mb-6 flex flex-wrap gap-x-2 gap-y-2">
-                            {prop.operation_type === 'capex' && (
-                                <span className="inline-flex items-center px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border bg-amber-50 text-amber-700 border-amber-200">
-                                    CAPEX only
-                                </span>
-                            )}
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-widest border ${prop.validation_enabled !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>
-                                <span className={`w-1.5 h-1.5 rounded-full ${prop.validation_enabled !== false ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                                {prop.validation_enabled !== false ? 'Validation On' : 'Validation Off'}
-                            </span>
-                        </div>
-
-                        <button
-                            onClick={() => onConfigure(prop)}
-                            className="w-full py-4 bg-slate-50 border border-slate-100 text-slate-900 font-bold rounded-2xl text-[10px] hover:bg-slate-900 hover:text-white hover:border-slate-900 transition-all mt-auto uppercase tracking-[0.2em] shadow-sm flex items-center justify-center gap-2"
-                        >
-                            <Settings className="w-3.5 h-3.5" /> Configure Property
-                        </button>
-                    </div>
-                </div>
-            ))}
+                ))}
+            </div>
         </div>
-    </div>
-);
+    );
+};
 
 const UsersTab = ({ users, orgId, allProperties, onEdit, onDelete }: any) => (
     <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden">
@@ -1982,6 +2123,7 @@ const PropertyModal = ({ property, supportsOperationType, onClose, onSave }: any
     const [operationType, setOperationType] = useState<'opex' | 'capex'>(property?.operation_type === 'capex' ? 'capex' : 'opex');
     const [code, setCode] = useState(property?.code || '');
     const [address, setAddress] = useState(property?.address || '');
+    const [city, setCity] = useState(property?.city || '');
     const [imageUrl, setImageUrl] = useState(property?.image_url || '');
     const [validationEnabled, setValidationEnabled] = useState<boolean>(property?.validation_enabled !== false);
     const [isDragging, setIsDragging] = useState(false);
@@ -2060,6 +2202,20 @@ const PropertyModal = ({ property, supportsOperationType, onClose, onSave }: any
                     <div>
                         <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1.5 block">Address</label>
                         <input type="text" value={address} onChange={e => setAddress(e.target.value)} className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-all" placeholder="123 Main St, City" />
+                    </div>
+                    <div>
+                        <label className="text-xs font-black text-slate-400 uppercase tracking-widest mb-1.5 block">City</label>
+                        <input
+                            type="text"
+                            list="org-property-cities"
+                            value={city}
+                            onChange={e => setCity(e.target.value)}
+                            className="w-full p-4 bg-slate-50 rounded-2xl border border-slate-100 font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-100 transition-all"
+                            placeholder="Select or type city (e.g. Mumbai)"
+                        />
+                        <datalist id="org-property-cities">
+                            {PROPERTY_CITIES.map(c => <option key={c} value={c} />)}
+                        </datalist>
                     </div>
 
                     <div>
@@ -2150,7 +2306,7 @@ const PropertyModal = ({ property, supportsOperationType, onClose, onSave }: any
 
                     <div className="flex gap-3 mt-8">
                         <button onClick={onClose} className="flex-1 py-4 font-black text-slate-400 bg-slate-50 rounded-2xl hover:bg-slate-100 transition-colors uppercase text-xs tracking-widest">Cancel</button>
-                        <button onClick={() => onSave({ name, code, address, image_url: imageUrl, validation_enabled: validationEnabled, ...(supportsOperationType ? { operation_type: operationType } : {}) })} className="flex-1 py-4 font-black text-white bg-slate-900 rounded-2xl hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200 uppercase text-xs tracking-widest flex items-center justify-center gap-2">
+                        <button onClick={() => onSave({ name, code, address, city: city.trim() || null, image_url: imageUrl, validation_enabled: validationEnabled, ...(supportsOperationType ? { operation_type: operationType } : {}) })} className="flex-1 py-4 font-black text-white bg-slate-900 rounded-2xl hover:bg-slate-800 transition-colors shadow-lg shadow-slate-200 uppercase text-xs tracking-widest flex items-center justify-center gap-2">
                             <Check className="w-4 h-4" /> {property ? 'Update' : 'Create'}
                         </button>
                     </div>
