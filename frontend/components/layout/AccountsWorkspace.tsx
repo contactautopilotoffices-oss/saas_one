@@ -3,7 +3,11 @@
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState } from 'react';
 import { usePathname, useParams } from 'next/navigation';
+<<<<<<< HEAD
+import { Wallet, Receipt, IndianRupee, ArrowLeft, LogOut, Menu, X, Lock, Target, Siren, Crosshair } from 'lucide-react';
+=======
 import { Wallet, IndianRupee, ArrowLeft, Lock, Target, Siren, Crosshair, ShieldCheck, Briefcase } from 'lucide-react';
+>>>>>>> origin/main
 import { useAuth } from '@/frontend/context/AuthContext';
 import { accountsCaps } from '@/frontend/lib/accounts/roles';
 import { canSeeAop } from '@/frontend/lib/aop/access';
@@ -69,7 +73,10 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
     const items: ShellNavItem[] = [
         ...(hasFmsHome ? [{ id: 'back-to-dashboard', label: 'Back to Dashboard', group: 'home' as const, icon: ArrowLeft, href: `/${orgId}/dashboard` }] : []),
         ...links.map((l) => ({ id: l.href, label: l.label, group: l.group, icon: l.icon, href: l.href, active: isActive(l.href) })),
-        ...(canSeePettyCash ? [{ id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, href: `/${orgId}/petty-cash`, active: !!pettyCashWorkspace }] : []),
+        ...(canSeePettyCash ? [
+            { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, href: `/${orgId}/petty-cash`, active: !!pettyCashWorkspace },
+            { id: 'reimbursements', label: 'Reimbursements', group: 'fin' as const, icon: Receipt, href: `/${orgId}/reimbursements`, active: !!pathname && /\/reimbursements(\/|$)/.test(pathname) },
+        ] : []),
         // Owner 2026-11-21: shown only to the people HR Configs picks
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
     ];
