@@ -7,7 +7,7 @@ import {
   pastedOptions,
   settingsSchema,
 } from '../../backend/lib/candidates/request-form';
-import { readFormSettings, resolveFormDetails } from '../../backend/lib/candidates/request-form-data';
+import { readFormSettings, requisitionSites, resolveFormDetails } from '../../backend/lib/candidates/request-form-data';
 import {
   createRequisition,
   decideRequisition,
@@ -157,8 +157,8 @@ test('saved form rules, directory boundaries and Management director decisions u
         location: 'Bangalore',
         propertyId: site,
         managerId: raiser,
-        industry: 'Real Estate',
-        qualification: 'Diploma',
+        industries: ['Real Estate','Retail'],
+        qualifications: ['Diploma','Any Graduate'],
         jdText: 'Hidden field',
         budgetMinCtc: 400000,
         budgetMaxCtc: 600000,
@@ -177,9 +177,12 @@ test('saved form rules, directory boundaries and Management director decisions u
     assert.deepEqual(request.formDetails, {
       property: { id: site, name: 'SS Plaza' },
       manager: { id: raiser, name: 'Requester' },
-      industry: 'Real Estate',
+      industry: 'Real Estate, Retail',
+      industries: ['Real Estate','Retail'],
+      qualifications: ['Diploma','Any Graduate'],
       nominees: [{ id: raiser, name: 'Requester' }],
     });
+    assert.equal(request.qualification, 'Diploma, Any Graduate');
     assert.equal(request.currentLevel, 'hr_head');
     assert.equal(request.jdText, null);
     const escalated = await decideRequisition(client, org, { id: hr, name: 'Reviewer' }, request.id, {
@@ -195,4 +198,14 @@ test('saved form rules, directory boundaries and Management director decisions u
   } finally {
     await db.close();
   }
+});
+
+test('requisition cities retain recorded values and resolve blank properties from linked sites or an explicit city name',()=>{
+  const property=(id:string, name:string,city:string|null=null)=>({id,name,city,address:null});
+  const sites=requisitionSites([property('r','Rabale','Mumbai'),property('p','RUPA SOLITAIRE'),property('d','Mahindra Finance - Delhi'),
+    property('s','SS Plaza'),property('b','Bengaluru Annex'),property('n','Navi Mumbai office'),property('u','Unknown'),property('c','Ambiguous')],
+    [{property_id:'r',city:'Navi Mumbai'},{property_id:'p',city:'Navi Mumbai'},{property_id:null,city:'Delhi'},
+      {property_id:'s',city:'Bengaluru'},{property_id:'c',city:'Mumbai'},{property_id:'c',city:'Delhi'}]);
+  assert.deepEqual(sites.map(p=>[p.name,p.city]),[['Rabale','Mumbai'],['RUPA SOLITAIRE','Navi Mumbai'],['Mahindra Finance - Delhi','Delhi'],
+    ['SS Plaza','Bangalore'],['Bengaluru Annex','Bangalore'],['Navi Mumbai office','Navi Mumbai']]);
 });

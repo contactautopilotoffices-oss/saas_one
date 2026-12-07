@@ -29,7 +29,8 @@ async function verifyHiring(browser, port, screenshots) {
  for(const width of [1440,390]) {
   const page=await browser.newPage({viewport:{width,height:width===390?844:1000},reducedMotion:'reduce'});
   try {
-   let sends=0;
+   const actions=[];
+   let delivery=null, ranking=false;
    const errors=[]; page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
    await page.route('**/api/**',async route=>{
     const u=new URL(route.request().url());
@@ -45,8 +46,17 @@ async function verifyHiring(browser, port, screenshots) {
         overallSentiment:'Positive',interestLevel:'High',suggestedNextStep:'Explore budget ownership in the next round.'}:null} :
       {interviews:[card,future,submitted]};
     } else if(u.pathname.endsWith('/matches')){
-     if(route.request().method()==='POST') { sends++; data={campaign:'campaign-1'}; }
-     else data={job:{status:sends?'sent':'ready'},total:3,rows:['Ananya Rao','Dev Iyer','Ria Desai'].map((name,i)=>({id:name,name,score:[94,87,80][i],status:sends?'queued':undefined}))};
+     if(route.request().method()==='POST') {
+       const body=route.request().postDataJSON();
+       actions.push(body);
+       if(body.action==='rerun') ranking=true; else delivery='queued';
+       data={queued:true};
+     } else data={open:true,job:{status:ranking?'ranking':delivery?'sent':'ready',revision:'rev-'+actions.length},total:1,
+       unsent:delivery?0:1,resendable:delivery==='sent'?1:0,rows:ranking?[]:[{id:'person-1',name:'Ananya Rao',score:94,status:delivery}]};
+    } else if(u.pathname.endsWith('/positions')) {
+      data={positions:[{id:'position-1',title:request.roleTitle,approvedRequisitionId:request.id,department:'Operations',location:'Mumbai',status:'open',
+        daysOpen:3,targetDays:30,inPipeline:0,openings:1,closedAt:null,counts:{},filters:{},prefer:{},budgetMaxInhand:null}]};
+    } else if(u.pathname.endsWith('/recruiters')) {data={people:[]};
     } else if(u.pathname.endsWith('/requisitions')) data={requisitions:width===1440?[request,nextRequest]:[],access:width===1440?access:{...access,canRaise:false,canOpenPosition:false,canContactMatches:false,seesAll:false}};
     else if(u.pathname.endsWith('/request-1')) data={requisition:request,access,approvals:[]};
     else if(u.pathname.endsWith('/last-change')) data={name:'Aditi Rao',at:'2026-12-05T10:00:00Z'};
@@ -81,7 +91,19 @@ async function verifyHiring(browser, port, screenshots) {
    if(screenshots && width===1440) await page.screenshot({path:resolve(screenshots,'requisition-matches.png')});
    await send.click();
    await page.getByText('queued',{exact:true}).first().waitFor();
-   assert.equal(sends,1);
+   assert.deepEqual(actions,[{action:'send',revision:'rev-0'}]);
+   delivery='sent';
+   await page.goto('http://127.0.0.1:'+port+'/test-org/recruitment?view=positions');
+   await page.getByRole('button',{name:'Open requisition for '+request.roleTitle}).click();
+   const matches=page.getByRole('region',{name:'Candidate matches'});
+   await matches.getByText('94%',{exact:true}).waitFor();
+   await matches.getByRole('button',{name:'Resend application to Ananya Rao'}).click();
+   await matches.getByText('queued',{exact:true}).waitFor();
+   assert.deepEqual(actions[1],{action:'resend',candidateId:'person-1',revision:'rev-1'});
+   await matches.getByRole('button',{name:'Rerun AI analysis'}).click();
+   await matches.getByText('AI analysis is running…',{exact:true}).waitFor();
+   assert.deepEqual(actions[2],{action:'rerun',revision:'rev-2'});
+   assert.equal(actions.length,3);
    assert.deepEqual(errors,[]);
   } finally { await page.close(); }
  }

@@ -48,14 +48,14 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, body.what === 'director-approvals.xlsx' ? 'director' : 'workspace');
   if (auth.error) return auth.error;
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   if (body.action !== "export") return NextResponse.json({ error: "Only exports are reported here." }, { status: 400 });
   const count = Math.max(0, Math.min(1_000_000, Math.round(Number(body.count) || 0)));
   const what = typeof body.what === "string" ? body.what.slice(0, 200) : "candidates";
-  const saved=await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "candidates", detail: `Exported ${count} ${what} to CSV`, after: { count } });
+  const saved=await audit(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), { action: "export", entityType: "candidates", detail: `Exported ${count} rows to ${what}`, after: { count } });
   if(!saved) return NextResponse.json({error:"Export stopped: the audit record could not be saved."},{status:503});
   return NextResponse.json({ ok: true });
 }

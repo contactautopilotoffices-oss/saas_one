@@ -183,6 +183,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     await db.exec("create table if not exists departments(id uuid primary key default gen_random_uuid(), name text, code text, is_active boolean default true); alter table properties add column if not exists name text, add column if not exists city text, add column if not exists deleted_at timestamptz, add column if not exists is_active boolean default true");
     await db.exec(readFileSync("supabase/migrations/20261206000011_requisition_form_settings.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
     await db.exec(readFileSync("supabase/migrations/20261204000003_recruitment_removal_enrichment.sql","utf8"));
+    if (options.hiringFlow !== false) await db.exec(readFileSync('supabase/migrations/20261206000016_recruitment_workflow_completion.sql','utf8').replace(/^grant .* to service_role;$/gm,''));
     if (options.hrmsReview !== false) await db.exec(readFileSync("supabase/migrations/20261206000012_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
   }
   return db;

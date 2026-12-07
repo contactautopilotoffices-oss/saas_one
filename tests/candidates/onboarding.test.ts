@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { createClient } from "@supabase/supabase-js";
 import { respondOnPage, retryHandover, runOfferJobs } from "../../backend/lib/candidates/hiring";
 import { listOnboarding, onboardingInput, removeOnboarding, writeOnboarding } from "../../backend/lib/candidates/onboarding";
 import { createPosition } from "../../backend/lib/candidates/positions";
@@ -14,6 +15,26 @@ import { deliverDocumentMail } from "../../backend/lib/candidates/onboarding-doc
 const sql = (file: string) => readFileSync(`supabase/migrations/${file}`, "utf8");
 const employeeSchema = sql("20260910000001_hr_ticketing_module.sql");
 const employeeProfiles = employeeSchema.slice(employeeSchema.indexOf("CREATE TABLE IF NOT EXISTS public.employee_profiles"), employeeSchema.indexOf("-- 2. HR Ticket Categories Master"));
+
+test("the HR onboarding queue requests both sort fields when loading an empty list", async () => {
+  const org = randomUUID(), actor = randomUUID();
+  let requests = 0;
+  const client = createClient("https://example.test", "test-key", {
+    global: { fetch: async (url, init) => {
+      const request = new Request(url, init);
+      const { pathname, searchParams } = new URL(request.url);
+      assert.equal(pathname, "/rest/v1/rpc/mh2_hr_queue");
+      assert.deepEqual(await request.json(), { p_org: org, p_actor: actor });
+      assert.equal(searchParams.get("order"), "created_at.desc,id.asc");
+      const fields = searchParams.get("select")!.split(",");
+      assert.ok(fields.includes("created_at") && fields.includes("id"));
+      requests++;
+      return Response.json([]);
+    } },
+  });
+  assert.deepEqual(await listOnboarding(client, org, actor), []);
+  assert.equal(requests, 1);
+});
 
 test("onboards accepted and manual hires with tenant, checklist, and employee activation safeguards", async () => {
   const db = await freshDb();

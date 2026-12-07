@@ -1,3 +1,4 @@
+import { changeRecordWithHistory } from '../../backend/lib/candidates/actions';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { it } from 'node:test';
@@ -41,6 +42,12 @@ it('previews mapped files without publishing, approves once, preserves legacy de
     const defaults=await filterRecords(client,org,parseFilters({}),1,50);
     assert.ok(defaults.records.every(r=>r.fullName==='Asha'));
     assert.ok((await filterRecords(client,org,parseFilters({includeIncomplete:true}),1,50)).records.some(r=>r.fullName==='No contact' && r.incomplete));
+    const incomplete=(await filterRecords(client,org,parseFilters({includeIncomplete:true}),1,50)).records.find(r=>r.incomplete)!;
+    await changeRecordWithHistory(client,org,{id:user,name:'HR'},incomplete.id,{email:'updated@example.test'});
+    assert.ok((await filterRecords(client,org,parseFilters({}),1,50)).records.some(r=>r.id===incomplete.id));
+    await assert.rejects(changeRecordWithHistory(client,org,{id:user,name:'HR'},incomplete.id,{status:'rejected'}),{status:400});
+    await changeRecordWithHistory(client,org,{id:user,name:'HR'},incomplete.id,{status:'rejected',actionRemark:'Missing required qualification'});
+    assert.equal((await db.query<{remark:string}>("select remark from candidate_actions where application_id=$1 and to_value='rejected'",[incomplete.id])).rows[0].remark,'Missing required qualification');
     const raw=JSON.stringify((await db.query('select mapping,options from candidate_import_reviews')).rows);
     assert.ok(!raw.includes('Certificate checked') && !raw.includes('1990-01-01'));
   }finally{await db.close();}

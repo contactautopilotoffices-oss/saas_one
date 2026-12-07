@@ -23,7 +23,7 @@ import ApplyPage from './app/apply/[token]/page';
 import {DEFAULT_STAGES} from './backend/lib/candidates/stage-list';
 import {UiProvider} from './frontend/components/candidates/ui';
 const position={id:'position',title:'Engineer',department:'Operations',location:'Mumbai',status:'open',interviewRounds:['Manager','HR'],filters:{expMin:0,expMax:1},prefer:{},openings:1,approvedRequest:{openings:1,hasExperience:true}};
-const record={id:'application',candidateId:'candidate',fullName:'Candidate',email:'candidate@example.test'};
+const record={id:'application',candidateId:'candidate',fullName:'Candidate',email:'candidate@example.test',phone:'9876500123'};
 const application = Promise.resolve({ token: 'demo' });
 createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}>{location.pathname==='/templates' ? <OutreachView orgId="org"/> : location.pathname==='/direct' ? <PositionForm open orgId="org" onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/clear' ? <ClearActivityButton record={record} orgId="org" onCleared={()=>{}}/> : location.pathname==='/position' ? <PositionForm open orgId="org" position={position} onClose={()=>{}} onSaved={()=>{}}/> : location.pathname==='/slots' ? <ScheduleInterviewForm orgId="org" position={position} record={record} member={{stage:'l1_pending'}} stages={DEFAULT_STAGES} onCancel={()=>{}} onSaved={()=>{}}/> : location.pathname==='/offer' ? <CandidateOffers orgId="org" record={record} interviews={[{id:'interview',positionId:'position',positionTitle:'Engineer',status:'done',scorecards:[]}]}/> : location.pathname==='/approval' ? <CandidateApproval orgId="org" record={{...record,currentAnnualCtc:480000,currentInhand:22000}} nonce={0} onChanged={()=>{}}/> : location.pathname==='/approval-settings' ? <ApprovalFormSettings orgId="org"/> : location.pathname==='/application' ? <ApplyPage params={application}/> : <HiringManagerCandidates orgId="org"/>}</UiProvider>);`, resolveDir: process.cwd(), loader: 'tsx' },
         bundle: true, write: false, format: 'iife', tsconfig: resolve('tsconfig.json'), define: { 'process.env': '{}' },
@@ -58,7 +58,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             let applicationAnswers;
             let fields = [{ key: 'candidateName', label: 'Candidate Name', visible: true, required: true }, { key: 'reason', label: 'Reason', visible: true, required: false }];
             const workflow = { company: 'Example Company', offerEmail: { subject: 'Offer letter for {{role}}', body: 'Dear {{candidate_name}}, your offer letter is attached.' }, positions: [{ memberId: 'member', positionId: 'position', title: 'Engineer', stage: 'pending_approval', stageName: 'Pending Approval',
-                raiser: 'Hiring Manager', raiserId: 'manager', packet: null, testReviews: [], defaults: { profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
+                hod: 'Priya Shah', packet: null, defaults: { department: 'Operations', profile: 'Engineer', location: 'Mumbai', proposedCtc: '600000' }, loi: null }] };
             const approval = workflow.positions[0];
             await page.route('**/api/**', route => {
                 const req = new URL(route.request().url());
@@ -97,20 +97,21 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     return route.fulfill({ json: { fields } });
                 }
                 if (req.pathname.endsWith('/approval-workflow')) {
-                    if (req.searchParams.get('view') === 'teams') return route.fulfill({ json: { hr: [], tech: [{ id: 'tech', name: 'Tech Reviewer' }] } });
                     if (req.searchParams.get('view') === 'letter') return route.fulfill({ json: { letter: 'Dear Candidate, your start date is {{joining_date}}.', joiningDate: '2026-12-15',
                         approvalId: 'request', draftId: approval.packet.salaryDraft.id, annexure: { earnings: [['Basic pay', 11632]], deductions: [['Employee PF', 1892]],
                             benefits: [['Employer PF', 22704]], bonuses: [['Performance bonus', 30000], ['Joining bonus (one-time)', 10000]],
                             gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 200000, annualCtc: 600000 } } });
                     if (route.request().method() === 'GET') return route.fulfill({ json: workflow });
                     saved = route.request().postDataJSON();
-                    if (saved.action === 'request' && saved.target === 'tech') approval.testReviews = [{ id: 'test-request', reviewer_name: 'Tech Reviewer',
-                        state: 'changes', review_reason: 'Check gross salary', revision: { reviewerId: 'tech', details: saved.details } }];
-                    if (saved.action === 'request' && saved.target === 'member') approval.packet = { id: 'request', state: 'pending', reviewer: 'Hiring Manager', details: saved.details };
+                    if (saved.action === 'request') approval.packet = { id: 'request', state: 'pending', reviewer: approval.hod, details: saved.details };
                     if (saved.action === 'draft') approval.packet.salaryDraft = { ...saved.compensation, id: 'draft', savedAt: '2026-12-01T08:00:00Z',
                         lines: { 'Basic pay': 11632, 'Personal allowance': 18368, 'Employee PF': 1892, 'Professional tax': 200, 'Employer PF': 29496 } };
                     if (saved.action === 'share') Object.assign(approval.packet, { meetingAt: new Date(saved.meetingAt + ':00+05:30').toISOString(), meetingUrl: 'https://app.test/guest/meeting' });
-                    if (saved.action === 'loi') approval.loi = { status: 'released' };
+                    if (saved.action === 'loi' && approval.loi?.status !== 'approved') {
+                        approval.loi = {status:'pending'};
+                        return route.fulfill({json:{awaitingApproval:true,warnings:[]}});
+                    }
+                    if (saved.action === 'loi') approval.loi = {status:'released'};
                     return route.fulfill({ json: { warnings: [], ...(saved.action === 'share' ? { url: 'https://app.test/salary-discussion/demo' } : {}) } });
                 }
                 if (req.searchParams.get('document') === 'offer-letter' && route.request().method() === 'POST') {
@@ -144,12 +145,17 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     }
                     return route.fulfill({ json: { ok: true, position: { id: 'position' } } });
                 }
+                const people = [{id:'manager', name:'Hiring Manager'}, {id:'finance',name:'Finance Lead'},
+                    {id:'directory-only',name:'Nirupam Lahiri',guest:true,hasOrgRole:false},
+                    ...['Pat','Sam'].map(id => ({id,name:id,...(reactivated.has(id) ? {} : {inactiveRole:'finance'})}))];
+                if (req.searchParams.get('invitePreview') === '1') return route.fulfill({json:{people,
+                    settings:{company:'Operations',online:'Use earphones',inPerson:'Visit reception',emailEnabled:true,whatsappEnabled:true,
+                    email:{body:'{{round}} for {{full_name}} at {{interview_time}}. {{interview_page}}',subject:'Interview for {{role}}'},
+                    whatsapp:{body:'See {{role}} at {{interview_time}}',campaign:'invite',params:['role','interview_time']}}}});
                 if (route.request().url().includes('slots=1')) return route.fulfill({ json: { slots: ['2026-12-01T11:00'] } });
                 if (route.request().url().includes('/candidates/offers')) return route.fulfill({ json: { offers: [], canManageOffers: true } });
                 if (route.request().url().includes('hiring-manager')) return route.fulfill({ json: { positions: [{ id: 'position', title: 'Engineer', status: 'open', candidates: [{ memberId: 'member', name: 'Candidate', stage: 'on_hold', stageName: 'On hold', reviewStage: 'final_select', canDecide: true, interviews: [] }] }] } });
-                return route.fulfill({ json: { people: [{id:'manager', name:'Hiring Manager'}, {id:'finance',name:'Finance Lead'},
-                    {id:'directory-only',name:'Nirupam Lahiri',guest:true,hasOrgRole:false},
-                    ...['Pat','Sam'].map(id => ({id,name:id,...(reactivated.has(id) ? {} : {inactiveRole:'finance'})}))] } });
+                return route.fulfill({ json: { people } });
             });
             const base = `http://127.0.0.1:${server.address().port}`;
             if (controlsOnly) {
@@ -191,6 +197,16 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 assert.ok(reactivated.has('Pat'));
                 await page.goto(`${base}/approval`);
                 const summary = page.getByRole('region', { name: 'Approval & Offer', exact: true });
+                approval.hod = null;
+                await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+                await summary.getByText(/Assign an active department HOD/).waitFor();
+                await summary.getByRole('button', {name:'Request approval', exact:true}).click();
+                const unassigned = page.getByRole('dialog', {name:'Candidate approval details'});
+                assert.ok(await unassigned.getByRole('button', {name:'Send approval request'}).isDisabled());
+                await unassigned.getByRole('button', {name:'Cancel', exact:true}).click();
+                approval.hod = 'Priya Shah';
+                await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+                await summary.getByText('Priya Shah', {exact:true}).waitFor();
                 await summary.getByRole('button', { name:'Request approval',exact:true }).click();
                 const request = page.getByRole('dialog', { name:'Candidate approval details' });
                 const reason = request.getByRole('textbox', {name:'Reason',exact:true});
@@ -198,21 +214,13 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 assert.ok(initialHeight >= 80);
                 await reason.fill(Array(10).fill('A complete line of hiring context.').join('\n'));
                 assert.ok(await reason.evaluate(el => el.clientHeight) > initialHeight);
-                await request.getByRole('option', { name:'Hiring Manager · Requisition raiser' }).waitFor({state:'attached'});
-                const recipient = request.getByLabel('Send approval to');
-                assert.equal(await recipient.inputValue(), 'member:manager');
-                await recipient.selectOption('member:finance');
-                assert.equal(reactivated.size, 1);
-                page.once('dialog', dialog => dialog.dismiss());
-                await recipient.selectOption('member:Sam');
-                assert.equal(await recipient.inputValue(), 'member:finance');
-                page.once('dialog', dialog => dialog.accept());
-                await recipient.selectOption('member:Sam');
-                await request.getByRole('option', {name:'Sam',exact:true}).waitFor({state:'attached'});
-                assert.ok(reactivated.has('Sam'));
+                const recipient = request.getByRole('group', {name: 'Approval recipient'});
+                assert.equal(await recipient.locator('strong').textContent(), 'Priya Shah');
+                assert.equal(await recipient.getByRole('combobox').count(), 0);
                 await request.getByRole('button', {name:'Send approval request',exact:true}).click();
                 await summary.getByText('Awaiting approval', {exact:true}).waitFor();
-                assert.equal(saved.reviewerId, 'Sam');
+                assert.equal(saved.reviewerId, undefined);
+                assert.equal(saved.target, undefined);
                 Object.assign(approval.packet, {state:'approved',meetingAt:'2026-12-15T06:00:00Z',meetingUrl:'https://app.test/guest/meeting'});
                 await page.evaluate(() => window.dispatchEvent(new Event('focus')));
                 const join = summary.getByRole('link', {name:'Join salary discussion'});
@@ -252,6 +260,19 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.getByRole('button', { name: /Tue.*1 Dec.*11:00/ }).click();
             assert.equal(await page.locator('input[type="datetime-local"]').inputValue(), '2026-12-01T11:00');
             assert.equal(await page.getByRole('combobox', { name: /^Round/ }).inputValue(), 'Manager');
+            const invite = page.getByRole('region',{name:'Candidate invitation preview'});
+            await invite.getByText('Interview for Engineer', {exact:true}).waitFor();
+            await invite.getByText(/See Engineer at Tue, 1 Dec/).waitFor();
+            await page.getByLabel('Search the interviewers').fill('Hiring');
+            await page.getByRole('button',{name:/Hiring Manager/}).click();
+            await page.getByLabel('The interviewers on WhatsApp').uncheck();
+            await page.getByLabel('Candidate on WhatsApp').uncheck();
+            await page.reload();
+            await page.getByRole('button',{name:'Remove Hiring Manager'}).waitFor();
+            assert.equal(await page.getByLabel('The interviewers on WhatsApp').isChecked(),false);
+            assert.equal(await page.getByLabel('Candidate on WhatsApp').isChecked(),false);
+            await invite.getByText('Interview for Engineer', {exact:true}).waitFor();
+            assert.equal(await invite.getByText('WhatsApp',{exact:true}).count(),0);
             await page.getByRole('button', { name: 'Schedule interview', exact: true }).click();
             await page.getByText(/Interview scheduled: Manager/).waitFor();
             await page.goto(`${base}/manager`);
@@ -275,7 +296,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.equal(await page.getByRole('button', { name: 'Select and make an offer' }).count(), 0);
             await page.goto(`${base}/approval`);
             const summary = page.getByRole('region', { name: 'Approval & Offer', exact: true });
-            await summary.getByText('Hiring Manager', { exact: true }).waitFor();
+            await summary.getByText('Priya Shah', { exact: true }).waitFor();
             approval.stage = 'salary_pending'; approval.stageName = 'Salary Discussion Pending';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await summary.getByText('Salary Discussion Pending', { exact: true }).waitFor();
@@ -295,31 +316,20 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             const frame = await requestPopup.boundingBox();
             const footer = await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).boundingBox();
             assert.ok(frame.width < width && footer.y + footer.height < 1000, 'the popup fits the viewport and keeps Submit visible');
-            await requestPopup.getByRole('option', { name: 'Hiring Manager · Requisition raiser', exact: true }).waitFor({ state: 'attached' });
-            await requestPopup.getByLabel('Send approval to').selectOption({ label: 'Tech Reviewer' });
-            await requestPopup.getByRole('button', { name: 'Test approval', exact: true }).click();
-            await requestPopup.waitFor({ state: 'detached' });
-            await summary.getByRole('button', { name: 'Request approval', exact: true }).waitFor();
-            assert.equal(saved.target, 'tech');
-            assert.equal(saved.details.proposedCtc, '600000');
-            assert.equal(saved.compensation, undefined);
-            assert.equal(saved.reviewerId, 'tech');
-            assert.equal(approval.packet, null);
-            await summary.getByText('Test reviews', { exact: true }).click();
-            await summary.getByRole('button', { name: 'Revise test approval', exact: true }).click();
-            await requestPopup.getByText('Check gross salary', { exact: true }).waitFor();
-            assert.equal(await requestPopup.getByLabel('Joining Gross Monthly', { exact: true }).inputValue(), '30000');
-            await requestPopup.getByRole('button', { name: 'Test approval', exact: true }).waitFor();
-            await requestPopup.getByRole('button', { name: 'Cancel', exact: true }).click();
-            await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
+            const recipient = requestPopup.getByRole('group', {name: 'Approval recipient'});
+            assert.equal(await recipient.locator('strong').textContent(), 'Priya Shah');
+            assert.equal(await recipient.getByRole('combobox').count(), 0);
+            await requestPopup.getByRole('button', {name:'Cancel', exact:true}).click();
+            await summary.getByRole('button', {name:'Request approval', exact:true}).click();
+            assert.equal(await requestPopup.getByLabel('Joining Gross Monthly', {exact:true}).inputValue(), '');
             await requestPopup.getByLabel('Performance bonus (₹/year)', { exact: true }).fill('30000');
             await requestPopup.getByLabel('Joining bonus (one-time) (₹)', { exact: true }).fill('10000');
-            assert.equal(await requestPopup.getByLabel('Send approval to').inputValue(), 'member:manager');
-            await requestPopup.getByLabel('Send approval to').selectOption('member:finance');
             await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).click();
             await summary.getByText('Awaiting approval', { exact: true }).waitFor();
-            assert.equal(saved.target, 'member');
-            assert.equal(saved.reviewerId, 'finance');
+            assert.equal(saved.target, undefined);
+            assert.equal(saved.reviewerId, undefined);
+            assert.equal(saved.details.proposedCtc, '600000');
+            assert.equal(saved.compensation, undefined);
             approval.packet.state = 'changes'; approval.packet.reviewReason = 'Confirm joining location';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             const changes = summary.getByRole('region', { name: 'Approval changes requested', exact: true });
@@ -440,6 +450,13 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await preview.getByText('Dear Candidate, your start date is 2026-12-15.', { exact: true }).waitFor();
             await letterForm.getByRole('textbox', { name: /Letter of intent/i }).fill('Dear Candidate, these are the edited terms.');
             await preview.getByText('Dear Candidate, these are the edited terms.', { exact: true }).waitFor();
+            await letterForm.getByRole('checkbox', { name: 'Email', exact: true }).uncheck();
+            await letterForm.getByRole('checkbox', { name: 'WhatsApp', exact: true }).check();
+            await letterForm.getByRole('button', { name: 'Submit offer for approval', exact: true }).click();
+            await summary.getByText('Waiting for offer approval.', {exact:false}).waitFor();
+            approval.loi = {status:'approved'};
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+            await summary.getByRole('button', { name: 'Preview LOI and annexure', exact: true }).click();
             await letterForm.getByRole('checkbox', { name: 'Email', exact: true }).uncheck();
             await letterForm.getByRole('checkbox', { name: 'WhatsApp', exact: true }).check();
             await letterForm.getByRole('button', { name: 'Send LOI and annexure', exact: true }).click();

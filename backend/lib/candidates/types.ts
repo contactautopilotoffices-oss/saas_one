@@ -44,6 +44,7 @@ export const PRIORITY_LABELS: Record<PositionPriority, string> = {
 };
 
 export interface Position {
+  approvedRequisitionId?: string;
   id: string;
   title: string;
   department: string | null;
@@ -207,6 +208,8 @@ export const RECORD_STATUSES = [
   "interview",
   "on_hold",
   "not_responding",
+  "offered",
+  "declined",
   "rejected",
   "joined",
   // Owner 2026-11-15: anything the list above does not cover; the app requires a remark saying what (migration 20261115000002).
@@ -221,13 +224,15 @@ export const STATUS_LABELS: Record<RecordStatus, string> = {
   interview: "Interview",
   on_hold: "On hold",
   not_responding: "Not responding",
+  offered: "Offered",
+  declined: "Declined",
   rejected: "Rejected",
   joined: "Joined",
   others: "Others",
 };
 
 /** Statuses a person must explain with a remark when they choose them. */
-export const REMARK_REQUIRED_STATUSES: readonly RecordStatus[] = ["others"];
+export const REMARK_REQUIRED_STATUSES: readonly RecordStatus[] = ["others", "rejected"];
 
 /** Why a person was blacklisted (owner 2026-11-15); the dropdown's fixed list, so reports stay usable. */
 export const BLACKLIST_REASONS = ["did_not_join", "misconduct", "false_information", "asked_not_to_contact", "other"] as const;

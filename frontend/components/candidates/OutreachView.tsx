@@ -752,7 +752,7 @@ function AutoEditor({ value, onChange }: { value: OutreachSettings; onChange: (v
     const wa = value.templates.filter(t => t.channel === 'whatsapp' && t.params?.includes('application_link'));
     return <section className={K_CARD+' space-y-4 p-5'} aria-label="Requisition outreach">
         <h2 className={H}>Approved requisitions</h2>
-        <p className="text-sm text-text-secondary">Candidates are ranked in the background. HR can open the approved request in Hiring and send one WhatsApp invitation to each match at 80% or higher.</p>
+        <p className="text-sm text-text-secondary">Candidates are ranked in the background. HR can open the approved request from Requests or Positions to send or resend WhatsApp application links to candidates scoring above 80%.</p>
         <label className="block"><span className={K_LABEL}>Job opening WhatsApp template</span>
           <select value={a.whatsappTemplateId ?? ''} onChange={e=>set({whatsappTemplateId:e.target.value || null})} className={INPUT+' mt-1'}>
             <option value="">Choose a template</option>{wa.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}

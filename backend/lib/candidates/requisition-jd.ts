@@ -7,7 +7,7 @@ const field = (max: number) => z.string().trim().max(max);
 const inputSchema = z.object({
   roleTitle: field(120).min(1, 'Choose a role before generating a job description.'),
   department: field(80).nullable().optional(), location: field(80).nullable().optional(),
-  qualification: field(200).nullable().optional(), reportingManager: field(120).nullable().optional(),
+  qualification: field(61000).nullable().optional(), reportingManager: field(120).nullable().optional(),
   minExperienceYears: z.number().min(0).max(50).nullable().optional(), maxExperienceYears: z.number().min(0).max(50).nullable().optional(),
   requiredSkills: z.array(field(80)).max(30).optional(), goodToHaveSkills: z.array(field(80)).max(30).optional(),
 });

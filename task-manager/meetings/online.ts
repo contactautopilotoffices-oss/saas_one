@@ -79,6 +79,11 @@ export interface CallRecording { segment: number; userId: string; pieces: number
 /** The LiveKit room of an online meeting. Prefixed so it can never collide with an Ira meeting room. */
 export const roomNameFor = (meetingId: string) => `mn-${meetingId}`;
 
+export const roomTimeouts = (purpose?: string | null) => ({
+    emptyTimeout: 600,
+    departureTimeout: purpose === 'interview' ? 240 : 120,
+});
+
 
 /**
  * Who may join an online meeting (owner 2026-11-18). Signed in, and one of:

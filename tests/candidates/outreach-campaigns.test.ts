@@ -334,16 +334,21 @@ describe("job application form and outreach", () => {
     assert.match(sent[0], /moving forward.*Senior Graphic Designer/);
   });
 
-  it("stops a send and requires HR to release the ranked matches exactly once", async () => {
+  it("backfills approved requests, ranks above 80, and separates first sends, resends and reruns", async () => {
     const a1 = await add({ fullName: "Meera Joshi", phone: "9876555555", location: "Mumbai" });
     const big = await createCampaign(client, ORG, ME, { applicationIds: [a1.id], positionId, whatsappTemplateId: "wa_job_opening" });
     const stopped = await cancelCampaign(client, ORG, big.id);
     assert.deepEqual([stopped.status, stopped.counts.skipped], ["cancelled", 1]);
 
-    await db.exec(readFileSync('supabase/migrations/20261206000009_recruitment_match_jobs.sql','utf8'));
     const req='00000000-0000-0000-0000-0000000000c1';
     await db.query("insert into recruitment_requisitions(id,organization_id,role_title,position_id,status) values($1,$2,'Senior Graphic Designer',$3,'approved')",[req,ORG,positionId]);
-    const {rankMatchBatch,sendRequestMatches}=await import('../../backend/lib/candidates/request-matches');
+    await db.exec(readFileSync('supabase/migrations/20261206000009_recruitment_match_jobs.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261207000002_recruitment_shortlist.sql','utf8'));
+    const {rankMatchBatch,sendRequestMatches,matchOverview,restartRequestMatches}=await import('../../backend/lib/candidates/request-matches');
+    const overview = () => matchOverview(client, ORG, req, 0);
+    assert.equal((await overview()).job?.status, 'queued');
+    await assert.rejects(matchOverview(client, USER, req, 0), /not found/);
+    const boundary = await add({fullName:'Boundary Candidate',phone:'9876555554',location:'Mumbai'});
     await assert.rejects(sendRequestMatches(client,ORG,req,ME),/Matching must finish/);
     const unlinked = '00000000-0000-0000-0000-0000000000c2';
     await db.query("insert into recruitment_requisitions(id,organization_id,role_title,raised_by,status) values($1,$2,'Office Coordinator',$3,'approved')",[unlinked,ORG,USER]);
@@ -352,17 +357,52 @@ describe("job application form and outreach", () => {
     assert.ok((await db.query<{position_id:string}>('select position_id from recruitment_match_jobs where requisition_id=$1',[unlinked])).rows[0].position_id);
     const before=whatsapp.length;
     let scored=0;
-    const rank:typeof import('../../backend/lib/candidates/rerank').rerank=async(_query,_spec,records)=>({model:'test',aiRanked:true,results:records.map(record=>({rank:++scored,record,matchPercent:record.id===a1.id?80:79,criteria:[],reasons:[],missing:[],summary:''}))});
+    const rank:typeof import('../../backend/lib/candidates/rerank').rerank=async(_query,_spec,records)=>({model:'test',aiRanked:true,results:records.map(record=>({rank:++scored,record,matchPercent:record.id===a1.id?92:record.id===boundary.id?80:79,criteria:[],reasons:[],missing:[],summary:''}))});
     assert.ok(await rankMatchBatch(client,req,rank));
     assert.ok(scored>1);
     assert.equal(whatsapp.length,before);
     assert.equal((await db.query('select id from recruitment_outreach_campaigns where requisition_id=$1',[req])).rows.length,0);
+    const initial = await overview();
+    assert.equal(initial.total, 1);
+    assert.equal(initial.unsent, 1);
+    assert.equal(initial.rows[0].score, 92);
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME,{candidateId:boundary.candidateId,revision:initial.job!.revision}), /No eligible/);
     const [id,retry]=await Promise.all([sendRequestMatches(client,ORG,req,ME),sendRequestMatches(client,ORG,req,ME)]);
     assert.equal(id,retry);
     assert.deepEqual((await campaignSends(client,ORG,id)).map(s=>[s.candidateId,s.status]),[[a1.candidateId,'queued']]);
     await processCampaign(client,ORG,id,senders);
     await processCampaign(client,ORG,id,senders);
     assert.equal(whatsapp.length,before+1);
+    const sent = await overview();
+    assert.equal(sent.rows[0].status, 'sent');
+    const resend = {resend:true,candidateId:a1.candidateId,revision:sent.job!.revision};
+    const attempts = await Promise.allSettled([sendRequestMatches(client,ORG,req,ME,resend),sendRequestMatches(client,ORG,req,ME,resend)]);
+    assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+    const campaign = attempts.find(r=>r.status==='fulfilled')!.value;
+    assert.equal((await overview()).resendable,0,'a queued delivery cannot be resent');
+    await processCampaign(client,ORG,campaign,senders);
+    assert.equal(whatsapp.length,before+2);
+    assert.deepEqual(whatsapp.at(-1)?.templateParams,whatsapp.at(-2)?.templateParams,'resend reuses the personal link');
+    const added = await add({fullName:'New Applicant',phone:'9876555553',location:'Mumbai'});
+    await restartRequestMatches(client,ORG,req,(await overview()).job!.revision);
+    assert.equal((await overview()).job?.status,'queued');
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME),/Matching must finish/);
+    const rerank: typeof rank = async(q,spec,records,n) => {
+      const result = await rank(q,spec,records,n);
+      return {...result,results:result.results.map(hit=>({...hit,matchPercent:hit.record.id===added.id?81:hit.record.id===a1.id?95:80}))};
+    };
+    await rankMatchBatch(client,req,rerank);
+    const refreshed = await overview();
+    assert.deepEqual(refreshed.rows.map(r=>[r.id,r.score,r.status]),[[a1.candidateId,95,'sent'],[added.candidateId,81,null]]);
+    assert.equal(whatsapp.length,before+2,'reranking alone sends nothing');
+    const newCampaign = await sendRequestMatches(client,ORG,req,ME,{revision:refreshed.job!.revision});
+    assert.deepEqual((await campaignSends(client,ORG,newCampaign)).map(s=>s.candidateId),[added.candidateId]);
+    await client.from('candidates').update({do_not_contact_at:new Date().toISOString()}).eq('id',a1.candidateId);
+    assert.deepEqual((await overview()).rows.map(r=>r.id),[added.candidateId]);
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME,{resend:true,revision:(await overview()).job!.revision}),/No eligible/);
+    await db.query("update candidate_positions set status='closed' where id=$1",[positionId]);
+    await assert.rejects(restartRequestMatches(client,ORG,req,(await overview()).job!.revision),/open position/);
+    await db.query("update candidate_positions set status='open' where id=$1",[positionId]);
 
   });
   it("pages a large search in SQL and queues every matching person exactly once", async () => {

@@ -26,7 +26,7 @@ import { CTC_INPUT_LABELS, CTC_REQUIRED_FIELDS, DEFAULT_CTC_FORM, type CtcFieldK
  *
  * Who the approvers are, the CTC level and the target days are set in the Tech dashboard's HR Configs tab (owner
  * 2026-11-20: "move this Hiring request approvals section to the tech login in HR configs tab"; the Tech team and admins
- * change them; organization_settings.recruitment_config), never in code. Both levels can pick active HR or Tech users.
+ * change them; organization_settings.recruitment_config), never in code. Each approval level requires an eligible reviewer.
  * approverPools follows the same role checks as approval. Nothing here sends anything: every
  * change hands an event to `deps.notify` (the routes pass requisition-notify.ts; tests pass a recorder).
  *
@@ -651,10 +651,10 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
     const check = (label: string, wanted: string | null | undefined, was: string | null, pool: PickablePerson[], who: string) => {
       if (wanted && wanted !== was && !pool.some((p) => p.id === wanted)) throw new CandidateActionError(400, `The ${label} must be ${who}.`);
     };
-    check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "an active HR or Tech user");
-    check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "an active HR or Tech user");
-    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "an active Management, Director, HR or Tech user");
-    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "an active Management, Director, HR or Tech user");
+    check("HR Head", parsed.data.hrHead?.userId, current.hrHead.userId, pools.hr, "an active HR Head or HR Manager");
+    check("HR Head's backup", parsed.data.hrHead?.backupUserId, current.hrHead.backupUserId, pools.hr, "an active HR Head or HR Manager");
+    check("Director", parsed.data.director?.userId, current.director.userId, pools.directors, "an authorised Director");
+    check("Director's backup", parsed.data.director?.backupUserId, current.director.backupUserId, pools.directors, "an authorised Director");
   }
   const next: RecruitmentConfig = {
     hrHead: { userId: parsed.data.hrHead?.userId === undefined ? current.hrHead.userId : parsed.data.hrHead.userId, backupUserId: parsed.data.hrHead?.backupUserId === undefined ? current.hrHead.backupUserId : parsed.data.hrHead.backupUserId },
@@ -769,7 +769,7 @@ export async function requisitionAccess(client: SupabaseClient, userId: string, 
   const canRaise = internal && picked;
   const eligibleLevels = (["manager", "hod", ...APPROVAL_LEVELS] as const).filter(level => level === "manager" || level === "hod" ? internal : eligibleAt(level));
   // Someone picked to raise requests, or a department head, counts as a member even with only property roles.
-  return { canContactMatches: resolveCandidateAccess(facts, "candidate_data"), canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, eligibleLevels, configured: configured(config), canRaise, headOf, userId, config, member };
+  return { canContactMatches: resolveCandidateAccess(facts, "hr"), canOpenPosition: resolveCandidateAccess(facts, "hr"), headcountPlanEnabled: config.outreach.headcountPlan.enabled, holidays: config.outreach.holidays, hodDecisionHours: config.outreach.requisitionTiming.hodDecisionHours, seesAll, approverLevels, eligibleLevels, configured: configured(config), canRaise, headOf, userId, config, member };
 }
 
 async function approvalConfig(client: SupabaseClient, orgId: string, row: Record<string, unknown>) {
@@ -1000,6 +1000,7 @@ const text = (max: number) => z.string().trim().max(max);
 const rupeesYear = z.number().min(0).max(1_000_000_000).nullable().optional();
 const FormInput = z.object({
   propertyId: z.uuid().nullable().optional(), managerId: z.uuid().nullable().optional(),
+  qualifications: z.array(text(120)).max(500).optional(), industries: z.array(text(120)).max(500).optional(),
   industry: text(120).nullable().optional(), nomineeIds: z.array(z.uuid()).max(500).optional(),
   roleTitle: text(120).min(1, "Give the role a title."),
   department: text(80).nullable().optional(),
@@ -1035,7 +1036,7 @@ function visibleFormInput<T extends Partial<RequisitionFormInput>>(input: T, con
   const aliases: Partial<Record<FormContext['settings']['fields'][number]['key'], (keyof RequisitionFormInput)[]>> = {
     property: ['propertyId'], reportingManager: ['managerId', 'reportingManager'], budgetMin: ['budgetMinCtc'],
     budgetMax: ['budgetMaxCtc'], experience: ['minExperienceYears', 'maxExperienceYears'], jd: ['jdText', 'removeJd'],
-    nominees: ['nomineeIds'],
+    nominees: ['nomineeIds'], industry: ['industry','industries'], qualification: ['qualification','qualifications'],
   };
   for (const field of context.settings.fields) {
     if (!field.visible) for (const key of aliases[field.key] ?? [field.key as keyof RequisitionFormInput]) delete result[key];
@@ -1061,7 +1062,7 @@ function formColumns(input: Partial<RequisitionFormInput>, partial: boolean): Re
   set("min_experience_years", input.minExperienceYears);
   set("max_experience_years", input.maxExperienceYears);
   set("requested_in_plan", input.requestedInPlan);
-  set("qualification", blankToNull(input.qualification));
+  set("qualification", input.qualifications ? [...new Set(input.qualifications)].join(', ') || null : blankToNull(input.qualification));
   set("target_joining_date", blankToNull(input.targetJoiningDate));
   set("justification", blankToNull(input.justification));
   set("reporting_manager", blankToNull(input.reportingManager));
@@ -1250,13 +1251,15 @@ export async function updateRequisition(client: SupabaseClient, orgId: string, b
   return requisition;
 }
 
-/**
- * The first level a request goes to, honouring "no user can approve a step they themselves raised": the HR Head, or
- * their backup when the HR Head raised it; the Director when neither can; a clear message when nobody is set.
- */
-export function firstLevelFor(config: RecruitmentConfig, raisedBy: string, department?: string | null): { level: RequisitionLevel; approverId: string } {
+/** Route an HR Head's own request directly to the Director. */
+export function firstLevelFor(config: RecruitmentConfig, raisedBy: string, department?: string | null, headRaised = hiringRequestConfig(config).hrHead.userId === raisedBy): { level: RequisitionLevel; approverId: string } {
   // Owner 2026-11-24: the department head first, when the department has one who did not raise it and is not also the
   // HR Head (who then decides once, as the HR Head). The HR Head and Director still need to be set.
+  if (headRaised) {
+    const director = approversAt(config, "director").find(id => id !== raisedBy);
+    if (!director) throw new CandidateActionError(409, "Set an independent Director in HR Configs before submitting.");
+    return { level: "director", approverId: director };
+  }
   const head = headOfDepartment(config, department);
   if (head && head !== raisedBy && configured(config) && !approversAt(config, "hr_head").includes(head)) return { level: "hod", approverId: head };
   const pick = (level: ApprovalLevel) => approversAt(config, level).find((id) => id !== raisedBy) ?? null;
@@ -1284,12 +1287,28 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
   let route: NonNullable<Requisition['approvalRoute']>;
   let first: {level:RequisitionLevel;approverId:string};
   const savedRoute=row.approval_route as Requisition['approvalRoute'];
-  if(row.status === 'sent_back' && savedRoute){
+  const authorisedAt = async (userId: string, level: ApprovalLevel) => canApproveRequisitionAtLevel(
+    { isMasterAdmin: false, orgRoles: await rolesOf(client, userId, orgId) }, level);
+  const headRaised = await authorisedAt(by.id, "hr_head");
+  if (headRaised) {
+    const { hrHead, director } = savedRoute ?? hiringRequestConfig(config);
+    let authorised: string | undefined;
+    for (const id of [director.userId, director.backupUserId]) {
+      if (!id || id === by.id) continue;
+      if (await authorisedAt(id, "director") || await managementDirector(client, orgId, id)) {
+        authorised = id;
+        break;
+      }
+    }
+    if (!authorised) throw new CandidateActionError(409, "Set an independent authorised Director before submitting.");
+    route = { manager: null, hod: null, hrHead, director };
+    first = { level: "director", approverId: authorised };
+  } else if(row.status === 'sent_back' && savedRoute){
     route=savedRoute;
     const original={...config,requisitionApprovers:{hrHead:route.hrHead,director:route.director},hrReviewerIds:route.hrReviewerIds,
       departmentHeads:route.hod ? [{department:String(row.department),userId:route.hod}] : []};
     first=route.manager && route.manager!==by.id && route.manager!==route.hod && !approversAt(original,'hr_head').includes(route.manager)
-      ? {level:'manager',approverId:route.manager} : firstLevelFor(original,by.id,String(row.department));
+      ? {level:'manager',approverId:route.manager} : firstLevelFor(original,by.id,String(row.department), false);
   } else {
     const line = await client.rpc("recruitment_reporting_line", { p_org: orgId, p_user: by.id });
     if (line.error) fail("load the reporting manager", line.error);
@@ -1299,6 +1318,10 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
       if(error)fail("verify the HR reviewers",error);
       const available=new Set((data ?? []).filter((p:{hr_eligible:boolean;login_active:boolean})=>p.hr_eligible && p.login_active).map((p:{user_id:string})=>p.user_id));
       config.hrReviewerIds=config.hrReviewerIds.filter(id=>available.has(id));
+    } else if (!config.hrReviewerIds) {
+      const slots = approversAt(config, 'hr_head');
+      const eligible = await Promise.all(slots.map(id => authorisedAt(id, 'hr_head')));
+      if (eligible.includes(false)) config.hrReviewerIds = slots.filter((_, i) => eligible[i]);
     }
     const manager: string | null = line.data?.[0]?.manager ?? null;
     const hod = headOfDepartment(config, row.department as string | null);
@@ -1306,7 +1329,7 @@ export async function submitRequisition(client: SupabaseClient, orgId: string, b
     if (!approversAt(config,'hr_head').some(id => id && id !== by.id)) throw new CandidateActionError(409, "The HR approvers are not set for this request. Set an independent HR approver in HR Configs before submitting.");
     route = { manager, hod, hrHead, director, ...(config.hrReviewerIds && {hrReviewerIds:config.hrReviewerIds}) };
     first = manager && manager !== by.id && manager !== hod && !approversAt(config,"hr_head").includes(manager)
-      ? { level: "manager" as const, approverId: manager } : firstLevelFor(config, by.id, row.department as string | null);
+      ? { level: "manager" as const, approverId: manager } : firstLevelFor(config, by.id, row.department as string | null, false);
   }
   const now = (deps.now ?? (() => new Date()))().toISOString();
 

@@ -28,7 +28,15 @@ export async function GET(request: Request) {
       if (!error) return NextResponse.json({ positions: data });
       if (!["42703", "PGRST204"].includes(error.code)) throw error;
     }
-    return NextResponse.json({ positions: await listPositions(auth.admin, auth.orgId, status === "closed" || status === "all" ? status : "open", false, yours ? auth.user.id : undefined, params.get("view") !== "pipeline") });
+    const positions = await listPositions(auth.admin, auth.orgId, status === "closed" || status === "all" ? status : "open", false, yours ? auth.user.id : undefined, params.get("view") !== "pipeline");
+    if (params.get("view") === "cards" && positions.length && resolveCandidateAccess(auth.roles, "hr")) {
+      const { data, error } = await auth.admin.from("recruitment_match_positions").select("position_id,requisition_id")
+        .eq("organization_id", auth.orgId).in("position_id", positions.map(p => p.id)).order("requisition_id");
+      if (error) throw error;
+      const requests = new Map((data ?? []).map(row => [row.position_id, row.requisition_id]));
+      for (const p of positions) p.approvedRequisitionId = requests.get(p.id);
+    }
+    return NextResponse.json({ positions });
   } catch (error) {
     return errorResponse(error, "Couldn't load the positions");
   }
