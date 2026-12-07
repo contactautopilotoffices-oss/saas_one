@@ -797,7 +797,6 @@ function AuthContent() {
                                         )}
                                     </button>
                                 </form>
-                                {authMode === 'signin' && !reviewPath && <a href="/recruitment-vendor" className="mt-3 block text-center text-sm font-semibold text-primary hover:underline">Recruitment vendor sign-in</a>}
 
                                 {(authMode === 'signin' || authMode === 'signup') && (
                                     <div className="mt-6">

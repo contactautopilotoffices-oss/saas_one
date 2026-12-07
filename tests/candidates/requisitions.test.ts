@@ -102,7 +102,7 @@ describe("manpower requisitions", () => {
     await db.exec("begin");
     try {
       await saveRaisers(client, ORG, { roles: [], userIds: [MANAGER] });
-      for (const role of ["tenant", "super_tenant", "client"]) {
+      for (const role of ["tenant", "tenant_user", "tenant_admin", "super_tenant", "client", "resident"]) {
         await q("update organization_memberships set role=$1 where organization_id=$2 and user_id=$3", [role, ORG, MANAGER]);
         const access = await requisitionAccess(client, MANAGER, ORG);
         assert.equal(access.member, false);

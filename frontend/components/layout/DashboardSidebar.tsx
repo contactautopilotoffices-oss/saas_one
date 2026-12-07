@@ -255,10 +255,12 @@ export default function DashboardSidebar({
 
     // 4. Personal modules (internal roles): Petty Cash, Hiring requests, Book Meeting Room, Grievances, Task Manager, AI
     if (!isExternalRole) {
-        if (orgId) add({ id: 'hr-exits', label: 'Exit Management', group: 'people', icon: DoorOpen,
-            href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
-        if (orgId) add({ id: 'hr-onboarding', label: 'Onboarding', group: 'people', icon: Briefcase,
-            href: `/${orgId}/hr-onboarding`, active: !!pathname?.endsWith('/hr-onboarding') });
+        if (orgId && userRole !== 'client' && userRole !== 'resident') {
+            add({ id: 'hr-exits', label: 'Exit Management', group: 'people', icon: DoorOpen,
+                href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
+            add({ id: 'hr-onboarding', label: 'Onboarding', group: 'people', icon: Briefcase,
+                href: `/${orgId}/hr-onboarding`, active: !!pathname?.endsWith('/hr-onboarding') });
+        }
         // These two links decide on their own whether to show (capabilities / HR Configs).
         add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
         // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
