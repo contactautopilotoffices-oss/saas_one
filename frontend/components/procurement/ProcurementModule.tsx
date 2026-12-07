@@ -6,7 +6,7 @@ import {
     Settings, List, ShoppingCart, 
     FileText, FileSpreadsheet,
     DollarSign, IndianRupee, Layers,
-    Sparkles, RefreshCw, ClipboardList, FileCheck2, Boxes, Truck
+    Sparkles, RefreshCw, ClipboardList, FileCheck2, Boxes, Truck, ShoppingBag
 } from 'lucide-react';
 import ProcurementAdminSettings from './ProcurementAdminSettings';
 import ProcurementRequestList from './ProcurementRequestList';
@@ -17,6 +17,7 @@ import SitePricingAdminTab from './SitePricingAdminTab';
 import PropertyBudgetsTab from './PropertyBudgetsTab';
 import ProcurementFeedbackTab from './ProcurementFeedbackTab';
 import ProcurementTasksTab from './ProcurementTasksTab';
+import ProcurementVendorTicketsTab from './ProcurementVendorTicketsTab';
 import RequisitionVendorsTab from './RequisitionVendorsTab';
 import StockSettingsPanel from '../stock/StockSettingsPanel';
 import { SHOW_LEGACY_PER_PROPERTY_CONTROLS } from './procurementFeatureFlags';
@@ -25,7 +26,7 @@ import InvoiceControl from '../invoices/InvoiceControl';
 import AccountsDashboard from '../accounts/AccountsDashboard';
 import { useAuth } from '@/frontend/context/AuthContext';
 
-type TabType = 'orders' | 'tasks' | 'payment-tracker' | 'invoices' | 'requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'catalog' | 'stock-settings' | 'po-generator' | 'settings';
+type TabType = 'orders' | 'vendor-tickets' | 'tasks' | 'payment-tracker' | 'invoices' | 'requisitions' | 'monthly-feedback' | 'site-budgets' | 'site-pricing' | 'requisition-vendors' | 'catalog' | 'stock-settings' | 'po-generator' | 'settings';
 
 function ProcurementModuleSkeleton() {
     return (
@@ -194,7 +195,8 @@ export default function ProcurementModule({
             let tabParam = urlParams.get('procurement_tab') || urlParams.get('subtab') || urlParams.get('tab');
             if (tabParam === 'monthly-requisitions') tabParam = 'requisitions';
             if (tabParam === 'urgency-tracker') tabParam = 'payment-tracker';
-            const linkableTabs = ['orders', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'catalog', 'stock-settings', 'po-generator', 'settings'];
+            if (tabParam === 'vendor_tickets') tabParam = 'vendor-tickets';
+            const linkableTabs = ['orders', 'vendor-tickets', 'tasks', 'payment-tracker', 'invoices', 'requisitions', 'monthly-feedback', 'site-budgets', 'requisition-vendors', 'catalog', 'stock-settings', 'po-generator', 'settings'];
             if (SHOW_LEGACY_PER_PROPERTY_CONTROLS) linkableTabs.push('site-pricing');
             if (tabParam && linkableTabs.includes(tabParam)) {
                 setActiveTab(tabParam as TabType);
@@ -204,6 +206,7 @@ export default function ProcurementModule({
 
     const TABS = useMemo(() => [
         { id: 'orders', label: 'All Orders', icon: List, show: true, count: counts.orders },
+        { id: 'vendor-tickets', label: 'Vendor Tagged Tickets', icon: ShoppingBag, show: true, count: 0 },
         { id: 'tasks', label: 'Tasks', icon: ClipboardList, show: true, count: 0 },
         { id: 'payment-tracker', label: 'Payment Tracker', icon: IndianRupee, show: canViewPaymentTracker, count: 0 },
         { id: 'invoices', label: 'Invoice Control', icon: FileCheck2, show: canViewPaymentTracker, count: 0 },
@@ -267,6 +270,10 @@ export default function ProcurementModule({
             <div className="min-h-[55vh] transition-opacity duration-200">
                 {activeTab === 'settings' && isSuperAdmin && (
                     <ProcurementAdminSettings organizationId={orgId} properties={properties} />
+                )}
+
+                {activeTab === 'vendor-tickets' && (
+                    <ProcurementVendorTicketsTab />
                 )}
 
                 {activeTab === 'tasks' && (
