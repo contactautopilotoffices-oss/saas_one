@@ -29,28 +29,48 @@ import {emailAlerts} from './email-alerts';
 
 const DAY = 86_400_000;
 
+/** Splits a list into batches of `size`, in order. */
+const chunk = <T,>(items: T[], size: number): T[][] => Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, i * size + size));
+
+/** How long each step of the dashboard took, in ms (Server-Timing on the dashboard route). */
+export type DashboardTimings = Record<string, number>;
+
 /** Active work must refer to a live application; archiving keeps its interview history, not its tasks. */
 async function liveEntries<T extends {candidate_id:string;application_id?:string|null;position_id?:string|null}>(client:SupabaseClient,orgId:string,rows:T[]):Promise<T[]> {
   const candidates=[...new Set(rows.map(r=>r.candidate_id))], records=new Set<string>(), people=new Set<string>(), positions=new Set<string>();
-  for(let i=0;i<candidates.length;i+=200){
-    const live=await allRows<{id:string;candidate_id:string}>((a,b)=>client.from('candidate_filter_records').select('id,candidate_id').eq('organization_id',orgId).in('candidate_id',candidates.slice(i,i+200)).eq('sheet_live',true).is('deleted_at',null).eq('blacklisted',false).order('id').range(a,b));
-    for(const r of live){records.add(r.id);people.add(r.candidate_id);}
-  }
   const ids=[...new Set(rows.flatMap(r=>r.position_id?[r.position_id]:[]))];
-  for(let i=0;i<ids.length;i+=200){
-    const result=await client.from('candidate_positions').select('id').eq('organization_id',orgId).in('id',ids.slice(i,i+200)).is('deleted_at',null);
-    if(result.error)throw result.error;for(const r of result.data??[])positions.add(r.id);
-  }
+  // Every batch is its own query, so they run together instead of one after another.
+  await Promise.all([
+    ...chunk(candidates,200).map(async batch=>{
+      const live=await allRows<{id:string;candidate_id:string}>((a,b)=>client.from('candidate_filter_records').select('id,candidate_id').eq('organization_id',orgId).in('candidate_id',batch).eq('sheet_live',true).is('deleted_at',null).eq('blacklisted',false).order('id').range(a,b));
+      for(const r of live){records.add(r.id);people.add(r.candidate_id);}
+    }),
+    ...chunk(ids,200).map(async batch=>{
+      const result=await client.from('candidate_positions').select('id').eq('organization_id',orgId).in('id',batch).is('deleted_at',null);
+      if(result.error)throw result.error;for(const r of result.data??[])positions.add(r.id);
+    }),
+  ]);
   return rows.filter(r=>(r.application_id?records.has(r.application_id):people.has(r.candidate_id)) && (!r.position_id||positions.has(r.position_id)));
 }
 
-export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false, viewer?:{userId:string;roles:CandidateRoleFacts}, workOnly = false): Promise<RecruitmentDashboard> {
+export async function recruitmentDashboard(client: SupabaseClient, orgId: string, now = new Date(), includeSpotlight = false, viewer?:{userId:string;roles:CandidateRoleFacts}, workOnly = false, timings?: DashboardTimings): Promise<RecruitmentDashboard> {
+  const startedAt = Date.now();
+  const time = <T,>(label: string, work: PromiseLike<T>): Promise<T> => {
+    const t = Date.now();
+    return Promise.resolve(work).finally(() => { if (timings) timings[label] = Date.now() - t; });
+  };
+  // The 90-day report and the email alerts need nothing worked out below, so they start now and run alongside the rest.
+  const reportWork = workOnly ? Promise.resolve(undefined) : time("report", recruitmentReport(client, orgId, new Date(+now - 90 * DAY), now)).catch(error => {
+    console.error("[candidates] dashboard metrics failed", error);
+    return undefined;
+  });
+  const mailWork = time("emails", emailAlerts(client, orgId, now)).then(value => ({ value }), (error: unknown) => ({ error }));
   const month=indiaDay(now).slice(0,7);
   const [{ stages }, positions, config, approved, total, added] = await Promise.all([
-    loadStages(client, orgId), listPositions(client, orgId, "open", true, undefined, includeSpotlight), loadRecruitmentConfig(client, orgId),
-    workOnly ? [] : allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b)),
-    workOnly ? null : client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null),
-    workOnly ? null : client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString()),
+    time("stages", loadStages(client, orgId)), time("positions", listPositions(client, orgId, "open", true, undefined, includeSpotlight)), time("config", loadRecruitmentConfig(client, orgId)),
+    workOnly ? [] : time("requisitions", allRows<{position_id:string;decided_at:string}>((a,b)=>client.from('recruitment_requisitions').select('id,position_id,decided_at').eq('organization_id',orgId).eq('status','approved').is('deleted_at',null).not('position_id','is',null).order('id').range(a,b))),
+    workOnly ? null : time("count total", client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null)),
+    workOnly ? null : time("count month", client.from('candidates').select('id',{count:'exact',head:true}).eq('organization_id',orgId).is('removed_at',null).is('merged_into',null).gte('created_at',`${month}-01T00:00:00+05:30`).lte('created_at',now.toISOString())),
   ]);
   const approvedAt=new Map(approved.map(r=>[r.position_id,r.decided_at]));
   if(total?.error || added?.error)throw total?.error??added?.error;
@@ -68,34 +88,34 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
 
   type MemberRow = { id: string; candidate_id: string; position_id: string; application_id: string | null; stage: Stage; stage_changed_at: string; added_at: string; remark: string | null };
   const [ivs, cards, rawMembers, offers, reviews] = await Promise.all([
-    client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, interviewer_ids, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at"),
-    (async()=>({data:await allRows<{id:string;interview_id:string;panel_user_id:string|null;panel_profile_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))(),
-    (async () => {
-      const rows: MemberRow[] = [];
-      for (let i = 0; i < positionIds.length; i += 100) rows.push(...await allRows<MemberRow>((from, to) =>
+    time("week interviews", client.from("recruitment_interviews").select("id, candidate_id, application_id, position_id, interviewer_ids, round, at, mode, status").eq("organization_id", orgId).gte("at", new Date(weekStart).toISOString()).lt("at", new Date(weekStart + 7 * DAY).toISOString()).neq("status", "cancelled").order("at")),
+    time("open scorecards", (async()=>({data:await allRows<{id:string;interview_id:string;panel_user_id:string|null;panel_profile_id:string|null;panel_name:string|null}>((a,b)=>client.from('recruitment_scorecards').select('id,interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).is('submitted_at',null).order('id').range(a,b)),error:null}))()),
+    time("members", Promise.all(chunk(positionIds, 100).map(batch => allRows<MemberRow>((from, to) =>
         client.from("candidate_position_members").select("id, candidate_id, position_id, application_id, stage, stage_changed_at, added_at, remark")
-          .eq("organization_id", orgId).in("position_id", positionIds.slice(i, i + 100)).is("deleted_at", null).order("id").range(from, to)));
-      return rows;
-    })(),
-    client.from("recruitment_offers").select("id, candidate_id, application_id, position_id, status, current_level, current_approver_id, created_by, approval_submitted_by, level_entered_at, released_at, created_at, joining_date").eq("organization_id", orgId).in("status", includeSpotlight ? ["pending", "released", "accepted"] : ["pending", "released"]).order("created_at", { ascending: false }),
-    screeningReviews(client, orgId),
+          .eq("organization_id", orgId).in("position_id", batch).is("deleted_at", null).order("id").range(from, to)))).then(batches => batches.flat())),
+    time("offers", client.from("recruitment_offers").select("id, candidate_id, application_id, position_id, status, current_level, current_approver_id, created_by, approval_submitted_by, level_entered_at, released_at, created_at, joining_date").eq("organization_id", orgId).in("status", includeSpotlight ? ["pending", "released", "accepted"] : ["pending", "released"]).order("created_at", { ascending: false })),
+    time("screening reviews", screeningReviews(client, orgId)),
   ]);
   if(ivs.error || cards.error || offers.error)throw ivs.error??cards.error??offers.error;
-  const memberRows=await liveEntries(client,orgId,rawMembers);
   const cardRows = cards.data ?? [];
-  const cardInterviews:{id:string;candidate_id:string;application_id:string|null;position_id:string|null;interviewer_ids:string[];round:string|null;at:string;status:InterviewStatus}[]=[];
+  type CardInterview = {id:string;candidate_id:string;application_id:string|null;position_id:string|null;interviewer_ids:string[];round:string|null;at:string;status:InterviewStatus};
   const pendingInterviews=[...new Set(cardRows.map(c=>c.interview_id))];
-  for(let i=0;i<pendingInterviews.length;i+=200){
-    const result=await client.from('recruitment_interviews').select('id,candidate_id,application_id,position_id,interviewer_ids,round,at,status').eq('organization_id',orgId).in('id',pendingInterviews.slice(i,i+200)).or(`at.lt.${now.toISOString()},status.eq.done`);
-    if(result.error)throw result.error;cardInterviews.push(...result.data??[]);
-  }
-  const weekRows = await liveEntries(client,orgId,(ivs.data ?? []) as { id: string; candidate_id: string; application_id:string|null; interviewer_ids:string[]; position_id: string | null; round: string | null; at: string; mode: string | null; status: InterviewStatus }[]);
+  // These four only need the rows loaded above, so they run together.
+  const [memberRows, weekRows, offersInPlay, cardInterviews] = await Promise.all([
+    time("live members", liveEntries(client,orgId,rawMembers)),
+    time("live week", liveEntries(client,orgId,(ivs.data ?? []) as { id: string; candidate_id: string; application_id:string|null; interviewer_ids:string[]; position_id: string | null; round: string | null; at: string; mode: string | null; status: InterviewStatus }[])),
+    time("live offers", liveEntries(client,orgId,(offers.data ?? []) as { id: string; candidate_id: string; application_id:string|null; position_id: string | null; current_level:string|null; current_approver_id:string|null; created_by:string|null; approval_submitted_by:string|null; status: OfferStatus; level_entered_at: string | null; released_at: string | null; created_at: string; joining_date: string | null }[])),
+    time("scorecard interviews", Promise.all(chunk(pendingInterviews, 200).map(async batch => {
+      const result=await client.from('recruitment_interviews').select('id,candidate_id,application_id,position_id,interviewer_ids,round,at,status').eq('organization_id',orgId).in('id',batch).or(`at.lt.${now.toISOString()},status.eq.done`);
+      if(result.error)throw result.error;
+      return (result.data ?? []) as CardInterview[];
+    })).then(batches => batches.flat())),
+  ]);
   const ivRows = weekRows.filter(iv => { const at = Date.parse(iv.at); return at >= start.getTime() && at < end.getTime(); });
   const interviewWeek = Array.from({ length: 7 }, (_, i) => {
     const day = weekStart + i * DAY;
     return { date: new Date(day + 5.5 * 3_600_000).toISOString().slice(0, 10), count: weekRows.filter(iv => Math.floor((Date.parse(iv.at) - day) / DAY) === 0).length };
   });
-  const offersInPlay = await liveEntries(client,orgId,(offers.data ?? []) as { id: string; candidate_id: string; application_id:string|null; position_id: string | null; current_level:string|null; current_approver_id:string|null; created_by:string|null; approval_submitted_by:string|null; status: OfferStatus; level_entered_at: string | null; released_at: string | null; created_at: string; joining_date: string | null }[]);
   const offerRows = offersInPlay.filter(o => o.status !== "accepted");
   const early = memberRows.filter((m) => {
     const s = findStage(stages, m.stage);
@@ -103,41 +123,8 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
       && workingHoursBetween(new Date(m.stage_changed_at), now, config.outreach.holidays) >= config.outreach.deadlines.screening * 24;
   });
 
-  const reviewerNames=await namesOf(client,[...new Set([...weekRows.flatMap(iv=>iv.interviewer_ids),...cardRows.flatMap(card=>card.panel_user_id?[card.panel_user_id]:[])])]);
-  const panel=new Map<string,string[]>();
-  if(weekRows.length){
-    const result=await client.from('recruitment_scorecards').select('interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).in('interview_id',weekRows.map(r=>r.id));
-    if(result.error)throw result.error;
-    for(const card of result.data??[])if(card.panel_name&&weekRows.some(iv=>iv.id===card.interview_id&&iv.interviewer_ids.includes(card.panel_user_id ?? card.panel_profile_id)))panel.set(card.interview_id,[...(panel.get(card.interview_id)??[]),card.panel_name]);
-  }
-  for(const iv of weekRows)if(iv.interviewer_ids.every(id=>reviewerNames.has(id)))panel.set(iv.id,iv.interviewer_ids.map(id=>reviewerNames.get(id)??'Interviewer'));
-  const ids = [...new Set([...ivRows.map((r) => r.candidate_id), ...cardInterviews.map((r) => r.candidate_id), ...early.map((m) => m.candidate_id), ...offersInPlay.map((o) => o.candidate_id)])];
-  const names = new Map<string, string>();
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await client.from("candidates").select("id, full_name").in("id", ids.slice(i, i + 200));
-    for (const p of (data ?? []) as { id: string; full_name: string }[]) names.set(p.id, p.full_name);
-  }
-  const name = (id: string) => names.get(id) ?? "Candidate";
-  const days = (v: string | null) => v ? Math.floor(workingHoursBetween(new Date(v), now, config.outreach.holidays) / 24) : 0;
-  const summarizeOffer = (o: typeof offerRows[number]) => ({
-    id: o.id, candidateName: name(o.candidate_id), positionTitle: o.position_id ? titleOf.get(o.position_id) ?? null : null,
-    status: o.status, days: days(o.status === "pending" ? o.level_entered_at : o.released_at),
-  });
-  const pastInterview = new Map((await liveEntries(client,orgId,cardInterviews)).filter((r) => r.status !== "cancelled" && r.status !== "no_show").map((r) => [r.id, r]));
-
-  const inPipeline = (positionId: string) => memberRows.filter((m) => m.position_id === positionId && findStage(stages, m.stage)?.kind !== "rejected").length;
-  const isRejected = (stage: string) => findStage(stages, stage)?.kind === "rejected";
   const active = memberRows.filter(m => findStage(stages, m.stage)?.kind === "progress");
-  const recentDays = (dates: string[]) => {
-    const buckets = new Array<number>(7).fill(0);
-    for (const date of dates) {
-      const i = Math.floor((+new Date(date) - start.getTime()) / DAY) + 6;
-      if (i >= 0 && i < buckets.length) buckets[i]++;
-    }
-    return buckets;
-  };
-  let spotlight: RecruitmentDashboard["spotlight"];
-  if (includeSpotlight) {
+  const loadSpotlight = async (): Promise<RecruitmentDashboard["spotlight"]> => {
     // shortcut: show 12 recent applications, add paginated scoring if the hub needs a full ranking.
     const recent = active.filter(m => m.application_id).sort((a, b) => +new Date(b.stage_changed_at) - +new Date(a.stage_changed_at) || a.candidate_id.localeCompare(b.candidate_id));
     const seen = new Set<string>();
@@ -152,7 +139,7 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     ]);
     const byPosition = new Map(scores);
     const byApplication = new Map(records.filter(r => !r.deleted_at).map(r => [r.id, toRecord(r)]));
-    spotlight = selected.flatMap(m => {
+    return selected.flatMap(m => {
       const record = byApplication.get(m.application_id!);
       const position = byId.get(m.position_id);
       if (!record || !position) return [];
@@ -162,7 +149,48 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
         stageChangedAt: m.stage_changed_at, stageChangedByName: null, addedAt: m.added_at, remark: m.remark, record: null, score,
       } }];
     }).sort((a, b) => (b.member.score?.overall ?? -1) - (a.member.score?.overall ?? -1));
+  };
+  const ids = [...new Set([...ivRows.map((r) => r.candidate_id), ...cardInterviews.map((r) => r.candidate_id), ...early.map((m) => m.candidate_id), ...offersInPlay.map((o) => o.candidate_id)])];
+  // None of these depend on each other, so they run together.
+  const [reviewerNames, panelCards, nameBatches, liveCardInterviews, sources, spotlight] = await Promise.all([
+    time("reviewer names", namesOf(client,[...new Set([...weekRows.flatMap(iv=>iv.interviewer_ids),...cardRows.flatMap(card=>card.panel_user_id?[card.panel_user_id]:[])])])),
+    weekRows.length ? time("week panel", client.from('recruitment_scorecards').select('interview_id,panel_user_id,panel_profile_id,panel_name').eq('organization_id',orgId).in('interview_id',weekRows.map(r=>r.id))) : Promise.resolve(null),
+    time("candidate names", Promise.all(chunk(ids, 200).map(async batch => {
+      const { data } = await client.from("candidates").select("id, full_name").in("id", batch);
+      return (data ?? []) as { id: string; full_name: string }[];
+    }))),
+    time("live scorecard interviews", liveEntries(client,orgId,cardInterviews)),
+    workOnly ? Promise.resolve([]) : time("sources", pipelineSources(client, orgId, [...new Set(memberRows.map(m => m.candidate_id))])).catch(error => {
+      console.error("[candidates] dashboard sources failed", error);
+      return [];
+    }),
+    includeSpotlight ? time("spotlight", loadSpotlight()) : Promise.resolve(undefined),
+  ]);
+  const panel=new Map<string,string[]>();
+  if(panelCards){
+    if(panelCards.error)throw panelCards.error;
+    for(const card of panelCards.data??[])if(card.panel_name&&weekRows.some(iv=>iv.id===card.interview_id&&iv.interviewer_ids.includes(card.panel_user_id ?? card.panel_profile_id)))panel.set(card.interview_id,[...(panel.get(card.interview_id)??[]),card.panel_name]);
   }
+  for(const iv of weekRows)if(iv.interviewer_ids.every(id=>reviewerNames.has(id)))panel.set(iv.id,iv.interviewer_ids.map(id=>reviewerNames.get(id)??'Interviewer'));
+  const names = new Map<string, string>(nameBatches.flat().map(p => [p.id, p.full_name]));
+  const name = (id: string) => names.get(id) ?? "Candidate";
+  const days = (v: string | null) => v ? Math.floor(workingHoursBetween(new Date(v), now, config.outreach.holidays) / 24) : 0;
+  const summarizeOffer = (o: typeof offerRows[number]) => ({
+    id: o.id, candidateName: name(o.candidate_id), positionTitle: o.position_id ? titleOf.get(o.position_id) ?? null : null,
+    status: o.status, days: days(o.status === "pending" ? o.level_entered_at : o.released_at),
+  });
+  const pastInterview = new Map(liveCardInterviews.filter((r) => r.status !== "cancelled" && r.status !== "no_show").map((r) => [r.id, r]));
+
+  const inPipeline = (positionId: string) => memberRows.filter((m) => m.position_id === positionId && findStage(stages, m.stage)?.kind !== "rejected").length;
+  const isRejected = (stage: string) => findStage(stages, stage)?.kind === "rejected";
+  const recentDays = (dates: string[]) => {
+    const buckets = new Array<number>(7).fill(0);
+    for (const date of dates) {
+      const i = Math.floor((+new Date(date) - start.getTime()) / DAY) + 6;
+      if (i >= 0 && i < buckets.length) buckets[i]++;
+    }
+    return buckets;
+  };
   const roles = positions.filter(p=>approvedAt.has(p.id)).map((p) => {
     const n = inPipeline(p.id);
     const daysOpen = workingDaysBetween(new Date(approvedAt.get(p.id)!), now, config.outreach.holidays);
@@ -179,21 +207,13 @@ export async function recruitmentDashboard(client: SupabaseClient, orgId: string
     rejected: memberRows.filter((m) => c.stages.some((s) => s.key === m.stage && s.kind === "rejected")).length,
   }));
 
-  const [sources, report, mail] = await Promise.all([
-    workOnly ? [] : pipelineSources(client, orgId, [...new Set(memberRows.map(m => m.candidate_id))]).catch(error => {
-      console.error("[candidates] dashboard sources failed", error);
-      return [];
-    }),
-    workOnly ? undefined : recruitmentReport(client, orgId, new Date(+now - 90 * DAY), now).catch(error => {
-      console.error("[candidates] dashboard metrics failed", error);
-      return undefined;
-    }),
-    emailAlerts(client, orgId, now).catch(error => {
-      if (workOnly) throw error;
-      console.error("[candidates] dashboard email alerts failed", error);
-      return [];
-    }),
-  ]);
+  const [report, mailResult] = await Promise.all([reportWork, mailWork]);
+  if ("error" in mailResult) {
+    if (workOnly) throw mailResult.error;
+    console.error("[candidates] dashboard email alerts failed", mailResult.error);
+  }
+  const mail = "value" in mailResult ? mailResult.value : [];
+  if (timings) timings.total = Date.now() - startedAt;
 
   const dashboard:RecruitmentDashboard = {
     database:workOnly?undefined:{total:total?.count??0,addedThisMonth:added?.count??0},
@@ -290,11 +310,15 @@ export async function interviewsBetween(client: SupabaseClient, orgId: string, f
  */
 async function pipelineSources(client: SupabaseClient, orgId: string, candidateIds: string[]): Promise<RecruitmentDashboard["sources"]> {
   const newest = new Map<string, { source: string; at: string }>();
-  for (let i = 0; i < candidateIds.length; i += 200) {
+  // The batches run together; their rows are read back in batch order, so ties resolve as before.
+  const batches = await Promise.all(chunk(candidateIds, 200).map(async batch => {
     const { data, error } = await client.from("candidate_records").select("candidate_id, candidate_source, updated_at")
-      .eq("organization_id", orgId).in("candidate_id", candidateIds.slice(i, i + 200)).is("deleted_at", null);
+      .eq("organization_id", orgId).in("candidate_id", batch).is("deleted_at", null);
     if (error) throw error;
-    for (const r of (data ?? []) as { candidate_id: string; candidate_source: string | null; updated_at: string }[]) {
+    return (data ?? []) as { candidate_id: string; candidate_source: string | null; updated_at: string }[];
+  }));
+  for (const rows of batches) {
+    for (const r of rows) {
       const seen = newest.get(r.candidate_id);
       if (!seen || r.updated_at > seen.at) newest.set(r.candidate_id, { source: r.candidate_source?.trim() || "Not recorded", at: r.updated_at });
     }
