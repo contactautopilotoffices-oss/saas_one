@@ -536,10 +536,10 @@ export async function GET(request: NextRequest) {
             }
         });
 
-        // Detector D: Rapid Duplicate Enqueues to Same Phone
+        // Detector D: Rapid Duplicate Enqueues to Same Phone (scoped by entity_id so distinct tickets/bookings aren't flagged)
         const phoneTemplateMap = new Map<string, typeof queueRows>();
         queueRows.forEach(r => {
-            const key = `${r.phone}__${r.template_name || r.event_type}`;
+            const key = `${r.phone}__${r.template_name || r.event_type}__${r.entity_id || ''}`;
             if (!phoneTemplateMap.has(key)) phoneTemplateMap.set(key, []);
             phoneTemplateMap.get(key)!.push(r);
         });
