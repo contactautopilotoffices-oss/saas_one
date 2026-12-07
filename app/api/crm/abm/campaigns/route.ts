@@ -199,7 +199,9 @@ export async function POST(request: NextRequest) {
     }
 
     // A CSV costs no Oppora credits: nothing is discovered or enriched.
-    const estimate = csvLeads ? null : estimateCredits(sizing.value, sizing.max);
+    // Emails are opt-in: they cost credits and the sequence never sends one.
+    const fetchEmails = body.fetch_emails === true;
+    const estimate = csvLeads ? null : estimateCredits(sizing.value, sizing.max, { emails: fetchEmails });
 
     const { data, error } = await supabaseAdmin
         .from('abm_campaign_requests')
@@ -219,7 +221,7 @@ export async function POST(request: NextRequest) {
             outreach_min: sizing.min,
             outreach_max: sizing.max,
             estimated_credits: estimate?.credits ?? (csvLeads ? 0 : null),
-            estimate_basis: csvLeads ? null : CREDIT_ASSUMPTIONS,
+            estimate_basis: csvLeads ? null : { ...CREDIT_ASSUMPTIONS, options: { fetch_emails: fetchEmails } },
             status: 'queued',
         })
         // Same reason as the GET: never echo the csv_leads blob back.

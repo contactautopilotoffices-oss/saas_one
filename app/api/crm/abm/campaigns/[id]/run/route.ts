@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { isMissingTableError } from '@/backend/lib/crm/abmClient';
 import { runScenario, abmIntakeScenarioId, isMakeConfigured, abmIntakeWebhook, postToWebhook } from '@/backend/lib/crm/makeClient';
-import { discoverLeads, enrichPhones } from '@/backend/lib/crm/opporaDiscovery';
+import { discoverLeads, enrichPhones, enrichEmails } from '@/backend/lib/crm/opporaDiscovery';
 import { isOpporaConfigured } from '@/backend/lib/crm/opporaClient';
 import { enrolInLinkedinSequence, type LinkedinEnrolment } from '@/backend/lib/crm/opporaLinkedin';
 import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
@@ -55,7 +55,7 @@ export async function POST(
     // Read the request, scoped to this org so one org cannot run another's.
     const { data: req, error: readErr } = await supabaseAdmin
         .from('abm_campaign_requests')
-        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status, outreach_max, intent')
+        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status, outreach_max, intent, estimate_basis')
         .eq('id', id)
         .eq('organization_id', access.organizationId)
         .maybeSingle();
@@ -87,6 +87,7 @@ export async function POST(
         found?: number;
         phones_found?: number;
         phones_pending?: number;
+        emails_found?: number;
         creditsCharged?: number;
         creditsRemaining?: number;
     } | null = null;
@@ -96,6 +97,15 @@ export async function POST(
         if (leads.length === 0) {
             return NextResponse.json({ error: 'That request has no leads attached' }, { status: 409 });
         }
+    } else if (Array.isArray(req.csv_leads) && (req.csv_leads as CsvLead[]).length > 0) {
+        // A requeued run whose first attempt already paid for discovery: the
+        // leads were stored at that moment precisely so a retry would not
+        // charge Oppora a second time for the same people. Reuse them.
+        leads = req.csv_leads as CsvLead[];
+        await supabaseAdmin
+            .from('abm_campaign_requests')
+            .update({ status: 'sourcing', started_at: new Date().toISOString(), status_detail: `Reusing ${leads.length} leads already found and paid for` })
+            .eq('id', req.id);
     } else {
         if (!isOpporaConfigured()) {
             return NextResponse.json(
@@ -133,7 +143,18 @@ export async function POST(
         const enriched = await enrichPhones(found.leads, found.leads.length);
         leads = enriched.leads;
 
+        // Emails only when the launch form asked for them: charged per
+        // address found, and the sequence never sends one.
+        const basis = req.estimate_basis as { options?: { fetch_emails?: boolean } } | null;
+        let emailsFound: number | undefined;
+        if (basis?.options?.fetch_emails) {
+            const withEmails = await enrichEmails(leads, leads.length);
+            leads = withEmails.leads;
+            emailsFound = withEmails.found;
+        }
+
         discovery = {
+            ...(emailsFound !== undefined ? { emails_found: emailsFound } : {}),
             phones_found: enriched.found,
             phones_pending: enriched.pending,
             found: found.found,

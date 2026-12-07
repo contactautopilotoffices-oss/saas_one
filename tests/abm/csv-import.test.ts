@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
     normaliseCsvRows,
     estimateCredits,
+    phoneKey,
     findBand,
     resolveBand,
     csvTemplate,
@@ -458,4 +459,40 @@ test('ABM joins the shared inbound webhook rather than asking for a second one',
     assert.ok(/from\('abm_leads'\)[\s\S]*\.eq\('phone'/.test(claim), 'the number is looked up before anything is written');
     assert.ok(claim.includes("is('stopped_at', null)"), 'a stopped lead is not claimed');
     assert.equal((claim.match(/return \{ handled: false \}/g) || []).length >= 4, true, 'anything unmatched falls through untouched');
+});
+
+/**
+ * Emails are opt-in. The run never fetched them, yet the old estimate charged
+ * for them on every campaign; and the sequence sends on WhatsApp and
+ * LinkedIn only, so a found address is credits spent on an unused column.
+ */
+test('the estimate charges for emails only when they were asked for', () => {
+    const off = estimateCredits('1-35');
+    const on = estimateCredits('1-35', null, { emails: true });
+    assert.ok(off && on);
+    assert.ok(!off.breakdown.some((r) => /email/i.test(r.label)), 'no email line by default');
+    assert.ok(on.breakdown.some((r) => /email/i.test(r.label)), 'the line appears when opted in');
+    assert.ok(on.credits > off.credits, 'opting in costs more');
+    assert.equal(
+        off.breakdown.reduce((n, r) => n + r.credits, 0), off.credits,
+        'the breakdown still adds up without it'
+    );
+});
+
+test('the run only looks up emails when the stored request asked for it', () => {
+    const run = src('app/api/crm/abm/campaigns/[id]/run/route.ts');
+    assert.ok(/basis\?\.options\?\.fetch_emails/.test(run), 'read from estimate_basis.options');
+    assert.ok(run.indexOf('enrichPhones(') < run.indexOf('enrichEmails('), 'phones are never conditional on the email choice');
+});
+
+/**
+ * The run detail page matches stored contacts to live leads by phone key.
+ */
+test('phoneKey reduces every spelling of a number to the stored form', () => {
+    assert.equal(phoneKey('98123 45670'), '919812345670');
+    assert.equal(phoneKey('09812345670'), '919812345670');
+    assert.equal(phoneKey('+91 9812345670'), '919812345670');
+    assert.equal(phoneKey('919812345670'), '919812345670');
+    assert.equal(phoneKey('12345'), '', 'too short to be a match key');
+    assert.equal(phoneKey(null), '');
 });
