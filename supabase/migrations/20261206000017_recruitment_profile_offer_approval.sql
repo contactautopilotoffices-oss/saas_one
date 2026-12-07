@@ -1,6 +1,6 @@
 begin;
 
-create function recruitment_prepare_profile_offer(p_org uuid,p_member uuid,p_latest uuid,p_by uuid,p_name text,
+create or replace function recruitment_prepare_profile_offer(p_org uuid,p_member uuid,p_latest uuid,p_by uuid,p_name text,
  p_draft uuid,p_amount numeric,p_letter text,p_joining date,p_hr uuid)
 returns jsonb language plpgsql set search_path=public as $$
 declare m candidate_position_members%rowtype; a recruitment_candidate_approvals%rowtype;
@@ -55,21 +55,22 @@ do $$
 declare def text:=pg_get_functiondef('recruitment_candidate_step(uuid,uuid,uuid,text,uuid,text,jsonb)'::regprocedure);
  start_at integer:=strpos(def,'  elsif p_action=''loi'''); end_at integer;
 begin
+ if start_at=0 and strpos(def,'''loi''')=0 then return; end if;
  end_at:=strpos(substr(def,start_at),'  else raise exception using errcode=''P4201'', message=''This action is unavailable');
  if start_at=0 or end_at=0 then raise exception 'Cannot locate the old LOI approval path'; end if;
  execute substr(def,1,start_at-1)||substr(def,start_at+end_at-1);
 end $$;
 
-create function recruitment_invalidate_profile_offer() returns trigger language plpgsql set search_path=public as $$
+create or replace function recruitment_invalidate_profile_offer() returns trigger language plpgsql set search_path=public as $$
 begin
  update recruitment_offers set profile_approved_revision=null,approval_revision=approval_revision+1 where candidate_approval_id=new.id
    and status in ('pending','approved','rejected');
  return new;
 end $$;
-create trigger recruitment_salary_changed after update of details on recruitment_candidate_approvals for each row
+create or replace trigger recruitment_salary_changed after update of details on recruitment_candidate_approvals for each row
  when ((new.details#>'{_salaryDraft,lines}') is distinct from (old.details#>'{_salaryDraft,lines}')) execute function recruitment_invalidate_profile_offer();
 
-create function recruitment_require_offer_revision() returns trigger language plpgsql set search_path=public as $$
+create or replace function recruitment_require_offer_revision() returns trigger language plpgsql set search_path=public as $$
 begin
  if old.status<>'approved' or new.profile_approved_revision is distinct from new.approval_revision
    or (not new.needs_director and exists(select from recruitment_requisitions where organization_id=new.organization_id and position_id=new.position_id
@@ -78,7 +79,7 @@ begin
  end if;
  return new;
 end $$;
-create trigger recruitment_profile_offer_revision before update on recruitment_offers for each row when
+create or replace trigger recruitment_profile_offer_revision before update on recruitment_offers for each row when
  (new.candidate_approval_id is not null and ((new.letter_release_started_at is not null and old.letter_release_started_at is distinct from new.letter_release_started_at)
  or (new.status='released' and old.status is distinct from new.status))) execute function recruitment_require_offer_revision();
 notify pgrst,'reload schema';

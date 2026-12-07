@@ -455,8 +455,9 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await preview.getByText('Dear Candidate, these are the edited terms.', { exact: true }).waitFor();
             await letterForm.getByRole('checkbox', { name: 'Email', exact: true }).uncheck();
             await letterForm.getByRole('checkbox', { name: 'WhatsApp', exact: true }).check();
-            await letterForm.getByRole('button', { name: 'Submit offer for approval', exact: true }).click();
+            await letterForm.getByRole('button', { name: 'Send LOI or request approval', exact: true }).click();
             await summary.getByText('Waiting for offer approval.', {exact:false}).waitFor();
+            assert.equal(saved.allowDirect, true);
             approval.loi = {status:'approved'};
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await summary.getByRole('button', { name: 'Preview LOI and annexure', exact: true }).click();
