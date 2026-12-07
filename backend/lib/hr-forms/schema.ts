@@ -1,0 +1,65 @@
+import { z } from 'zod';
+
+export const kinds = ['short', 'paragraph', 'choice', 'checkbox', 'dropdown', 'scale', 'date'] as const;
+export const labels = {
+  short: 'Short answer', paragraph: 'Long answer', choice: 'Multiple choice', checkbox: 'Checkboxes',
+  dropdown: 'Dropdown', scale: 'Linear scale', date: 'Date',
+};
+export const isChoice = (kind: string) => ['choice', 'checkbox', 'dropdown'].includes(kind);
+const questionSchema = z.object({
+  id: z.uuid(), label: z.string().trim().min(1, 'Enter a question.').max(300),
+  kind: z.enum(kinds), required: z.boolean(),
+  options: z.array(z.string().trim().min(1, 'Enter each option.').max(160)).max(50),
+  scaleMax: z.number().int().min(2).max(10),
+  lowLabel: z.string().trim().max(80), highLabel: z.string().trim().max(80),
+}).strict().refine(q => !isChoice(q.kind) || (q.options.length >= 2 && new Set(q.options).size === q.options.length),
+  'Choice questions need at least two different options and no duplicates.');
+export const definition = z.object({
+  title: z.string().trim().min(1, 'Enter a form title.').max(180), description: z.string().trim().max(3000),
+  questions: z.array(questionSchema).min(1, 'Add a question.').max(60)
+    .refine(qs => new Set(qs.map(q => q.id)).size === qs.length, 'Duplicate question ID.'),
+});
+export type Question = z.infer<typeof questionSchema>;
+export type Definition = z.infer<typeof definition>;
+export type Answers = Record<string, string | string[]>;
+export type PublicForm = Definition & { version: number };
+export type FormRow = { id: string; title: string; status: 'draft' | 'open' | 'closed'; response_count: number; updated_at: string };
+export type Breakdown = { question: Question; counts: Record<string, number>; answered: number };
+export type FormResponse = { number: number; submitted_at: string; questions: Question[]; answers: Answers };
+export type Evidence = { number: number; question: string; text: string };
+export type Overview = { summary: string; themes: { title: string; sources: Evidence[] }[]; through: number; sampled: number; at: string };
+export type ManagedForm = PublicForm & FormRow & { share_token: string; overview: Overview | null };
+export type Detail = { form: ManagedForm; responses: FormResponse[]; breakdowns: Breakdown[] };
+export const PAGE_SIZE = 10;
+
+export function newQuestion(): Question {
+  return { id: crypto.randomUUID(), label: '', kind: 'short', required: false, options: [],
+    scaleMax: 5, lowLabel: '', highLabel: '' };
+}
+export function optionsFor(q: Question) {
+  return q.kind === 'scale' ? Array.from({ length: q.scaleMax }, (_, i) => String(i + 1)) : q.options;
+}
+export const answerBody = z.record(z.uuid(), z.union([z.string().max(4000), z.array(z.string().max(160)).max(50)]));
+export function validateAnswers(questions: Question[], input: Answers): Answers {
+  if (Object.keys(input).some(id => !questions.some(q => q.id === id))) throw Error('An answer refers to an unknown question.');
+  const answers: Answers = {};
+  for (const q of questions) {
+    const value = input[q.id];
+    if (value == null || (typeof value === 'string' ? !value.trim() : !value.length)) {
+      if (q.required) throw Error('Please answer “' + q.label + '”.');
+      continue;
+    }
+    let valid: boolean;
+    if (q.kind === 'checkbox') {
+      valid = Array.isArray(value) && new Set(value).size === value.length && value.every(v => q.options.includes(v));
+    } else {
+      valid = typeof value === 'string' && (
+        isChoice(q.kind) || q.kind === 'scale' ? optionsFor(q).includes(value)
+        : q.kind === 'date' ? z.iso.date().safeParse(value).success
+        : value.length <= (q.kind === 'short' ? 500 : 4000));
+    }
+    if (!valid) throw Error('Check your answer to “' + q.label + '”.');
+    answers[q.id] = typeof value === 'string' ? value.trim() : value;
+  }
+  return answers;
+}

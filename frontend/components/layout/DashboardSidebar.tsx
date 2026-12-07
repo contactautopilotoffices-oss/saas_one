@@ -110,6 +110,7 @@ export default function DashboardSidebar({
                 { label: 'Task Manager', href: '/hr-tickets?tab=tasks', icon: ClipboardList, domain: 'tickets' as const, group: 'work' },
                 // Owner 2026-10-29: the HR team's own Meeting Assistant (separate from Tech's and the Super Admin's)
                 { label: 'Meeting Assistant', href: '/hr-tickets?tab=meeting_assistant', icon: Mic, domain: 'tickets' as const, group: 'work' },
+                { label: 'Forms', href: '/hr-forms', icon: ClipboardList, domain: 'tickets' as const, group: 'work' },
                 { label: 'Assessments', href: '/hr-tickets?tab=assessments', icon: ClipboardCheck, domain: 'tickets' as const, group: 'people' },
                 // Owner 2026-11-07: Candidate Search (sourcing sheets, filters, resumes) for every HR login, marked beta
                 // The badge (phase 3) reminds this laptop when its resumes have not been uploaded for a week.
