@@ -10,6 +10,7 @@ import {
   sealVerificationReport,
 } from '@/backend/lib/candidates/onboarding-documents';
 import { onboardingInput } from '@/backend/lib/candidates/onboarding';
+import { sendDueOnboardingMail } from '@/backend/lib/candidates/onboarding-document-mail';
 import { escapeReviewText } from '@/backend/lib/candidates/review-page';
 import { withWorkspaceChoices, workflowCsv, workflowInput, workflowRpc } from '@/backend/lib/candidates/onboarding-workflow';
 import { errorResponse, rateLimited } from '../../candidates/_lib/auth';
@@ -41,6 +42,8 @@ async function handle(request: Request) {
   const db = getCandidatesAdmin(), base = { p_org: org, p_actor: caller.userId };
   const rpc = (name: string, args: Record<string, unknown> = {}) =>
     workflowRpc(db, name, { ...base, ...args });
+  // Send the emails an action created before answering, so the case shows them as sent; a failed one is retried by the cron.
+  const sendNow = () => sendDueOnboardingMail(db, 8, 12_000).catch(() => undefined);
   try {
     if (request.method === 'PATCH' || request.method === 'DELETE') {
       const entry = params.get('history');
@@ -176,6 +179,7 @@ async function handle(request: Request) {
         p_revision: revision,
         p_input: { action: 'verification', outcome: outcome.data, report },
       });
+      await sendNow();
       return Response.json({ ok: true }, { headers });
     }
     let json: unknown;
@@ -218,6 +222,7 @@ async function handle(request: Request) {
           throw error;
         },
       );
+    await sendNow();
     return Response.json({ result: data }, { headers });
   } catch (error) {
     return errorResponse(error, 'Unable to complete this onboarding request.');

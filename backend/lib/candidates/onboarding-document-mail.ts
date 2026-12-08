@@ -6,6 +6,7 @@ import { documentInvite } from "./onboarding-documents";
 import { escapeReviewText } from "./review-page";
 import { channelEnabled } from "./hrms-notifications";
 import { loadRecruitmentConfig } from "./requisitions";
+import { deliverWorkflowNotice } from "./onboarding-workflow";
 
 export async function deliverDocumentMail(db: SupabaseClient, send = companyEmail) {
   const {data:job,error} = await db.rpc("mh2_claim_document_mail",{});
@@ -36,4 +37,19 @@ export async function deliverDocumentMail(db: SupabaseClient, send = companyEmai
     if (result.error) throw result.error;
   }
   return outcome;
+}
+
+// Sends what is due in both onboarding outboxes; anything left or failed stays queued for the cron.
+export async function sendDueOnboardingMail(db: SupabaseClient, rounds: number, ms: number) {
+  const deadline = Date.now()+ms;
+  let sent = 0, failed = 0;
+  for (let i=0; i<rounds && Date.now()<deadline; i++) {
+    const jobs=await Promise.allSettled([deliverDocumentMail(db),deliverWorkflowNotice(db)]);
+    for(const job of jobs) {
+      if(job.status==="rejected" || job.value==="deferred") failed++;
+      else if(job.value==="sent") sent++;
+    }
+    if(jobs.every(j=>j.status==="rejected" || j.value==="empty")) break;
+  }
+  return { sent, failed };
 }
