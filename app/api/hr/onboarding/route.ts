@@ -43,7 +43,7 @@ async function handle(request: Request) {
   const rpc = (name: string, args: Record<string, unknown> = {}) =>
     workflowRpc(db, name, { ...base, ...args });
   // Send the emails an action created before answering, so the case shows them as sent; a failed one is retried by the cron.
-  const sendNow = () => sendDueOnboardingMail(db, 8, 12_000).catch(() => undefined);
+  const sendNow = () => sendDueOnboardingMail(db, 50, 12_000).catch(() => undefined);
   try {
     if (request.method === 'PATCH' || request.method === 'DELETE') {
       const entry = params.get('history');
@@ -159,6 +159,15 @@ async function handle(request: Request) {
       }
       const offset = Number(params.get('offset') || 0);
       if (!Number.isSafeInteger(offset) || offset < 0) return invalid('Invalid page.');
+      if (id && params.has('setup')) return Response.json(await rpc('mh2_setup_detail', { p_case: id }), { headers });
+      const tab = params.get('board');
+      if (tab) {
+        return Response.json(await rpc('mh2_board', {
+          p_tab: tab,
+          p_search: (params.get('search') || '').slice(0, 160),
+          p_offset: offset,
+        }), { headers });
+      }
       return Response.json(
         id ? await rpc('mh2_detail', { p_id: id }) : await withWorkspaceChoices(db, org!, await rpc('mh2_workspace', {
           p_search: (params.get('search') || '').slice(0, 160),
@@ -203,7 +212,15 @@ async function handle(request: Request) {
       );
     }
     const p = body.data;
-    const data = p.kind === 'link'
+    const data = p.kind === 'setup'
+      ? await rpc('mh2_setup_case', { p_case: p.id, p_revision: p.revision, p_input: p.input })
+      : p.kind === 'remind'
+      ? p.item
+        ? await rpc('mh2_document_reminder', { p_case: p.id, p_item: p.item })
+        : await rpc('mh2_asset_reminder', { p_case: p.id })
+      : p.kind === 'activation'
+      ? await rpc('mh2_activation_email', { p_case: p.id })
+      : p.kind === 'link'
       ? await rpc('mh2_member_case_link', { p_case: p.id, p_candidate: p.candidate, p_reason: p.reason })
       : p.kind === 'config'
       ? await rpc('mh2_configure', { p_input: p.setting })
