@@ -826,6 +826,15 @@ export default function ConsolidatedOverview({
                                 { value: 'all', label: 'All request dates' },
                                 { value: 'month', label: 'This month' },
                                 { value: 'last_month', label: 'Last month' },
+                                ...Array.from({ length: 6 }, (_, i) => {
+                                    const now = new Date();
+                                    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+                                    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                                    return {
+                                        value: `ym_${ym}`,
+                                        label: d.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+                                    };
+                                }),
                                 { value: '7days', label: 'Last 7 days' },
                                 { value: '30days', label: 'Last 30 days' },
                                 { value: 'custom', label: 'Custom range' }
@@ -833,7 +842,13 @@ export default function ConsolidatedOverview({
                             onChange={value => {
                                 setAttention(null);
                                 setPeriod(value);
-                                if (value !== 'custom') {
+                                if (value.startsWith('ym_')) {
+                                    const [y, m] = value.slice(3).split('-').map(Number);
+                                    const first = `${y}-${String(m).padStart(2, '0')}-01`;
+                                    const lastDay = new Date(y, m, 0).getDate();
+                                    setFrom(first);
+                                    setTo(`${y}-${String(m).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`);
+                                } else if (value !== 'custom') {
                                     const dates = periodDates(value);
                                     setFrom(dates.from);
                                     setTo(dates.to);

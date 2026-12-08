@@ -43,6 +43,18 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const [selected, setSelected] = useState<string[]>([]); const [amounts, setAmounts] = useState<Record<string, string>>({}); const [message, setMessage] = useState(''); const [page, setPage] = useState(1); const [pages, setPages] = useState(1); const [revision, setRevision] = useState(0);
     const [searchQuery, setSearchQuery] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
+    const [monthFilter, setMonthFilter] = useState('all');
+    const monthOptions = useMemo(() => {
+        const out: { value: string; label: string }[] = [];
+        const d = new Date();
+        for (let i = 0; i < 12; i++) {
+            const cur = new Date(d.getFullYear(), d.getMonth() - i, 1);
+            const val = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
+            const label = cur.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+            out.push({ value: val, label });
+        }
+        return out;
+    }, []);
     useEffect(() => {
         const t = setTimeout(() => { setDebouncedSearch(searchQuery.trim()); }, 250);
         return () => clearTimeout(t);
@@ -52,7 +64,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const [loading,setLoading]=useState(true);const [contextLoading,setContextLoading]=useState(true);const [contextError,setContextError]=useState('');const [requestError,setRequestError]=useState('');const [requestsOrg,setRequestsOrg]=useState('');
     const contextSequence=useRef(0);const requestSequence=useRef(0);const lastMutationAt=useRef(0);
     const loadContext=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++contextSequence.current;if(!silent)setContextLoading(true);setContextError('');try{const data=await pcFetch<Context>(`/api/petty-cash/context?org_id=${orgId}`,{signal});if(!signal?.aborted&&sequence===contextSequence.current)setContext(data);}catch(reason){if(!signal?.aborted&&sequence===contextSequence.current&&!silent){setContext(undefined);setContextError(reason instanceof Error?reason.message:'Could not load wallet and permissions');}}finally{if(!signal?.aborted&&sequence===contextSequence.current&&!silent)setContextLoading(false);}},[orgId]);
-    const loadRequests=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}if(!silent)setLoading(true);try{const searchParam=debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:'';const data=await pcFetch<{requests:PettyCashRequest[];pagination:{total_pages:number}}>(`/api/petty-cash?org_id=${orgId}&tab=${tab}&page=${page}${searchParam}`,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current&&!silent){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current&&!silent)setLoading(false);}},[orgId,tab,page,debouncedSearch,Boolean(context)]);
+    const loadRequests=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}if(!silent)setLoading(true);try{const searchParam=debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:'';const monthParam=monthFilter!=='all'?`&month=${encodeURIComponent(monthFilter)}`:'';const data=await pcFetch<{requests:PettyCashRequest[];pagination:{total_pages:number}}>(`/api/petty-cash?org_id=${orgId}&tab=${tab}&page=${page}${searchParam}${monthParam}`,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current&&!silent){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current&&!silent)setLoading(false);}},[orgId,tab,page,debouncedSearch,monthFilter,Boolean(context)]);
     useEffect(()=>{const controller=new AbortController();setContext(undefined);setError('');setRequests([]);setRequestsOrg('');setSelected([]);setTab(null);setPage(1);void loadContext(controller.signal);return()=>{controller.abort();contextSequence.current++;};},[loadContext]);
     useEffect(()=>{const controller=new AbortController();void loadRequests(controller.signal);return()=>{controller.abort();requestSequence.current++;};},[loadRequests]);
     const refresh=useCallback(async(silent = false)=>{setError('');if(silent)lastMutationAt.current=Date.now();await Promise.all([loadContext(undefined,silent),loadRequests(undefined,silent)]);if(!silent)setRevision(n=>n+1);},[loadContext,loadRequests]);
@@ -226,29 +238,51 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                 </div>}
                 {message && <p role="status" className="pc-success"><CheckCircle2 size={18} />{message}</p>}
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="relative flex-1 min-w-[240px] max-w-md">
-                        <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-                        <input
-                            type="search"
-                            value={searchQuery}
-                            onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
-                            placeholder="Search request #, requester, property, or purpose..."
-                            aria-label="Search petty cash requests"
-                            className="pc-input !pl-9 !pr-8 text-xs font-medium"
-                        />
-                        {searchQuery && (
+                    <div className="flex flex-wrap items-center gap-2.5 flex-1">
+                        <div className="relative flex-1 min-w-[220px] max-w-md">
+                            <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                            <input
+                                type="search"
+                                value={searchQuery}
+                                onChange={e => { setSearchQuery(e.target.value); setPage(1); }}
+                                placeholder="Search request #, requester, property, or purpose..."
+                                aria-label="Search petty cash requests"
+                                className="pc-input !pl-9 !pr-8 text-xs font-medium"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    aria-label="Clear search"
+                                    onClick={() => { setSearchQuery(''); setPage(1); }}
+                                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                >
+                                    <X size={14} />
+                                </button>
+                            )}
+                        </div>
+                        <select
+                            aria-label="Filter by month"
+                            value={monthFilter}
+                            onChange={e => { setMonthFilter(e.target.value); setPage(1); }}
+                            className="pc-input !w-auto min-w-[160px] text-xs font-bold cursor-pointer"
+                        >
+                            <option value="all">All Months</option>
+                            {monthOptions.map(m => (
+                                <option key={m.value} value={m.value}>{m.label}</option>
+                            ))}
+                        </select>
+                        {monthFilter !== 'all' && (
                             <button
                                 type="button"
-                                aria-label="Clear search"
-                                onClick={() => { setSearchQuery(''); setPage(1); }}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                                onClick={() => { setMonthFilter('all'); setPage(1); }}
+                                className="text-xs font-bold text-rose-600 hover:underline cursor-pointer"
                             >
-                                <X size={14} />
+                                Clear
                             </button>
                         )}
                     </div>
                     <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        {visibleRequests.length} {visibleRequests.length === 1 ? 'request' : 'requests'}{searchQuery ? ' matching filter' : ''}
+                        {visibleRequests.length} {visibleRequests.length === 1 ? 'request' : 'requests'}{(searchQuery || monthFilter !== 'all') ? ' matching filter' : ''}
                     </span>
                 </div>
                 <div className="pc-table-wrap rounded-2xl border border-slate-200/80 dark:border-[#30363d] bg-white dark:bg-[#161b22] shadow-sm overflow-hidden" aria-busy={loading}>

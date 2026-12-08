@@ -511,7 +511,7 @@ export default function WorkflowRequestDetail({
                     </div>
 
                     {/* Financial KPI Summary Cards */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                         <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
                             <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block mb-1">
                                 Requested
@@ -543,6 +543,18 @@ export default function WorkflowRequestDetail({
                             </strong>
                             <span className="text-[11px] text-slate-400 mt-1 block truncate">
                                 {r?.paid_mode ? `${r.paid_mode} • ${pettyCashDate(r.payment_date || r.paid_at)}` : 'Pending payment'}
+                            </span>
+                        </div>
+
+                        <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
+                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500 block mb-1">
+                                Spent
+                            </span>
+                            <strong className="block text-xl font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                                {inr(spentAmt)}
+                            </strong>
+                            <span className="text-[11px] text-slate-400 mt-1 block">
+                                {paidAmt > 0 ? `${percentSpent}% utilized` : 'No expenses yet'}
                             </span>
                         </div>
 
