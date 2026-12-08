@@ -38,21 +38,22 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
         const orgId = (await params).orgId;
         const body = await request.json();
         
-        // Ensure user is master admin, super admin, or authorized admin for this org
-        const { data: userProfile } = await supabaseAdmin
+        const { data: userProfile, error: profileError } = await supabaseAdmin
             .from('users')
-            .select('is_master_admin, is_super_admin, email')
+            .select('is_master_admin')
             .eq('id', user.id)
-            .single();
+            .maybeSingle();
+        if (profileError) throw profileError;
 
-        let isAuthorized = userProfile?.is_master_admin || userProfile?.is_super_admin;
+        let isAuthorized = userProfile?.is_master_admin === true;
 
         if (!isAuthorized) {
-            const { data: orgMemberships } = await supabaseAdmin
+            const { data: orgMemberships, error: membershipError } = await supabaseAdmin
                 .from('organization_memberships')
                 .select('role')
                 .eq('user_id', user.id)
                 .eq('organization_id', orgId);
+            if (membershipError) throw membershipError;
 
             if (orgMemberships && orgMemberships.length > 0) {
                 const allowedRoles = new Set(['org_super_admin', 'master_admin', 'owner', 'org_admin', 'procurement', 'admin', 'bd_super_admin']);
