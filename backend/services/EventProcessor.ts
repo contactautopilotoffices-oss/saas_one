@@ -9,7 +9,6 @@ import {
     isTicketRaisedByClient,
 } from '@/backend/lib/ticketing/alertClassification';
 import { resolveTicketReplyContext } from '@/backend/lib/ticketing/ticketReplyContext';
-import { isTestCrmLead } from '@/backend/lib/crm/testLead';
 
 export const EventProcessor = {
     async processEvent(event: any) {
@@ -1521,29 +1520,18 @@ export const EventProcessor = {
 
         const leadData = lead || payload;
 
-        // Check if this is a test lead / test campaign
-        const isTestLead = isTestCrmLead(leadData);
-
-        let emails: string[] = [];
-        if (isTestLead) {
-            // For test campaigns / simulator leads, route email exclusively to harshrp2309@gmail.com
-            emails = ['harshrp2309@gmail.com'];
-        } else {
-            const propertyId = lead?.property_interest || payload.property_interest;
-            const resolved = await EmailRecipientResolver.resolveRecipients({
-                organizationId: orgId,
-                propertyId: propertyId,
-                featureKey: 'lead_created'
-            });
-            if (!resolved.enabled || resolved.emails.length === 0) return;
-            emails = resolved.emails;
-        }
+        const propertyId = lead?.property_interest || payload.property_interest;
+        const resolved = await EmailRecipientResolver.resolveRecipients({
+            organizationId: orgId,
+            propertyId: propertyId,
+            featureKey: 'lead_created'
+        });
+        if (!resolved.enabled || resolved.emails.length === 0) return;
+        const emails = resolved.emails;
 
         const sourceName = lead?.source_info?.name || leadData.lead_source || 'Direct';
         const contactName = leadData.contact_person || leadData.company_name || 'New Lead';
-        const subject = isTestLead
-            ? `[TEST CRM Lead] ${contactName} - ${leadData.company_name || 'Autopilot CRM'}`
-            : `[New CRM Lead] ${contactName} - ${leadData.company_name || 'Autopilot CRM'}`;
+        const subject = `[New CRM Lead] ${contactName} - ${leadData.company_name || 'Autopilot CRM'}`;
         const html = `
             <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background-color: #ffffff; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
                 <div style="text-align: center; margin-bottom: 20px;">
@@ -1583,12 +1571,6 @@ export const EventProcessor = {
         if (!orgId) return;
 
         const leadData = lead || payload;
-        const isTestLead = isTestCrmLead(leadData);
-
-        if (isTestLead) {
-            // Suppress broadcast assignment emails for simulator leads
-            return;
-        }
 
         const assigneeId = lead?.assigned_to || payload.assigned_to;
         const assignee = lead?.assignee || (assigneeId ? (await supabaseAdmin
