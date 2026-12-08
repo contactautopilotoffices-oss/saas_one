@@ -2,19 +2,25 @@
 
 import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
-import { FileText, Link2, Send, Sparkles } from 'lucide-react';
+import { ClipboardCheck, FileText, Link2, Send, Sparkles } from 'lucide-react';
 import type { AssignmentView } from '@/backend/lib/candidates/assignments';
+import type { AssessmentResult } from '@/backend/lib/candidates/assessments';
+import AssessmentSender from './AssessmentSender';
 import { addWorkingDays, indiaDay } from '@/backend/lib/candidates/workdays';
 import { BriefAttachmentField, uploadBrief } from './BriefAttachmentField';
 import type { BriefAttachment, OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import type { ScreeningView } from '@/backend/lib/candidates/screening';
 import type { CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
-import { formatDate } from './format';
+import { formatDate, formatDateTime } from './format';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 
 const STATUS: Record<AssignmentView['status'], { label: string; tone: 'info' | 'success' | 'neutral' }> = {
     sent: { label: 'Waiting', tone: 'info' }, submitted: { label: 'Submitted', tone: 'success' }, cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+const ATTEMPT_STATUS: Record<string, { label: string; tone: 'info' | 'success' | 'neutral' | 'warn' }> = {
+    submitted: { label: 'Submitted', tone: 'success' }, terminated: { label: 'Closed early', tone: 'warn' }, expired: { label: 'Time ran out', tone: 'warn' },
+    in_progress: { label: 'In progress', tone: 'info' }, abandoned: { label: 'Abandoned', tone: 'neutral' },
 };
 const scoreTone = (n: number) => (n >= 80 ? 'text-success' : n >= 60 ? 'text-text-primary' : n >= 40 ? 'text-warning' : 'text-danger');
 const inDays = (days: number, holidays: readonly string[] = []) => {
@@ -120,6 +126,8 @@ export default function AssignmentsTab({ orgId, record, onChanged }: { orgId: st
                 ))}
             </section>
 
+            <AssessmentResults orgId={orgId} record={record} onChanged={onChanged} />
+
             {composing && settings && <AssignmentComposer orgId={orgId} record={record} positions={positions} settings={settings} onClose={() => setComposing(false)} onSent={() => { setComposing(false); setNonce(n => n + 1); onChanged?.(); }} />}
         </div>
     );
@@ -182,4 +190,50 @@ function AssignmentComposer({ orgId, record, positions, settings, onClose, onSen
             </fieldset>
         </Dialog>
     );
+}
+
+/**
+ * Owner 2026-12-08: assessments live in the Assignments tab too — send one here (the ⋯ menu keeps its option) and see
+ * this candidate's results, as in the Assessments module. The full report opens in the Assessments module.
+ */
+function AssessmentResults({ orgId, record, onChanged }: { orgId: string; record: CandidateRecord; onChanged?: () => void }) {
+    const [results, setResults] = useState<AssessmentResult[] | null>(null);
+    const [error, setError] = useState('');
+    const [sending, setSending] = useState(false);
+    const [nonce, setNonce] = useState(0);
+    useEffect(() => {
+        const ctrl = new AbortController();
+        const read = () => void api<{ results?: AssessmentResult[] }>(`/api/candidates/assessments${qs({ orgId, applicationId: record.id })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            if (res.ok) { setResults(res.data.results ?? []); setError(''); } else setError(res.error);
+        });
+        read();
+        window.addEventListener('focus', read);
+        return () => { ctrl.abort(); window.removeEventListener('focus', read); };
+    }, [orgId, record.id, nonce]);
+    return <section className={`${WELL} space-y-3 px-4 py-3`} aria-label="Assessments">
+        <div className="flex items-center gap-2">
+            <ClipboardCheck className="h-4 w-4 text-text-secondary" aria-hidden />
+            <h3 className="text-sm font-semibold text-text-primary">Assessments</h3>
+            {!record.blacklisted && <button type="button" onClick={() => setSending(v => !v)} aria-expanded={sending} className={`${BTN_SECONDARY} ml-auto h-8`}><Send className="h-3.5 w-3.5" />Send assessment</button>}
+        </div>
+        {sending && <AssessmentSender orgId={orgId} record={record} onClose={() => setSending(false)} onSent={() => { setNonce(n => n + 1); onChanged?.(); }} />}
+        {error ? <p role="alert" className="text-sm text-error">{error}</p>
+            : !results ? <p className="flex items-center gap-2 text-sm text-text-secondary"><Spinner />Loading assessment results</p>
+            : !results.length ? <p className="text-sm text-text-secondary">{record.email ? 'No assessment taken yet with this candidate’s email.' : 'Add the candidate’s email to match their assessment results.'}</p>
+            : <ul className="space-y-2">{results.map(r => {
+                const status = ATTEMPT_STATUS[r.status] ?? { label: r.status.replace('_', ' '), tone: 'neutral' as const };
+                const percent = r.score !== null && r.total ? Math.round(r.score / r.total * 100) : null;
+                return <li key={r.id} className="space-y-1.5 rounded-lg border border-border px-3 py-2.5 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-text-primary">{r.testTitle}</span>
+                        <Tag tone={status.tone}>{status.label}</Tag>
+                        {r.score !== null && <span className={`ml-auto font-semibold tabular-nums ${percent === null ? '' : scoreTone(percent)}`}>{r.score}/{r.total}{percent !== null && ` · ${percent}%`}</span>}
+                    </div>
+                    <p className="text-xs text-text-secondary">Attempt {r.attemptNo} · {formatDateTime(r.startedAt)}{r.flags > 0 && ` · ${r.flags} proctoring flag${r.flags === 1 ? '' : 's'}`}</p>
+                    {!!r.sections.length && <div className="flex flex-wrap gap-1">{r.sections.map(sec => <span key={sec.title} className="rounded-md bg-surface-elevated px-1.5 py-0.5 text-xs tabular-nums">{sec.title} {sec.score}/{sec.total}</span>)}</div>}
+                    <a href={`/proctor/report/${r.id}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-primary underline"><FileText className="h-3.5 w-3.5" aria-hidden />Open full report</a>
+                </li>;
+            })}</ul>}
+    </section>;
 }

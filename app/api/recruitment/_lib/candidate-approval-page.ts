@@ -20,10 +20,12 @@ async function page(client: ReturnType<typeof getCandidatesAdmin>, link: Link, k
   const { row, member } = link;
   const review = kind === 'review';
   const title = review ? 'Candidate approval' : 'Salary discussion';
-  const calculated = ctcSnapshot(row.breakup);
-  const g = !review && row.breakup
-    ? breakupGroups(row.breakup, calculated ? CTC_ROWS : (await loadRecruitmentConfig(client, row.organization_id)).outreach.offer) : null;
-  const d = g ? { ...row.details, proposedCtc: String(g.annualCtc), proposedSalary: String(g.net) } : row.details;
+  // Owner 2026-12-08: the HOD reviews after the candidate accepted the LOI, so the review shows that salary annexure too.
+  const lines = review ? row.details._salaryDraft?.lines ?? null : row.breakup;
+  const calculated = ctcSnapshot(lines);
+  const g = lines
+    ? breakupGroups(lines, calculated ? CTC_ROWS : (await loadRecruitmentConfig(client, row.organization_id)).outreach.offer) : null;
+  const d = g && !review ? { ...row.details, proposedCtc: String(g.annualCtc), proposedSalary: String(g.net) } : row.details;
   const hike = salaryHike(d.previousCtc, d.proposedCtc);
   const fields = review ? Object.keys(APPROVAL_FIELDS) : ['profile', 'previousSalary', ...(!calculated ? ['proposedSalary'] : []), 'previousCtc', 'proposedCtc', 'joiningDate'];
   const configured = review ? d._form?.filter(field => field.visible) : undefined;

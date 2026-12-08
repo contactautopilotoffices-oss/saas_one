@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { AlertTriangle, CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, Calculator, CalendarClock, ClipboardList, FileCheck2, Handshake, History, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
 import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
 import { approvedPayIssue, ctcTotals, CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
@@ -11,12 +11,12 @@ import { api, qs } from './api';
 import { formatDateTime } from './format';
 import { ReadMore } from './CandidateOverview';
 import { SalaryCalculator, SalaryTotals, salaryCalculation, salaryDraft, salaryMoney } from './SalaryCalculator';
-import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, INPUT, LABEL, Tag, useUi } from './ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Tag, useUi } from './ui';
 
 type Workflow = { positions: ApprovalPosition[]; offerEmail?: OutreachTemplate; company?: string; fields?: ApprovalFormField[]; ctcFields?: CtcField[] };
-type Step = 'request' | 'calculate' | 'share' | 'loi';
+type Step = 'request' | 'calculate' | 'loi';
 const PATH = '/api/candidates/approval-workflow';
-const REVIEW = { pending: 'Awaiting approval', approved: 'Approved', rejected: 'Rejected', changes: 'Changes requested' };
+const REVIEW = { draft: 'Sent after the candidate accepts the LOI', pending: 'Awaiting approval', approved: 'Approved', rejected: 'Rejected', changes: 'Changes requested' };
 const meetingTime = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' });
 
 export default function CandidateApproval({ orgId, record, nonce, activePosition, activeStage, onChanged }: {
@@ -24,12 +24,10 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
 }) {
     const { notify } = useUi();
     const [data, setData] = useState<Workflow | null>(null);
-    const [readAt, setReadAt] = useState(Date.now);
     const [error, setError] = useState('');
     const [version, setVersion] = useState(0);
     const [chosenPosition, setChosenPosition] = useState('');
     const [open, setOpen] = useState<{ memberId: string; step: Step } | null>(null);
-    const [sharedLink, setSharedLink] = useState<{ memberId: string; url: string } | null>(null);
     const refreshBoard = useRef(onChanged);
     useEffect(() => { refreshBoard.current = onChanged; }, [onChanged]);
     useEffect(() => {
@@ -45,7 +43,6 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
             if (result.ok) {
                 if (!Array.isArray(result.data.positions)) return;
                 setData(result.data);
-                setReadAt(Date.now());
                 setError('');
                 const stage = result.data.positions.find(p => p.positionId === activePosition)?.stage;
                 if (stage && stage !== lastStage) { lastStage = stage; refreshBoard.current(); }
@@ -88,14 +85,15 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
         {data && position && [position].map(p => {
             const packet = p.packet;
             const savedDraft = packet?.salaryDraft;
-            const payIssue = savedDraft ? approvedPayIssue(packet.details, ctcTotals(savedDraft.lines)) : '';
-            const canEdit = packet?.state === 'approved' && ['approval_granted', 'salary_pending', 'salary_completed'].includes(p.stage)
+            // Owner 2026-12-08: salary discussion → LOI → HOD approval. A draft packet has no approved amounts to match yet.
+            const payIssue = savedDraft && packet.state === 'approved' ? approvedPayIssue(packet.details, ctcTotals(savedDraft.lines)) : '';
+            const salaryStage = ['salary_pending', 'salary_completed'].includes(p.stage);
+            const canEdit = (salaryStage || p.stage === 'approval_granted' && packet?.state === 'approved')
                 && (!p.loi || !['released', 'accepted', 'joined'].includes(p.loi.status));
-            const upcomingMeetingAt = packet?.meetingAt && Date.parse(packet.meetingAt) > readAt ? packet.meetingAt : null;
-            const action = p.stage === 'pending_approval' ? 'request' : p.stage === 'approval_granted' && packet?.state === 'approved' ? 'share'
-                : p.stage === 'salary_completed' && packet?.salaryResponse === 'agreed' && (!p.loi || ['approved', 'pending', 'rejected', 'withdrawn'].includes(p.loi.status)) ? 'loi' : null;
+            const action = p.stage === 'pending_approval' ? 'request'
+                : p.stage === 'salary_completed' && (packet?.state === 'draft' || packet?.state === 'approved') && (!p.loi || ['approved', 'pending', 'rejected', 'withdrawn'].includes(p.loi.status)) ? 'loi' : null;
             const actionLabel = action === 'request' ? packet?.state === 'changes' || packet?.state === 'rejected' ? 'Revise and resend approval' : packet?.state === 'pending' ? 'Resend approval request' : 'Request approval'
-                : action === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule salary discussion' : 'Preview LOI and annexure';
+                : 'Preview LOI and annexure';
             const needsChanges = packet?.state === 'changes';
             return <article key={p.memberId} className="space-y-4 p-4 @lg:p-6">
                 {needsChanges && <section aria-label="Approval changes requested" className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">
@@ -110,20 +108,18 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                     <ApprovalTile icon={ClipboardList} label="Department HOD">
                         <HodName position={p} />
                     </ApprovalTile>
-                    <ApprovalTile icon={ShieldCheck} label="Candidate approval">
-                        <span>{p.requiresResend ? 'Resend approval to the current department HOD.' : packet ? REVIEW[packet.state] : 'Awaiting request'}</span>
-                        {!p.requiresResend && packet?.reviewer && <small>{packet.reviewer}{packet.reviewedAt && ` · ${formatDateTime(packet.reviewedAt)}`}</small>}
-                        {!needsChanges && packet?.reviewReason && <ReadMore label="the reviewer’s response" text={packet.reviewReason} />}
-                    </ApprovalTile>
-                    <ApprovalTile icon={MessageSquareText} label="Candidate’s salary response">
-                        <span>{packet?.salaryResponse === 'agreed' ? 'Agreed' : packet?.salaryResponse === 'changes' ? 'Requested changes'
-                            : packet?.meetingUrl ? 'Awaiting response' : 'Awaiting salary discussion'}</span>
-                        {packet?.salaryRespondedAt && <small>{formatDateTime(packet.salaryRespondedAt)}</small>}
-                        {packet?.salaryReason && <ReadMore label="the candidate’s salary response" text={packet.salaryReason} />}
+                    <ApprovalTile icon={Calculator} label="Salary calculation">
+                        <span>{savedDraft ? 'Saved' : packet?.breakup ? 'Shared earlier' : salaryStage ? 'Open the CTC calculator' : 'At Salary Discussion'}</span>
+                        {savedDraft && <small>{formatDateTime(savedDraft.savedAt)}</small>}
                     </ApprovalTile>
                     <ApprovalTile icon={FileCheck2} label="LOI status">
                         <span>{p.loi?.status === 'approved' ? 'Ready to send' : p.loi?.status === 'accepted' ? 'Accepted' : p.loi ? OFFER_STATUS_LABELS[p.loi.status] : 'Awaiting LOI'}</span>
                         {p.loi?.reason && <ReadMore label="the LOI response" text={p.loi.reason} />}
+                    </ApprovalTile>
+                    <ApprovalTile icon={ShieldCheck} label="Candidate approval">
+                        <span>{p.requiresResend ? 'Resend approval to the current department HOD.' : packet ? REVIEW[packet.state] : 'Awaiting request'}</span>
+                        {!p.requiresResend && packet?.reviewer && <small>{packet.reviewer}{packet.reviewedAt && ` · ${formatDateTime(packet.reviewedAt)}`}</small>}
+                        {!needsChanges && packet?.reviewReason && <ReadMore label="the reviewer’s response" text={packet.reviewReason} />}
                     </ApprovalTile>
                 </dl>
                 {packet?.meetingUrl && <p className="flex flex-wrap items-center gap-2 rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">
@@ -142,20 +138,18 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                         <p>{reply.message}{reply.byName && ` · ${reply.byName}`} <span className="text-text-secondary">· {formatDateTime(reply.at)}</span></p>
                         {reply.reason && <ReadMore label={reply.message} text={reply.reason} />}
                     </li>)}</ul></details>}
-                {sharedLink?.memberId === p.memberId && p.stage === 'approval_granted' && <p className="flex flex-wrap items-center gap-2 break-all text-sm"><a href={sharedLink.url} className="text-primary underline" target="_blank" rel="noreferrer">Open the salary discussion link</a><CopyButton value={sharedLink.url} label="Copy salary discussion link" /></p>}
                 {p.loi?.status === 'pending' && <p role="status" className="text-sm">Waiting for offer approval. HR can send the LOI after approval.</p>}
                 <div className="flex flex-wrap gap-2">
                     {canEdit && <button type="button" className={action ? BTN_SECONDARY : BTN_PRIMARY} onClick={() => setOpen({ memberId: p.memberId, step: 'calculate' })}>{savedDraft ? 'Edit salary draft' : 'Open CTC calculator'}</button>}
-                    {action && !(action === 'request' && needsChanges) && <button type="button" className={BTN_PRIMARY} disabled={!!payIssue && (action === 'share' || action === 'loi') || action === 'share' && !savedDraft || action === 'loi' && !savedDraft && !packet?.breakup}
+                    {action && !(action === 'request' && needsChanges) && <button type="button" className={BTN_PRIMARY} disabled={!!payIssue && action === 'loi' || action === 'loi' && !savedDraft && !packet?.breakup}
                         onClick={() => setOpen({ memberId: p.memberId, step: action })}>{actionLabel}</button>}
-                    {p.stage === 'salary_pending' && packet?.salaryResponse === 'agreed' && <button type="button" className={BTN_PRIMARY} disabled={moving !== null || !!payIssue} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
+                    {p.stage === 'salary_pending' && savedDraft && <button type="button" className={BTN_PRIMARY} disabled={moving !== null || !!payIssue} onClick={() => void complete(p)}>Mark salary discussion completed</button>}
                 </div>
                 {open?.memberId === p.memberId && (open.step === action || open.step === 'calculate' && canEdit) && <WorkflowForm key={`${p.memberId}:${open.step}:${packet?.id}`} orgId={orgId} record={record}
                     position={p} fields={data.fields ?? DEFAULT_APPROVAL_FORM} ctcFields={data.ctcFields ?? DEFAULT_CTC_FORM} step={open.step}
-                    upcomingMeetingAt={upcomingMeetingAt} onClose={() => setOpen(null)} onSaved={(url, warnings, awaitingApproval) => {
-                        if (url) setSharedLink({ memberId: p.memberId, url });
+                    onClose={() => setOpen(null)} onSaved={(warnings, awaitingApproval) => {
                         if (warnings.length) notify(warnings.join(' '), 'error');
-                        else notify(awaitingApproval ? 'Offer is waiting for approval.' : open.step === 'request' ? 'Approval request sent.' : open.step === 'calculate' ? 'Salary draft saved.' : open.step === 'share' ? 'Salary discussion scheduled. The annexure link is ready.' : 'LOI and annexure sent.', 'success');
+                        else notify(awaitingApproval ? 'Offer is waiting for approval.' : open.step === 'request' ? 'Approval request sent.' : open.step === 'calculate' ? 'Salary draft saved.' : 'LOI and annexure sent.', 'success');
                         setOpen(null); setVersion(n => n + 1); onChanged();
                     }} />}
             </article>;
@@ -245,10 +239,9 @@ function HodName({ position }: { position: ApprovalPosition }) {
         : <span>Assign an active department HOD in HR Configs before sending approval.</span>;
 }
 
-function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upcomingMeetingAt, onClose, onSaved }: {
+function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, onClose, onSaved }: {
     orgId: string; record: CandidateRecord; position: ApprovalPosition; fields: ApprovalFormField[]; ctcFields: CtcField[]; step: Step;
-    upcomingMeetingAt: string | null;
-    onClose: () => void; onSaved: (url: string | undefined, warnings: string[], awaitingApproval?: boolean) => void;
+    onClose: () => void; onSaved: (warnings: string[], awaitingApproval?: boolean) => void;
 }) {
     const id = useId();
     const dialog = useRef<HTMLDialogElement>(null);
@@ -264,8 +257,6 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
     });
     const [email, setEmail] = useState(true);
     const [whatsapp, setWhatsapp] = useState(false);
-    const [meetingAt, setMeetingAt] = useState('');
-    const [payrollConfirmed, setPayrollConfirmed] = useState(false);
     const [salary, setSalary] = useState(() => salaryDraft(details, packet));
     const [preview, setPreview] = useState<LetterPreview | null>(null);
     const [letter, setLetter] = useState('');
@@ -296,8 +287,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
     const calculation = step === 'calculate' ? salaryCalculation(salary) : null;
     const netHike = salaryHike(details.previousSalary, details.proposedSalary);
     const reviewReason = packet?.state === 'changes' || packet?.state === 'rejected' ? packet.reviewReason : null;
-    const heading = { request: 'Candidate approval details', calculate: 'Salary Discussion · CTC calculator',
-        share: 'Schedule salary discussion', loi: 'LOI and salary annexure' }[step];
+    const heading = { request: 'Candidate approval details', calculate: 'Salary Discussion · CTC calculator', loi: 'LOI and salary annexure' }[step];
 
     async function submit(event: FormEvent) {
         event.preventDefault();
@@ -306,14 +296,13 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
         const draftId = packet?.salaryDraft?.id ?? null;
         const input = step === 'request' ? { details, channels }
             : step === 'calculate' ? { draftId, compensation: calculation?.compensation }
-            : step === 'share' ? { draftId, ...(upcomingMeetingAt ? {} : { meetingAt }), email, payrollConfirmed }
             : { draftId: preview!.draftId, letter, joiningDate, channels, allowDirect: true };
         setBusy(true); setError('');
-        const res = await api<{ url?: string; warnings: string[]; awaitingApproval?: boolean }>(PATH, {
+        const res = await api<{ warnings: string[]; awaitingApproval?: boolean }>(PATH, {
             json: { orgId, memberId: p.memberId, latestId: preview?.approvalId ?? packet?.id ?? null, action: step === 'calculate' ? 'draft' : step, ...input },
         });
         setBusy(false);
-        if (res.ok) onSaved(res.data.url, res.data.warnings, res.data.awaitingApproval);
+        if (res.ok) onSaved(res.data.warnings, res.data.awaitingApproval);
         else setError(res.error);
     }
 
@@ -361,16 +350,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
                         <HodName position={p} />
                     </div>
                 </>}
-                {step === 'calculate' && <SalaryCalculator draft={salary} onChange={setSalary} approved={details} fields={ctcFields} />}
-                {step === 'share' && <>
-                    {upcomingMeetingAt ? <p className="text-sm">Meeting scheduled for <strong>{meetingTime(upcomingMeetingAt)} IST</strong></p>
-                        : <label className="block text-sm"><span className={LABEL}>Meeting date and time (IST)</span>
-                            <input className={INPUT} required type="datetime-local" value={meetingAt} onChange={e => setMeetingAt(e.target.value)} />
-                        </label>}
-                    {packet?.salaryDraft && <SalaryTotals lines={packet.salaryDraft.lines} />}
-                    <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={payrollConfirmed} onChange={e => setPayrollConfirmed(e.target.checked)} />
-                        I checked the work site, wage category and payroll deductions for this breakdown.</label>
-                </>}
+                {step === 'calculate' && <SalaryCalculator draft={salary} onChange={setSalary} approved={details} checkApproved={packet?.state === 'approved'} fields={ctcFields} />}
                 {step === 'loi' && (preview ? <>
                     <label className="block text-sm"><span className={LABEL}>Joining date</span><input type="date" className={INPUT} required value={joiningDate} onChange={e => setJoiningDate(e.target.value)} /></label>
                     <label className="block text-sm"><span className={LABEL}>Edit letter of intent</span><textarea rows={8} required minLength={20} maxLength={20000} className={INPUT} value={letter} onChange={e => setLetter(e.target.value)} /></label>
@@ -396,8 +376,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
                 </> : !error && <p role="status">Loading the LOI and salary annexure…</p>)}
                 {step === 'loi' && <p className="text-sm">An LOI within the approved budget goes directly to the candidate. An offer above budget goes to the HR Head and Director. If no budget maximum is set, the HR Head reviews it.</p>}
                 {step !== 'calculate' && <div className="flex flex-wrap gap-4 text-sm" role="group" aria-label="Delivery channels">
-                    <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email{step === 'share' && ' the calendar invite and salary annexure to the candidate'}</label>
-                    {step !== 'share' && <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>}
+                    <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email</label>
+                    <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>
                 </div>}
                 {error && <p role="alert" className="text-sm text-error">{error}</p>}
             </fieldset>
@@ -405,9 +385,9 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, upc
                 <button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
                 <button type="submit" className={BTN_PRIMARY} disabled={busy || step === 'calculate' && (!calculation || !!calculation.issue)
                     || (step === 'loi' || step === 'request') && !email && !whatsapp || step === 'loi' && !preview
-                    || step === 'request' && !p.hod || step === 'share' && (!packet?.salaryDraft || !payrollConfirmed)}>
+                    || step === 'request' && !p.hod}>
                     {busy ? 'Saving…' : step === 'request' ? 'Send approval request'
-                        : step === 'calculate' ? 'Save salary draft' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : p.loi?.status === 'approved' ? 'Send LOI and annexure' : 'Send LOI or request approval'}
+                        : step === 'calculate' ? 'Save salary draft' : p.loi?.status === 'approved' ? 'Send LOI and annexure' : 'Send LOI or request approval'}
                 </button>
             </div>
         </form>

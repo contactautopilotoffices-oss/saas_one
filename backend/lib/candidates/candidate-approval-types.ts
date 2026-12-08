@@ -34,7 +34,8 @@ export type SalaryCtcDraft = ApprovalCompensation & { id: string; savedAt: strin
 
 export interface ApprovalPacket {
   id: string;
-  state: 'pending' | ApprovalDecision;
+  /** draft: a salary calculation saved before any approval request (owner 2026-12-08: salary and LOI come first). */
+  state: 'draft' | 'pending' | ApprovalDecision;
   reviewer: string | null;
   reviewReason: string | null;
   reviewedAt: string | null;

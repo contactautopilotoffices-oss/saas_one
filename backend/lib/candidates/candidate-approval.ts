@@ -91,7 +91,7 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
   const [packets, hods, offers, { stages }] = await Promise.all([
     client.from(TABLE).select(columns).eq('organization_id', orgId).in('member_id', memberships.map(row => row.member.id)).order('created_at', { ascending: false }).order('id', { ascending: false }),
     departmentHods(client, orgId, ids),
-    client.from('recruitment_offers').select('id,position_id,status,response_reason,candidate_approval_id,final_offer_file_name,final_offer_email_state,final_offer_emailed_at').eq('organization_id', orgId).eq('candidate_id', candidateId)
+    client.from('recruitment_offers').select('id,position_id,status,response_reason,candidate_approval_id,joining_date,final_offer_file_name,final_offer_email_state,final_offer_emailed_at').eq('organization_id', orgId).eq('candidate_id', candidateId)
       .in('position_id', ids).order('created_at', { ascending: false }),
     loadStages(client, orgId),
   ]);
@@ -110,8 +110,12 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
     const packet = packetRows.find(r => r.member_id === member.id);
     const loi = offerRows.find(r => r.position_id === position.id && r.candidate_approval_id && r.candidate_approval_id === packet?.id)
       ?? offerRows.find(r => r.position_id === position.id);
-    const selection = member.stage === 'pending_approval' && !packet
+    const selection = ['salary_pending', 'salary_completed', 'pending_approval'].includes(member.stage) && !packet?.details._salaryDraft
       ? (await managerReviews(client, orgId, position.id)).find(r => r.meta.memberId === member.id && r.meta.reviewStage === 'final_select' && r.meta.decision === 'select') : null;
+    // New order: the approval form starts from the salary the candidate accepted in the LOI.
+    const pay = packet?.details._salaryDraft ? ctcTotals(packet.details._salaryDraft.lines) : null;
+    const joining = loi?.candidate_approval_id && loi.candidate_approval_id === packet?.id ? loi.joining_date as unknown : null;
+    const loiJoining = joining instanceof Date ? joining.toISOString().slice(0, 10) : typeof joining === 'string' ? joining.slice(0, 10) : null;
     return { memberId: member.id, positionId: position.id, title: position.title, stage: member.stage, stageName: stageName(stages, member.stage),
       hod: hod?.reviewer_name ?? null, requiresResend: packet?.state === 'pending' && !addressedToHod(packet, hod),
       packet: packet ? toPacket(packet) : null,
@@ -120,9 +124,10 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
       defaults: { profile: requisition?.role_title ?? position.title, department: hod?.department ?? '', location: requisition?.location ?? position.location ?? '',
         budgetMin: String(requisition?.budget_min_ctc ?? ''), budgetMax: String(requisition?.budget_max_ctc ?? ''),
         replacement: requisition?.replacing_name ?? '', replacementOf: requisition?.replacing_name ?? '', reportingTo: requisition?.reporting_manager ?? '',
-        joiningDate: requisition?.target_joining_date ?? '', reason: requisition?.justification ?? '', status: stageName(stages, member.stage),
+        joiningDate: loiJoining ?? requisition?.target_joining_date ?? '', reason: requisition?.justification ?? '', status: stageName(stages, member.stage),
         positionType: requisition?.request_type === 'replacement' ? 'Replacement' : requisition?.request_type === 'new' ? 'New Position' : '',
-        proposedCtc: String(selection?.meta.proposedCtc ?? '') },
+        proposedCtc: pay ? String(pay.annual) : String(selection?.meta.proposedCtc ?? ''),
+        ...(pay ? { joiningCtcMonthly: monthlyCtc(String(pay.annual)), joiningGrossMonthly: String(pay.gross), proposedSalary: String(pay.net) } : {}) },
       loi: loi ? { status: loi.status, reason: loi.response_reason } : null,
       offerLetter: loi?.candidate_approval_id && (loi.status === 'accepted' || loi.final_offer_file_name)
         ? { offerId: loi.id, fileName: loi.final_offer_file_name, emailState: loi.final_offer_email_state, emailedAt: loi.final_offer_emailed_at } : null,
@@ -217,8 +222,11 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     throw new CandidateActionError(409, 'The salary draft changed. Reopen it to use the latest version.');
   }
   if (input.action === 'draft') {
-    if (!packet || packet.state !== 'approved' || !['approval_granted', 'salary_pending', 'salary_completed'].includes(member.stage)) {
-      throw new CandidateActionError(409, 'Open the calculator after candidate approval.');
+    // Owner 2026-12-08: the CTC calculator is open across the salary discussion stages, before any approval.
+    const salaryStage = ['salary_pending', 'salary_completed'].includes(member.stage);
+    const fresh = !packet || (packet.state !== 'approved' && packet.state !== 'draft');
+    if (!salaryStage && !(packet?.state === 'approved' && member.stage === 'approval_granted')) {
+      throw new CandidateActionError(409, 'Move the candidate to Salary Discussion Pending to use the CTC calculator.');
     }
     const data = input.compensation;
     const calculation = calculateCompensation(data.scenario, data.inputs, true);
@@ -229,7 +237,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     const draft: SalaryCtcDraft = { ...data, id: randomUUID(), savedAt: (deps.now?.() ?? new Date()).toISOString(),
       lines: { ...calculation.lines, [state]: CTC_STATES.indexOf(data.inputs.state), [skill]: CTC_SKILLS.indexOf(data.skill),
         [basic]: data.inputs.basicFloor, [vda]: data.inputs.vda } };
-    await salaryStep('save', { draft, draftId: input.draftId ?? null });
+    await salaryStep('save', { draft, draftId: fresh ? null : input.draftId ?? null, ...(fresh ? { details: await draftDetails(client, orgId, member) } : {}) });
     return { warnings: [], draft };
   }
 
@@ -259,9 +267,10 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     return { warnings: await deliver() };
   }
 
-  if (!packet) throw new CandidateActionError(409, 'Request candidate approval first.');
+  if (!packet) throw new CandidateActionError(409, 'Save the salary calculation in the CTC calculator first.');
   const lines = salaryDraft?.lines ?? (input.action === 'share' ? input.breakup : packet.breakup);
-  if (lines) {
+  // A draft packet has no approved amounts yet: the LOI carries the calculated salary.
+  if (lines && packet.state !== 'draft') {
     const groups = breakupGroups(lines, ctcSnapshot(lines) ? CTC_ROWS : (await loadRecruitmentConfig(client, orgId)).outreach.offer);
     const issue = approvedPayIssue(packet.details, { ...groups, annual: groups.annualCtc });
     if (issue) throw new CandidateActionError(409, issue);
@@ -340,7 +349,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     return { url, warnings };
   }
 
-  if (member.stage !== 'salary_completed' || packet.salary_response !== 'agreed') {
+  if (member.stage !== 'salary_completed' || (packet.state !== 'draft' && packet.state !== 'approved')) {
     throw new CandidateActionError(409, 'Complete the salary discussion before sending the LOI.');
   }
   const letter = input.letter.replace(/\{\{\s*joining_date\s*\}\}/g, input.joiningDate);
@@ -356,7 +365,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   }
   const prepared = checked(await client.rpc('recruitment_prepare_profile_offer', {
     p_org: orgId, p_member: member.id, p_latest: expected, p_by: by.id, p_name: by.name, p_draft: salaryDraft?.id ?? null,
-    p_amount: salaryDraft ? ctcTotals(salaryDraft.lines).annual : Number(packet.details.proposedCtc),
+    p_amount: packet.state === 'approved' ? Number(packet.details.proposedCtc) : salaryDraft ? ctcTotals(salaryDraft.lines).annual : 0,
     p_letter: letter, p_joining: input.joiningDate, p_hr: hr, p_allow_direct: input.allowDirect === true,
   }));
   if (!prepared.ready) {
@@ -366,6 +375,16 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   const warnings: string[] = [];
   await releaseOffer(client, orgId, by, prepared.id, deps, input.channels, warnings);
   return { warnings };
+}
+
+/** The candidate and role facts a new salary draft packet starts with; HR completes the rest in the approval form. */
+async function draftDetails(client: SupabaseClient, orgId: string, member: { candidate_id: string; position_id: string }) {
+  const [person, position, [hod]] = await Promise.all([
+    client.from('candidates').select('full_name').eq('organization_id', orgId).eq('id', member.candidate_id).maybeSingle().then(checked),
+    getPosition(client, orgId, member.position_id),
+    departmentHods(client, orgId, [member.position_id]),
+  ]);
+  return { candidateName: person?.full_name ?? '', profile: position.title, department: hod?.department ?? '', location: position.location ?? '' };
 }
 
 async function contact(client: SupabaseClient, orgId: string, candidateId: string) {
@@ -411,9 +430,9 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
 export async function approvalLetter(client: SupabaseClient, orgId: string, memberId: string, by: Actor) {
   const member = await memberFor(client, orgId, memberId);
   if (member.stage !== 'salary_completed') throw new CandidateActionError(409, 'Complete the salary discussion before opening the LOI.');
-  const row = checked(await client.from(TABLE).select('id,details,breakup,salary_response').eq('organization_id', orgId).eq('member_id', memberId)
+  const row = checked(await client.from(TABLE).select('id,state,details,breakup').eq('organization_id', orgId).eq('member_id', memberId)
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle());
-  if (!row || row.salary_response !== 'agreed') throw new CandidateActionError(409, 'The candidate must agree to the salary first.');
+  if (!row || (row.state !== 'draft' && row.state !== 'approved')) throw new CandidateActionError(409, 'Save the salary calculation in the CTC calculator first.');
   const saved = checked(await client.from('recruitment_offers').select('letter,joining_date,proposed_ctc').eq('organization_id', orgId).eq('candidate_approval_id', row.id).maybeSingle());
   const config = await loadRecruitmentConfig(client, orgId);
   const d = row.details as PacketRow['details'];
@@ -421,13 +440,13 @@ export async function approvalLetter(client: SupabaseClient, orgId: string, memb
   if (!breakup) throw new CandidateActionError(400, 'Save the salary draft before opening the LOI.');
   const annexure = breakupGroups(breakup, ctcSnapshot(breakup) ? CTC_ROWS : config.outreach.offer);
   const annual = annexure.annualCtc;
-  const issue = approvedPayIssue(d, { ...annexure, annual });
+  const issue = row.state === 'approved' ? approvedPayIssue(d, { ...annexure, annual }) : '';
   if (issue) throw new CandidateActionError(409, issue);
   const values: Record<string, string | null> = { candidate_name: d.candidateName, role: d.profile, company: config.outreach.companyName, location: d.location,
     ctc: `₹${annual.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`, joining_date: null, recruiter_name: by.name };
   return { letter: Number(saved?.proposed_ctc) === annual && saved?.letter
       ? saved.letter : (config.offerLetter || DEFAULT_OFFER_LETTER).replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (all, key: string) => values[key] || all),
-    joiningDate: saved?.joining_date ?? d.joiningDate, draftId: d._salaryDraft?.id ?? null, approvalId: row.id as string, annexure };
+    joiningDate: saved?.joining_date ?? d.joiningDate ?? '', draftId: d._salaryDraft?.id ?? null, approvalId: row.id as string, annexure };
 }
 
 export async function openApprovalLink(client: SupabaseClient, token: string, kind: 'review' | 'salary') {

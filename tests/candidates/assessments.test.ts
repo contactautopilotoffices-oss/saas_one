@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { before, after, describe, it } from 'node:test';
 import type { PGlite } from '@electric-sql/pglite';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { assessmentChoices, assessmentReceipts, sendAssessment, type AssessmentSendDeps } from '../../backend/lib/candidates/assessments';
+import { assessmentChoices, assessmentReceipts, assessmentResults, sendAssessment, type AssessmentSendDeps } from '../../backend/lib/candidates/assessments';
 import { createRecord } from '../../backend/lib/candidates/records';
 import { freshDb } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
@@ -84,5 +84,14 @@ describe('candidate assessment invitations', () => {
     assert.equal(calls, 2);
     const privileges = await db.query<{ allowed: boolean }>("select has_table_privilege('authenticated','candidate_assessment_invites','SELECT') as allowed");
     assert.equal(privileges.rows[0].allowed, false);
+  });
+  it('shows the candidate assessment results in their profile, matched on their email within the organisation', async () => {
+    await db.exec("alter table proctor_tests add column if not exists sections jsonb; create table if not exists proctor_attempts (id uuid primary key default gen_random_uuid(), test_id uuid, organization_id uuid, candidate_email text, attempt_no int default 1, status text, started_at timestamptz default now(), ended_at timestamptz, termination_reason text, score int, total int, section_scores jsonb, ai_flags int default 0)");
+    await db.query(`update proctor_tests set sections='[{"key":"quant","title":"Quantitative"}]' where id=$1`, [TEST]);
+    await db.query("insert into proctor_attempts(test_id,organization_id,candidate_email,status,score,total,section_scores,ai_flags,started_at) values ($1,$2,'ASHA@example.test','submitted',8,10,'{\"quant\":{\"score\":8,\"total\":10}}',1,now()),($3,$4,'asha@example.test','submitted',1,10,null,0,now()),($1,$2,'other@example.test','submitted',9,10,null,0,now())", [TEST, ORG, FOREIGN, OTHER]);
+    const results = await assessmentResults(client, ORG, applicationId);
+    assert.equal(results.length, 1);
+    assert.deepEqual({ ...results[0], id: undefined, startedAt: undefined }, { id: undefined, startedAt: undefined, testTitle: 'Aptitude', attemptNo: 1, status: 'submitted', endedAt: null,
+      terminationReason: null, score: 8, total: 10, flags: 1, sections: [{ title: 'Quantitative', score: 8, total: 10 }] });
   });
 });

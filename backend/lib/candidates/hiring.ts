@@ -1258,10 +1258,12 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
     if (row.profile_approved_revision == null || row.profile_approved_revision !== row.approval_revision) throw new CandidateActionError(409, "Complete offer approval for this salary before sending.");
     const packet = await client.from('recruitment_candidate_approvals').select('details,state').eq('organization_id', orgId).eq('id',row.candidate_approval_id).maybeSingle();
     if (packet.error) fail('read the approved salary',packet.error);
-    if (packet.data?.state !== 'approved') throw new CandidateActionError(409,'Candidate salary approval is required.');
+    // Owner 2026-12-08: the LOI now goes out before the HOD approval, from the saved salary draft ('draft' packet).
+    if (packet.data?.state !== 'approved' && packet.data?.state !== 'draft') throw new CandidateActionError(409,'Save the salary calculation before sending the LOI.');
     const amounts = breakupGroups((row.breakup ?? {}) as Record<string,number>,config.outreach.offer);
-    const issue = approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc});
-    if (issue || Number(row.proposed_ctc) !== Number(packet.data.details.proposedCtc)) throw new CandidateActionError(409,issue || 'The LOI must match the approved annual CTC.');
+    const issue = packet.data.state === 'approved' ? approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc}) : '';
+    const expected = packet.data.state === 'approved' ? Number(packet.data.details.proposedCtc) : amounts.annualCtc;
+    if (issue || Number(row.proposed_ctc) !== expected) throw new CandidateActionError(409,issue || 'The LOI must match the calculated annual CTC.');
   }
   const legacyRelease = !channels;
   channels = {email:(channels?.email ?? true) && channelEnabled(config.outreach,'loi','email'), whatsapp:(channels?.whatsapp ?? true) && channelEnabled(config.outreach,'loi','whatsapp')};

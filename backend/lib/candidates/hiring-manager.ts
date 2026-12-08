@@ -90,7 +90,7 @@ export async function hiringManagerView(client: SupabaseClient, orgId: string, u
 }
 
 const managerTargets = (stage: string) => stage === "l1_pending" ? { select: "l1_select", reject: "l1_reject" }
-  : stage === "final_select" ? { select: "pending_approval", reject: "final_reject" } : null;
+  : stage === "final_select" ? { select: "salary_pending", reject: "final_reject" } : null;
 
 const Decision = z.object({
   positionId: z.uuid(), memberId: z.uuid(), expectedStage: z.string().min(1).max(40),

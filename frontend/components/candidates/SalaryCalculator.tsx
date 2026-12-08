@@ -96,8 +96,9 @@ const headerClass = 'bg-primary/5 text-text-primary';
 const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
 const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-dark';
 
-export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_CTC_FORM }: {
-    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: ApprovalDetails; fields?: CtcField[];
+export function SalaryCalculator({ draft, onChange, approved, checkApproved = true, fields = DEFAULT_CTC_FORM }: {
+    /** checkApproved: compare with approved amounts; off before the HOD approval (owner 2026-12-08: salary comes first). */
+    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: ApprovalDetails; checkApproved?: boolean; fields?: CtcField[];
 }) {
     const { state, skill, scenario } = draft;
     const inputId = useId();
@@ -107,7 +108,7 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
     const hasBonuses = Number(draft.performanceBonus) > 0 || Number(draft.joiningBonus) > 0;
     const issue = calculation?.issue;
     const paySource = state && skill ? ctcWageSource(state, skill) : 'Choose state and wage skill category';
-    const mismatch = totals ? approvedPayIssue(approved, totals) : '';
+    const mismatch = totals && checkApproved ? approvedPayIssue(approved, totals) : '';
     const change = (patch: Partial<SalaryDraft>) => onChange({ ...draft, ...patch });
     const updateScenario = (patch: Partial<CtcScenario>) => change({ scenario: { ...scenario, ...patch } });
     const selectWage = (nextState: SalaryDraft['state'], nextSkill: SalaryDraft['skill']) => {
@@ -235,11 +236,11 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                         <dd className={`font-semibold tabular-nums ${index === 0 || index === 3 ? 'text-base' : ''}`}>{value === undefined ? '—' : salaryMoney(value)}</dd>
                     </div>)}
                 </dl>
-                <p className="mt-1.5 border-t border-primary/20 pt-1.5 text-xs text-text-secondary">
+                {checkApproved && <p className="mt-1.5 border-t border-primary/20 pt-1.5 text-xs text-text-secondary">
                     Approved annual CTC <strong className="text-text-primary">{salaryMoney(Number(approved.proposedCtc))}</strong>
                     {Number(approved.joiningGrossMonthly) > 0 && <span className="mt-1 block">Monthly gross {salaryMoney(Number(approved.joiningGrossMonthly))}</span>}
                     {Number(approved.proposedSalary) > 0 && <span className="mt-1 block">Monthly in-hand {salaryMoney(Number(approved.proposedSalary))}</span>}
-                </p>
+                </p>}
                 {issue ? <p role="alert" className="mt-2 text-xs font-medium text-error">{issue}</p>
                     : !totals && <p className="mt-2 text-xs text-text-secondary">Enter the pay target, work state, and wage category to calculate compensation.</p>}
                 {mismatch && <p role="alert" className="mt-1.5 rounded-lg bg-error/10 px-2.5 py-1.5 text-sm text-error">{mismatch} Correct the calculator before sharing the annexure or sending the LOI.</p>}

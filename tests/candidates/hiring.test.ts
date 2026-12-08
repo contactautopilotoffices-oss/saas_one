@@ -156,6 +156,9 @@ describe("the hiring flow after booking", () => {
     assert.equal(moved.told, 3, "the candidate and two interviewers");
     const [row] = await q<{ at_local: string; reminded_24_at: string | null }>("select at_local, reminded_24_at from public.recruitment_interviews where id = $1", [interviewId]);
     assert.deepEqual(row, { at_local: "2026-11-23T15:00", reminded_24_at: null });
+    // Owner 2026-12-08: an interview can move into its own current hour (15:00–16:00 → 15:30–16:30).
+    await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps);
+    assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T15:30");
     sent.length = 0;
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 2 });
     assert.deepEqual(sent.map(mail => mail.to).sort(), ['kunal@example.com', 'priya@example.com']);
