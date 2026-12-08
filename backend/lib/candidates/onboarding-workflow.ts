@@ -5,6 +5,7 @@ import { companyEmail } from './company-email';
 import { documentInvite } from './onboarding-documents';
 import { escapeReviewText } from './review-page';
 import { canContactCandidate } from './candidate-consent';
+import { loadRequisitionSites } from './request-form-data';
 
 const field = z.string().trim().max(500);
 const hireType = z.enum(['onroll', 'intern', 'contract']);
@@ -177,6 +178,20 @@ export async function workflowRpc(db: SupabaseClient, name: string, args: Record
       ? 'Check the fields and dates.'
       : 'The onboarding service is unavailable. Check that all MH2 migrations are applied.',
   );
+}
+
+/**
+ * The workspace's sites as the requisition form's City → Property choices (active properties with a city),
+ * kept to the ones the database already lets this viewer see.
+ */
+export async function withWorkspaceChoices<T extends { sites?: { id: string }[] }>(
+  db: SupabaseClient,
+  org: string,
+  workspace: T,
+) {
+  const shown = new Set((workspace.sites ?? []).map((s) => s.id));
+  if (!shown.size) return workspace;
+  return { ...workspace, sites: (await loadRequisitionSites(db, org)).filter((s) => shown.has(s.id)) };
 }
 
 export function workflowCsv(

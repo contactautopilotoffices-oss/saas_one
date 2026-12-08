@@ -37,17 +37,10 @@ export function requisitionSites(properties: Property[]): Site[] {
   });
 }
 
-export async function loadFormContext(
-  db: SupabaseClient,
-  org: string,
-  department: string | null,
-): Promise<FormContext> {
-  const [{ settings }, people, properties] = await Promise.all([
-    readFormSettings(db, org),
-    allRows<DirectoryPerson>((a, b) =>
-      db.rpc('requisition_form_people', { p_org: org }).select('id,name,department').order('name').order('id').range(a, b),
-    ),
-    allRows<Property>((a, b) =>
+/** The active properties that have a city: the Location and Property choices of the requisition form. */
+export async function loadRequisitionSites(db: SupabaseClient, org: string): Promise<Site[]> {
+  return requisitionSites(
+    await allRows<Property>((a, b) =>
       db
         .from('properties')
         .select('id,name,city')
@@ -59,10 +52,24 @@ export async function loadFormContext(
         .order('id')
         .range(a, b),
     ),
+  );
+}
+
+export async function loadFormContext(
+  db: SupabaseClient,
+  org: string,
+  department: string | null,
+): Promise<FormContext> {
+  const [{ settings }, people, sites] = await Promise.all([
+    readFormSettings(db, org),
+    allRows<DirectoryPerson>((a, b) =>
+      db.rpc('requisition_form_people', { p_org: org }).select('id,name,department').order('name').order('id').range(a, b),
+    ),
+    loadRequisitionSites(db, org),
   ]);
   return {
     settings,
-    sites: requisitionSites(properties),
+    sites,
     ...directoryChoices(people, department),
   };
 }
