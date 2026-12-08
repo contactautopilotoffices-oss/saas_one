@@ -765,6 +765,7 @@ export default function MonthlyRequisitionsTab({ user, organizationId, propertyI
             {procurementStage === 'cumulative' && isProcurementTeam && approverOrganizationId && (
                 <CumulativeApprovalSheet
                     organizationId={approverOrganizationId}
+                    requisitions={requisitions}
                     onSendForApproval={(rows) => {
                         setEditedCumulativeRows(rows);
                         setShowBulkApprovalModal(true);

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Download, Send, Loader2, RefreshCw, FileSpreadsheet, X, Plus, Trash2 } from 'lucide-react';
+import { Download, Send, Loader2, RefreshCw, FileSpreadsheet, X, Plus, Trash2, CheckCircle2, Clock } from 'lucide-react';
 import type { CumulativeSummaryRow, CumulativeSummaryTotals } from '@/backend/lib/procurement/cumulativeSummary';
 
 const MONTH_NAMES = [
@@ -9,10 +9,19 @@ const MONTH_NAMES = [
     'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+interface ReqSummaryItem {
+    id: string;
+    status: string;
+    requisition_month: number;
+    requisition_year: number;
+    approver_info?: { name?: string | null } | null;
+}
+
 interface CumulativeApprovalSheetProps {
     organizationId: string;
     month?: number;
     year?: number;
+    requisitions?: ReqSummaryItem[];
     onSendForApproval?: (editedRows: CumulativeSummaryRow[]) => void;
     onClose?: () => void;
 }
@@ -23,6 +32,7 @@ export default function CumulativeApprovalSheet({
     organizationId,
     month: initialMonth,
     year: initialYear,
+    requisitions = [],
     onSendForApproval,
     onClose,
 }: CumulativeApprovalSheetProps) {
@@ -32,6 +42,42 @@ export default function CumulativeApprovalSheet({
     const [rows, setRows] = useState<CumulativeSummaryRow[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [downloading, setDownloading] = useState<boolean>(false);
+
+    const periodStatus = useMemo(() => {
+        const list = requisitions.filter(
+            (r) => Number(r.requisition_month) === month && Number(r.requisition_year) === year,
+        );
+        const byReqId = new Map<string, ReqSummaryItem>();
+        const approvers = new Set<string>();
+        let pending = 0;
+        let approved = 0;
+        let submitted = 0;
+        let rejected = 0;
+
+        for (const r of list) {
+            byReqId.set(r.id, r);
+            if (r.status === 'pending_approval') {
+                pending++;
+                if (r.approver_info?.name) approvers.add(r.approver_info.name);
+            } else if (r.status === 'approved' || r.status === 'ordered') {
+                approved++;
+            } else if (r.status === 'submitted') {
+                submitted++;
+            } else if (r.status === 'rejected') {
+                rejected++;
+            }
+        }
+        return {
+            total: list.length,
+            pending,
+            approved,
+            submitted,
+            rejected,
+            approvers: [...approvers],
+            byReqId,
+            alreadySentAll: list.length > 0 && submitted === 0 && (pending > 0 || approved > 0),
+        };
+    }, [requisitions, month, year]);
 
     const fetchSummary = useCallback(async () => {
         if (!organizationId) return;
@@ -213,10 +259,15 @@ export default function CumulativeApprovalSheet({
                         <button
                             onClick={() => onSendForApproval(rows)}
                             disabled={rows.length === 0}
-                            className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                            className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-bold disabled:opacity-50 cursor-pointer ${
+                                periodStatus.alreadySentAll
+                                    ? 'border border-sky-300 bg-sky-50 hover:bg-sky-100 text-sky-800 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200'
+                                    : 'bg-sky-600 hover:bg-sky-700 text-white'
+                            }`}
+                            title={periodStatus.alreadySentAll ? 'All requisitions for this month are already sent — click only if you need to re-send' : 'Send requisitions for approval'}
                         >
                             <Send className="w-3.5 h-3.5" />
-                            <span>Send for Approval</span>
+                            <span>{periodStatus.alreadySentAll ? 'Resend for Approval' : 'Send for Approval'}</span>
                         </button>
                     )}
 
@@ -231,6 +282,57 @@ export default function CumulativeApprovalSheet({
                     )}
                 </div>
             </div>
+
+            {/* Clear Approval Status Banner so users don't re-upload or re-send */}
+            {periodStatus.total > 0 && (periodStatus.pending > 0 || periodStatus.approved > 0) && (
+                <div className={`px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    periodStatus.submitted === 0 && periodStatus.pending === 0 && periodStatus.approved > 0
+                        ? 'bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-amber-50/80 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                }`}>
+                    <div className="flex flex-wrap items-center gap-2 font-semibold">
+                        {periodStatus.submitted === 0 && periodStatus.pending === 0 && periodStatus.approved > 0 ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        ) : (
+                            <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                        )}
+                        <span>
+                            {periodStatus.alreadySentAll
+                                ? `Already Sent for Approval (${MONTH_NAMES[month - 1]} ${year}):`
+                                : `Approval Status (${MONTH_NAMES[month - 1]} ${year}):`}
+                        </span>
+                        {periodStatus.pending > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/60 border border-amber-300/70 font-bold">
+                                {periodStatus.pending} Pending Approval
+                            </span>
+                        )}
+                        {periodStatus.approved > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/60 border border-emerald-300/70 text-emerald-800 dark:text-emerald-300 font-bold">
+                                {periodStatus.approved} Approved
+                            </span>
+                        )}
+                        {periodStatus.submitted > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900/60 border border-slate-300/70 text-slate-700 dark:text-slate-300 font-bold">
+                                {periodStatus.submitted} Not Sent Yet
+                            </span>
+                        )}
+                        {periodStatus.approvers.length > 0 && (
+                            <span className="text-[11px] opacity-85">
+                                · Approver: <strong>{periodStatus.approvers.join(', ')}</strong>
+                            </span>
+                        )}
+                    </div>
+                    {onClose && (
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="text-[11px] font-bold underline underline-offset-2 hover:opacity-80 cursor-pointer"
+                        >
+                            View Site Requisitions
+                        </button>
+                    )}
+                </div>
+            )}
 
             {loading ? (
                 <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
