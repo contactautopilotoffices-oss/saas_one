@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef, type ReactNode } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowDownLeft, ArrowUpRight, Banknote, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, CornerUpLeft, Eye, FilePlus2, Inbox, Loader2, Plus, RefreshCw, RotateCcw, Search, Wallet, X } from 'lucide-react';
 import { Button } from '@/frontend/components/ui/button';
