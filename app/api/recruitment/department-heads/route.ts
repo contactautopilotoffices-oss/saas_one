@@ -6,6 +6,7 @@ import { mayConfigureRaisers } from '@/backend/lib/candidates/requisitions';
 
 import { errorResponse, rateLimited, readJson, requireOrgMember } from '../_lib/auth';
 import { eligibleEmployees, orgDirectory, saveOrgDirectory } from '../_lib/org-directory';
+import { formHierarchy } from '../_lib/people';
 
 export const runtime = 'nodejs';
 
@@ -29,10 +30,13 @@ export async function GET(request: Request) {
         people: [],
         departments: [],
       });
-    const people = eligibleEmployees(await orgDirectory(auth.admin, auth.orgId));
-    const departments = [
-      ...new Set(people.map((p) => p.department?.trim()).filter((d): d is string => Boolean(d))),
-    ].sort((a, b) => a.localeCompare(b));
+    const [people, hierarchy] = await Promise.all([
+      orgDirectory(auth.admin, auth.orgId).then(eligibleEmployees),
+      // The same department list as the hiring request form (HR Configs hierarchy, else the employee master), so the
+      // department chosen for a head always matches the department on requisitions and positions.
+      formHierarchy(auth.admin, auth.orgId, auth.access.config),
+    ]);
+    const departments = hierarchy.departments.map((d) => d.department);
     return NextResponse.json({ heads: auth.access.config.departmentHeads, canConfigure, people, departments });
   } catch (error) {
     return errorResponse(error, "Couldn't load the department heads");

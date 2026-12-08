@@ -137,6 +137,18 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
     const [link, setLink] = useState<PositionJdLink | null>(initialLink);
     const [saveToLibrary, setSaveToLibrary] = useState(false);
     const [picking, setPicking] = useState(false);
+    // The department dropdown: the same list as the hiring request form and the department heads in HR Configs, so the
+    // department HOD is always found for the candidate approval.
+    const [departments, setDepartments] = useState<string[] | null>(null);
+    useEffect(() => {
+        if (!open || departments) return;
+        let cancelled = false;
+        void fetch(`/api/recruitment/hierarchy?orgId=${encodeURIComponent(orgId)}`, { cache: 'no-store' })
+            .then(res => res.json().catch(() => null))
+            .then(data => { if (!cancelled) setDepartments(Array.isArray(data?.formDepartments) ? data.formDepartments : []); })
+            .catch(() => { if (!cancelled) setDepartments([]); });
+        return () => { cancelled = true; };
+    }, [open, orgId, departments]);
     // A fresh form each time it opens (the render-time reset the other dialogs in this folder use).
     const [seenOpen, setSeenOpen] = useState(open);
     if (open !== seenOpen) {
@@ -292,7 +304,17 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
                 <FormGroup step={2} title="Basics"><div className="space-y-3">
                     {field('Title', 'pos-title', <input id="pos-title" value={title} readOnly={!!approvedScope} onChange={e => set('title', e.target.value)} placeholder="e.g. Assistant Manager – Business Development" className={INPUT} autoFocus={!title} />, approvedScope ? 'approved hiring request' : 'required')}
                     <div className="grid gap-x-3 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
-                        {field('Department', 'pos-department', <input id="pos-department" value={approvedScope?.department ?? f.department} readOnly={!!approvedScope} onChange={e => set('department', e.target.value)} placeholder="e.g. Business Development" className={INPUT} />)}
+                        {field('Department', 'pos-department', approvedScope || (departments && !departments.length)
+                            ? <input id="pos-department" value={approvedScope?.department ?? f.department} readOnly={!!approvedScope} onChange={e => set('department', e.target.value)} placeholder="e.g. Business Development" className={INPUT} />
+                            : (
+                                <select id="pos-department" value={f.department} onChange={e => set('department', e.target.value)} className={INPUT} disabled={!departments}>
+                                    <option value="">{departments ? 'Pick the department…' : 'Loading departments…'}</option>
+                                    {f.department && departments && !departments.some(d => d.trim().toLowerCase() === f.department.trim().toLowerCase()) && (
+                                        <option value={f.department}>{f.department} (not in HR Configs departments — pick again)</option>
+                                    )}
+                                    {(departments ?? []).map(d => <option key={d} value={d}>{d}</option>)}
+                                </select>
+                            ))}
                         {field('Designation / grade', 'pos-designation', <input id="pos-designation" value={f.designation} onChange={e => set('designation', e.target.value)} placeholder="e.g. Manager, M2" className={INPUT} />)}
                         {field('Location', 'pos-location', <input id="pos-location" value={approvedScope?.location ?? f.location} readOnly={!!approvedScope} onChange={e => set('location', e.target.value)} placeholder="e.g. Noida" className={INPUT} />, 'the search filters on it')}
                         {field('Employment type', 'pos-type', (
