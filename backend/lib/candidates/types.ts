@@ -1201,6 +1201,11 @@ export interface RecruitmentConfig {
   /** Days to fill a role opened from an approved request. */
   targetDays: number;
   /**
+   * Owner 2026-12-08, for moving candidates over from the old HR records: while on, HR users may move a candidate past
+   * interview rounds and scorecards that are not on the platform (migration 20261208000005). Approvals still apply.
+   */
+  freeStageMoves?: boolean;
+  /**
    * Owner 2026-11-20: who may raise a hiring request (they get "Hiring requests" in their sidebar). Set by the Tech
    * team and admins in the Tech dashboard's HR Configs tab: roles, and people one by one.
    * Nobody until set.

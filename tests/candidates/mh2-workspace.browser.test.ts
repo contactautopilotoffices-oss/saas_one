@@ -133,6 +133,7 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
     })).outputFiles[0].text;
     // Substitute only the external database connection and login identity. Execute the actual API handlers and SQL grants.
     let actor: string = ops;
+    const mail: { to: string; subject: string }[] = [];
     const compiled = (await build({
       stdin: {
         resolveDir: root,
@@ -152,10 +153,13 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
             { filter: /^@\/backend\/lib\/(auth\/callerAccess|candidates\/access)$/ },
             (a) => ({ path: a.path, namespace: 'fixture' }),
           );
+          b.onResolve({ filter: /^\.\/company-email$/ }, (a) => ({ path: a.path, namespace: 'fixture' }));
           b.onLoad(
             { filter: /.*/, namespace: 'fixture' },
             (a) => ({
-              contents: a.path.endsWith('callerAccess')
+              contents: a.path.endsWith('company-email')
+                ? 'export const companyEmail=async(db,org,to,subject)=>{fixture.mail.push({to,subject});};export const setCompanyMailbox=async()=>({ok:true});'
+                : a.path.endsWith('callerAccess')
                 ? 'export const resolveCaller=async()=>({userId:fixture.actor(),email:"tester@example.test"});export const isCallerError=()=>false;export const isInternalOrgMember=async(c,org)=>org===fixture.org;'
                 : 'export const getCandidatesAdmin=()=>fixture.client;export const candidateRoleFacts=()=>null;export const resolveCandidateAccess=()=>false;',
             }),
@@ -170,7 +174,7 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
       out,
       out.exports,
       createRequire(resolve(root, 'package.json')),
-      { actor: () => actor, org, client },
+      { actor: () => actor, org, client, mail },
     );
     const context = await browser.newContext(), errors: string[] = [];
     await context.route('https://portal.test/**', async (route) => {
@@ -220,6 +224,18 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
     await page.getByText('Collecting documents', { exact: true }).waitFor();
     const [{ case_id: id }] =
       (await db.query<{ case_id: string }>('select case_id from mh2_intakes where id=$1', [intake])).rows;
+    assert.ok(
+      mail.some((m) => m.to === email && m.subject === 'Welcome · Your onboarding documents'),
+      'the candidate checklist email is sent when the handoff is validated, not left for the cron',
+    );
+    assert.equal(
+      (await db.query<{ n: number }>(
+        'select count(*)::int n from mh2_deliveries where case_id=$1 and sent_at is null',
+        [id],
+      )).rows[0].n,
+      0,
+      'nothing from the handoff is left queued',
+    );
     const pdf = {
       name: 'test.pdf',
       mimeType: 'application/pdf',
@@ -397,19 +413,20 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
     );
     assert.deepEqual(released, { status: 200, type: 'application/pdf', signature: '%PDF-' });
 
-    // Location HR owner: City → Property as on the requisition form, and only HR Executives to choose from.
-    // The new HR Executive has no property membership, as after a role change in the user directory.
+    // Location HR owner: City → Property as on the requisition form, and only HR Executives and HR Heads to
+    // choose from. The new HR Executive has no property membership, as after a role change in the user directory.
     await db.query("update properties set city='Mumbai' where id=$1", [site]);
     const covering = await member('hr');
     await switchTo(head);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.getByLabel('Configuration').selectOption('owner');
-    const owners = await page.getByLabel('HR Executive', { exact: true }).locator('option').allTextContents();
-    assert.deepEqual(owners.slice(1).sort(), ['hr', 'hr'], 'only the two HR Executives are offered');
+    const ownerPicker = page.getByLabel('HR owner (HR Executive or HR Head)', { exact: true });
+    const owners = await ownerPicker.locator('option').allTextContents();
+    assert.deepEqual(owners.slice(1).sort(), ['hr', 'hr', 'hr_head'], 'only HR Executives and the HR Head are offered');
     assert.equal(await page.getByLabel('Property', { exact: true }).isDisabled(), true);
     await page.getByLabel('Location', { exact: true }).selectOption('Mumbai');
     await page.getByLabel('Property', { exact: true }).selectOption(site);
-    await page.getByLabel('HR Executive', { exact: true }).selectOption(covering);
+    await ownerPicker.selectOption(covering);
     if (process.env.MH2_SCREENSHOT) await page.screenshot({ path: process.env.MH2_SCREENSHOT, fullPage: true });
     const saved = page.waitForResponse((r) => r.url().includes('/api/hr/onboarding') && r.request().method() === 'POST');
     await page.getByRole('button', { name: 'Save configuration' }).click();
