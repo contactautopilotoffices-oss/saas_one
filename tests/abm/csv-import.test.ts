@@ -292,6 +292,7 @@ test('the playbook has exactly one step a person owns, and it is the call', () =
 import {
     buildLinkedinNodes, cleanArea, toonNumber, toonList, usableLinkedinAccountIds, linkedinKey, LINKEDIN_INVITE_MAX,
 } from '../../backend/lib/crm/abmLinkedinSequence';
+import { sequenceState } from '../../backend/lib/crm/opporaLinkedin';
 
 test('the LinkedIn steps land on days 1, 3, 6 and 8 and are chained together', () => {
     const nodes = buildLinkedinNodes('Marol');
@@ -495,4 +496,41 @@ test('phoneKey reduces every spelling of a number to the stored form', () => {
     assert.equal(phoneKey('919812345670'), '919812345670');
     assert.equal(phoneKey('12345'), '', 'too short to be a match key');
     assert.equal(phoneKey(null), '');
+});
+
+/**
+ * Intake no longer goes through Make. On 1 December one bad payload errored
+ * the Make scenario, Make stopped working its queue, and a 25-lead run was
+ * "accepted" by the webhook and never imported while this app reported
+ * success. These pin the direct path and the rescue rules.
+ */
+test('intake calls abm_intake directly and never posts to the Make webhook', () => {
+    const run = src('app/api/crm/abm/campaigns/[id]/run/route.ts');
+    assert.ok(/abm\.rpc\('abm_intake'/.test(run), 'abm_intake is called directly');
+    assert.ok(!/postToWebhook|runScenario|abmIntakeWebhook/.test(run), 'no Make handoff remains');
+    assert.ok(/status: 'completed'/.test(run), 'a successful import completes the run');
+});
+
+test('a stuck run is rescued from its stored leads, never re-scraped or re-launched', () => {
+    const run = src('app/api/crm/abm/campaigns/[id]/run/route.ts');
+    // Allowed only when stored leads exist and nobody from the campaign is in ABM yet.
+    assert.ok(/const stuck = \(req\.status === 'running' \|\| req\.status === 'sourcing'\) && storedLeads\.length > 0/.test(run));
+    assert.ok(/\.eq\('campaign', req\.campaign_name\)/.test(run), 'checks the live database before re-importing');
+    // Stored leads are reused instead of calling discovery again.
+    assert.ok(run.indexOf("Reusing ${leads.length} leads") < run.indexOf('discoverLeads('), 'reuse branch precedes discovery');
+    // A sequence built once is resumed, never rebuilt.
+    assert.ok(/existing: previous\?\.sequence_id && previous\?\.list_id/.test(run), 'the stored sequence is resumed');
+});
+
+test('a LinkedIn launch only counts once Oppora says the sequence left draft', () => {
+    const li = src('backend/lib/crm/opporaLinkedin.ts');
+    assert.ok(!/\?\? withLinkedin\.length/.test(li), 'enrolled is never invented from the number sent');
+    assert.ok(/state\.status === 'draft'/.test(li), 'a sequence still in draft is a failure');
+    assert.ok(/if \(opts\.existing\) \{[\s\S]*st\.status !== 'draft'/.test(li), 'a live sequence is left alone on resume');
+});
+
+test('sequenceState reads status and enrolment from an Oppora reply', () => {
+    assert.deepEqual(sequenceState('campaign_id: 16299\nstatus: draft\nenrolled_leads: 0\n'), { status: 'draft', enrolled: 0 });
+    assert.deepEqual(sequenceState('status: active\nenrolled_leads: 25\n'), { status: 'active', enrolled: 25 });
+    assert.equal(sequenceState('no status here'), null);
 });
