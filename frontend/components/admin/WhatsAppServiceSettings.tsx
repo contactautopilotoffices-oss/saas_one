@@ -214,7 +214,9 @@ export default function WhatsAppServiceSettings({ organizationId, moduleId, feat
             if (res.ok) {
                 showToast('WhatsApp template campaign names saved successfully!');
             } else {
-                showToast('Failed to save templates.', 'error');
+                const result = await res.json().catch(() => null);
+                const message = typeof result?.error === 'string' ? result.error : `Failed to save templates (HTTP ${res.status}).`;
+                showToast(message, 'error');
             }
         } catch (err: any) {
             console.error('Error saving templates:', err);
