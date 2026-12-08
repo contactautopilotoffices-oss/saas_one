@@ -40,7 +40,7 @@ interface Report {
     sections: {
         tickets: Section<{
             total: number; open: number; closed: number; pending_validation: number; internal: number; open_now: number;
-            sla_breached: number; closure_rate: number | null; avg_resolution_hours: number | null;
+            sla_tracked: number; sla_breached: number; closure_rate: number | null; avg_resolution_hours: number | null;
             by_category: Count[]; by_priority: Count[]; by_status: Count[]; by_floor: Count[];
             daily: { date: string; raised: number; closed: number }[];
             heatmap: number[][]; resolution_buckets: Count[];
@@ -629,7 +629,7 @@ function buildScorecard(r: Report): ScoreRow[] {
     const add = (name: string, num: number, den: number, unit: string, formula: string) => { if (den > 0) rows.push({ name, value: Math.max(0, Math.min(100, (num / den) * 100)), num, den, unit, formula }); };
     if (s.tickets.available) {
         add('Request closure', s.tickets.closed, s.tickets.total, 'closed', 'Requests closed ÷ requests raised in the period');
-        add('SLA met', s.tickets.total - s.tickets.sla_breached, s.tickets.total, 'within SLA', 'Requests not breaching SLA ÷ requests raised in the period');
+        add('SLA met', s.tickets.sla_tracked - s.tickets.sla_breached, s.tickets.sla_tracked, 'within SLA', 'Requests within SLA ÷ requests with SLA tracking in the period');
     }
     if (s.sop.available) add('Checklist completion', s.sop.completed, s.sop.scheduled, 'completed', 'Checklists completed ÷ checklists due in the period');
     if (s.ppm.available) add('PPM compliance', s.ppm.done, s.ppm.total, 'done', 'Maintenance jobs done ÷ jobs planned in the period');
@@ -1606,7 +1606,7 @@ export default function PropertyOverviewReport({ propertyId, orgId, propertyName
                                         <RecordStat label="pending validation" value={n0.format(s.tickets.pending_validation)} rec={{ module: 'tickets', filter: 'pending_validation' }} />
                                         <RecordStat rec={{ module: 'tickets', filter: 'closed' }} label="closure rate" value={fmtPct(rateOf(s.tickets.closed, s.tickets.total))} parts={rateParts(s.tickets.closed, s.tickets.total)} tone={band(rateOf(s.tickets.closed, s.tickets.total))} hint="Requests closed ÷ requests raised in the period" />
                                         <Stat label="avg time to close" value={fmtHours(s.tickets.avg_resolution_hours)} />
-                                        <RecordStat rec={{ module: 'tickets', filter: 'sla_breached' }} label="sla breached" value={n0.format(s.tickets.sla_breached)} tone={s.tickets.sla_breached > 0 ? 'bad' : 'good'} />
+                                        {s.tickets.sla_tracked > 0 && <RecordStat rec={{ module: 'tickets', filter: 'sla_breached' }} label="sla breached" value={n0.format(s.tickets.sla_breached)} tone={s.tickets.sla_breached > 0 ? 'bad' : 'good'} />}
                                         <RecordStat label="internal" value={n0.format(s.tickets.internal)} rec={{ module: 'tickets', filter: 'internal' }} />
                                         <RecordStat label="open now (all time)" value={n0.format(s.tickets.open_now)} rec={{ module: 'tickets', filter: 'open_now' }} />
                                     </div>

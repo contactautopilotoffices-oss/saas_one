@@ -208,13 +208,12 @@ export function buildAlerts(i: AlertInputs): AlertsResult {
     const nd = b.filter(x => x.no_deadline > 0).sort((a, z) => z.no_deadline - a.no_deadline);
     if (nd.length) {
       const total = nd.reduce((s, x) => s + x.no_deadline, 0);
-      const open = b.reduce((s, x) => s + x.open, 0);
       alerts.push({
         id: 'tickets-no-deadline',
         level: 'data',
         kind: 'Check data',
-        what: `${total} of ${open} open tickets have no SLA deadline`,
-        detail: `Most at ${nd[0].name} (${nd[0].no_deadline} of ${nd[0].open})`,
+        what: `${plural(total, 'open ticket')} missing an SLA deadline`,
+        detail: `Most at ${nd[0].name} (${nd[0].no_deadline})`,
         when: sinceLabel(earliestOf(nd.map(x => x.oldest_no_deadline_at)), i.now),
         metric: total,
         action: 'View tickets',

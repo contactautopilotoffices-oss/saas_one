@@ -283,7 +283,7 @@ export async function GET(request: NextRequest) {
         timed('tickets', async () => {
             const [list, openRows] = await Promise.all([
                 rows(supabaseAdmin.from('tickets')
-                    .select('id, property_id, status, priority, category, created_at, resolved_at, internal, floor_number, sla_breached, sla_deadline, issue_category:category_id(name)')
+                    .select('id, property_id, status, priority, category, created_at, resolved_at, internal, floor_number, sla_enabled, sla_breached, sla_deadline, issue_category:category_id(name)')
                     .in('property_id', ids)
                     .gte('created_at', fromTs).lt('created_at', toTsExclusive)
                     .order('created_at', { ascending: true })
@@ -303,9 +303,10 @@ export async function GET(request: NextRequest) {
                 const hours = closed
                     .map(t => (Date.parse(str(t.resolved_at)) - Date.parse(str(t.created_at))) / 3_600_000)
                     .filter(h => Number.isFinite(h) && h >= 0);
-                const breached = ts.filter(t => t.sla_breached === true || (str(t.sla_deadline) && str(t.sla_deadline) < nowIso && !isClosed(t))).length;
+                const tracked = ts.filter(t => t.sla_enabled !== false);
+                const breached = tracked.filter(t => t.sla_breached === true || (str(t.sla_deadline) && str(t.sla_deadline) < nowIso && !isClosed(t))).length;
                 return {
-                    total: ts.length, closed: closed.length, breached, hours,
+                    total: ts.length, closed: closed.length, tracked: tracked.length, breached, hours,
                     closure_rate: pct(closed.length, ts.length),
                     avg_hours: hours.length ? round1(hours.reduce((a, b) => a + b, 0) / hours.length) : null,
                 };
@@ -316,7 +317,7 @@ export async function GET(request: NextRequest) {
                 const c = calc(ts);
                 setCmp(pid, 'tickets_total', c.total);
                 setRate(pid, 'tickets_closure', c.closed, c.total);
-                setRate(pid, 'tickets_sla', c.total - c.breached, c.total);
+                setRate(pid, 'tickets_sla', c.tracked - c.breached, c.tracked);
                 setCmp(pid, 'use_tickets', c.total);
                 setCmp(pid, 'tickets_hours', c.avg_hours);
                 setCmp(pid, 'tickets_open_now', openByProp.get(pid)?.length || 0);
@@ -349,6 +350,7 @@ export async function GET(request: NextRequest) {
                 pending_validation: list.filter(t => str(t.status) === 'pending_validation').length,
                 internal: list.filter(t => t.internal === true).length,
                 open_now: openRows.length,
+                sla_tracked: all.tracked,
                 sla_breached: all.breached,
                 closure_rate: all.closure_rate,
                 avg_resolution_hours: all.avg_hours,

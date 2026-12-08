@@ -30,6 +30,7 @@ interface TicketRow {
     property_id: string | null;
     status: string;
     priority: string | null;
+    sla_enabled: boolean;
     sla_deadline: string | null;
     sla_breached: boolean | null;
     resolved_at: string | null;
@@ -69,7 +70,7 @@ export async function GET(request: NextRequest) {
     for (;;) {
         let q = supabaseAdmin
             .from('tickets')
-            .select('id, property_id, status, priority, sla_deadline, sla_breached, resolved_at, created_at')
+            .select('id, property_id, status, priority, sla_enabled, sla_deadline, sla_breached, resolved_at, created_at')
             .eq('organization_id', access.organizationId)
             .in('property_id', access.propertyIds)
             .in('status', [...WORKING, 'pending_validation'])
@@ -111,7 +112,7 @@ export async function GET(request: NextRequest) {
             continue;
         }
         b.open += 1;
-        if (!t.sla_deadline) {
+        if (t.sla_enabled && !t.sla_deadline) {
             b.no_deadline += 1;
             b.oldest_no_deadline_at = earliest(b.oldest_no_deadline_at, t.created_at);
         }

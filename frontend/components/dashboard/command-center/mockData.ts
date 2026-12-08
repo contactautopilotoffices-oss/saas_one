@@ -64,6 +64,7 @@ export interface CcTicketsSummary {
   resolved: number;
   pending_validation: number;
   sla_breached: number;
+  sla_tracked: number;
   urgent_open: number;
   properties: CcPropertyTickets[];
 }

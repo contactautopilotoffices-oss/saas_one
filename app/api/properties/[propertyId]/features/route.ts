@@ -58,6 +58,9 @@ export async function PATCH(
         if (!feature_key) {
             return NextResponse.json({ error: 'feature_key is required' }, { status: 400 });
         }
+        if (feature_key === 'ticket_sla' && typeof is_enabled !== 'boolean') {
+            return NextResponse.json({ error: 'is_enabled must be a boolean' }, { status: 400 });
+        }
 
         // Upsert the feature flag
         const { data: feature, error: upsertError } = await supabase

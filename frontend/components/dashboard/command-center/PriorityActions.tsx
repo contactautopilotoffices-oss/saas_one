@@ -539,7 +539,7 @@ export default function PriorityActions({
                 <div style={figure}>{tk.atRisk}</div>
                 <div className="cc-sub">High-priority open</div>
               </div>
-              <div style={statCol}>
+              {tk.withinSla !== null && <div style={statCol}>
                 <div>
                   <div style={statLabel}>Breached</div>
                   <div style={{ ...statValue, color: 'var(--cc-red)' }}>{tk.breached}</div>
@@ -548,7 +548,7 @@ export default function PriorityActions({
                   <div style={statLabel}>Within SLA</div>
                   <div style={statValue}>{tk.withinSla}</div>
                 </div>
-              </div>
+              </div>}
             </div>
           )}
         </CardShell>
