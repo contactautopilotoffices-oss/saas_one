@@ -1,8 +1,9 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Plus, CheckCircle2, XCircle, Banknote, Trash2, ExternalLink, Receipt } from 'lucide-react';
+import { CheckCircle2, XCircle, Banknote, Trash2, ExternalLink, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
+import MonthlyReimbursements from './MonthlyReimbursements';
 
 interface ReimbursementRow {
     id: string;
@@ -20,12 +21,6 @@ interface ReimbursementRow {
     property?: { id: string; name?: string | null; code?: string | null } | null;
 }
 
-interface PropertyOption {
-    id: string;
-    name: string;
-    code?: string | null;
-}
-
 const STATUS_STYLE: Record<string, string> = {
     submitted: 'bg-amber-50 text-amber-700 border-amber-200',
     approved: 'bg-sky-50 text-sky-700 border-sky-200',
@@ -37,26 +32,28 @@ const inr = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { maximu
 
 export default function ReimbursementsDashboard() {
     const params = useParams();
-    const { membership, user } = useAuth();
+    const { membership } = useAuth();
     const orgId = (typeof params?.orgId === 'string' ? params.orgId : '') || membership?.org_id || '';
+    return (
+        <div className="space-y-6">
+            <h1 className="flex items-center gap-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+                <Receipt className="size-6 text-primary" /> Reimbursements
+            </h1>
+            <MonthlyReimbursements key={orgId} orgId={orgId} />
+            {orgId && <EarlierClaims key={orgId} orgId={orgId} />}
+        </div>
+    );
+}
 
+function EarlierClaims({ orgId }: { orgId: string }) {
+    const { user } = useAuth();
+    const [open, setOpen] = useState(false);
     const [tab, setTab] = useState<'mine' | 'team'>('mine');
     const [rows, setRows] = useState<ReimbursementRow[]>([]);
-    const [properties, setProperties] = useState<PropertyOption[]>([]);
     const [caps, setCaps] = useState({ canReview: false, canDisburse: false });
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [busyId, setBusyId] = useState<string | null>(null);
-
-    const [showNew, setShowNew] = useState(false);
-    const [title, setTitle] = useState('');
-    const [category, setCategory] = useState('travel');
-    const [amount, setAmount] = useState('');
-    const [expenseDate, setExpenseDate] = useState(() => new Date().toISOString().slice(0, 10));
-    const [propertyId, setPropertyId] = useState('');
-    const [description, setDescription] = useState('');
-    const [receiptUrl, setReceiptUrl] = useState('');
-    const [submitting, setSubmitting] = useState(false);
 
     const load = useCallback(async () => {
         if (!orgId) return;
@@ -67,7 +64,6 @@ export default function ReimbursementsDashboard() {
             const data = await res.json();
             if (!res.ok) throw new Error(data.error || 'Failed to load reimbursements');
             setRows(data.reimbursements || []);
-            setProperties(data.properties || []);
             setCaps(data.capabilities || { canReview: false, canDisburse: false });
         } catch (err: any) {
             setError(err.message || 'Failed to load reimbursements');
@@ -77,43 +73,8 @@ export default function ReimbursementsDashboard() {
     }, [orgId, tab]);
 
     useEffect(() => {
-        load();
-    }, [load]);
-
-    const handleCreate = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!orgId) return;
-        setSubmitting(true);
-        setError('');
-        try {
-            const res = await fetch('/api/reimbursements', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    organization_id: orgId,
-                    title: title.trim(),
-                    category,
-                    amount: Number(amount),
-                    expense_date: expenseDate,
-                    property_id: propertyId || null,
-                    description: description.trim() || null,
-                    receipt_url: receiptUrl.trim() || null,
-                }),
-            });
-            const data = await res.json();
-            if (!res.ok) throw new Error(data.error || 'Failed to submit claim');
-            setShowNew(false);
-            setTitle('');
-            setAmount('');
-            setDescription('');
-            setReceiptUrl('');
-            await load();
-        } catch (err: any) {
-            setError(err.message || 'Failed to submit claim');
-        } finally {
-            setSubmitting(false);
-        }
-    };
+        if (open) void load();
+    }, [load, open]);
 
     const handleAction = async (id: string, action: 'approve' | 'reject' | 'mark_paid') => {
         let rejection_reason: string | undefined;
@@ -158,45 +119,9 @@ export default function ReimbursementsDashboard() {
         }
     };
 
-    const totalClaimed = rows.reduce((s, r) => s + Number(r.amount || 0), 0);
-    const pendingAmt = rows.filter(r => r.status === 'submitted').reduce((s, r) => s + Number(r.amount || 0), 0);
-    const settledAmt = rows.filter(r => r.status === 'paid' || r.status === 'approved').reduce((s, r) => s + Number(r.amount || 0), 0);
-
     return (
-        <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-                <div>
-                    <p className="text-[11px] font-black uppercase tracking-widest text-slate-400">Finance & Claims</p>
-                    <h1 className="text-2xl font-black text-slate-900 dark:text-white tracking-tight leading-none mt-1 flex items-center gap-2">
-                        <Receipt className="w-6 h-6 text-primary" />
-                        Reimbursements
-                    </h1>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => setShowNew(true)}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-bold text-sm bg-primary text-white shadow-sm hover:bg-primary/90 transition-all"
-                >
-                    <Plus className="w-4 h-4" />
-                    Submit Reimbursement
-                </button>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="rounded-2xl border border-border bg-surface p-4">
-                    <p className="text-xs font-bold text-text-secondary">Total Claimed</p>
-                    <p className="text-xl font-black text-text-primary mt-1 tabular-nums">{inr(totalClaimed)}</p>
-                </div>
-                <div className="rounded-2xl border border-border bg-surface p-4">
-                    <p className="text-xs font-bold text-text-secondary">Pending Approval</p>
-                    <p className="text-xl font-black text-amber-600 mt-1 tabular-nums">{inr(pendingAmt)}</p>
-                </div>
-                <div className="rounded-2xl border border-border bg-surface p-4">
-                    <p className="text-xs font-bold text-text-secondary">Approved / Paid</p>
-                    <p className="text-xl font-black text-emerald-600 mt-1 tabular-nums">{inr(settledAmt)}</p>
-                </div>
-            </div>
-
+        <details className="space-y-4 rounded-xl border border-border bg-surface p-4" onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary className="cursor-pointer font-semibold">Earlier individual claims</summary>
             {(caps.canReview || caps.canDisburse) && (
                 <div className="flex gap-2">
                     <button
@@ -290,64 +215,6 @@ export default function ReimbursementsDashboard() {
                     </table>
                 </div>
             </div>
-
-            {showNew && (
-                <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-                    <form onSubmit={handleCreate} className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-border p-6 space-y-4 shadow-xl">
-                        <div className="flex items-center justify-between">
-                            <h2 className="text-lg font-black text-text-primary">Submit Reimbursement</h2>
-                            <button type="button" onClick={() => setShowNew(false)} className="text-sm font-bold text-text-secondary hover:text-text-primary">Close</button>
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-text-secondary mb-1">Title *</label>
-                            <input required value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Client site cab fare" className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent" />
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                            <div>
-                                <label className="block text-xs font-bold text-text-secondary mb-1">Amount (₹) *</label>
-                                <input required type="number" min="1" step="0.01" value={amount} onChange={e => setAmount(e.target.value)} placeholder="500" className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent" />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-text-secondary mb-1">Expense Date *</label>
-                                <input required type="date" value={expenseDate} onChange={e => setExpenseDate(e.target.value)} className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent" />
-                            </div>
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                            <div>
-                                <label className="block text-xs font-bold text-text-secondary mb-1">Category</label>
-                                <select value={category} onChange={e => setCategory(e.target.value)} className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent">
-                                    <option value="travel">Travel</option>
-                                    <option value="food">Food & Refreshments</option>
-                                    <option value="supplies">Supplies</option>
-                                    <option value="utilities">Utilities</option>
-                                    <option value="other">Other</option>
-                                </select>
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-text-secondary mb-1">Property</label>
-                                <select value={propertyId} onChange={e => setPropertyId(e.target.value)} className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent">
-                                    <option value="">Org-wide / None</option>
-                                    {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                                </select>
-                            </div>
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-text-secondary mb-1">Description</label>
-                            <textarea rows={2} value={description} onChange={e => setDescription(e.target.value)} placeholder="Optional details" className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent" />
-                        </div>
-                        <div>
-                            <label className="block text-xs font-bold text-text-secondary mb-1">Receipt URL</label>
-                            <input type="url" value={receiptUrl} onChange={e => setReceiptUrl(e.target.value)} placeholder="https://..." className="w-full rounded-xl border border-border px-3 py-2 text-sm bg-transparent" />
-                        </div>
-                        <div className="flex justify-end gap-2 pt-2">
-                            <button type="button" onClick={() => setShowNew(false)} className="px-4 py-2 rounded-xl border border-border text-sm font-bold">Cancel</button>
-                            <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl bg-primary text-white text-sm font-bold disabled:opacity-50">
-                                {submitting ? 'Submitting…' : 'Submit Claim'}
-                            </button>
-                        </div>
-                    </form>
-                </div>
-            )}
-        </div>
+        </details>
     );
 }
