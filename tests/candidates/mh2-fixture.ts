@@ -26,6 +26,8 @@ export async function database(connection = fixtureConnection()) {
       '20261206000002_onboarding_activation_requires_offer.sql',
       ...readdirSync('supabase/migrations').filter((n) => /^20261206\d+_mh2_/.test(n)).sort(),
       '20261206000012_hrms_review_workflow.sql',
+      '20261208000001_recruitment_loi_joiner_details.sql',
+      '20261208000002_mh2_hr_all_sites_requisition_handoff.sql',
     ]
   ) await db.exec(sql(file));
   return db;

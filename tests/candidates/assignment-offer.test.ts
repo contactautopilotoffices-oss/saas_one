@@ -206,13 +206,23 @@ describe("assignment, documents and the letter of intent", () => {
     const token = tokenOf(released.publicUrl!, "/offer/");
     const page = await publicOffer(client, token);
     assert.equal(page?.letterFileName, "Neha offer letter.pdf");
+    // Recruitment already holds Neha's mobile, so the page does not ask for it again.
+    assert.deepEqual(page?.needs, ["dateOfBirth", "gender", "currentAddress", "noticePeriodDays"]);
     assert.deepEqual((await publicOfferPdf(client, token))?.content, pdf);
     await assert.rejects(attachOfferPdf(client, ORG, ME, offer.id, "new.pdf", pdf), /before release/);
     assert.deepEqual([page?.status, page?.firstName, page?.breakup.net], ["open", "Neha", 43_000]);
     await assert.rejects(respondOnPage(client, token, { response: "declined" }, deps), /why/);
     await assert.rejects(retryHandover(client, ORG, released.id, deps), /Only an accepted/);
+    // Accepting on the page asks for the joiner's own details; each is checked before anything is saved.
+    const joiner = { dateOfBirth: "1996-04-12", gender: "Female", currentAddress: "12 Lake Road, Andheri East, Mumbai 400069", phone: "+91 98200 11223", noticePeriodDays: 30 };
+    await assert.rejects(respondOnPage(client, token, { response: "accepted" }, deps), /date of birth/);
+    await assert.rejects(respondOnPage(client, token, { response: "accepted", joiner: { ...joiner, dateOfBirth: "2999-01-01" } }, deps), /Check your date of birth/);
+    await assert.rejects(respondOnPage(client, token, { response: "accepted", joiner: { ...joiner, gender: "" } }, deps), /gender/);
+    await assert.rejects(respondOnPage(client, token, { response: "accepted", joiner: { ...joiner, currentAddress: "Mumbai" } }, deps), /current address/);
+    assert.equal((await publicOffer(client, token))?.status, "open");
     await db.exec("alter table public.recruitment_handovers rename to handovers_unavailable");
-    assert.deepEqual(await respondOnPage(client, token, { response: "accepted" }, deps), { status: "accepted" });
+    // This database predates the joiner-details column: the acceptance still saves.
+    assert.deepEqual(await respondOnPage(client, token, { response: "accepted", joiner }, deps), { status: "accepted" });
     await assert.rejects(listHandovers(client, ORG), /database update/);
     await db.exec("alter table public.handovers_unavailable rename to recruitment_handovers");
     await assert.rejects(respondOnPage(client, token, { response: "declined", reason: "changed my mind" }, deps), /already answered/);

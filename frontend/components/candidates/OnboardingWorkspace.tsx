@@ -6,6 +6,7 @@ import {
   type Choice,
   Field,
   IntakeForm,
+  type Site,
   type WorkflowCase,
 } from './OnboardingCaseForms';
 import { OnboardingSettings, type Settings } from './OnboardingSettings';
@@ -25,7 +26,8 @@ type Queue = {
   total: number;
   counts: Record<string, number>;
   people: Choice[];
-  sites: Choice[];
+  hrPeople?: Choice[];
+  sites: Site[];
   canAdd: boolean;
   canExport: boolean;
   canConfigure: boolean;
@@ -244,6 +246,7 @@ export default function OnboardingWorkspace(
               send={send}
               sites={queue.sites}
               people={queue.people}
+              hrPeople={queue.hrPeople ?? []}
             />
           </section>
         )}

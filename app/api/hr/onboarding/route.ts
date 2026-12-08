@@ -11,7 +11,7 @@ import {
 } from '@/backend/lib/candidates/onboarding-documents';
 import { onboardingInput } from '@/backend/lib/candidates/onboarding';
 import { escapeReviewText } from '@/backend/lib/candidates/review-page';
-import { workflowCsv, workflowInput, workflowRpc } from '@/backend/lib/candidates/onboarding-workflow';
+import { withWorkspaceChoices, workflowCsv, workflowInput, workflowRpc } from '@/backend/lib/candidates/onboarding-workflow';
 import { errorResponse, rateLimited } from '../../candidates/_lib/auth';
 
 export const runtime = 'nodejs';
@@ -157,10 +157,10 @@ async function handle(request: Request) {
       const offset = Number(params.get('offset') || 0);
       if (!Number.isSafeInteger(offset) || offset < 0) return invalid('Invalid page.');
       return Response.json(
-        id ? await rpc('mh2_detail', { p_id: id }) : await rpc('mh2_workspace', {
+        id ? await rpc('mh2_detail', { p_id: id }) : await withWorkspaceChoices(db, org!, await rpc('mh2_workspace', {
           p_search: (params.get('search') || '').slice(0, 160),
           p_offset: offset,
-        }),
+        })),
         { headers },
       );
     }

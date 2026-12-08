@@ -14,7 +14,7 @@ import {
 } from '../../backend/lib/candidates/onboarding-documents';
 import { deliverWorkflowNotice } from '../../backend/lib/candidates/onboarding-workflow';
 import { deliverDocumentMail } from '../../backend/lib/candidates/onboarding-document-mail';
-import { respondOnPage, retryHandover } from '../../backend/lib/candidates/hiring';
+import { publicOffer, respondOnPage, retryHandover } from '../../backend/lib/candidates/hiring';
 import { createPosition } from '../../backend/lib/candidates/positions';
 import { createRecord } from '../../backend/lib/candidates/records';
 
@@ -330,9 +330,12 @@ test('runs MH2 from an accepted LOI or manual handoff through joining, probation
       location: 'Mumbai',
       openings: 1,
     });
+    // The request form stores the city as location and the picked property and manager in form_details
+    // (20261206000011); the handoff takes all three from there.
+    await db.exec('alter table recruitment_requisitions add column if not exists form_details jsonb');
     const [req] = (await db.query<{ id: string }>(
-      "insert into recruitment_requisitions(organization_id,position_id,role_title,status,raised_by,positions) values($1,$2,'Engineer','approved',$3,1) returning id",
-      [org, role.id, ops],
+      "insert into recruitment_requisitions(organization_id,position_id,role_title,status,raised_by,positions,location,form_details) values($1,$2,'Engineer','approved',$3,1,'Mumbai',$4) returning id",
+      [org, role.id, ops, JSON.stringify({ property: { id: site, name: 'Mumbai' }, manager: { id: manager, name: 'staff' } })],
     )).rows;
     const deps = {
       sendEmail: async () => {},
@@ -351,16 +354,27 @@ test('runs MH2 from an accepted LOI or manual handoff through joining, probation
         "insert into recruitment_offers(id,organization_id,candidate_id,position_id,requisition_id,proposed_ctc,status,joining_date,public_token,created_by,released_at) values($1,$2,$3,$4,$5,700000,'released','2024-07-01',$6,$7,now())",
         [offer, org, record.candidateId, role.id, req.id, token, ops],
       );
-      assert.deepEqual(await respondOnPage(client, token, { response: 'accepted' }, deps), {
+      // A candidate added with only a name and email: the page asks for every detail only they can give.
+      assert.deepEqual((await publicOffer(client, token))?.needs, ['dateOfBirth', 'gender', 'phone', 'currentAddress', 'noticePeriodDays']);
+      const joiner = { dateOfBirth: '1994-03-09', gender: 'Prefer not to say', phone: '+91 91234 56' + suffix.slice(-3), currentAddress: '21 Marine Drive, Churchgate, Mumbai', permanentAddress: '7 Temple Road, Nashik', noticePeriodDays: '30' };
+      assert.deepEqual(await respondOnPage(client, token, { response: 'accepted', joiner }, deps), {
         status: 'accepted',
       });
       const [pending] =
-        (await db.query<{ id: string; case_id: string | null; revision: number; issues: string[] }>(
+        (await db.query<{ id: string; case_id: string | null; revision: number; issues: string[]; profile: Record<string, string> }>(
           'select * from mh2_intakes where offer_id=$1',
           [offer],
         )).rows;
       assert.equal(pending.case_id, null);
-      assert.ok(pending.issues.includes('address'));
+      // The candidate's own details reach the handoff, so HR is only asked for what Recruitment lacks.
+      for (const field of ['dob', 'gender', 'phone', 'address', 'noticeServed', 'valid mobile']) assert.ok(!pending.issues.includes(field), field);
+      assert.deepEqual(
+        [pending.profile.dob, pending.profile.gender, pending.profile.phone, pending.profile.address, pending.profile.permanentAddress, pending.profile.noticeServed],
+        [joiner.dateOfBirth, joiner.gender, joiner.phone, joiner.currentAddress, joiner.permanentAddress, joiner.noticePeriodDays],
+      );
+      // City, property and reporting manager come from the requisition, so HR need not pick them again.
+      assert.deepEqual([pending.profile.location, pending.profile.site, pending.profile.manager], ['Mumbai', site, manager]);
+      for (const field of ['registered site', 'active reporting manager']) assert.ok(!pending.issues.includes(field), field);
       const completed =
         (await db.query<{ v: { id: string } }>('select mh2_update_intake($1,$2,$3,$4,$5,null) v', [
           org,
@@ -831,7 +845,12 @@ test('runs MH2 from an accepted LOI or manual handoff through joining, probation
       datesNow.yesterday,
       delegate,
     ]);
-    await assert.rejects(db.query('select mh2_detail($1,$2,$3)', [org, delegate, linked]), { code: '42501' });
+    // HR covers all sites (20261208000002), so the covering HR Executive still sees the case as HR;
+    // what ends with the window is acting for the owner.
+    assert.equal(
+      (await db.query<{ v: string | null }>('select mh2_delegator($1,$2,$3) v', [org, delegate, hr])).rows[0].v,
+      null,
+    );
     const grants = await db.query<{ ok: boolean }>(
       "select not has_function_privilege('authenticated','mh2_command(uuid,uuid,uuid,int,jsonb)','execute') and not has_table_privilege('anon','mh2_intakes','select') and not has_function_privilege('authenticated','mh2_read_identifier(uuid,uuid,uuid,uuid)','execute') as ok",
     );
@@ -841,6 +860,9 @@ test('runs MH2 from an accepted LOI or manual handoff through joining, probation
       (await db.query<{ status: string }>('select status from hr_exit_cases')).rows[0].status,
       'declined',
     );
+    // Two HR Executives now cover the site, so the "only HR user there" fallback no longer applies:
+    // the location's HR owner is set explicitly, as HR does in Settings → Location HR owner.
+    await configure({ kind: 'owner', site, owner: hr });
     const manualAbsent = randomUUID();
     const m = (await db.query<{ v: { id: string } }>('select mh2_update_intake($1,$2,$3,0,$4,null) v', [
       org,

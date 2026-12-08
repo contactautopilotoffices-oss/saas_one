@@ -80,6 +80,32 @@ export function Field({ label, children }: FieldProps) {
 export function Options({ items }: { items: Choice[] }) {
   return <>{items.map((v) => <option key={v.id} value={v.id}>{v.name || v.id}</option>)}</>;
 }
+/** A property with the city it sits in: the requisition form's Location → Property choices. */
+export type Site = Choice & { city?: string };
+export const siteCities = (sites: Site[]) =>
+  [...new Set(sites.flatMap((s) => (s.city ? [s.city] : [])))].sort().map((c) => ({ id: c, name: c }));
+/** City, then a property in that city, as on the requisition form. Posts the property id as `name`. */
+export function SitePicker({ sites, name = 'site', label = 'Property' }: { sites: Site[]; name?: string; label?: string }) {
+  const [city, setCity] = useState('');
+  return (
+    <>
+      <Field label='Location'>
+        <select required className={K_FIELD} value={city} onChange={(e) => setCity(e.target.value)}>
+          <option value=''>Choose…</option>
+          <Options items={siteCities(sites)} />
+        </select>
+      </Field>
+      <Field label={label}>
+        <select key={city} required name={name} className={K_FIELD} disabled={!city} defaultValue=''>
+          <option value=''>Choose…</option>
+          <Options items={sites.filter((s) => s.city === city)} />
+        </select>
+      </Field>
+    </>
+  );
+}
+const loose = (v?: string) => (v || '').toLowerCase().replace(/[\s,]+$/, '').trim();
+const NO_OWNER = 'location HR owner';
 const inputLabels: Record<string, string> = {
   name: 'Full name',
   dob: 'Date of birth',
@@ -91,7 +117,7 @@ const inputLabels: Record<string, string> = {
   role: 'Job title',
   department: 'Department',
   location: 'Location',
-  site: 'Site',
+  site: 'Property',
   manager: 'Reporting manager',
   employmentType: 'Employment type',
   grade: 'Grade',
@@ -117,14 +143,24 @@ const groups = [['Personal details', 'name dob gender phone email address perman
 ], ['Recruitment history', 'requisition requisitionType replaces source']];
 
 export function IntakeForm(
-  { row, people, sites, send }: { row?: WorkflowCase; people: Choice[]; sites: Choice[]; send: Send },
+  { row, people, sites, send }: { row?: WorkflowCase; people: Choice[]; sites: Site[]; send: Send },
 ) {
   const [id] = useState(() => row?.id || crypto.randomUUID());
-  const [values, setValues] = useState<Record<string, string>>({ ...row?.profile });
+  const [values, setValues] = useState<Record<string, string>>(() => {
+    // Older handoffs hold the site as typed text; match it to a property so the dropdowns open on it.
+    const v: Record<string, string> = { ...row?.profile };
+    const known = sites.find((s) => s.id === v.site || (!!v.site && loose(s.name) === loose(v.site)));
+    if (known) {
+      v.site = known.id;
+      if (known.city && known.city !== v.location) v.location = known.city;
+    }
+    return v;
+  });
   const [decision, setDecision] = useState('');
   const choices: Record<string, Choice[]> = {
     manager: people,
-    site: sites,
+    location: siteCities(sites),
+    site: sites.filter((s) => s.city === values.location),
     employmentType: [{ id: 'onroll', name: 'On-roll' }, { id: 'intern', name: 'Intern' }, {
       id: 'contract',
       name: 'Contract',
@@ -157,13 +193,20 @@ export function IntakeForm(
   }
   return (
     <form onSubmit={submit} className='space-y-5'>
-      {row?.issues.length
+      {row?.issues.some((k) => k !== NO_OWNER)
         ? (
           <p role='status' className='rounded-lg border border-amber-300 p-3 text-sm'>
-            Complete or review {row.issues.map((k) => inputLabels[k] || k).join(', ')}.
+            Complete or review{' '}
+            {row.issues.filter((k) => k !== NO_OWNER).map((k) => inputLabels[k] || k).join(', ')}.
           </p>
         )
         : null}
+      {row?.issues.includes(NO_OWNER) && (
+        <p role='status' className='rounded-lg border border-amber-300 p-3 text-sm'>
+          No HR owner is set for {sites.find((s) => s.id === values.site)?.name || values.site || 'this property'}.
+          Set one in Settings → Location HR owner, then save this handoff again.
+        </p>
+      )}
       {groups.map(([title, keys]) => (
         <fieldset key={title}>
           <legend className='mb-2 font-semibold'>{title}</legend>
@@ -186,7 +229,7 @@ export function IntakeForm(
                 disabled: locked,
                 value: values[k] || '',
                 onChange: (e: { target: { value: string } }) =>
-                  setValues((v) => ({ ...v, [k]: e.target.value })),
+                  setValues((v) => ({ ...v, [k]: e.target.value, ...(k === 'location' ? { site: '' } : {}) })),
               };
               return (
                 <Field key={k} label={inputLabels[k]}>

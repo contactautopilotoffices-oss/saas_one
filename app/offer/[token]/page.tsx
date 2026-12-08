@@ -2,6 +2,7 @@
 
 import React, { use, useEffect, useState } from 'react';
 import type { PublicOffer } from '@/backend/lib/candidates/hiring';
+import { JOINER_GENDERS, type JoinerField } from '@/backend/lib/candidates/joiner-details';
 import { PublicFormPage } from '@/frontend/components/recruitment/PublicFormPage';
 
 /**
@@ -10,6 +11,7 @@ import { PublicFormPage } from '@/frontend/components/recruitment/PublicFormPage
  */
 
 const inr = (v: number) => `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const FIELD = 'block w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-[15px] outline-none focus:border-slate-900';
 
 export default function OfferPage({ params }: { params: Promise<{ token: string }> }) {
     const { token } = use(params);
@@ -20,6 +22,12 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
     const [declining, setDeclining] = useState(false);
     const [reason, setReason] = useState('');
     const [agree, setAgree] = useState(false);
+    const [joiner, setJoiner] = useState({ dateOfBirth: '', gender: '', phone: '', currentAddress: '', permanentAddress: '', noticePeriodDays: '' });
+    // Only the onboarding details Recruitment does not already hold are asked for.
+    const needs: JoinerField[] = page?.needs ?? [];
+    const asks = (f: JoinerField) => needs.includes(f);
+    const detailsGiven = needs.every(f => joiner[f].trim() !== '');
+    const setField = (key: keyof typeof joiner) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => setJoiner(j => ({ ...j, [key]: e.target.value }));
 
     useEffect(() => {
         let cancelled = false;
@@ -38,7 +46,7 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
         setBusy(true);
         setError(null);
         try {
-            const res = await fetch(`/api/public/offer/${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ response, reason: response === 'declined' ? reason : undefined }) });
+            const res = await fetch(`/api/public/offer/${encodeURIComponent(token)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ response, reason: response === 'declined' ? reason : undefined, joiner: response === 'accepted' && needs.length ? joiner : undefined }) });
             const data = await res.json().catch(() => null);
             if (!res.ok) { setError(data?.error ?? 'Your answer could not be saved. Please try again.'); return; }
             setPage(p => p && { ...p, status: data.status, answeredAt: new Date().toISOString() });
@@ -105,12 +113,42 @@ export default function OfferPage({ params }: { params: Promise<{ token: string 
                                 <h2>Your response</h2>
                                 {!declining ? (
                                     <>
+                                        {needs.length > 0 && (
+                                            <fieldset className="space-y-3" disabled={busy}>
+                                                <legend className="text-sm font-semibold">Your details for onboarding</legend>
+                                                <div className="grid gap-3 sm:grid-cols-2">
+                                                    {asks('dateOfBirth') && <label className="grid gap-1 text-sm">Date of birth
+                                                        <input type="date" required value={joiner.dateOfBirth} onChange={setField('dateOfBirth')} max={new Date().toISOString().slice(0, 10)} className={FIELD} autoComplete="bday" />
+                                                    </label>}
+                                                    {asks('gender') && <label className="grid gap-1 text-sm">Gender
+                                                        <select required value={joiner.gender} onChange={setField('gender')} className={FIELD}>
+                                                            <option value="" disabled>Choose</option>
+                                                            {JOINER_GENDERS.map(g => <option key={g} value={g}>{g}</option>)}
+                                                        </select>
+                                                    </label>}
+                                                    {asks('phone') && <label className="grid gap-1 text-sm">Mobile number
+                                                        <input type="tel" required value={joiner.phone} onChange={setField('phone')} maxLength={20} className={FIELD} autoComplete="tel" />
+                                                    </label>}
+                                                    {asks('noticePeriodDays') && <label className="grid gap-1 text-sm">Notice period you are serving (days)
+                                                        <input type="number" required min={0} max={365} inputMode="numeric" value={joiner.noticePeriodDays} onChange={setField('noticePeriodDays')} className={FIELD} />
+                                                    </label>}
+                                                </div>
+                                                {asks('currentAddress') && <>
+                                                    <label className="grid gap-1 text-sm">Current address
+                                                        <textarea required rows={2} value={joiner.currentAddress} onChange={setField('currentAddress')} maxLength={500} className={FIELD} autoComplete="street-address" />
+                                                    </label>
+                                                    <label className="grid gap-1 text-sm">Permanent address, if different
+                                                        <textarea rows={2} value={joiner.permanentAddress} onChange={setField('permanentAddress')} maxLength={500} className={FIELD} />
+                                                    </label>
+                                                </>}
+                                            </fieldset>
+                                        )}
                                         <label className="rf-consent flex items-start gap-3 text-sm">
                                             <input type="checkbox" checked={agree} onChange={e => setAgree(e.target.checked)} disabled={busy} className="mt-0.5 h-4 w-4 accent-slate-900" />
                                             <span>I have read the salary breakdown and accept the letter of intent.</span>
                                         </label>
                                         <div className="flex flex-wrap gap-2">
-                                            <button type="button" disabled={busy || !agree} onClick={() => void answer('accepted')} className="rf-primary">{busy ? 'Saving…' : 'Accept letter of intent'}</button>
+                                            <button type="button" disabled={busy || !agree || !detailsGiven} onClick={() => void answer('accepted')} className="rf-primary">{busy ? 'Saving…' : 'Accept letter of intent'}</button>
                                             <button type="button" disabled={busy} onClick={() => { setDeclining(true); setError(null); }} className="rf-secondary">Decline</button>
                                         </div>
                                     </>

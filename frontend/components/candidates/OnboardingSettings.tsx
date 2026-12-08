@@ -1,6 +1,6 @@
 'use client';
 import { type FormEvent, useState } from 'react';
-import { type Choice, Field, Options, type Send } from './OnboardingCaseForms';
+import { type Choice, Field, Options, type Send, type Site, siteCities, SitePicker } from './OnboardingCaseForms';
 import { K_BTN_PRIMARY, K_FIELD } from './page-kit';
 
 type Pack = { kind: string; label: string; version: string; url: string; mandatory: boolean };
@@ -28,8 +28,15 @@ export type Settings = {
   packs: Pack[];
   departmentPlans: Record<string, { inductionDays: number[]; packs: Pack[] }>;
 };
-type Props = { config: Settings | null; revision: number; people: Choice[]; sites: Choice[]; send: Send };
-export function OnboardingSettings({ config: c, revision, people, sites, send }: Props) {
+type Props = {
+  config: Settings | null;
+  revision: number;
+  people: Choice[];
+  hrPeople: Choice[];
+  sites: Site[];
+  send: Send;
+};
+export function OnboardingSettings({ config: c, revision, people, hrPeople, sites, send }: Props) {
   const [kind, setKind] = useState('cutoff');
   const [site, setSite] = useState(''), [dept, setDept] = useState('');
   const key = site + '/' + dept.trim(), plan = c?.departmentPlans[key];
@@ -124,11 +131,11 @@ export function OnboardingSettings({ config: c, revision, people, sites, send }:
       />
     </Field>
   );
-  const person = (name: string, label: string) => (
+  const person = (name: string, label: string, items = people) => (
     <Field label={label}>
       <select className={K_FIELD} required name={name}>
-        <option value=''>Choose…</option>
-        <Options items={people} />
+        <option value=''>{items === hrPeople && !items.length ? 'No one has the HR Executive role yet' : 'Choose…'}</option>
+        <Options items={items} />
       </select>
     </Field>
   );
@@ -219,18 +226,16 @@ export function OnboardingSettings({ config: c, revision, people, sites, send }:
         )}
         {['owner', 'site_head'].includes(kind) && (
           <>
-            <Field label='Location'>
-              <select required name='site' className={K_FIELD}>
-                <Options items={sites} />
-              </select>
-            </Field>
-            {person('owner', kind === 'owner' ? 'HR Executive' : 'Site Head with active site membership')}
+            <SitePicker sites={sites} />
+            {kind === 'owner'
+              ? person('owner', 'HR Executive', hrPeople)
+              : person('owner', 'Site Head with active site membership')}
           </>
         )}
         {kind === 'delegate' && (
           <>
-            {person('owner', 'Delegating HR Executive')}
-            {person('delegate', 'Covering HR Executive')}
+            {person('owner', 'Delegating HR Executive', hrPeople)}
+            {person('delegate', 'Covering HR Executive', hrPeople)}
             {['starts', 'ends'].map((k) => (
               <Field key={k} label={k === 'starts' ? 'Start date' : 'End date'}>
                 <input type='date' name={k} required className={K_FIELD} />
@@ -291,7 +296,11 @@ export function OnboardingSettings({ config: c, revision, people, sites, send }:
             <Field label='Plan location'>
               <select value={site} onChange={(e) => setSite(e.target.value)} className={K_FIELD}>
                 <option value=''>Company default</option>
-                <Options items={sites} />
+                {siteCities(sites).map((city) => (
+                  <optgroup key={city.id} label={city.name}>
+                    <Options items={sites.filter((s) => s.city === city.id)} />
+                  </optgroup>
+                ))}
               </select>
             </Field>
             {site && (

@@ -90,7 +90,7 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
     await db.query(`insert into recruitment_offers(id, organization_id, candidate_id, position_id, proposed_ctc, status, joining_date, public_token)
       values ($1, $2, $3, $4, 600000, 'released', '2099-02-22', $5)`, [offer, org, record.candidateId, role.id, offerToken]);
     const deps = { sendEmail: async () => {}, scorecardLink: async () => null, appUrl: "https://example.test" };
-    assert.deepEqual(await respondOnPage(client, offerToken, {response: 'accepted'}, deps), {status:'accepted'});
+    assert.deepEqual(await respondOnPage(client, offerToken, {response: 'accepted', joiner: {dateOfBirth: '1998-08-02', gender: 'Female', currentAddress: '9 Park Street, Powai, Mumbai', phone: '9820011225', noticePeriodDays: 0}}, deps), {status:'accepted'});
     const [draft] = await listOnboarding(client, org);
     assert.equal(draft.id, legacy.id);
     assert.ok(draft.started_at);
@@ -276,7 +276,7 @@ test("onboards accepted and manual hires with tenant, checklist, and employee ac
       values (gen_random_uuid(),$1,$2,$3,'done','2025-01-01T05:30:00Z','2025-01-01T11:00')`,[org,newHire.candidateId,role.id]);
     await db.query(`insert into recruitment_offers(id,organization_id,candidate_id,position_id,proposed_ctc,status,joining_date,public_token)
       values ($1,$2,$3,$4,650000,'released','2099-06-01',$5)`, [cleanOffer,org,newHire.candidateId,role.id,freshToken]);
-    await respondOnPage(client,freshToken,{response:"accepted"},deps);
+    await respondOnPage(client,freshToken,{response:"accepted",joiner:{dateOfBirth:"1997-11-30",gender:"Male",currentAddress:"3 Station Road, Thane West",phone:"9820011226",noticePeriodDays:60}},deps);
     await retryHandover(client,org,cleanOffer);
     const pending = (await listOnboarding(client,org)).filter(row => row.offer_id === cleanOffer);
     assert.equal(pending.length,1);

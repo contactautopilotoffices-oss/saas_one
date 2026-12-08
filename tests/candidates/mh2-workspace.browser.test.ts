@@ -320,7 +320,7 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
     assert.equal(
       await page.getByLabel('Action', { exact: true }).count(),
       1,
-      (await page.locator('main').innerText()).slice(0, 1200),
+      (await page.locator('body').innerText()).slice(0, 1200),
     );
     await page.getByLabel('Action', { exact: true }).selectOption('buddy');
     await page.getByLabel('Buddy', { exact: true }).selectOption(manager);
@@ -396,6 +396,30 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
       },
     );
     assert.deepEqual(released, { status: 200, type: 'application/pdf', signature: '%PDF-' });
+
+    // Location HR owner: City → Property as on the requisition form, and only HR Executives to choose from.
+    // The new HR Executive has no property membership, as after a role change in the user directory.
+    await db.query("update properties set city='Mumbai' where id=$1", [site]);
+    const covering = await member('hr');
+    await switchTo(head);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await page.getByLabel('Configuration').selectOption('owner');
+    const owners = await page.getByLabel('HR Executive', { exact: true }).locator('option').allTextContents();
+    assert.deepEqual(owners.slice(1).sort(), ['hr', 'hr'], 'only the two HR Executives are offered');
+    assert.equal(await page.getByLabel('Property', { exact: true }).isDisabled(), true);
+    await page.getByLabel('Location', { exact: true }).selectOption('Mumbai');
+    await page.getByLabel('Property', { exact: true }).selectOption(site);
+    await page.getByLabel('HR Executive', { exact: true }).selectOption(covering);
+    if (process.env.MH2_SCREENSHOT) await page.screenshot({ path: process.env.MH2_SCREENSHOT, fullPage: true });
+    const saved = page.waitForResponse((r) => r.url().includes('/api/hr/onboarding') && r.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Save configuration' }).click();
+    const owner = await saved;
+    assert.equal(owner.status(), 200, await owner.text());
+    assert.equal(
+      (await db.query<{ owner_id: string }>('select owner_id from mh2_locations where property_id=$1', [site])).rows[0]
+        .owner_id,
+      covering,
+    );
     assert.deepEqual(errors, []);
     await context.close();
   } finally {
