@@ -1,11 +1,11 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { CheckCircle2, XCircle, Banknote, Trash2, ExternalLink, Receipt } from 'lucide-react';
+import { CheckCircle2, ChevronDown, XCircle, Banknote, Trash2, ExternalLink, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { Button } from '@/frontend/components/ui/button';
 import { Card } from '@/frontend/components/ui/card';
-import MonthlyReimbursements from './MonthlyReimbursements';
+import MonthlyReimbursements, { StatusBadge } from './MonthlyReimbursements';
 
 interface ReimbursementRow {
     id: string;
@@ -23,13 +23,6 @@ interface ReimbursementRow {
     property?: { id: string; name?: string | null; code?: string | null } | null;
 }
 
-const STATUS_STYLE: Record<string, string> = {
-    submitted: 'bg-amber-50 text-amber-700 border-amber-200',
-    approved: 'bg-sky-50 text-sky-700 border-sky-200',
-    rejected: 'bg-rose-50 text-rose-700 border-rose-200',
-    paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-};
-
 const inr = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export default function ReimbursementsDashboard({ organizationId }: { organizationId?: string }) {
@@ -38,9 +31,13 @@ export default function ReimbursementsDashboard({ organizationId }: { organizati
     const orgId = organizationId || (typeof params?.orgId === 'string' ? params.orgId : '') || membership?.org_id || '';
     return (
         <div className="space-y-6">
-            <h1 className="flex items-center gap-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
-                <Receipt className="size-6 text-primary" /> Reimbursements
-            </h1>
+            <header className="flex items-center gap-3">
+                <span className="grid size-11 shrink-0 place-items-center rounded-[var(--radius-md)] bg-primary/10 text-primary"><Receipt className="size-5" /></span>
+                <div>
+                    <h1 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">Reimbursements</h1>
+                    <p className="text-sm text-text-secondary">Log monthly expenses with bills and send them to your reporting manager in one claim.</p>
+                </div>
+            </header>
             <MonthlyReimbursements key={orgId} orgId={orgId} />
             {orgId && <EarlierClaims key={orgId} orgId={orgId} />}
         </div>
@@ -122,8 +119,14 @@ function EarlierClaims({ orgId }: { orgId: string }) {
     };
 
     return (
-        <details className="enterprise-card space-y-4 rounded-[var(--radius-lg)] p-4" onToggle={event => setOpen(event.currentTarget.open)}>
-            <summary className="cursor-pointer font-semibold">Earlier individual claims</summary>
+        <details className="enterprise-card group space-y-4 rounded-[var(--radius-lg)] p-4" onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
+                <span>
+                    <span className="block font-semibold text-text-primary">Earlier individual claims</span>
+                    <span className="block text-xs text-text-secondary">Single-expense claims raised before monthly claims</span>
+                </span>
+                <ChevronDown aria-hidden className="size-4 text-text-secondary transition-transform group-open:rotate-180" />
+            </summary>
             {(caps.canReview || caps.canDisburse) && (
                 <div className="flex gap-2">
                     <Button
@@ -188,9 +191,7 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                                     <td className="p-3.5 text-xs text-text-secondary whitespace-nowrap">{r.expense_date}</td>
                                     <td className="p-3.5 font-bold tabular-nums whitespace-nowrap">{inr(r.amount)}</td>
                                     <td className="p-3.5">
-                                        <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold border capitalize ${STATUS_STYLE[r.status] || ''}`}>
-                                            {r.status}
-                                        </span>
+                                        <StatusBadge status={r.status} />
                                         {r.rejection_reason && <div className="text-[11px] text-rose-600 mt-1">{r.rejection_reason}</div>}
                                     </td>
                                     <td className="p-3.5 text-right whitespace-nowrap space-x-1.5">
