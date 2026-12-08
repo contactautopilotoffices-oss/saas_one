@@ -3,6 +3,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { CheckCircle2, XCircle, Banknote, Trash2, ExternalLink, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
+import { Button } from '@/frontend/components/ui/button';
+import { Card } from '@/frontend/components/ui/card';
 import MonthlyReimbursements from './MonthlyReimbursements';
 
 interface ReimbursementRow {
@@ -30,10 +32,10 @@ const STATUS_STYLE: Record<string, string> = {
 
 const inr = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
-export default function ReimbursementsDashboard() {
+export default function ReimbursementsDashboard({ organizationId }: { organizationId?: string }) {
     const params = useParams();
     const { membership } = useAuth();
-    const orgId = (typeof params?.orgId === 'string' ? params.orgId : '') || membership?.org_id || '';
+    const orgId = organizationId || (typeof params?.orgId === 'string' ? params.orgId : '') || membership?.org_id || '';
     return (
         <div className="space-y-6">
             <h1 className="flex items-center gap-2 text-2xl font-black tracking-tight text-slate-900 dark:text-white">
@@ -120,34 +122,38 @@ function EarlierClaims({ orgId }: { orgId: string }) {
     };
 
     return (
-        <details className="space-y-4 rounded-xl border border-border bg-surface p-4" onToggle={event => setOpen(event.currentTarget.open)}>
+        <details className="enterprise-card space-y-4 rounded-[var(--radius-lg)] p-4" onToggle={event => setOpen(event.currentTarget.open)}>
             <summary className="cursor-pointer font-semibold">Earlier individual claims</summary>
             {(caps.canReview || caps.canDisburse) && (
                 <div className="flex gap-2">
-                    <button
+                    <Button
                         type="button"
+                        size="sm"
+                        variant={tab === 'mine' ? 'primary' : 'solid'}
+                        aria-pressed={tab === 'mine'}
                         onClick={() => setTab('mine')}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold border ${tab === 'mine' ? 'bg-primary text-white border-primary' : 'bg-surface text-text-secondary border-border'}`}
                     >
                         My Claims
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                         type="button"
+                        size="sm"
+                        variant={tab === 'team' ? 'primary' : 'solid'}
+                        aria-pressed={tab === 'team'}
                         onClick={() => setTab('team')}
-                        className={`px-4 py-2 rounded-xl text-xs font-bold border ${tab === 'team' ? 'bg-primary text-white border-primary' : 'bg-surface text-text-secondary border-border'}`}
                     >
                         Team Claims
-                    </button>
+                    </Button>
                 </div>
             )}
 
             {error && (
-                <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 font-medium">
+                <Card role="alert" className="px-4 py-3 text-sm font-medium text-error">
                     {error}
-                </div>
+                </Card>
             )}
 
-            <div className="rounded-2xl border border-border bg-surface overflow-hidden">
+            <Card className="overflow-hidden">
                 <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
                         <thead className="bg-surface-elevated border-b border-border text-xs uppercase text-text-secondary">
@@ -190,23 +196,23 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                                     <td className="p-3.5 text-right whitespace-nowrap space-x-1.5">
                                         {caps.canReview && r.status === 'submitted' && (
                                             <>
-                                                <button type="button" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'approve')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:opacity-50">
+                                                <Button type="button" size="sm" variant="success" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'approve')} className="gap-1">
                                                     <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-                                                </button>
-                                                <button type="button" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'reject')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 disabled:opacity-50">
+                                                </Button>
+                                                <Button type="button" size="sm" variant="danger" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'reject')} className="gap-1">
                                                     <XCircle className="w-3.5 h-3.5" /> Reject
-                                                </button>
+                                                </Button>
                                             </>
                                         )}
                                         {caps.canDisburse && r.status === 'approved' && (
-                                            <button type="button" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'mark_paid')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-primary text-white text-xs font-bold hover:bg-primary/90 disabled:opacity-50">
+                                            <Button type="button" size="sm" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'mark_paid')} className="gap-1">
                                                 <Banknote className="w-3.5 h-3.5" /> Mark Paid
-                                            </button>
+                                            </Button>
                                         )}
                                         {r.status === 'submitted' && r.requester_id === user?.id && (
-                                            <button type="button" disabled={busyId === r.id} onClick={() => handleDelete(r.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border text-xs font-bold text-text-secondary hover:text-rose-600 disabled:opacity-50" title="Delete claim">
+                                            <Button type="button" size="sm" variant="solid" disabled={busyId === r.id} onClick={() => handleDelete(r.id)} aria-label="Delete claim">
                                                 <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
+                                            </Button>
                                         )}
                                     </td>
                                 </tr>
@@ -214,7 +220,7 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </Card>
         </details>
     );
 }

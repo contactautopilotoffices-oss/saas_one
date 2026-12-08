@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { isPettyCashAccessError, readOrgId, resolvePettyCashAccess, resolvePettyCashAccessForUser, type PettyCashAccess } from '@/backend/lib/pettyCash/access';
+import { isUuid } from '@/backend/lib/pettyCash/api';
+import { EVIDENCE_BUCKET } from '@/backend/lib/pettyCash/evidence';
 import { decisionSchema, monthSchema, sheetSchema, type Claim } from '@/frontend/lib/reimbursements/monthly';
 
 const table = 'reimbursement_monthly_claims';
@@ -15,6 +17,9 @@ const canPay = (access: PettyCashAccess, claim: Pick<Claim, 'requester_id' | 'ex
     claim.requester_id !== access.user.id && isFinance(access) &&
     (access.isAdmin || access.propertyIds.length === 0 ||
         claim.expenses.every(row => !row.property_id || access.propertyIds.includes(row.property_id)));
+const billUploads = (org: string, requester: string) => supabaseAdmin.from('petty_cash_uploads')
+    .select('id, storage_path, file_name, file_type').eq('organization_id', org).eq('uploaded_by', requester)
+    .like('storage_path', `${org}/${requester}/reimbursements/%`);
 
 function databaseError(error: { code?: string; message: string }) {
     if (['PGRST200', 'PGRST204', 'PGRST205', '42P01'].includes(error.code ?? '')) {
@@ -24,9 +29,37 @@ function databaseError(error: { code?: string; message: string }) {
     return fail('Could not access monthly reimbursement claims.', 500);
 }
 
+async function viewBill(access: PettyCashAccess, claimId: string | null, billId: string | null) {
+    if (!isUuid(claimId) || !isUuid(billId)) return fail('Invalid bill.', 400);
+    const org = access.organizationId;
+    const { data: claim, error } = await supabaseAdmin.from(table)
+        .select('requester_id, manager_id, status, expenses').eq('organization_id', org).eq('id', claimId).maybeSingle();
+    if (error) return databaseError(error);
+    if (!claim) return fail('Bill not found.', 404);
+    const userId = access.user.id;
+    const canRead = claim.requester_id === userId || (claim.status !== 'draft' &&
+        (claim.manager_id === userId || (['approved', 'paid'].includes(claim.status) && canPay(access, claim))));
+    if (!canRead || !(claim.expenses as Claim['expenses']).some(expense => expense.bill_upload_id === billId)) {
+        return fail('Bill not found.', 404);
+    }
+    const { data: bill, error: billError } = await billUploads(org, claim.requester_id).eq('id', billId).maybeSingle();
+    if (billError) return databaseError(billError);
+    if (!bill) return fail('Bill not found.', 404);
+    const { data: file, error: storageError } = await supabaseAdmin.storage.from(EVIDENCE_BUCKET).download(bill.storage_path);
+    if (storageError || !file) return fail('Could not open this bill.', 502);
+    return new NextResponse(file, { headers: {
+        'Content-Type': bill.file_type,
+        'Content-Disposition': `inline; filename="${encodeURIComponent(bill.file_name)}"`,
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+    } });
+}
+
 export async function GET(request: NextRequest) {
     const access = await resolvePettyCashAccess(request, readOrgId(request));
     if (isPettyCashAccessError(access)) return access;
+    const billId = request.nextUrl.searchParams.get('bill_id');
+    if (billId !== null) return viewBill(access, request.nextUrl.searchParams.get('claim_id'), billId);
     const team = request.nextUrl.searchParams.get('tab') === 'team';
     let query = supabaseAdmin.from(table).select(columns).eq('organization_id', access.organizationId);
     const userId = access.user.id;
@@ -68,8 +101,29 @@ export async function POST(request: NextRequest) {
     }
 
     const key = { organization_id: access.organizationId, requester_id: access.user.id, month: `${month}-01` };
+    const legacyUrls = expenses.flatMap(expense => expense.receipt_url && !expense.bill_upload_id ? [expense.receipt_url] : []);
+    if (legacyUrls.length) {
+        if (revision === null) return fail('Upload a file to attach a bill.', 400);
+        const { data: saved, error } = await supabaseAdmin.from(table)
+            .select('expenses').match({ ...key, revision, status: 'draft' }).maybeSingle();
+        if (error) return databaseError(error);
+        if (!saved) return conflict();
+        const existing = new Set((saved.expenses as Claim['expenses']).map(expense => expense.receipt_url));
+        if (legacyUrls.some(url => !existing.has(url))) return fail('Upload a file to attach a bill.', 400);
+    }
+    const billIds = [...new Set(expenses.flatMap(expense => expense.bill_upload_id ? [expense.bill_upload_id] : []))];
+    const billNames = new Map<string, string>();
+    for (let offset = 0; offset < billIds.length; offset += 75) {
+        const { data, error } = await billUploads(key.organization_id, key.requester_id).in('id', billIds.slice(offset, offset + 75));
+        if (error) return databaseError(error);
+        for (const bill of data ?? []) billNames.set(bill.id, bill.file_name);
+    }
+    if (billNames.size !== billIds.length) return fail('One of the uploaded bills is unavailable.', 400);
+    const savedExpenses = expenses.map(expense => expense.bill_upload_id
+        ? { ...expense, receipt_url: undefined, bill_file_name: billNames.get(expense.bill_upload_id) }
+        : expense);
     const now = new Date().toISOString();
-    const changes = { expenses, updated_at: now, status: 'draft', manager_id: null as string | null, submitted_at: null as string | null };
+    const changes = { expenses: savedExpenses, updated_at: now, status: 'draft', manager_id: null as string | null, submitted_at: null as string | null };
     if (action === 'submit') {
         const { data: employee, error } = await supabaseAdmin.from('employee_profiles')
             .select('reporting_manager_id, alternate_manager_id')

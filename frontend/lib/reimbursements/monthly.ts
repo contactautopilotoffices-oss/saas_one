@@ -8,6 +8,8 @@ export const categories = {
     other: 'Other',
 };
 
+export const MAX_BILL_BYTES = 4 * 1024 * 1024;
+
 const amountPattern = /^\d{1,10}(\.\d{1,2})?$/;
 
 export function amountInPaise(amount: string) {
@@ -26,7 +28,8 @@ const expenseSchema = z.object({
         .refine(amount => amountInPaise(amount) > 0, 'Amount must be greater than zero'),
     property_id: z.string().uuid().nullable(),
     description: z.string().trim().max(2000),
-    receipt_url: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(2048)]),
+    bill_upload_id: z.string().uuid().nullish(),
+    receipt_url: z.union([z.literal(''), z.url({ protocol: /^https?$/ }).max(2048)]).optional(),
 });
 
 const revision = z.number().int().positive().max(2_147_483_646);
@@ -53,7 +56,7 @@ export const decisionSchema = z.object({
     rejection_reason: z.string().trim().max(1000).optional(),
 });
 
-export type Expense = z.infer<typeof expenseSchema>;
+export type Expense = z.infer<typeof expenseSchema> & { bill_file_name?: string };
 export type PropertyOption = { id: string; name: string; code?: string | null };
 export type Claim = {
     id: string;

@@ -12,8 +12,8 @@ const { sheetSchema } = loadTs('frontend/lib/reimbursements/monthly.ts');
 const id = n => `00000000-0000-4000-8000-00000000000${n}`;
 const [org, requester, manager, finance, unrelated, claimId, property] = [1, 2, 3, 4, 5, 6, 7].map(id);
 const expenses = [
-    { expense_date: '2026-12-04', title: 'Site travel', category: 'travel', amount: '100.25', property_id: property, description: 'Two sites', receipt_url: '' },
-    { expense_date: '2026-12-08', title: 'Office supplies', category: 'supplies', amount: '200.75', property_id: null, description: '', receipt_url: 'https://example.test/receipt' },
+    { expense_date: '2026-12-04', title: 'Site travel', category: 'travel', amount: '100.25', property_id: property, description: 'Two sites' },
+    { expense_date: '2026-12-08', title: 'Office supplies', category: 'supplies', amount: '200.75', property_id: null, description: '' },
 ];
 
 test('Excel copy and paste preserve expense lines and reject invalid claims', () => {
@@ -21,6 +21,7 @@ test('Excel copy and paste preserve expense lines and reject invalid claims', ()
     assert.deepEqual(JSON.parse(JSON.stringify(pasteExpenses(copyExpenses(expenses, properties), properties))), expenses);
     assert.equal(pasteExpenses('08/12/2026\tTravel\tTravel\t₹1,200.50\tTest Site', properties)[0].amount, '1200.50');
     assert.match(copyExpenses([{ ...expenses[0], title: '=SUM(A1)' }], properties), /'=SUM/);
+    assert.doesNotMatch(copyExpenses([{ ...expenses[0], bill_upload_id: id(8), receipt_url: 'https://example.test/bill' }], properties), /https:\/\/|Receipt URL/);
     const submit = { action: 'submit', month: '2026-12', revision: null, expenses };
     assert.equal(sheetSchema.safeParse(submit).success, true);
     assert.equal(sheetSchema.parse({ ...submit, expenses: [{ ...expenses[0], key: 'local-row' }] }).expenses[0].key, undefined);
@@ -57,14 +58,28 @@ test('monthly claim constraints preserve individual history and prevent duplicat
     } finally { await db.close(); }
 });
 
-test('save stays in the draft, submit locks the month, and only the assigned manager can approve', async () => {
+test('a saved draft restores its expenses and private bill, then the assigned manager reviews the whole claim', async () => {
     let stored;
+    const billId = id(8);
+    const billPath = `${org}/${requester}/reimbursements/${billId}.pdf`;
+    const withBill = [{ ...expenses[0], bill_upload_id: billId }, expenses[1]];
     const employee = { reporting_manager_id: manager, alternate_manager_id: null };
     const { GET, POST, PATCH } = loadTs('app/api/reimbursements/monthly/route.ts', {
         '@/backend/lib/supabase/admin': { supabaseAdmin: createClient('https://db.example.test', 'unused', { global: { fetch: async (input, init) => {
             const url = new URL(input);
             if (url.pathname.endsWith('/employee_profiles')) return Response.json([employee]);
             if (url.pathname.endsWith('/properties')) return Response.json([{ id: property, name: 'Test Site' }]);
+            if (url.pathname.endsWith('/petty_cash_uploads')) {
+                assert.equal(url.searchParams.get('organization_id'), `eq.${org}`);
+                assert.equal(url.searchParams.get('uploaded_by'), `eq.${requester}`);
+                assert.match(url.searchParams.get('storage_path'), /\/reimbursements\//);
+                return Response.json(url.searchParams.get('id').includes(billId)
+                    ? [{ id: billId, storage_path: billPath, file_name: 'travel.pdf', file_type: 'application/pdf' }] : []);
+            }
+            if (url.pathname.includes('/storage/v1/')) {
+                assert.ok(url.pathname.endsWith(billPath));
+                return new Response('private bill bytes', { headers: { 'Content-Type': 'application/pdf' } });
+            }
             const payload = init.body && JSON.parse(init.body);
             if (init.method === 'POST') {
                 if (stored) return Response.json({ code: '23505', message: 'Duplicate claim month' }, { status: 409 });
@@ -91,13 +106,19 @@ test('save stays in the draft, submit locks the month, and only the assigned man
     const call = (handler, method, actor, payload, query = '') => handler(new NextRequest(`https://example.test/api/reimbursements/monthly${query}`, {
         method, headers: { actor }, body: payload ? JSON.stringify(payload) : undefined,
     }));
-    const save = (action, revision) => call(POST, 'POST', requester, { action, month: '2026-12', revision, expenses });
+    const save = (action, revision, rows = withBill) => call(POST, 'POST', requester, { action, month: '2026-12', revision, expenses: rows });
     const inbox = async actor => (await (await call(GET, 'GET', actor, undefined, '?tab=team')).json()).claims;
     const decide = (actor, action, revision) => call(PATCH, 'PATCH', actor, { id: claimId, action, revision });
+    const openBill = actor => call(GET, 'GET', actor, undefined, `?claim_id=${claimId}&bill_id=${billId}`);
 
+    assert.equal((await save('save', null, [{ ...expenses[0], receipt_url: 'https://example.test/new-bill' }])).status, 400);
+    assert.equal((await save('save', null, [{ ...expenses[0], bill_upload_id: id(9) }])).status, 400);
     assert.equal((await save('save', null)).status, 200);
     assert.deepEqual(await inbox(manager), []);
-    assert.equal((await (await call(GET, 'GET', requester, undefined, '?month=2026-12')).json()).claims[0].expenses.length, 2);
+    const restored = (await (await call(GET, 'GET', requester, undefined, '?month=2026-12')).json()).claims[0].expenses;
+    assert.deepEqual(restored, [{ ...withBill[0], bill_file_name: 'travel.pdf' }, expenses[1]]);
+    assert.equal((await openBill(manager)).status, 404);
+    assert.equal(await (await openBill(requester)).text(), 'private bill bytes');
     employee.reporting_manager_id = null;
     assert.equal((await save('submit', 1)).status, 422);
     assert.equal(stored.status, 'draft');
@@ -107,9 +128,13 @@ test('save stays in the draft, submit locks the month, and only the assigned man
     assert.equal((await save('save', 2)).status, 409);
     assert.equal((await save('submit', null)).status, 409);
     assert.deepEqual(await inbox(unrelated), []);
-    assert.deepEqual((await inbox(manager))[0].expenses, expenses);
+    assert.deepEqual((await inbox(manager))[0].expenses, restored);
+    assert.equal((await openBill(unrelated)).status, 404);
+    assert.equal((await openBill(finance)).status, 404);
+    assert.equal((await openBill(manager)).status, 200);
     assert.equal((await decide(unrelated, 'approve', 2)).status, 404);
     assert.equal((await decide(manager, 'approve', 2)).status, 200);
+    assert.equal((await openBill(finance)).status, 200);
     assert.equal((await decide(manager, 'mark_paid', 3)).status, 404);
     assert.equal((await decide(finance, 'mark_paid', 3)).status, 200);
     assert.equal(stored.status, 'paid');
