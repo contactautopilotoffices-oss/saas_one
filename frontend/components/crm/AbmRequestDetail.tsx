@@ -69,29 +69,25 @@ export function stagesFor(r: RequestDetail): Stage[] {
                     : 'Press Find & run to search Oppora for decision makers in this area. That spends Oppora credits, which is why it waits for a press.',
         },
         {
-            key: 'intake',
-            label: 'Handed to Make',
-            state: failed ? 'blocked' : handedOff ? 'done' : isCsv ? 'current' : 'todo',
-            note: failed
-                ? r.status_detail || 'Make refused the run.'
-                : handedOff
-                    ? r.result?.make_execution_id
-                        ? `Make execution ${r.result.make_execution_id}, ${r.result?.leads_sent ?? 0} leads sent.`
-                        : r.status_detail || 'Queued in Make.'
-                    : isCsv
-                        ? 'Ready. Press Run intake to hand these leads to the Make intake scenario.'
-                        : 'Runs straight after the Oppora search, in the same press.',
-        },
-        {
             key: 'imported',
             label: 'Imported into ABM',
-            state: done ? 'done' : handedOff ? 'current' : 'todo',
-            note: 'abm_intake de-duplicates, blocks anyone on the Do Not Contact list, and starts each lead\'s 8-day clock. Imported people appear in Outreach by person below.',
+            state: failed ? 'blocked' : done ? 'done' : handedOff ? 'blocked' : 'todo',
+            note: failed
+                ? r.status_detail || 'The import did not complete.'
+                : done
+                    ? r.status_detail || 'Imported. abm_intake dropped duplicates and anyone on the Do Not Contact list.'
+                    : handedOff
+                        // running or sourcing with no completion: the old Make
+                        // handoff, whose queue stopped on 1 December.
+                        ? 'Stuck: this run was handed to Make, whose queue stopped and never imported it. Press Import now: the leads already found are reused, nothing is scraped or charged again, and LinkedIn is not launched twice.'
+                        : isCsv
+                            ? 'Ready. Press Run intake to import these leads straight into ABM.'
+                            : 'Runs straight after the Oppora search, in the same press.',
         },
         {
             key: 'sequence',
             label: 'Sequence running',
-            state: 'todo',
+            state: done ? 'done' : 'todo',
             note: 'LinkedIn runs through an Oppora sequence launched by Find & run, starting with the connection request on day 1. WhatsApp is sent hourly by this app from day 2. The phone call on day 4 or 5 is the only manual step.',
         },
     ];

@@ -130,6 +130,7 @@ export default function AbmRunPage() {
     const [refreshing, setRefreshing] = React.useState(false);
     const [requeueing, setRequeueing] = React.useState(false);
     const [note, setNote] = React.useState<string | null>(null);
+    const [importing, setImporting] = React.useState(false);
 
     const load = React.useCallback(async (isRefresh: boolean) => {
         if (isRefresh) setRefreshing(true);
@@ -178,6 +179,22 @@ export default function AbmRunPage() {
         }
     };
 
+    const importNow = async () => {
+        setImporting(true);
+        setNote(null);
+        try {
+            const res = await fetch(`/api/crm/abm/campaigns/${id}/run`, { method: 'POST' });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) setNote([body?.error, body?.detail].filter(Boolean).join(': ') || `Import failed (${res.status})`);
+            else setNote(`Imported ${body.imported ?? 0} of ${body.leads_sent ?? 0} into ABM${body.intake?.duplicates ? `, ${body.intake.duplicates} already there` : ''}. Their 8-day sequence has started.`);
+            await load(true);
+        } catch (e) {
+            setNote(e instanceof Error ? e.message : 'Import failed');
+        } finally {
+            setImporting(false);
+        }
+    };
+
     if (loading) {
         return (
             <div className="p-8 text-center text-sm text-text-primary">
@@ -215,9 +232,11 @@ export default function AbmRunPage() {
         },
         {
             label: 'Imported into ABM',
-            state: data.live.imported > 0 ? 'done' : contacts.length > 0 && (r.status === 'running' || r.status === 'completed') ? 'current' : r.status === 'failed' ? 'blocked' : 'todo',
+            state: data.live.imported > 0 ? 'done' : contacts.length > 0 && (r.status === 'running' || r.status === 'sourcing' || r.status === 'failed') ? 'blocked' : 'todo',
             note: data.live.configured
-                ? `${data.live.imported} of ${contacts.length} are in the ABM database now. Checked live, not assumed. abm_intake drops duplicates and anyone on the Do Not Contact list.`
+                ? data.live.imported === 0 && contacts.length > 0 && r.status !== 'queued'
+                    ? `None of these ${contacts.length} are in the ABM database, so no message has gone to any of them. Press Import into ABM now above.`
+                    : `${data.live.imported} of ${contacts.length} are in the ABM database now. Checked live, not assumed. abm_intake drops duplicates and anyone on the Do Not Contact list.`
                 : 'The ABM database is not connected on this deployment, so this cannot be checked from here.',
         },
         {
@@ -266,7 +285,19 @@ export default function AbmRunPage() {
                                 <Download className="w-3.5 h-3.5" /> Export CSV
                             </button>
                         )}
-                        {r.status === 'failed' && (
+                        {(((r.status === 'running' || r.status === 'sourcing') && data.live.imported === 0) || r.status === 'failed') && contacts.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={importNow}
+                                disabled={importing}
+                                title="Import the leads this run already found. Nothing is scraped or charged again, and LinkedIn is not launched twice."
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-xs font-black shadow-md shadow-emerald-500/25 hover:brightness-110 disabled:opacity-60"
+                            >
+                                {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Target className="w-3.5 h-3.5" />}
+                                Import {contacts.length} into ABM now
+                            </button>
+                        )}
+                        {r.status === 'failed' && contacts.length === 0 && (
                             <button
                                 type="button"
                                 onClick={requeue}

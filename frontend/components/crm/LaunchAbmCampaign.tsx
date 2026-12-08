@@ -182,7 +182,7 @@ export default function LaunchAbmCampaign() {
             setRunMsg({
                 id: r.id,
                 ok: true,
-                text: `Sent ${body.leads_sent} lead${body.leads_sent === 1 ? '' : 's'} to the Make intake scenario${body.execution_id ? ` (execution ${body.execution_id})` : ''}.`,
+                text: `Imported ${body.imported ?? 0} of ${body.leads_sent} into ABM${body.intake?.duplicates ? `, ${body.intake.duplicates} already there` : ''}. The 8-day sequence has started for them.`,
             });
             load();
         } catch (e) {
@@ -813,26 +813,32 @@ export default function LaunchAbmCampaign() {
                                             {new Date(r.requested_at).toLocaleDateString()}
                                         </td>
                                         <td className="py-2.5 px-4 text-right">
-                                            {r.status === 'queued' ? (
+                                            {['queued', 'failed', 'running', 'sourcing'].includes(r.status) ? (
                                                 <button
                                                     type="button"
                                                     disabled={running === r.id}
                                                     onClick={() => runRequest(r)}
-                                                    title={r.lead_source === 'csv'
-                                                        ? 'Hand these leads to the Make intake scenario'
-                                                        : 'Find leads with Oppora, then hand them to the Make intake scenario. This spends Oppora credits.'}
+                                                    title={r.status === 'running' || r.status === 'sourcing'
+                                                        ? 'Import the leads this run already found into ABM. Nothing is scraped or charged again.'
+                                                        : r.lead_source === 'csv'
+                                                            ? 'Import these leads straight into ABM'
+                                                            : 'Find leads with Oppora, then import them into ABM. This spends Oppora credits.'}
                                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-sm shadow-emerald-500/25 hover:from-emerald-600 hover:to-teal-700 disabled:opacity-50 transition-all"
                                                 >
                                                     {running === r.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
                                                     {running === r.id
-                                                        ? (r.lead_source === 'csv' ? 'Sending…' : 'Finding…')
-                                                        : (r.lead_source === 'csv' ? 'Run intake' : 'Find & run')}
+                                                        ? (r.lead_source === 'csv' || r.status !== 'queued' ? 'Importing…' : 'Finding…')
+                                                        : r.status === 'running' || r.status === 'sourcing'
+                                                            ? 'Import now'
+                                                            : r.status === 'failed'
+                                                                ? 'Retry'
+                                                                : (r.lead_source === 'csv' ? 'Run intake' : 'Find & run')}
                                                 </button>
                                             ) : null}
                                             <a
                                                 href={`/crm/abm/requests/${r.id}`}
                                                 title="Every contact in this run, with full details and live progress"
-                                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg border border-border bg-surface text-text-primary hover:border-violet-400 hover:bg-surface-elevated transition-colors ${r.status === 'queued' ? 'ml-1.5' : ''}`}
+                                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg border border-border bg-surface text-text-primary hover:border-violet-400 hover:bg-surface-elevated transition-colors ${['queued', 'failed', 'running', 'sourcing'].includes(r.status) ? 'ml-1.5' : ''}`}
                                             >
                                                 Open <ExternalLink className="w-3 h-3" />
                                             </a>

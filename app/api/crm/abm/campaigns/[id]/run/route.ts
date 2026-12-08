@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
-import { isMissingTableError } from '@/backend/lib/crm/abmClient';
-import { runScenario, abmIntakeScenarioId, isMakeConfigured, abmIntakeWebhook, postToWebhook } from '@/backend/lib/crm/makeClient';
+import { isMissingTableError, getAbmClient } from '@/backend/lib/crm/abmClient';
 import { discoverLeads, enrichPhones, enrichEmails } from '@/backend/lib/crm/opporaDiscovery';
 import { isOpporaConfigured } from '@/backend/lib/crm/opporaClient';
 import { enrolInLinkedinSequence, type LinkedinEnrolment } from '@/backend/lib/crm/opporaLinkedin';
@@ -11,19 +10,22 @@ import { loadAbmMessageSettings } from '@/backend/lib/crm/abmMessageSettings';
 import { icebreakerFor } from '@/frontend/lib/crm/abmMessages';
 
 /**
- * POST /api/crm/abm/campaigns/[id]/run — hand a queued request to Make.
+ * POST /api/crm/abm/campaigns/[id]/run — find or take the leads, import
+ * them into ABM, and start the LinkedIn sequence.
  *
- * This is the step that was missing: the form wrote a row and nothing ever
- * told Make about it, so "queued" stayed queued forever and the scenario's
- * history stayed empty.
+ * Intake calls abm_intake() on the ABM database directly. It used to POST
+ * to a Make webhook, and that is how 25 paid-for leads vanished: on 1
+ * December one bad payload errored the Make scenario, Make stopped working
+ * its queue, and every later run was "accepted" by the webhook and then sat
+ * there unprocessed while this route reported "Imported through Make". A
+ * direct call either imports and says how many, or fails and says why.
  *
- * Runs Make scenario "ABM - Intake leads from Claude", which calls
- * abm_intake() on the ABM database. That de-duplicates, blocks anyone on the
- * DNC list, and starts each lead's 8-day clock.
- *
- * An Oppora request first finds its leads and their phone numbers. Either
- * kind then also enrols everyone with a LinkedIn URL in an Oppora sequence
- * and launches it, which is the LinkedIn half of the cadence.
+ * abm_intake de-duplicates by phone and LinkedIn and blocks anyone on the
+ * Do Not Contact list, so running it twice over the same people is safe.
+ * That is what lets a run stuck behind the old Make handoff be rescued: its
+ * leads were stored before the handoff, so they are imported from storage,
+ * nothing is scraped or charged again, and a LinkedIn sequence that was
+ * already launched for them is not launched a second time.
  */
 
 // Discovery, phone lookups and building a sequence are a dozen calls to a
@@ -42,11 +44,12 @@ export async function POST(
         return NextResponse.json({ error: 'ABM is restricted to CRM admins' }, { status: 403 });
     }
 
-    if (!isMakeConfigured()) {
+    const abm = getAbmClient();
+    if (!abm) {
         return NextResponse.json(
             {
-                error: 'Make is not connected',
-                detail: 'Set MAKE_ABM_INTAKE_WEBHOOK to the intake scenario\'s webhook URL. (MAKE_API_TOKEN also works, but Make\'s REST API needs a paid plan.)',
+                error: 'The ABM database is not connected',
+                detail: 'Set ABM_SUPABASE_URL_ABM and ABM_SUPABASE_SERVICE_ROLE_KEY_ABM on this deployment.',
             },
             { status: 503 }
         );
@@ -55,7 +58,7 @@ export async function POST(
     // Read the request, scoped to this org so one org cannot run another's.
     const { data: req, error: readErr } = await supabaseAdmin
         .from('abm_campaign_requests')
-        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status, outreach_max, intent, estimate_basis')
+        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status, outreach_max, intent, estimate_basis, result')
         .eq('id', id)
         .eq('organization_id', access.organizationId)
         .maybeSingle();
@@ -72,9 +75,26 @@ export async function POST(
     }
     if (!req) return NextResponse.json({ error: 'No such campaign request' }, { status: 404 });
 
-    if (req.status !== 'queued') {
+    // A run that went out through the old Make handoff can be stuck on
+    // running or sourcing with nobody actually imported. It may be run again
+    // ONLY from the leads it already stored, so a rescue never scrapes or
+    // charges a second time.
+    const storedLeads = Array.isArray(req.csv_leads) ? (req.csv_leads as CsvLead[]) : [];
+    const stuck = (req.status === 'running' || req.status === 'sourcing') && storedLeads.length > 0;
+    if (stuck) {
+        const { count } = await abm
+            .from('abm_leads')
+            .select('id', { count: 'exact', head: true })
+            .eq('campaign', req.campaign_name);
+        if ((count ?? 0) > 0) {
+            return NextResponse.json(
+                { error: `That run is already ${req.status}`, detail: `${count} of its people are already in ABM.` },
+                { status: 409 }
+            );
+        }
+    } else if (req.status !== 'queued' && req.status !== 'failed') {
         return NextResponse.json(
-            { error: `That request is already ${req.status}`, detail: 'Only a queued request can be run.' },
+            { error: `That request is already ${req.status}`, detail: 'Only a queued or failed request can be run.' },
             { status: 409 }
         );
     }
@@ -170,12 +190,12 @@ export async function POST(
             .eq('id', req.id);
     }
 
-    // Mark it in flight first. If Make accepts the run and this process then
-    // dies, the row still shows that something was started, which is safer
-    // than a queued row that has in fact already been imported.
+    // Mark it in flight first. If intake succeeds and this process then dies,
+    // the row still shows that something was started, which is safer than a
+    // queued row that has in fact already been imported.
     await supabaseAdmin
         .from('abm_campaign_requests')
-        .update({ status: 'sourcing', started_at: new Date().toISOString(), status_detail: 'Handed to Make' })
+        .update({ status: 'sourcing', started_at: new Date().toISOString(), status_detail: 'Importing into ABM' })
         .eq('id', req.id);
 
     // The scenario reads campaign, target_office and leads_json. leads_json is
@@ -199,32 +219,27 @@ export async function POST(
         why_now: icebreakerFor(l.why_now, messages.icebreaker),
     }));
 
-    const payload = {
-        campaign: req.campaign_name,
-        target_office: req.target_property_name || req.target_area || 'Andheri East',
-        leads_json: JSON.stringify(scored),
-    };
+    const { data: intakeData, error: intakeErr } = await abm.rpc('abm_intake', {
+        p_campaign: req.campaign_name,
+        p_target_office: req.target_property_name || req.target_area || 'Andheri East',
+        p_leads: scored,
+    });
 
-    // Webhook first: Make's REST API needs a paid plan, so on Free the webhook
-    // is the only route that works.
-    const webhook = abmIntakeWebhook();
-    const result = webhook
-        ? await postToWebhook(webhook, payload)
-        : await runScenario(abmIntakeScenarioId(), payload);
-
-    if (!result.ok) {
+    if (intakeErr) {
+        const detail = intakeErr.message.slice(0, 400);
         await supabaseAdmin
             .from('abm_campaign_requests')
-            .update({
-                status: 'failed',
-                status_detail: [result.error, result.detail].filter(Boolean).join(' — ').slice(0, 500),
-            })
+            .update({ status: 'failed', status_detail: `Import into ABM failed: ${detail}`.slice(0, 500) })
             .eq('id', req.id);
-        return NextResponse.json(
-            { error: result.error, detail: result.detail },
-            { status: result.status && result.status >= 400 && result.status < 500 ? 400 : 502 }
-        );
+        console.error('[crm/abm/run] abm_intake failed:', detail);
+        return NextResponse.json({ error: 'Import into ABM failed', detail }, { status: 502 });
     }
+
+    const intake = (intakeData || {}) as { inserted?: number; duplicates?: number; dnc_blocked?: number };
+    const inserted = intake.inserted ?? 0;
+    const intakeNote = `Imported ${inserted} of ${scored.length} into ABM` +
+        (intake.duplicates ? `, ${intake.duplicates} already there` : '') +
+        (intake.dnc_blocked ? `, ${intake.dnc_blocked} on Do Not Contact` : '');
 
     // The LinkedIn half of the cadence. Oppora runs it on its own timers, so
     // the leads are enrolled in a sequence there and it is launched now: the
@@ -235,8 +250,18 @@ export async function POST(
     // A failure here is reported, not fatal: intake has already succeeded and
     // WhatsApp will run regardless.
     let linkedin: LinkedinEnrolment | null = null;
+    const previous = (req.result as { linkedin?: LinkedinEnrolment } | null)?.linkedin;
     if (isOpporaConfigured()) {
+        // A run that already built its sequence resumes THAT sequence rather
+        // than building a second one: a duplicate would send every person a
+        // second connection request. Its old "ok" is not trusted either: one
+        // run reported "launched for 25 people" while Oppora still had the
+        // sequence in draft with nobody enrolled, so the state is read from
+        // Oppora each time.
         linkedin = await enrolInLinkedinSequence({
+            existing: previous?.sequence_id && previous?.list_id
+                ? { sequence_id: previous.sequence_id, list_id: previous.list_id }
+                : null,
             campaignName: req.campaign_name,
             area: req.target_property_name || req.target_area || null,
             leads: scored,
@@ -257,10 +282,12 @@ export async function POST(
     const { data: updated } = await supabaseAdmin
         .from('abm_campaign_requests')
         .update({
-            status: 'running',
-            status_detail: `${result.executionId ? `Make execution ${result.executionId}` : 'Imported through Make'}. ${linkedinNote}`.slice(0, 500),
+            status: 'completed',
+            completed_at: new Date().toISOString(),
+            status_detail: `${intakeNote}. ${linkedinNote}`.slice(0, 500),
             result: {
-                make_execution_id: result.executionId ?? null,
+                ...((req.result as Record<string, unknown> | null) ?? {}),
+                intake,
                 leads_sent: leads.length,
                 ...(discovery ? { oppora: discovery } : {}),
                 linkedin,
@@ -273,7 +300,8 @@ export async function POST(
     return NextResponse.json({
         ok: true,
         leads_sent: leads.length,
-        execution_id: result.executionId ?? null,
+        imported: inserted,
+        intake,
         discovery,
         linkedin,
         request: updated ?? null,
