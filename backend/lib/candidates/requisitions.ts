@@ -121,6 +121,7 @@ const ConfigInput = z.object({
   director: z.object({ userId: uuidOrNull, backupUserId: uuidOrNull }).optional(),
   directorCtcLevel: z.number().min(0).max(100_000_000).nullable().optional(),
   targetDays: z.number().int().min(1).max(365).optional(),
+  freeStageMoves: z.boolean().optional(),
 });
 
 const approvalFormSchema = z.array(z.object({
@@ -154,6 +155,7 @@ function toConfig(raw: unknown): RecruitmentConfig {
     ...(overrides?.hrHead && overrides.director ? { requisitionApprovers: { hrHead: slot(overrides.hrHead), director: slot(overrides.director) } } : {}),
     directorCtcLevel: typeof r.directorCtcLevel === "number" && r.directorCtcLevel >= 0 ? r.directorCtcLevel : null,
     targetDays: typeof r.targetDays === "number" && r.targetDays >= 1 ? Math.round(r.targetDays) : DEFAULT_TARGET_DAYS,
+    ...(r.freeStageMoves === true ? { freeStageMoves: true } : {}),
     raisers: toRaisers(r.raisers),
     departmentHeads: toDepartmentHeads(r.departmentHeads),
     rejectionReasons: toReasons(r.rejectionReasons),
@@ -634,7 +636,9 @@ async function describeConfigChange(client: SupabaseClient, before: RecruitmentC
   for (const [label, was, now] of pairs) if (was !== now) parts.push(`${label}: ${who(now)} (was ${who(was)})`);
   if (before.directorCtcLevel !== after.directorCtcLevel) parts.push(`Director above: ${lpa(after.directorCtcLevel)} (was ${lpa(before.directorCtcLevel)})`);
   if (before.targetDays !== after.targetDays) parts.push(`target days: ${after.targetDays} (was ${before.targetDays})`);
-  return parts.length ? `Hiring approvals: ${parts.join(" · ")}` : "";
+  const moves = !!before.freeStageMoves === !!after.freeStageMoves ? []
+    : [`Pipeline: HR may move candidates without platform interviews ${after.freeStageMoves ? "on" : "off"}`];
+  return [...(parts.length ? [`Hiring approvals: ${parts.join(" · ")}`] : []), ...moves].join(" · ");
 }
 
 /**
@@ -661,6 +665,7 @@ export async function saveRecruitmentConfig(client: SupabaseClient, orgId: strin
     director: { userId: parsed.data.director?.userId === undefined ? current.director.userId : parsed.data.director.userId, backupUserId: parsed.data.director?.backupUserId === undefined ? current.director.backupUserId : parsed.data.director.backupUserId },
     directorCtcLevel: parsed.data.directorCtcLevel === undefined ? current.directorCtcLevel : parsed.data.directorCtcLevel,
     targetDays: parsed.data.targetDays ?? current.targetDays,
+    ...((parsed.data.freeStageMoves ?? current.freeStageMoves) ? { freeStageMoves: true } : {}),
     // Who may raise requests and the department heads are set separately (saveRaisers, saveDepartmentHeads); kept here.
     raisers: current.raisers,
     ...(current.hrReviewerIds && {hrReviewerIds:current.hrReviewerIds}),

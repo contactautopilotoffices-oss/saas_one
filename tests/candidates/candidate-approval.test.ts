@@ -414,6 +414,30 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
       await score(extra);
       await advance('pending_approval');
     });
+    await t.test('the migration switch lets HR skip interview rounds held before the platform, but not approvals', async () => {
+      if (!(await db.query<{ p: string | null }>("select to_regprocedure('public.recruitment_internal_roles(uuid,uuid)') p")).rows[0].p) {
+        await db.exec(readFileSync('supabase/migrations/20261206000001_recruitment_org_workflow.sql', 'utf8'));
+      }
+      await db.exec(readFileSync('supabase/migrations/20261208000005_recruitment_free_stage_moves.sql', 'utf8'));
+      const switchMoves = (on: boolean) => db.query("update organization_settings set recruitment_config=coalesce(recruitment_config,'{}')||jsonb_build_object('freeStageMoves',$2::boolean) where organization_id=$1", [org, on]);
+      const migrated = await createRecord(client, org, hr.id, { fullName: 'Migrated candidate' });
+      const staffMoved = await createRecord(client, org, hr.id, { fullName: 'Staff moved candidate' });
+      await addMembers(client, org, hr, direct.id, [migrated.record.id, staffMoved.record.id]);
+      const members = await listMembers(client, org, direct.id);
+      const id = (name: string) => members.find(m => m.record?.fullName === name)!.id;
+      const waived = async (memberId: string) => (await db.query<{ at: string | null }>('select interview_gate_waived_at at from candidate_position_members where id=$1', [memberId])).rows[0].at;
+      await assert.rejects(moveMember(client, org, hr, direct.id, id('Migrated candidate'), 'director_pending', null), /Complete the L1 interview/, 'off: the gates apply');
+      await switchMoves(true);
+      await assert.rejects(moveMember(client, org, tech2, direct.id, id('Staff moved candidate'), 'director_pending', null), /Complete the L1 interview/, 'only HR users may skip');
+      assert.equal(await waived(id('Staff moved candidate')), null);
+      await moveMember(client, org, hr, direct.id, id('Migrated candidate'), 'director_pending', null);
+      assert.ok(await waived(id('Migrated candidate')), 'the candidate is marked as moved from the old records');
+      await switchMoves(false);
+      await db.query('select recruitment_require_interviews($1,$2,$3)', [org, direct.id, migrated.record.candidateId]);
+      await assert.rejects(db.query('select recruitment_require_interviews($1,$2,$3)', [org, direct.id, staffMoved.record.candidateId]), /interview/, 'the LOI check still applies to everyone else');
+      await moveMember(client, org, hr, direct.id, id('Migrated candidate'), 'pending_approval', null);
+      await assert.rejects(moveMember(client, org, hr, direct.id, id('Migrated candidate'), 'approval_granted', null), /automatically/, 'approvals still apply');
+    });
     const directRequest = { ...request, memberId: directMember.id };
     const sentBeforeDirect = email.length;
     await assert.rejects(approvalAction(client, org, hr, directRequest, deps), /Record the hiring department/);

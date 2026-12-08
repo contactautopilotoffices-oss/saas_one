@@ -55,6 +55,8 @@ const HRTicketsContent = dynamic(() => import('@/frontend/components/hr/HRTicket
 const HrWorkflowSettings = dynamic(() => import('@/frontend/components/admin/HrWorkflowSettings'), { loading: TabLoading });
 // Owner 2026-11-20: "move this Hiring request approvals section to the tech login in HR configs tab"
 const ApprovalSettings = dynamic(() => import('@/frontend/components/candidates/ApprovalSettings'), { loading: TabLoading });
+// Owner 2026-12-08: a switch to move candidates from the old HR records past interview rounds held before the platform
+const PipelineMigrationSetting = dynamic(() => import('@/frontend/components/candidates/PipelineMigrationSetting'), { loading: TabLoading });
 const HrModelSettings = dynamic(() => import('@/frontend/components/brain/ModelsScreen').then(m => m.HrModelSettings), { loading: TabLoading });
 // Owner 2026-11-24: the hiring request form's department → designations list
 const HierarchySettings = dynamic(() => import('@/frontend/components/admin/HierarchySettings'), { loading: TabLoading });
@@ -333,7 +335,7 @@ export default function TechDashboard() {
                             {activeTab === 'tasks' && <TaskManagerSuperuserDashboard orgId={org?.id || ''} />}
                             {activeTab === 'control_centre' && <TaskManagerTestingDashboard orgId={org?.id || ''} />}
                             {activeTab === 'brain' && org && <BrainConsole orgId={org.id} />}
-                            {activeTab === 'hr_configs' && org && <HrWorkflowSettings key={org.id} orgId={org.id} approvalSettings={<ApprovalSettings orgId={org.id} />} otherSettings={<><HierarchySettings organizationId={org.id} /><HrModelSettings orgId={org.id} /></>} />}
+                            {activeTab === 'hr_configs' && org && <HrWorkflowSettings key={org.id} orgId={org.id} approvalSettings={<ApprovalSettings orgId={org.id} />} otherSettings={<><PipelineMigrationSetting orgId={org.id} /><HierarchySettings organizationId={org.id} /><HrModelSettings orgId={org.id} /></>} />}
                             {assistantOpened && <div className={activeTab === 'meetings' ? '' : 'hidden'}><MeetingsTab space="tech" /></div>}
                             {activeTab === 'meeting_room' && <BookMeetingRoom />}
                             {activeTab === 'files' && org && <FilesTab orgId={org.id} team="tech" />}
