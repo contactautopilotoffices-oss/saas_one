@@ -43,7 +43,7 @@ async function handle(request: Request) {
   const rpc = (name: string, args: Record<string, unknown> = {}) =>
     workflowRpc(db, name, { ...base, ...args });
   // Send the emails an action created before answering, so the case shows them as sent; a failed one is retried by the cron.
-  const sendNow = () => sendDueOnboardingMail(db, 8, 12_000).catch(() => undefined);
+  const sendNow = () => sendDueOnboardingMail(db, 50, 12_000).catch(() => undefined);
   try {
     if (request.method === 'PATCH' || request.method === 'DELETE') {
       const entry = params.get('history');
