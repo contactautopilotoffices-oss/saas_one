@@ -1,5 +1,6 @@
 'use client';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { OnboardingBoard } from './OnboardingBoard';
 import {
   CaseActions,
   CaseTask,
@@ -10,7 +11,7 @@ import {
   type WorkflowCase,
 } from './OnboardingCaseForms';
 import { OnboardingSettings, type Settings } from './OnboardingSettings';
-import { K_BTN, K_BTN_PRIMARY, K_CARD, K_FIELD } from './page-kit';
+import { K_BTN, K_BTN_PRIMARY, K_CARD, K_FIELD, Segmented } from './page-kit';
 
 type Summary = {
   id: string;
@@ -82,6 +83,9 @@ export default function OnboardingWorkspace(
   const [month, setMonth] = useState(''),
     [payroll, setPayroll] = useState<{ count: number; held: number; cutoff: string | null } | null>(null);
   const [existing, setExisting] = useState<Choice[] | null>(null);
+  // The pipeline board is the first view for HR; people the board refuses keep today's case list.
+  const [view, setView] = useState<'board' | 'list'>('board'), [boardOff, setBoardOff] = useState(false);
+  const hideBoard = useCallback(() => setBoardOff(true), []);
   const url = base + '&id=' + encodeURIComponent(caseData?.caseId || id);
   useEffect(() => {
     setId(initialId || '');
@@ -303,7 +307,24 @@ export default function OnboardingWorkspace(
             <IntakeForm sites={queue.sites} people={queue.people} send={send} />
           </section>
         )}
-        {screen === 'cases' && !id && queue && (
+        {screen === 'cases' && !id && queue && !boardOff && (
+          <Segmented
+            label='Onboarding view'
+            value={view}
+            onChange={setView}
+            options={[{ value: 'board', label: 'Pipeline' }, { value: 'list', label: 'All cases' }]}
+          />
+        )}
+        {screen === 'cases' && !id && queue && !boardOff && view === 'board' && (
+          <OnboardingBoard
+            base={base}
+            open={open}
+            refresh={refresh}
+            onChanged={() => setRefresh((n) => n + 1)}
+            onUnavailable={hideBoard}
+          />
+        )}
+        {screen === 'cases' && !id && queue && (boardOff || view === 'list') && (
           <>
             <div className='flex flex-wrap gap-3'>
               {Object.entries(queue.counts).map(([key, count]) => (

@@ -1,5 +1,5 @@
 import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
-import { candidateDocuments, documentResponse, MAX_DOCUMENT_BYTES, onboardingFile, readDocumentBody, verifyDocumentInvite } from "@/backend/lib/candidates/onboarding-documents";
+import { candidateDocuments, documentResponse, MAX_DOCUMENT_BYTES, onboardingFile, portalExtras, portalOfferLetter, readDocumentBody, verifyDocumentInvite } from "@/backend/lib/candidates/onboarding-documents";
 import { reviewPage } from "@/backend/lib/candidates/review-page";
 import { errorResponse, rateLimited, UUID } from "../../candidates/_lib/auth";
 
@@ -27,13 +27,16 @@ async function handle(request:Request) {
     const portal = await candidateDocuments(db,token);
     const params = new URL(request.url).searchParams;
     const item = params.get("item"), original = params.get("original");
+    if (!item && request.method === "POST" && params.has("offer")) {
+      return documentResponse(await portalOfferLetter(db,portal.org,portal.offerId),"offer-letter");
+    }
     if (!item && request.method === "POST") {
       const action=params.get("response") || "view";
       if (!["view","confirm","contact"].includes(action)) return Response.json({error:"Choose a joining response."},{status:400,headers});
       const note=action==="contact" ? (await readDocumentBody(request,2000)).toString("utf8").trim() : "";
       const {data,error}=await db.rpc("mh2_candidate_response",{p_org:portal.org,p_case:id,p_email:portal.email,p_action:action,p_note:note});
       if (error) return Response.json({error:"Unable to update your joining response. Refresh the checklist."},{status:error.code==="42501"?403:409,headers});
-      return Response.json({items:portal.items,joining:data},{headers});
+      return Response.json({items:portal.items,joining:data,...await portalExtras(db,portal.org,portal.offerId)},{headers});
     }
     if (!item || !UUID.test(item) || (original && !UUID.test(original)) || !portal.items.some(i=>i.id===item)) return Response.json({error:"Choose a checklist document."},{status:400,headers});
     const upload = request.method === "PUT";

@@ -249,6 +249,7 @@ test('HR and candidate complete onboarding through the portal and dashboard HTTP
     const candidate = await context.newPage();
     await candidate.setViewportSize({ width: 390, height: 850 });
     await candidate.goto(documentInvite(org, id, email));
+    await candidate.getByRole('button', { name: 'Documents', exact: true }).click();
     await candidate.getByRole('button', { name: 'Confirm joining date' }).click();
     await candidate.getByText('Joining date confirmed.').waitFor();
     const items =

@@ -35,7 +35,7 @@ export function verifyDocumentInvite(token: string, now = Date.now()) {
 
 export async function candidateDocuments(db: SupabaseClient, token: string) {
   const {org,id,recipient,issuedAt} = verifyDocumentInvite(token);
-  const {data,error} = await db.from("hr_onboarding_workspace").select("candidate_id,person,checklist,portal_enabled,cancelled,contact_blocked,activated_at")
+  const {data,error} = await db.from("hr_onboarding_workspace").select("candidate_id,offer_id,person,checklist,portal_enabled,cancelled,contact_blocked,activated_at")
     .eq("organization_id",org).eq("case_id",id).maybeSingle();
   if (error) throw error;
   if (!data?.portal_enabled || data.cancelled || data.contact_blocked || data.activated_at || !data.person?.email ||
@@ -48,7 +48,26 @@ export async function candidateDocuments(db: SupabaseClient, token: string) {
     const context=await db.rpc("mh2_portal_context",{p_org:org,p_case:id,p_issued:issuedAt});
     if(context.error || !context.data?.valid || (context.data.candidate && !await canContactCandidate(db,org,context.data.candidate)))throw unavailable();
   }
-  return { org,id,email:normalize(data.person.email),items };
+  return { org,id,email:normalize(data.person.email),items,offerId:(data.offer_id as string | null) ?? null };
+}
+
+/** The portal's Welcome and Offer steps: HR's welcome message and whether the released offer letter PDF is on file. */
+export async function portalExtras(db: SupabaseClient, org: string, offerId: string | null) {
+  const welcome = await db.rpc("mh2_portal_welcome",{p_org:org});
+  let offer = false;
+  if (offerId) {
+    const {data} = await db.from("recruitment_offers").select("letter_file_name").eq("organization_id",org).eq("id",offerId).maybeSingle();
+    offer = Boolean(data?.letter_file_name);
+  }
+  return { welcome:welcome.error ? null : (welcome.data as string | null), offer };
+}
+
+/** The candidate's own released offer letter PDF, the one emailed to them when the offer was released. */
+export async function portalOfferLetter(db: SupabaseClient, org: string, offerId: string | null) {
+  if (!offerId) throw new CandidateActionError(404,"Your offer letter is not available here. Ask HR for a copy.");
+  const {data,error} = await db.from("recruitment_offers").select("letter_pdf_base64").eq("organization_id",org).eq("id",offerId).maybeSingle();
+  if (error || !data?.letter_pdf_base64) throw new CandidateActionError(404,"Your offer letter is not available here. Ask HR for a copy.");
+  return { type:"application/pdf", bytes:Buffer.from(data.letter_pdf_base64 as string,"base64") };
 }
 
 export async function readDocumentBody(request: Request, limit = MAX_DOCUMENT_BYTES) {
