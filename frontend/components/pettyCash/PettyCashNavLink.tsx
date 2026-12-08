@@ -39,9 +39,7 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
         }
     };
 
-    const reimbHref = typeof params?.orgId === 'string'
-        ? (inCrm ? `/${org}/reimbursements?from=crm` : `/${org}/reimbursements`)
-        : (inCrm ? `/reimbursements?from=crm` : `/reimbursements`);
+    const reimbHref = `/${org}/reimbursements${inCrm ? '?from=crm' : ''}`;
     const reimbActive = !!pathname && /\/reimbursements(\/|$)/.test(pathname);
 
     return (
