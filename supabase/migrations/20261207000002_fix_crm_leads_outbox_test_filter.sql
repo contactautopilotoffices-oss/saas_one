@@ -1,23 +1,12 @@
--- Migration: Use word-boundary matching for test campaigns in fn_crm_leads_outbox()
--- Fixes false positives on campaign names containing "test" as a substring (e.g. "Latest").
+-- Migration: Remove test-lead/test-campaign filtering from fn_crm_leads_outbox()
+-- Ensures every CRM lead from any campaign queues LEAD_CREATED / LEAD_ASSIGNED to event_outbox.
 
 CREATE OR REPLACE FUNCTION public.fn_crm_leads_outbox()
 RETURNS TRIGGER AS $$
 DECLARE
     v_payload JSONB;
 BEGIN
-    -- 1. Skip test sandbox leads & test campaigns (whole-word match so "Latest" is not skipped)
-    IF (
-        COALESCE(NEW.campaign, '') ~* '(^|[^a-z0-9])(test|testing|sandbox)($|[^a-z0-9])' OR
-        COALESCE(NEW.company_name, '') ILIKE '%test sandbox%' OR
-        COALESCE(NEW.company_name, '') ~* '(^|[^a-z0-9])testing($|[^a-z0-9])' OR
-        COALESCE(NEW.email, '') = 'test@autopilotoffices.com' OR
-        COALESCE(NEW.contact_number, '') ILIKE '%7028232515%'
-    ) THEN
-        RETURN NEW;
-    END IF;
-
-    -- 2. Build comprehensive payload containing all row fields plus lead_id alias
+    -- Build comprehensive payload containing all row fields plus lead_id alias
     v_payload := to_jsonb(NEW) || jsonb_build_object('lead_id', NEW.id);
 
     IF TG_OP = 'INSERT' THEN
