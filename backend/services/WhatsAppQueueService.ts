@@ -1,5 +1,17 @@
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { AiSensyService } from '@/backend/services/AiSensyService';
+
+function resolveWhatsAppMediaUrl(rawUrl: string | null | undefined, mediaType?: string | null): string | undefined {
+    if (!rawUrl) return undefined;
+    const base = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || 'https://fms-dev-saas-one.vercel.app').replace(/\/$/, '');
+    let url = rawUrl.startsWith('/') ? `${base}${rawUrl}` : rawUrl;
+    const isImage = mediaType === 'image' || /\.(webp|avif|heic|heif|jpg|jpeg|png)(\?|$)/i.test(url);
+    const needsJpegConvert = isImage && /\.(webp|avif|heic|heif)(\?|$)/i.test(url);
+    if (needsJpegConvert && url.includes('/api/storage/') && !url.includes('format=')) {
+        url += (url.includes('?') ? '&' : '?') + 'format=jpeg';
+    }
+    return url;
+}
 import { WhatsAppService } from '@/backend/services/WhatsAppService';
 import { sanitizeWhatsAppParam } from '@/backend/lib/whatsapp/sanitize';
 import { rememberTicketReplyMessage } from '@/backend/lib/whatsapp/ticketReply';
@@ -236,11 +248,12 @@ export class WhatsAppQueueService {
 
                                         templateParams = templateParams.map(p => sanitizeWhatsAppParam(p));
 
+                                        const resolvedMediaUrl = resolveWhatsAppMediaUrl(r.media_url, r.media_type);
                                         const res = await AiSensyService.sendTemplate({
                                             phone: r.phone,
                                             campaignName,
                                             templateParams,
-                                            mediaUrl: r.media_url || undefined,
+                                            mediaUrl: resolvedMediaUrl,
                                         });
                                         sent = res.success;
                                         sendError = res.error;
@@ -248,7 +261,7 @@ export class WhatsAppQueueService {
                                     } else {
                                         sent = await WhatsAppService.sendAsync(r.phone, {
                                             message: r.message,
-                                            mediaUrl: r.media_url || undefined,
+                                            mediaUrl: resolveWhatsAppMediaUrl(r.media_url, r.media_type),
                                             mediaType: r.media_type || undefined,
                                         });
                                     }
