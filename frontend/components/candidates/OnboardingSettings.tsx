@@ -134,7 +134,7 @@ export function OnboardingSettings({ config: c, revision, people, hrPeople, site
   const person = (name: string, label: string, items = people) => (
     <Field label={label}>
       <select className={K_FIELD} required name={name}>
-        <option value=''>{items === hrPeople && !items.length ? 'No one has the HR Executive role yet' : 'Choose…'}</option>
+        <option value=''>{items === hrPeople && !items.length ? 'No HR Executive or HR Head yet' : 'Choose…'}</option>
         <Options items={items} />
       </select>
     </Field>
@@ -228,14 +228,14 @@ export function OnboardingSettings({ config: c, revision, people, hrPeople, site
           <>
             <SitePicker sites={sites} />
             {kind === 'owner'
-              ? person('owner', 'HR Executive', hrPeople)
+              ? person('owner', 'HR owner (HR Executive or HR Head)', hrPeople)
               : person('owner', 'Site Head with active site membership')}
           </>
         )}
         {kind === 'delegate' && (
           <>
-            {person('owner', 'Delegating HR Executive', hrPeople)}
-            {person('delegate', 'Covering HR Executive', hrPeople)}
+            {person('owner', 'Delegating HR owner', hrPeople)}
+            {person('delegate', 'Covering HR user', hrPeople)}
             {['starts', 'ends'].map((k) => (
               <Field key={k} label={k === 'starts' ? 'Start date' : 'End date'}>
                 <input type='date' name={k} required className={K_FIELD} />

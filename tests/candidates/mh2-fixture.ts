@@ -28,6 +28,8 @@ export async function database(connection = fixtureConnection()) {
       '20261206000012_hrms_review_workflow.sql',
       '20261208000001_recruitment_loi_joiner_details.sql',
       '20261208000002_mh2_hr_all_sites_requisition_handoff.sql',
+      '20261208000003_mh2_hr_head_identity_decision.sql',
+      '20261208000004_mh2_hr_head_location_owner.sql',
     ]
   ) await db.exec(sql(file));
   return db;
