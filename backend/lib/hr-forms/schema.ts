@@ -8,14 +8,31 @@ export const labels = {
 export const isChoice = (kind: string) => ['choice', 'checkbox', 'dropdown'].includes(kind);
 export const MAX_QUESTIONS = 60;
 export const MAX_PASTE_LENGTH = 16000;
+export const FOLLOW_UP_MAX = 500;
+// Highest character limit per text kind; HR may set a lower one on each question.
+export const TEXT_MAX = { short: 500, paragraph: 4000 } as const;
+const isText = (kind: string): kind is keyof typeof TEXT_MAX => kind in TEXT_MAX;
+export const answerLimit = (q: Pick<Question, 'kind' | 'maxLength'>) => isText(q.kind) ? q.maxLength ?? TEXT_MAX[q.kind] : 0;
+export const followUpLimit = (q: Pick<Question, 'followUpMax'>) => q.followUpMax ?? FOLLOW_UP_MAX;
+// A follow-up answer is stored beside the question's own answer, under this key.
+export const followUpKey = (id: string) => id + ':followup';
+export const hasFollowUp = (q: Pick<Question, 'followUp' | 'followUpPrompt'>) => !!q.followUp && !!q.followUpPrompt?.trim();
 export const questionContent = z.object({
   label: z.string().trim().min(1, 'Enter a question.').max(300),
   kind: z.enum(kinds), required: z.boolean(),
   options: z.array(z.string().trim().min(1, 'Enter each option.').max(160)).max(50),
   scaleMax: z.number().int().min(2).max(10),
   lowLabel: z.string().trim().max(80), highLabel: z.string().trim().max(80),
+  // An optional text box shown after the question; older forms have neither field.
+  followUp: z.boolean().optional(), followUpPrompt: z.string().trim().max(200).optional(),
+  // Optional lower character limits; missing means the highest limit.
+  maxLength: z.number().int().min(1).max(TEXT_MAX.paragraph).optional(),
+  followUpMax: z.number().int().min(1).max(FOLLOW_UP_MAX).optional(),
 }).strict().refine(q => !isChoice(q.kind) || (q.options.length >= 2 && new Set(q.options).size === q.options.length),
-  'Choice questions need at least two different options and no duplicates.');
+  'Choice questions need at least two different options and no duplicates.')
+  .refine(q => !q.followUp || !!q.followUpPrompt, 'Enter what the follow-up text box should ask, or untick it.')
+  .refine(q => q.maxLength == null || (isText(q.kind) && q.maxLength <= TEXT_MAX[q.kind]),
+    'A short answer can allow up to 500 characters and a long answer up to 4,000.');
 const questionSchema = questionContent.safeExtend({ id: z.uuid() });
 export const definition = z.object({
   title: z.string().trim().min(1, 'Enter a form title.').max(180), description: z.string().trim().max(3000),
@@ -61,11 +78,17 @@ export function addImportedQuestions(form: ManagedForm, imported: Definition): M
 export function optionsFor(q: Question) {
   return q.kind === 'scale' ? Array.from({ length: q.scaleMax }, (_, i) => String(i + 1)) : q.options;
 }
-export const answerBody = z.record(z.uuid(), z.union([z.string().max(4000), z.array(z.string().max(160)).max(50)]));
+const answerKey = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:followup)?$/i);
+export const answerBody = z.record(answerKey, z.union([z.string().max(4000), z.array(z.string().max(160)).max(50)]));
 export function validateAnswers(questions: Question[], input: Answers): Answers {
-  if (Object.keys(input).some(id => !questions.some(q => q.id === id))) throw Error('An answer refers to an unknown question.');
+  if (Object.keys(input).some(id => !questions.some(q => q.id === id || (hasFollowUp(q) && followUpKey(q.id) === id)))) {
+    throw Error('An answer refers to an unknown question.');
+  }
   const answers: Answers = {};
   for (const q of questions) {
+    const note = input[followUpKey(q.id)];
+    if (note != null && (typeof note !== 'string' || note.length > followUpLimit(q))) throw Error('Check your answer to “' + q.followUpPrompt + '”.');
+    if (typeof note === 'string' && note.trim()) answers[followUpKey(q.id)] = note.trim();
     const value = input[q.id];
     if (value == null || (typeof value === 'string' ? !value.trim() : !value.length)) {
       if (q.required) throw Error('Please answer “' + q.label + '”.');
@@ -78,7 +101,7 @@ export function validateAnswers(questions: Question[], input: Answers): Answers 
       valid = typeof value === 'string' && (
         isChoice(q.kind) || q.kind === 'scale' ? optionsFor(q).includes(value)
         : q.kind === 'date' ? z.iso.date().safeParse(value).success
-        : value.length <= (q.kind === 'short' ? 500 : 4000));
+        : value.length <= answerLimit(q));
     }
     if (!valid) throw Error('Check your answer to “' + q.label + '”.');
     answers[q.id] = typeof value === 'string' ? value.trim() : value;

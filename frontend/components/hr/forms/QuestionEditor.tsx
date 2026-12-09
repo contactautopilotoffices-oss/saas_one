@@ -1,6 +1,6 @@
 'use client';
 import { ArrowDown, ArrowUp, Copy, Plus, Trash2 } from 'lucide-react';
-import { isChoice, kinds, labels, MAX_QUESTIONS, newQuestion, type Definition, type Question } from '@/backend/lib/hr-forms/schema';
+import { FOLLOW_UP_MAX, isChoice, kinds, labels, MAX_QUESTIONS, newQuestion, TEXT_MAX, type Definition, type Question } from '@/backend/lib/hr-forms/schema';
 import { button, card, field, label, muted } from './styles';
 
 export default function QuestionEditor({ form, onChange }: { form: Definition; onChange: (next: Definition) => void }) {
@@ -8,6 +8,8 @@ export default function QuestionEditor({ form, onChange }: { form: Definition; o
   function edit(id: string, values: Partial<Question>) {
     setQuestions(form.questions.map(q => q.id === id ? { ...q, ...values } : q));
   }
+  // An empty limit box means the highest limit for that kind.
+  const limit = (value: string) => value === '' ? undefined : Number(value);
   function move(index: number, offset: number) {
     const next = [...form.questions];
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
@@ -32,13 +34,17 @@ export default function QuestionEditor({ form, onChange }: { form: Definition; o
           placeholder="Enter your question" onChange={e => edit(q.id, { label: e.target.value })} /></label>
         <label className={label}><span>Question type</span><select className={field} value={q.kind}
           onChange={e => { const kind = e.target.value as Question['kind'];
-            edit(q.id, { kind, options: isChoice(kind) ? (q.options.length ? q.options : ['Option 1','Option 2']) : [] }); }}>
+            edit(q.id, { kind, maxLength: undefined, options: isChoice(kind) ? (q.options.length ? q.options : ['Option 1','Option 2']) : [] }); }}>
           {kinds.map(k => <option key={k} value={k}>{labels[k]}</option>)}
         </select></label>
       </div>
       {isChoice(q.kind) && <label className={label}><span>Options (one per line)</span>
         <textarea className={field} rows={Math.min(6, Math.max(2, q.options.length))} value={q.options.join('\n')}
           onChange={e => edit(q.id, { options: e.target.value.split('\n') })} /></label>}
+      {(q.kind === 'short' || q.kind === 'paragraph') && <label className={label + ' sm:w-56'}>
+        <span>Maximum characters <span className="font-normal text-slate-500">(up to {TEXT_MAX[q.kind].toLocaleString()})</span></span>
+        <input type="number" inputMode="numeric" min={1} max={TEXT_MAX[q.kind]} className={field} value={q.maxLength ?? ''} placeholder={String(TEXT_MAX[q.kind])}
+          onChange={e => edit(q.id, { maxLength: limit(e.target.value) })} /></label>}
       {q.kind === 'scale' && <div className="grid gap-3 sm:grid-cols-3">
         <label className={label}><span>Scale</span><select className={field} value={q.scaleMax}
           onChange={e => edit(q.id, { scaleMax: Number(e.target.value) })}>
@@ -48,6 +54,20 @@ export default function QuestionEditor({ form, onChange }: { form: Definition; o
         <label className={label}><span>Label for {q.scaleMax}</span><input maxLength={80} className={field} value={q.highLabel}
           onChange={e => edit(q.id, { highLabel: e.target.value })} /></label>
       </div>}
+      <div className="space-y-3 rounded-xl border border-dashed border-[#587e85]/40 bg-[#587e85]/5 p-3">
+        <label className={muted + ' flex flex-wrap items-center gap-2 font-semibold'}>
+          <input type="checkbox" className="accent-[#587e85]" checked={!!q.followUp} onChange={e => edit(q.id, { followUp: e.target.checked })} />
+          Add a follow-up text box <span className="font-normal">(always optional for the person filling it)</span>
+        </label>
+        {q.followUp && <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+          <label className={label}><span>What should the text box ask?</span>
+            <input className={field} maxLength={200} value={q.followUpPrompt ?? ''} placeholder="e.g. What are your suggestions on this?"
+              onChange={e => edit(q.id, { followUpPrompt: e.target.value })} /></label>
+          <label className={label}><span>Maximum characters <span className="font-normal text-slate-500">(up to {FOLLOW_UP_MAX})</span></span>
+            <input type="number" inputMode="numeric" min={1} max={FOLLOW_UP_MAX} className={field} value={q.followUpMax ?? ''} placeholder={String(FOLLOW_UP_MAX)}
+              onChange={e => edit(q.id, { followUpMax: limit(e.target.value) })} /></label>
+        </div>}
+      </div>
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
         <label className={muted + ' mr-auto flex items-center gap-2 font-semibold'}>
           <input type="checkbox" className="accent-[#587e85]" checked={q.required} onChange={e => edit(q.id, { required: e.target.checked })} /> Required

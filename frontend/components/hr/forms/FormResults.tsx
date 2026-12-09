@@ -1,6 +1,6 @@
 'use client';
 import { Sparkles } from 'lucide-react';
-import { optionsFor, PAGE_SIZE, type Detail } from '@/backend/lib/hr-forms/schema';
+import { followUpKey, optionsFor, PAGE_SIZE, type Detail } from '@/backend/lib/hr-forms/schema';
 import { button, card, muted, primary } from './styles';
 
 export function FormSummary({ data }: { data: Detail }) {
@@ -51,6 +51,9 @@ export default function FormResults({ data, page, setPage, onAnalyse, busy }: {
           <summary className="cursor-pointer text-sm font-bold">Response {r.number} <span className="ml-2 font-normal text-text-secondary">{new Date(r.submitted_at).toLocaleString()}</span></summary>
           <dl className="mt-4 space-y-3">{r.questions.map(q => <div key={q.id}>
             <dt className={muted}>{q.label}</dt><dd className="whitespace-pre-wrap break-words">{Array.isArray(r.answers[q.id]) ? (r.answers[q.id] as string[]).join(', ') : r.answers[q.id] || 'No answer'}</dd>
+            {typeof r.answers[followUpKey(q.id)] === 'string' && <dd className="mt-1 border-l-2 border-[#587e85] pl-3">
+              <span className={muted}>{q.followUpPrompt || 'Follow-up'}</span>
+              <p className="whitespace-pre-wrap break-words">{r.answers[followUpKey(q.id)] as string}</p></dd>}
           </div>)}</dl>
         </details>)}
         {(page > 0 || form.response_count > PAGE_SIZE) && <div className="flex items-center gap-2">

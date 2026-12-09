@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { addImportedQuestions, definition, MAX_PASTE_LENGTH, MAX_QUESTIONS, newQuestion, validateAnswers, type Detail } from '../../backend/lib/hr-forms/schema';
+import { addImportedQuestions, answerBody, definition, followUpKey, MAX_PASTE_LENGTH, MAX_QUESTIONS, newQuestion, validateAnswers, type Detail } from '../../backend/lib/hr-forms/schema';
 import { analyseForm } from '../../backend/lib/hr-forms/overview';
 import { formsFixture } from './forms-fixture';
 
@@ -19,6 +19,42 @@ test('custom questions validate required fields, choices, dates and scale bounda
   for (const qs of [[], [short, short], [{ ...choice, options: [' A','A'] }]]) {
     assert.equal(definition.safeParse({ title: 'Test', description: '', questions: qs }).success, false);
   }
+});
+
+test('follow-up text boxes are optional, need a prompt, and are kept beside the answer', () => {
+  const ask = { ...newQuestion(), label: 'Department', kind: 'choice' as const, required: true, options: ['Ops','Tech'],
+    followUp: true, followUpPrompt: 'What are your suggestions on this?' };
+  const plain = { ...newQuestion(), label: 'Name' };
+  const form = (qs: unknown[]) => definition.safeParse({ title: 'Test', description: '', questions: qs }).success;
+  assert.equal(form([ask, plain]), true);
+  assert.equal(form([{ ...ask, followUpPrompt: ' ' }]), false);
+  assert.equal(form([{ ...ask, followUp: false, followUpPrompt: '' }]), true);
+  const note = followUpKey(ask.id);
+  assert.deepEqual(validateAnswers([ask, plain], { [ask.id]: 'Ops', [note]: ' more desks ' }), { [ask.id]: 'Ops', [note]: 'more desks' });
+  assert.deepEqual(validateAnswers([ask], { [ask.id]: 'Ops', [note]: '  ' }), { [ask.id]: 'Ops' });
+  assert.throws(() => validateAnswers([ask], { [ask.id]: 'Ops', [note]: 'a'.repeat(501) }));
+  assert.throws(() => validateAnswers([ask, plain], { [ask.id]: 'Ops', [followUpKey(plain.id)]: 'not offered' }));
+  assert.throws(() => validateAnswers([ask], { [note]: 'note alone does not answer a required question' }));
+  assert.equal(answerBody.safeParse({ [ask.id]: 'Ops', [note]: 'x' }).success, true);
+  assert.equal(answerBody.safeParse({ [ask.id + ':other']: 'x' }).success, false);
+});
+
+test('HR can lower the character limit of text answers and follow-up boxes, never raise it', () => {
+  const short = { ...newQuestion(), label: 'Idea', maxLength: 10, followUp: true, followUpPrompt: 'Why?', followUpMax: 5 };
+  const long = { ...newQuestion(), label: 'Story', kind: 'paragraph' as const };
+  const form = (qs: unknown[]) => definition.safeParse({ title: 'Test', description: '', questions: qs }).success;
+  assert.equal(form([short, long]), true);
+  assert.equal(form([{ ...short, maxLength: 501 }]), false);
+  assert.equal(form([{ ...long, maxLength: 4000 }]), true);
+  assert.equal(form([{ ...long, maxLength: 4001 }]), false);
+  assert.equal(form([{ ...short, kind: 'date', maxLength: 10 }]), false);
+  assert.equal(form([{ ...short, followUpMax: 501 }]), false);
+  assert.equal(form([{ ...short, maxLength: 0 }]), false);
+  assert.equal(validateAnswers([short], { [short.id]: 'a'.repeat(10), [followUpKey(short.id)]: 'b'.repeat(5) })[short.id], 'a'.repeat(10));
+  assert.throws(() => validateAnswers([short], { [short.id]: 'a'.repeat(11) }));
+  assert.throws(() => validateAnswers([short], { [followUpKey(short.id)]: 'b'.repeat(6) }));
+  assert.equal(validateAnswers([long], { [long.id]: 'a'.repeat(4000) })[long.id].length, 4000);
+  assert.throws(() => validateAnswers([long], { [long.id]: 'a'.repeat(4001) }));
 });
 
 test('pasted questions are scoped to HR, validated, editable, and saved only through the editor', async t => {
