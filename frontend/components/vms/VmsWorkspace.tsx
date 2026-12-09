@@ -42,7 +42,7 @@ export default function VmsWorkspace({ propertyId, log }: { propertyId: string; 
     return (
         <div className="space-y-6">
             {visible.length > 1 && (
-                <div role="tablist" aria-label="Visitor management" className="flex gap-2 overflow-x-auto pb-1">
+                <div role="tablist" aria-label="Visitor management" className="inline-flex max-w-full gap-1 overflow-x-auto rounded-2xl bg-slate-100 p-1">
                     {visible.map(t => {
                         const Icon = t.icon;
                         const active = section === t.id;
@@ -52,7 +52,7 @@ export default function VmsWorkspace({ propertyId, log }: { propertyId: string; 
                                 role="tab"
                                 aria-selected={active}
                                 onClick={() => setSection(t.id)}
-                                className={`flex items-center gap-2 px-4 py-2.5 rounded-2xl text-sm font-bold whitespace-nowrap transition-colors ${active ? 'bg-slate-900 text-white' : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'}`}
+                                className={`flex min-h-[40px] items-center gap-2 px-4 rounded-xl text-sm whitespace-nowrap transition-colors ${active ? 'bg-white font-bold text-slate-900 shadow-sm' : 'font-semibold text-slate-600 hover:text-slate-900'}`}
                             >
                                 <Icon className="w-4 h-4" />
                                 {t.label}

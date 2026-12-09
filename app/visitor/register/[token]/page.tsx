@@ -64,51 +64,63 @@ export default function RegisterPage({ params }: { params: Promise<{ token: stri
     };
 
     const shell = (children: React.ReactNode) => (
-        <main className="min-h-screen bg-[#ebf5f4] flex items-center justify-center p-4">
-            <div className="bg-white rounded-3xl shadow-xl w-full max-w-md p-6 sm:p-8 space-y-5">{children}</div>
+        <main className="min-h-screen bg-[#FAFBFC] px-4 py-5 sm:py-10">
+            <div className="w-full max-w-md mx-auto space-y-4">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-7 w-auto" />
+                {children}
+            </div>
         </main>
     );
+    const card = 'rounded-[22px] border border-slate-200 bg-white p-5 space-y-3';
+    const input = 'w-full min-h-[48px] px-4 rounded-xl border border-slate-200 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary/30';
+    const label = 'flex flex-col gap-1.5 text-[13px] font-bold text-slate-600';
 
-    if (loadErr) return shell(<p className="text-center text-slate-700">{loadErr}</p>);
-    if (!info) return shell(<div className="flex justify-center"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>);
+    if (loadErr) return shell(<p className={`${card} text-center text-slate-700`}>{loadErr}</p>);
+    if (!info) return shell(<div className="flex justify-center py-16"><Loader2 className="w-6 h-6 animate-spin text-slate-400" /></div>);
     if (info.closed && !result) {
         const text: Record<string, string> = {
             expired: 'This invitation has expired. Ask your host to send a new one.',
             cancelled: 'This visit has been cancelled.', rejected: 'This visit was not approved.', arrived: 'You have already checked in for this visit.',
         };
-        return shell(<p className="text-center text-slate-700">{text[info.closed] || 'This invitation can no longer be used.'}</p>);
+        return shell(<p className={`${card} text-center text-slate-700`}>{text[info.closed] || 'This invitation can no longer be used.'}</p>);
     }
 
     const when = new Date(`${info.visit_date}T00:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
     const time = info.expected_arrival_at ? new Date(info.expected_arrival_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }) : null;
     const done = result?.state || (info.registered ? info.state : null);
+    const stepsDone = done ? 3 : (info.otp_required ? (code.length === 6 ? 2 : otp ? 1 : 0) : 1) + (form.full_name ? 1 : 0);
 
     return shell(
         <>
-            <div>
-                <p className="text-xs font-bold text-slate-500 uppercase tracking-widest">Visitor registration</p>
-                <h1 className="text-2xl font-black text-slate-900 mt-1">{info.property_name}</h1>
-                <div className="mt-3 space-y-1 text-sm text-slate-600">
-                    <p className="flex items-center gap-2"><Building2 className="w-4 h-4" /> Host: {info.host_name}</p>
+            <div className="rounded-3xl bg-primary-dark p-5 text-white space-y-2.5">
+                <p className="text-xs font-bold uppercase tracking-[0.06em] text-white/85">You&apos;re invited</p>
+                <h1 className="font-display text-[22px] leading-snug !text-white">{info.host_name} is expecting you</h1>
+                <div className="space-y-1 text-sm text-white/90">
                     <p className="flex items-center gap-2"><CalendarClock className="w-4 h-4" /> {when}{time ? ` · ${time}` : ''}</p>
+                    <p className="flex items-center gap-2"><Building2 className="w-4 h-4" /> {info.property_name}</p>
                 </div>
             </div>
 
+            <ol aria-label="Progress" className="grid grid-cols-3 gap-1.5">
+                {[0, 1, 2].map(i => <li key={i} className={`h-[5px] rounded-full ${i < Math.min(3, stepsDone) ? 'bg-primary-dark' : 'bg-slate-200'}`} />)}
+            </ol>
+
             {done ? (
-                <div className="text-center space-y-3 py-4">
+                <div className={`${card} text-center py-8`}>
                     {done === 'PENDING_APPROVAL' ? (
                         <>
                             <Clock className="w-12 h-12 text-amber-500 mx-auto" />
-                            <p className="font-black text-lg">Thanks — waiting for your host</p>
+                            <p className="font-display text-xl text-slate-900">Thanks — waiting for your host</p>
                             <p className="text-sm text-slate-600">You will get your visitor pass on WhatsApp or email once your host approves.</p>
                         </>
                     ) : (
                         <>
-                            <CheckCircle2 className="w-12 h-12 text-emerald-500 mx-auto" />
-                            <p className="font-black text-lg">You&apos;re registered</p>
-                            <p className="text-sm text-slate-600">Show your pass at reception on the day. Reception will check you in.</p>
+                            <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
+                            <p className="font-display text-xl text-slate-900">You&apos;re registered</p>
+                            <p className="text-sm text-slate-600">Show your pass at the entrance on the day. Security will check you in.</p>
                             {result?.pass_path && (
-                                <Link href={result.pass_path} className="inline-block px-5 py-3 rounded-2xl bg-slate-900 text-white font-bold">Open my pass</Link>
+                                <Link href={result.pass_path} className="inline-flex min-h-[52px] items-center px-6 rounded-2xl bg-primary-dark text-white font-bold">Open my pass</Link>
                             )}
                             {!result?.pass_path && <p className="text-xs text-slate-500">Your pass was also sent to you on WhatsApp / email.</p>}
                         </>
@@ -116,41 +128,42 @@ export default function RegisterPage({ params }: { params: Promise<{ token: stri
                 </div>
             ) : (
                 <>
-                    <div className="space-y-3">
-                        <input aria-label="Full name" placeholder="Full name" value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })}
-                            className="w-full px-4 py-3 rounded-2xl border border-slate-200" />
-                        <input aria-label="Company" placeholder="Company (optional)" value={form.company} onChange={e => setForm({ ...form, company: e.target.value })}
-                            className="w-full px-4 py-3 rounded-2xl border border-slate-200" />
-                        <input aria-label="Email" type="email" placeholder="Email (optional)" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })}
-                            className="w-full px-4 py-3 rounded-2xl border border-slate-200" />
-                        <p className="text-xs text-slate-500">Mobile: {info.mobile_masked}</p>
-                    </div>
-
                     {info.otp_required && (
-                        <div className="p-4 rounded-2xl bg-slate-50 space-y-2">
-                            <p className="text-sm font-bold flex items-center gap-2"><ShieldCheck className="w-4 h-4" /> Confirm your mobile</p>
+                        <section className={card}>
+                            <h2 className="font-display text-[17px] text-slate-900 flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-primary-dark" /> Confirm your number</h2>
                             {!otp ? (
-                                <button onClick={() => sendCode()} disabled={busy} className="px-4 py-2 rounded-xl bg-primary text-white text-sm font-bold">Send me a code</button>
+                                <>
+                                    <p className="text-sm text-slate-600">We&apos;ll send a 6-digit code on WhatsApp to {info.mobile_masked}.</p>
+                                    <button onClick={() => sendCode()} disabled={busy} className="w-full min-h-[48px] rounded-xl bg-primary-dark text-white text-[15px] font-bold disabled:opacity-50">Send me a code</button>
+                                </>
                             ) : (
                                 <>
-                                    <p className="text-xs text-slate-500">Code sent to {otp.sentTo}.{otp.testCode && <span className="text-amber-700"> Test code: {otp.testCode}</span>}</p>
+                                    <p className="text-sm text-slate-600">Code sent to {otp.sentTo}.{otp.testCode && <span className="text-amber-800"> Test code: {otp.testCode}</span>}</p>
                                     <input aria-label="Code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
-                                        className="w-full text-center text-2xl font-black tracking-[0.4em] py-2 rounded-xl border border-slate-200" />
-                                    <button onClick={() => sendCode('email')} disabled={busy || !(form.email || info.has_email)} className="text-xs font-bold text-primary disabled:text-slate-400">Send to my email instead</button>
+                                        className="w-full min-h-[56px] rounded-xl border-2 border-primary-light text-center font-display text-2xl tracking-[0.5em] focus:outline-none focus:ring-2 focus:ring-primary/30" />
+                                    <button onClick={() => sendCode('email')} disabled={busy || !(form.email || info.has_email)} className="min-h-[40px] text-[13px] font-bold text-primary-dark disabled:text-slate-400">Send by email instead</button>
                                 </>
                             )}
-                        </div>
+                        </section>
                     )}
 
-                    <label className="flex items-start gap-3 text-xs text-slate-600">
-                        <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5" />
+                    <section className={card}>
+                        <h2 className="font-display text-[17px] text-slate-900">Your details</h2>
+                        <label className={label}>Full name<input value={form.full_name} onChange={e => setForm({ ...form, full_name: e.target.value })} className={input} /></label>
+                        <label className={label}>Company <input placeholder="Optional" value={form.company} onChange={e => setForm({ ...form, company: e.target.value })} className={input} /></label>
+                        <label className={label}>Email <input type="email" placeholder="Optional — for your pass" value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} className={input} /></label>
+                        {!info.otp_required && <p className="text-[13px] text-slate-500">Mobile: {info.mobile_masked}</p>}
+                    </section>
+
+                    <label className="flex items-start gap-3 px-1 text-[13px] leading-relaxed text-slate-600">
+                        <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} className="mt-0.5 w-5 h-5 shrink-0 accent-[#5A737A]" />
                         <span>I agree that {info.property_name} may use my name, mobile and visit details to manage my visit and building security. They are kept only as long as the property&apos;s retention policy allows.</span>
                     </label>
 
-                    {err && <p role="alert" className="text-sm text-rose-700">{err}</p>}
+                    {err && <p role="alert" className="rounded-2xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</p>}
                     <button onClick={submit} disabled={busy || !consent || !form.full_name || (info.otp_required && code.length !== 6)}
-                        className="w-full py-3.5 rounded-2xl bg-emerald-600 text-white font-black flex items-center justify-center gap-2 disabled:opacity-50">
-                        {busy && <Loader2 className="w-4 h-4 animate-spin" />} Complete registration
+                        className="w-full min-h-[54px] rounded-2xl bg-primary-dark text-white text-[17px] font-bold flex items-center justify-center gap-2 disabled:opacity-50">
+                        {busy && <Loader2 className="w-4 h-4 animate-spin" />} Get my visitor pass
                     </button>
                 </>
             )}
