@@ -258,6 +258,10 @@
     {
       "path": "/api/cron/abm-cadence",
       "schedule": "0 * * * *"
+    },
+    {
+      "path": "/api/cron/close-pending-validation",
+      "schedule": "0 2 * * *"
     }
   ]
 }
