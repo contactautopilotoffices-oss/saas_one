@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
 import AbmCampaignReview, { type ReviewInfo } from '@/frontend/components/crm/AbmCampaignReview';
+import { ProspectSummary, ProspectSteps, HoldDialog, type ProspectPlan } from '@/frontend/components/crm/AbmProspectProgress';
 
 /**
  * One campaign run, in full: every contact that was scraped or uploaded, with
@@ -28,6 +29,8 @@ interface LiveInfo {
     called_at: string | null;
     stopped_at: string | null;
     touches: { li_invited: boolean; wa_intro: boolean; wa_followup: boolean; wa_final: boolean };
+    plan?: ProspectPlan;
+    hold_note?: string | null;
 }
 
 type Contact = CsvLead & { n: number; imported: boolean; live: LiveInfo | null };
@@ -62,7 +65,7 @@ interface RunDetail {
     };
     contacts: Contact[];
     review?: ReviewInfo;
-    live: { configured: boolean; campaign_leads: number; imported: number; in_sequence: number; replied: number };
+    live: { configured: boolean; campaign_leads: number; imported: number; in_sequence: number; replied: number; linkedin_error?: string | null };
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -136,6 +139,10 @@ export default function AbmRunPage() {
     const [requeueing, setRequeueing] = React.useState(false);
     const [note, setNote] = React.useState<string | null>(null);
     const [importing, setImporting] = React.useState(false);
+    const [openRows, setOpenRows] = React.useState<Set<number>>(new Set());
+    const [dialog, setDialog] = React.useState<{ contact: Contact; action: 'pause' | 'stop' } | null>(null);
+    const [holdBusy, setHoldBusy] = React.useState<string | null>(null);
+    const [holdError, setHoldError] = React.useState<string | null>(null);
 
     const load = React.useCallback(async (isRefresh: boolean) => {
         if (isRefresh) setRefreshing(true);
@@ -197,6 +204,47 @@ export default function AbmRunPage() {
             setNote(e instanceof Error ? e.message : 'Import failed');
         } finally {
             setImporting(false);
+        }
+    };
+
+    const toggleRow = (n: number) => setOpenRows((prev) => {
+        const next = new Set(prev);
+        if (next.has(n)) next.delete(n); else next.add(n);
+        return next;
+    });
+
+    // Pause, resume or stop one prospect. Resume needs no reason, so it goes
+    // straight through; pause and stop open the popup first.
+    const hold = async (c: Contact, action: 'pause' | 'resume' | 'stop', reason = '', alsoLinkedin = false) => {
+        if (!c.live) return;
+        setHoldBusy(c.live.id);
+        setHoldError(null);
+        try {
+            const res = await fetch(`/api/crm/abm/leads/${c.live.id}/hold`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ action, reason, also_linkedin: alsoLinkedin }),
+            });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                const msg = body?.error || `Could not ${action} (${res.status})`;
+                if (dialog) setHoldError(msg); else setNote(msg);
+                return;
+            }
+            const who = [c.first_name, c.last_name].filter(Boolean).join(' ') || 'This prospect';
+            const li = body?.linkedin as { done: boolean; note: string } | null;
+            setNote(
+                action === 'resume' ? `${who} is back in the sequence, on the same day it was paused.`
+                    : action === 'pause' ? `${who} is paused. No WhatsApp or call reminders until you resume.`
+                    : `${who} is stopped.${li ? li.done ? ' Added to Oppora\'s do-not-contact list for LinkedIn.' : ` LinkedIn was not stopped: ${li.note}` : ''}`
+            );
+            setDialog(null);
+            await load(true);
+        } catch (e) {
+            const msg = e instanceof Error ? e.message : `Could not ${action}`;
+            if (dialog) setHoldError(msg); else setNote(msg);
+        } finally {
+            setHoldBusy(null);
         }
     };
 
@@ -406,7 +454,8 @@ export default function AbmRunPage() {
                             </thead>
                             <tbody className="divide-y divide-border">
                                 {contacts.map((c) => (
-                                    <tr key={c.n} className="hover:bg-surface-elevated transition-colors align-top">
+                                    <React.Fragment key={c.n}>
+                                    <tr className="hover:bg-surface-elevated transition-colors align-top">
                                         <td className="py-2.5 pl-4 pr-2 text-right text-text-secondary tabular-nums text-xs">{c.n}</td>
                                         <td className="py-2.5 px-3 min-w-44">
                                             <span className="font-bold text-text-primary">{[c.first_name, c.last_name].filter(Boolean).join(' ')}</span>
@@ -459,29 +508,50 @@ export default function AbmRunPage() {
                                                 )}
                                         </td>
                                         <td className="py-2.5 px-3 pr-4 text-xs text-text-primary whitespace-nowrap">
-                                            {c.live ? (
-                                                <span className="inline-flex items-center gap-1.5">
-                                                    {c.live.replied_at ? (
-                                                        <span className="font-bold text-emerald-700 dark:text-emerald-400">replied{c.live.reply_intent ? `: ${c.live.reply_intent}` : ''}</span>
-                                                    ) : (
-                                                        <>
-                                                            <span title="LinkedIn invite" className={c.live.touches.li_invited ? 'text-emerald-600 font-bold' : 'text-text-secondary'}>in</span>
-                                                            <span title="WhatsApp intro" className={c.live.touches.wa_intro ? 'text-emerald-600 font-bold' : 'text-text-secondary'}>wa¹</span>
-                                                            <span title="WhatsApp follow-up" className={c.live.touches.wa_followup ? 'text-emerald-600 font-bold' : 'text-text-secondary'}>wa²</span>
-                                                            <span title="WhatsApp final" className={c.live.touches.wa_final ? 'text-emerald-600 font-bold' : 'text-text-secondary'}>wa³</span>
-                                                            {c.live.called_at && <span className="text-emerald-600 font-bold">☎</span>}
-                                                        </>
-                                                    )}
-                                                </span>
-                                            ) : '—'}
+                                            {c.live?.plan ? (
+                                                <ProspectSummary
+                                                    plan={c.live.plan}
+                                                    open={openRows.has(c.n)}
+                                                    onToggle={() => toggleRow(c.n)}
+                                                    busy={holdBusy === c.live.id}
+                                                    onAction={(a) => {
+                                                        if (a === 'resume') hold(c, 'resume');
+                                                        else { setHoldError(null); setDialog({ contact: c, action: a }); }
+                                                    }}
+                                                />
+                                            ) : c.live ? (
+                                                c.live.replied_at
+                                                    ? <span className="font-bold text-emerald-700 dark:text-emerald-400">replied{c.live.reply_intent ? `: ${c.live.reply_intent}` : ''}</span>
+                                                    : <span className="text-text-secondary">in ABM</span>
+                                            ) : <span className="text-text-secondary">not in ABM yet</span>}
                                         </td>
                                     </tr>
+                                    {c.live?.plan && openRows.has(c.n) && (
+                                        <tr>
+                                            <td colSpan={9} className="p-0">
+                                                <ProspectSteps plan={c.live.plan} holdNote={c.live.hold_note ?? null} linkedinError={data.live.linkedin_error ?? null} />
+                                            </td>
+                                        </tr>
+                                    )}
+                                    </React.Fragment>
                                 ))}
                             </tbody>
                         </table>
                     </div>
                 )}
             </section>
+
+            {dialog && (
+                <HoldDialog
+                    action={dialog.action}
+                    name={[dialog.contact.first_name, dialog.contact.last_name].filter(Boolean).join(' ') || 'this prospect'}
+                    hasLinkedin={Boolean(dialog.contact.linkedin_url)}
+                    busy={holdBusy !== null}
+                    error={holdError}
+                    onCancel={() => { setDialog(null); setHoldError(null); }}
+                    onConfirm={(reason, alsoLinkedin) => hold(dialog.contact, dialog.action, reason, alsoLinkedin)}
+                />
+            )}
         </div>
     );
 }

@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { getAbmClient, isMissingTableError } from '@/backend/lib/crm/abmClient';
-import { linkedinKey } from '@/backend/lib/crm/abmLinkedinSequence';
+import { linkedinKey, parseSequenceRecipients, type SequenceRecipient } from '@/backend/lib/crm/abmLinkedinSequence';
+import { callOpporaTool, isOpporaConfigured, toolText } from '@/backend/lib/crm/opporaClient';
+import { prospectPlan, holdNote, type PlanLead } from '@/frontend/lib/crm/abmCadence';
 import { phoneKey, type CsvLead } from '@/frontend/lib/crm/abmOutreach';
 import {
     sanitizeIcp, icpBlocked, checkIcp, reviewTransition, canEditDraft, isReviewStatus,
@@ -32,23 +34,30 @@ import {
  *       moves it through review; the rules live in reviewTransition().
  */
 
-interface LiveLead {
+interface LiveLead extends PlanLead {
     id: string;
-    phone: string | null;
-    linkedin_url: string | null;
     first_name: string | null;
     company: string | null;
-    stage: string | null;
-    score: string | null;
-    sequence_start: string | null;
-    stopped_at: string | null;
-    replied_at: string | null;
     reply_intent: string | null;
-    called_at: string | null;
     li_connect_sent_at: string | null;
-    wa_intro_sent_at: string | null;
-    wa_followup_sent_at: string | null;
-    wa_final_sent_at: string | null;
+}
+
+/**
+ * Each person's LinkedIn record from Oppora, keyed by profile URL. Best
+ * effort: if Oppora is slow or down the page still loads, and the LinkedIn
+ * steps say the status is not available rather than guessing.
+ */
+async function linkedinRecords(sequenceId: number | null): Promise<{ map: Map<string, SequenceRecipient>; error: string | null }> {
+    const map = new Map<string, SequenceRecipient>();
+    if (!sequenceId) return { map, error: null };
+    if (!isOpporaConfigured()) return { map, error: 'Oppora is not connected on this deployment' };
+    const res = await callOpporaTool('get_sequence_recipients', { campaign_id: sequenceId, limit: 100 }, 20_000);
+    if (!res.ok) return { map, error: res.error || 'Could not read LinkedIn progress from Oppora' };
+    for (const r of parseSequenceRecipients(toolText(res.data))) {
+        const k = linkedinKey(r.linkedin_url);
+        if (k && !map.has(k)) map.set(k, r);
+    }
+    return { map, error: null };
 }
 
 export async function GET(
@@ -106,7 +115,7 @@ export async function GET(
     if (abm) {
         const { data: live } = await abm
             .from('abm_leads')
-            .select('id, phone, linkedin_url, first_name, company, stage, score, sequence_start, stopped_at, replied_at, reply_intent, called_at, li_connect_sent_at, wa_intro_sent_at, wa_followup_sent_at, wa_final_sent_at')
+            .select('id, phone, linkedin_url, first_name, company, stage, score, sequence_start, stopped_at, stopped_reason, replied_at, reply_channel, reply_intent, called_at, call_outcome, li_connect_sent_at, wa_intro_sent_at, wa_followup_sent_at, wa_final_sent_at')
             .eq('campaign', req.campaign_name)
             .limit(1000);
         for (const l of (live || []) as unknown as LiveLead[]) {
@@ -118,6 +127,9 @@ export async function GET(
         }
     }
 
+    const sequenceId = Number((req.result as { linkedin?: { sequence_id?: number } } | null)?.linkedin?.sequence_id) || null;
+    const li = await linkedinRecords(sequenceId);
+
     const stored: CsvLead[] = Array.isArray(req.csv_leads) ? req.csv_leads : [];
     const contacts = stored.map((c, i) => {
         const match = (phoneKey(c.phone) && byPhone.get(phoneKey(c.phone))) ||
@@ -128,6 +140,14 @@ export async function GET(
             imported: Boolean(match),
             live: match
                 ? {
+                    plan: (() => {
+                        const rec = li.map.get(linkedinKey(match.linkedin_url || c.linkedin_url)) || null;
+                        return prospectPlan(match, rec
+                            ? { actions: rec.actions, connection: rec.connection, current_step: rec.current_step, next_action_at: rec.next_action_at, status: rec.status, stopped_reason: rec.stopped_reason }
+                            : null);
+                    })(),
+                    hold_note: match.stopped_at ? holdNote(match.stopped_reason) : null,
+                    linkedin_replied: li.map.get(linkedinKey(match.linkedin_url || c.linkedin_url))?.has_replied ?? false,
                     id: match.id,
                     stage: match.stage,
                     score: match.score,
@@ -175,6 +195,8 @@ export async function GET(
             imported,
             in_sequence: inSequence,
             replied,
+            linkedin_sequence_id: sequenceId,
+            linkedin_error: li.error,
         },
     });
 }

@@ -191,8 +191,12 @@ export function callStatus(lead: {
     has_phone: boolean;
     replied_at: string | null;
     called_at: string | null;
+    /** stopped_reason, when the caller has it: a lead a person paused or stopped is never a call. */
+    stopped_reason?: string | null;
 }): CallStatus {
     if (CLOSED_STAGES.includes(lead.stage || '')) return null;
+    const r = (lead.stopped_reason || '').toLowerCase();
+    if (r.startsWith('paused: ') || r.startsWith('stopped: ')) return null;
     if (lead.called_at) return { state: 'done' };
     if (!lead.has_phone) return null;
 
@@ -216,4 +220,213 @@ export function sequenceDay(sequenceStart: string | null, now: Date = new Date()
     if (Number.isNaN(start.getTime())) return null;
     const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     return Math.floor((todayUtc - start.getTime()) / 86_400_000) + 1;
+}
+
+/*
+ * ---------------------------------------------------------------------------
+ * Pausing and stopping one prospect.
+ *
+ * The cadence already has one off switch: abm_leads.stopped_at. Every
+ * WhatsApp queue reads abm_is_live(), which is false once stopped_at is set,
+ * so a lead with stopped_at never gets another message. A reply sets it too,
+ * with a stopped_reason beginning "replied:".
+ *
+ * A person pausing or stopping a lead uses the same switch, told apart by the
+ * start of stopped_reason. That needs no change to the ABM database, and it
+ * means the hourly sender cannot miss a hold, because it already obeys this
+ * column.
+ * ---------------------------------------------------------------------------
+ */
+
+export const HOLD_PREFIX = { paused: 'paused: ', stopped: 'stopped: ' } as const;
+export type LeadHold = 'paused' | 'stopped' | 'replied' | 'ended' | null;
+
+/** Why a lead is not being messaged, read from stopped_reason. */
+export function leadHold(lead: { stopped_at: string | null; stopped_reason: string | null }): LeadHold {
+    if (!lead.stopped_at) return null;
+    const r = (lead.stopped_reason || '').toLowerCase();
+    if (r.startsWith(HOLD_PREFIX.paused)) return 'paused';
+    if (r.startsWith(HOLD_PREFIX.stopped)) return 'stopped';
+    if (r.startsWith('replied')) return 'replied';
+    return 'ended';
+}
+
+/** The reason a person typed, without the prefix. */
+export function holdNote(stoppedReason: string | null): string {
+    const r = stoppedReason || '';
+    for (const p of Object.values(HOLD_PREFIX)) if (r.toLowerCase().startsWith(p)) return r.slice(p.length);
+    return r;
+}
+
+/** Reasons offered when stopping a prospect. "other" asks for words. */
+export const STOP_REASONS = [
+    { value: 'replied_interested', label: 'They replied and are interested' },
+    { value: 'replied_not_interested', label: 'They replied, not interested' },
+    { value: 'asked_no_contact', label: 'They asked not to be contacted' },
+    { value: 'wrong_person', label: 'Wrong person or wrong company' },
+    { value: 'existing_client', label: 'Already a client or in talks' },
+    { value: 'handled_offline', label: 'Being handled directly by the team' },
+    { value: 'other', label: 'Something else' },
+] as const;
+
+/**
+ * Days to push sequence_start forward when a paused lead is resumed, so the
+ * cadence carries on from where it stopped instead of firing every missed
+ * touch at once. Whole calendar days, like abm_day().
+ */
+export function pausedDays(pausedAt: string, now: Date = new Date()): number {
+    const p = new Date(pausedAt);
+    if (Number.isNaN(p.getTime())) return 0;
+    const a = Date.UTC(p.getUTCFullYear(), p.getUTCMonth(), p.getUTCDate());
+    const b = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    return Math.max(0, Math.floor((b - a) / 86_400_000));
+}
+
+export function shiftDate(isoDate: string, days: number): string {
+    const d = new Date(`${isoDate.slice(0, 10)}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + days);
+    return d.toISOString().slice(0, 10);
+}
+
+/*
+ * ---------------------------------------------------------------------------
+ * One prospect's plan: every touch, done or still to come.
+ * ---------------------------------------------------------------------------
+ */
+
+export type StepState =
+    | 'done'      // it happened
+    | 'due'       // it should happen today (or is waiting on its turn)
+    | 'upcoming'  // a later day
+    | 'held'      // would happen, but the lead is paused or stopped
+    | 'skipped'   // will never happen for this person, with the reason
+    | 'missed';   // its window passed without it
+
+export interface PlanStep {
+    key: string;
+    day: string;
+    channel: CadenceChannel;
+    title: string;
+    state: StepState;
+    /** When it happened, or plain words on why not. */
+    note: string;
+    at?: string | null;
+}
+
+/** What Oppora knows about this person's LinkedIn steps. */
+export interface LinkedinProgress {
+    actions: string[];
+    connection: string | null;  // not_sent, pending, connected, ...
+    current_step: string | null;
+    next_action_at: string | null;
+    status: string | null;      // waiting, completed, stopped, ...
+    stopped_reason: string | null;
+}
+
+export interface PlanLead {
+    score: string | null;
+    phone: string | null;
+    linkedin_url: string | null;
+    stage: string | null;
+    sequence_start: string | null;
+    stopped_at: string | null;
+    stopped_reason: string | null;
+    replied_at: string | null;
+    reply_channel?: string | null;
+    called_at: string | null;
+    call_outcome?: string | null;
+    wa_intro_sent_at: string | null;
+    wa_followup_sent_at: string | null;
+    wa_final_sent_at: string | null;
+}
+
+export function isSendablePhone(p: string | null): boolean {
+    return Boolean(p && /^91[6-9][0-9]{9}$/.test(p));
+}
+
+/**
+ * Every touch of the 8-day cadence for one prospect, each marked done, due,
+ * upcoming, held, skipped or missed, with a short reason. The rules mirror
+ * the database views: WhatsApp only for HOT and WARM leads with an Indian
+ * mobile, each WhatsApp only after the previous one, the call only for HOT
+ * leads (or anyone who replied), LinkedIn messages only after an accepted
+ * invite.
+ */
+export function prospectPlan(lead: PlanLead, linkedin: LinkedinProgress | null, now: Date = new Date()): {
+    day: number | null;
+    hold: LeadHold;
+    steps: PlanStep[];
+    done: number;
+    left: number;
+} {
+    const day = sequenceDay(lead.sequence_start, now);
+    const hold = leadHold(lead);
+    const closed = ['dnc', 'closed_won', 'closed_lost'].includes(lead.stage || '');
+    const waOk = ['HOT', 'WARM'].includes(lead.score || '') && isSendablePhone(lead.phone);
+    const waWhyNot = !isSendablePhone(lead.phone)
+        ? 'No Indian mobile number, so no WhatsApp'
+        : 'COLD leads get no WhatsApp';
+    const holdWords = hold === 'paused' ? 'Paused' : hold === 'stopped' ? 'Stopped' : hold === 'replied' ? 'They replied, so the sequence stopped'
+        : hold === 'ended' ? 'Sequence ended' : closed ? 'Lead is closed' : '';
+    const halted = Boolean(hold) || closed;
+
+    const timed = (from: number, sentAt: string | null, eligible: boolean, whyNot: string, prevSent = true): Pick<PlanStep, 'state' | 'note' | 'at'> => {
+        if (sentAt) return { state: 'done', note: `Sent ${new Date(sentAt).toLocaleString()}`, at: sentAt };
+        if (!eligible) return { state: 'skipped', note: whyNot };
+        if (halted) return { state: 'held', note: holdWords };
+        if (!prevSent) return { state: 'skipped', note: 'Only goes if the earlier WhatsApp went' };
+        if (day === null) return { state: 'upcoming', note: 'Starts when the lead is imported' };
+        if (day >= from) return { state: 'due', note: 'Due now, sends on the next hourly run' };
+        return { state: 'upcoming', note: `Day ${from}, in ${from - day} day${from - day === 1 ? '' : 's'}` };
+    };
+
+    // LinkedIn, from Oppora's own record of this person.
+    const acts = linkedin?.actions ?? [];
+    const count = (a: string) => acts.filter((x) => x === a).length;
+    const connected = linkedin?.connection === 'connected';
+    const liStep = (key: string, dayLabel: string, title: string, doneNow: boolean, waitingOn: string): PlanStep => {
+        if (!lead.linkedin_url) return { key, day: dayLabel, channel: 'linkedin', title, state: 'skipped', note: 'No LinkedIn profile' };
+        if (!linkedin) return { key, day: dayLabel, channel: 'linkedin', title, state: 'upcoming', note: 'LinkedIn status not available from Oppora right now' };
+        if (doneNow) return { key, day: dayLabel, channel: 'linkedin', title, state: 'done', note: 'Sent by Oppora' };
+        if (linkedin.status === 'completed' || linkedin.status === 'stopped') {
+            return { key, day: dayLabel, channel: 'linkedin', title, state: 'skipped', note: linkedin.stopped_reason || 'Oppora ended this person\'s LinkedIn steps' };
+        }
+        return { key, day: dayLabel, channel: 'linkedin', title, state: 'upcoming', note: waitingOn };
+    };
+
+    const invited = count('send_connection') > 0;
+    const steps: PlanStep[] = [
+        liStep('li_invite', '1', 'LinkedIn connection request', invited,
+            linkedin?.next_action_at ? `Queued in Oppora for ${new Date(linkedin.next_action_at).toLocaleString()}` : 'Queued in Oppora'),
+        liStep('li_accept', '1-5', 'Invite accepted', connected,
+            invited ? 'Waiting for them to accept (up to 4 days)' : 'After the invite goes'),
+        { key: 'wa_intro', day: '2', channel: 'whatsapp', title: 'WhatsApp introduction',
+            ...timed(2, lead.wa_intro_sent_at, waOk, waWhyNot) },
+        liStep('li_message', '3+', 'LinkedIn message', count('send_message') > 0,
+            connected ? 'Goes the day after they accepted' : 'Only if they accept the invite'),
+        (() => {
+            const base = { key: 'call', day: '4-5', channel: 'call' as const, title: 'Phone call' };
+            if (lead.called_at) return { ...base, state: 'done' as const, at: lead.called_at, note: `Called ${new Date(lead.called_at).toLocaleString()}${lead.call_outcome ? `: ${lead.call_outcome.replace(/_/g, ' ')}` : ''}` };
+            if (!lead.phone) return { ...base, state: 'skipped' as const, note: 'No phone number' };
+            if (hold === 'paused' || hold === 'stopped') return { ...base, state: 'held' as const, note: holdWords };
+            const cs = callStatus({ score: lead.score, stage: lead.stage, day, has_phone: true, replied_at: lead.replied_at, called_at: null });
+            if (!cs) return { ...base, state: 'skipped' as const, note: 'Only HOT leads, or anyone who replies, get a call' };
+            if (cs.state === 'due') return { ...base, state: 'due' as const, note: cs.reason === 'replied' ? 'They replied: call them today' : 'Call window is open' };
+            if (cs.state === 'upcoming') return { ...base, state: 'upcoming' as const, note: `Window opens in ${cs.opensInDays} day${cs.opensInDays === 1 ? '' : 's'}` };
+            if (cs.state === 'missed') return { ...base, state: 'missed' as const, note: 'Day 4 to 5 window passed without a call' };
+            return { ...base, state: 'upcoming' as const, note: '' };
+        })(),
+        { key: 'wa_followup', day: '6', channel: 'whatsapp', title: 'WhatsApp follow-up',
+            ...timed(6, lead.wa_followup_sent_at, waOk, waWhyNot, Boolean(lead.wa_intro_sent_at) || (day !== null && day < 6)) },
+        liStep('li_followup', '6', 'LinkedIn follow-up', count('send_follow_up') >= 1,
+            connected ? 'Three days after the first message' : 'Only if they accept the invite'),
+        { key: 'wa_final', day: '8', channel: 'whatsapp', title: 'WhatsApp final message',
+            ...timed(8, lead.wa_final_sent_at, waOk, waWhyNot, Boolean(lead.wa_followup_sent_at) || (day !== null && day < 8)) },
+        liStep('li_final', '8', 'LinkedIn final message', count('send_follow_up') >= 2,
+            connected ? 'Two days after the follow-up' : 'Only if they accept the invite'),
+    ];
+
+    const done = steps.filter((s) => s.state === 'done').length;
+    const left = steps.filter((s) => s.state === 'due' || s.state === 'upcoming' || s.state === 'held').length;
+    return { day, hold, steps, done, left };
 }

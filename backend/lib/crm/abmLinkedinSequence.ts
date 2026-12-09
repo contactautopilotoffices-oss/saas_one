@@ -142,13 +142,77 @@ export function usableLinkedinAccountIds(text: string): number[] {
     return ids;
 }
 
-/** One recipient row from get_sequence_recipients, reduced to what ABM tracks. */
-export interface LinkedinProgress {
+/** Split one TOON table row on commas that are not inside double quotes. */
+export function toonCells(line: string): string[] {
+    const out: string[] = [];
+    let cur = '';
+    let quoted = false;
+    const t = line.trim();
+    for (let i = 0; i < t.length; i++) {
+        const ch = t[i];
+        if (quoted) {
+            if (ch === '"' && t[i + 1] === '"') { cur += '"'; i++; }
+            else if (ch === '"') quoted = false;
+            else if (ch === '\\' && t[i + 1] === '"') { cur += '"'; i++; }
+            else cur += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ',') { out.push(cur); cur = ''; }
+        else cur += ch;
+    }
+    out.push(cur);
+    return out.map((c) => c.trim());
+}
+
+/** One person's LinkedIn record in an Oppora sequence, from get_sequence_recipients. */
+export interface SequenceRecipient {
     linkedin_url: string;
-    invited: boolean;
-    connected: boolean;
-    messaged: boolean;
-    replied: boolean;
+    status: string | null;
+    stopped_reason: string | null;
+    current_step: string | null;
+    next_action_at: string | null;
+    actions: string[];
+    connection: string | null;
+    has_replied: boolean;
+    reply_status: string | null;
+}
+
+/**
+ * Read the recipients table out of a get_sequence_recipients reply. Columns
+ * are found by name in the header, so a column added upstream does not shift
+ * the others. linkedin_actions is a bracketed list such as
+ * "[send_connection,send_message]"; "null" cells become null.
+ */
+export function parseSequenceRecipients(text: string): SequenceRecipient[] {
+    const lines = text.split('\n');
+    const at = lines.findIndex((l) => /^recipients\[\d+\]\{[^}]*\}:\s*$/.test(l));
+    if (at === -1) return [];
+    const cols = lines[at].slice(lines[at].indexOf('{') + 1, lines[at].indexOf('}')).split(',').map((c) => c.trim());
+    const col = (cells: string[], name: string): string | null => {
+        const i = cols.indexOf(name);
+        if (i === -1) return null;
+        const v = cells[i];
+        return v === undefined || v === '' || v === 'null' ? null : v;
+    };
+    const out: SequenceRecipient[] = [];
+    for (const line of lines.slice(at + 1)) {
+        if (!/^\s+\S/.test(line)) break; // the table ends at the first unindented line
+        const cells = toonCells(line);
+        const url = col(cells, 'linkedin_url');
+        if (!url) continue;
+        const acts = (col(cells, 'linkedin_actions') || '').replace(/^\[|\]$/g, '');
+        out.push({
+            linkedin_url: url,
+            status: col(cells, 'status'),
+            stopped_reason: col(cells, 'stopped_reason'),
+            current_step: col(cells, 'current_step'),
+            next_action_at: col(cells, 'next_action_at'),
+            actions: acts.split(',').map((a) => a.trim()).filter(Boolean),
+            connection: col(cells, 'connection_status'),
+            has_replied: col(cells, 'has_replied') === 'true',
+            reply_status: col(cells, 'reply_status'),
+        });
+    }
+    return out;
 }
 
 /** Normalise a LinkedIn profile URL for matching: lower-case, no query, no trailing slash. */

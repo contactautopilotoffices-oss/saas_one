@@ -38,6 +38,7 @@ const LEAD_COLUMNS = [
     'campaign',
     'sequence_start',
     'stopped_at',
+    'stopped_reason',
     'replied_at',
     'reply_intent',
     'li_connect_sent_at',
@@ -87,6 +88,7 @@ interface AbmLead {
     campaign: string | null;
     sequence_start: string | null;
     stopped_at: string | null;
+    stopped_reason: string | null;
     replied_at: string | null;
     reply_intent: string | null;
     li_connect_sent_at: string | null;
@@ -353,6 +355,7 @@ export async function GET(request: NextRequest) {
                     has_phone: Boolean(l.phone),
                     replied_at: l.replied_at,
                     called_at: l.called_at,
+                    stopped_reason: l.stopped_reason,
                 }),
                 owner_name: owner ? ownerNames.get(owner.user_id) ?? null : null,
                 owned_by_me: owner ? owner.user_id === access.user.id : false,
