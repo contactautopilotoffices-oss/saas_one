@@ -141,7 +141,24 @@ export async function enrolInLinkedinSequence(opts: {
         if (st && st.status !== 'draft') {
             return { ok: true, ...partial, enrolled: st.enrolled ?? undefined, skipped_no_linkedin: skipped };
         }
+        // Still a draft, so nothing has been sent and the steps can be
+        // replaced safely. Sequences built before the accepted-invite check
+        // existed get it now, otherwise Oppora would message people who never
+        // accepted.
+        if (before.ok && !(before.data || '').includes('linkedin_connected')) {
+            const steps = await call('save_sequence', { campaign_id: sequenceId, nodes: buildLinkedinNodes(opts.area, opts.overrides, opts.icebreaker) });
+            if (!steps.ok) return { ...fail('steps', steps), ...partial };
+        }
     }
+
+    // A sending window. Oppora refuses to launch without one ("No sending
+    // schedule"), and that refusal is exactly why the first ABM sequence sat
+    // in draft and sent nothing. The window is Indian business hours, so
+    // invites land while the people we are writing to are at work.
+    const schedule = await ensureAbmSchedule(call);
+    if (!schedule.ok) return { ...fail('schedule', schedule), ...partial };
+    const scheduled = await call('update_sequence_settings', { campaign_id: sequenceId, schedule_id: schedule.id });
+    if (!scheduled.ok) return { ...fail('schedule', scheduled), ...partial };
 
     // 4. Audience and sender.
     const attached = await call('attach_sequence_audience', {
@@ -158,7 +175,13 @@ export async function enrolInLinkedinSequence(opts: {
         campaign_id: sequenceId,
         actions: actions.length ? actions : ['linkedin_invite', 'linkedin_message', 'linkedin_follow_up'],
     }, 120_000);
-    if (!launched.ok) return { ...fail('launch', launched), ...partial };
+    if (!launched.ok) {
+        const blockers = launchBlockers(launched.detail || '');
+        return {
+            ...fail('launch', launched), ...partial,
+            ...(blockers.length ? { error: `Oppora would not launch: ${blockers.join('; ')}` } : {}),
+        };
+    }
 
     // 6. Believe Oppora, not the reply. A refusal can come back as an
     //    ordinary text reply rather than an error, and the old code then
@@ -172,6 +195,8 @@ export async function enrolInLinkedinSequence(opts: {
             ok: false,
             step: 'launch',
             error: 'Oppora did not activate the LinkedIn sequence',
+            ...(launchBlockers(launched.data || '').length
+                ? { error: `Oppora would not launch: ${launchBlockers(launched.data || '').join('; ')}` } : {}),
             detail: `It is still ${state?.status ?? 'unreadable'} with ${state?.enrolled ?? 0} enrolled. Oppora said: ${(launched.data || '').replace(/\s+/g, ' ').slice(0, 300)}`,
             ...partial,
         };
@@ -190,4 +215,52 @@ export function sequenceState(text: string): { status: string; enrolled: number 
     const status = text.match(/^\s*status:\s*"?([a-z_]+)"?\s*$/m)?.[1];
     if (!status) return null;
     return { status, enrolled: toonNumber(text, 'enrolled_leads') };
+}
+
+/** The sending window every ABM LinkedIn sequence uses. */
+export const ABM_SCHEDULE = {
+    name: 'ABM business hours (IST)',
+    from_time: '10:00',
+    to_time: '19:00',
+    timezone: 'Asia/Kolkata',
+    days: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+} as const;
+
+type OpporaCall = (name: string, args: Record<string, unknown>, timeoutMs?: number) =>
+    Promise<{ ok: boolean; data?: string; error?: string; detail?: string }>;
+
+/** Find the ABM schedule by name, or create it once. */
+export async function ensureAbmSchedule(call: OpporaCall): Promise<{ ok: true; id: number } | { ok: false; error: string; detail?: string }> {
+    const listed = await call('list_schedules', { limit: 100 });
+    if (listed.ok) {
+        const id = scheduleIdByName(listed.data || '', ABM_SCHEDULE.name);
+        if (id) return { ok: true, id };
+    }
+    const created = await call('create_schedule', { ...ABM_SCHEDULE, days: [...ABM_SCHEDULE.days] });
+    if (!created.ok) return { ok: false, error: created.error || 'Could not create a sending schedule', detail: created.detail };
+    const id = toonNumber(created.data || '', 'schedule_id') ?? toonNumber(created.data || '', 'id');
+    if (!id) return { ok: false, error: 'Oppora did not return a schedule id', detail: (created.data || '').slice(0, 300) };
+    return { ok: true, id };
+}
+
+/** The id of a named schedule in a list_schedules reply (TOON table rows). */
+export function scheduleIdByName(text: string, name: string): number | null {
+    for (const line of text.split('\n')) {
+        const m = line.match(/^\s*(\d+),"?([^,"]+)"?,/);
+        if (m && m[2].trim() === name) return Number(m[1]);
+    }
+    return null;
+}
+
+/**
+ * The titles of the blockers in an activate_sequence refusal, e.g.
+ * "No sending schedule". Rows look like `Schedule,blocker,No sending schedule,...`.
+ */
+export function launchBlockers(text: string): string[] {
+    const out: string[] = [];
+    for (const line of text.split('\n')) {
+        const m = line.match(/^\s*"?[^,"]+"?,blocker,"?([^,"]+)"?/);
+        if (m && !out.includes(m[1].trim())) out.push(m[1].trim());
+    }
+    return out;
 }

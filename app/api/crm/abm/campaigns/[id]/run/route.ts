@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm/access';
 import { isMissingTableError, getAbmClient } from '@/backend/lib/crm/abmClient';
 import { discoverLeads, enrichPhones, enrichEmails } from '@/backend/lib/crm/opporaDiscovery';
+import { sanitizeIcp, isReviewStatus, REVIEW_LABELS } from '@/frontend/lib/crm/abmIcp';
 import { isOpporaConfigured } from '@/backend/lib/crm/opporaClient';
 import { enrolInLinkedinSequence, type LinkedinEnrolment } from '@/backend/lib/crm/opporaLinkedin';
 import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
@@ -58,7 +59,9 @@ export async function POST(
     // Read the request, scoped to this org so one org cannot run another's.
     const { data: req, error: readErr } = await supabaseAdmin
         .from('abm_campaign_requests')
-        .select('id, campaign_name, target_property_name, target_area, lead_source, csv_leads, status, outreach_max, intent, estimate_basis, result')
+        // '*' so this still reads before the review migration is applied;
+        // csv_leads is the only large column and it is needed here anyway.
+        .select('*')
         .eq('id', id)
         .eq('organization_id', access.organizationId)
         .maybeSingle();
@@ -74,6 +77,22 @@ export async function POST(
         return NextResponse.json({ error: 'Could not read that request' }, { status: 502 });
     }
     if (!req) return NextResponse.json({ error: 'No such campaign request' }, { status: 404 });
+
+    // The review gate. Running spends Oppora credits and contacts real
+    // people, so a campaign runs only once someone other than its author has
+    // approved its ICP. Requests from before the review migration have no
+    // review_status column and default to approved there.
+    if ('review_status' in req && req.review_status !== 'approved') {
+        const rs: unknown = req.review_status;
+        const label = isReviewStatus(rs) ? REVIEW_LABELS[rs] : String(rs);
+        return NextResponse.json(
+            {
+                error: 'This campaign has not been approved yet',
+                detail: `It is "${label}". Send the draft for review; a CRM admin other than its author has to approve it before it can run.`,
+            },
+            { status: 409 }
+        );
+    }
 
     // A run that went out through the old Make handoff can be stuck on
     // running or sourcing with nobody actually imported. It may be run again
@@ -145,6 +164,9 @@ export async function POST(
         const found = await discoverLeads({
             limit: req.outreach_max || 25,
             area: req.target_area,
+            // The approved ICP decides the search. Older requests have none
+            // and keep the old decision-makers-in-Mumbai search.
+            icp: req.icp ? sanitizeIcp(req.icp) : null,
         });
 
         if (!found.ok || !found.leads) {

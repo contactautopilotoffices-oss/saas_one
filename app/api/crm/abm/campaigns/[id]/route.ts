@@ -4,6 +4,10 @@ import { resolveCrmAccess, isCrmAccessError, readOrgId } from '@/backend/lib/crm
 import { getAbmClient, isMissingTableError } from '@/backend/lib/crm/abmClient';
 import { linkedinKey } from '@/backend/lib/crm/abmLinkedinSequence';
 import { phoneKey, type CsvLead } from '@/frontend/lib/crm/abmOutreach';
+import {
+    sanitizeIcp, icpBlocked, checkIcp, reviewTransition, canEditDraft, isReviewStatus,
+    type ReviewAction, type ReviewStatus,
+} from '@/frontend/lib/crm/abmIcp';
 
 /**
  * One campaign run, in full.
@@ -21,6 +25,11 @@ import { phoneKey, type CsvLead } from '@/frontend/lib/crm/abmOutreach';
  *
  * PATCH { action: 'requeue' } puts a failed run back in the queue so it can
  * be run again without retyping the campaign.
+ *
+ * PATCH { action: 'save_draft', icp, intent, campaign_name, target_area }
+ *       edits a draft (or one sent back with changes).
+ * PATCH { action: 'submit' | 'approve' | 'request_changes' | 'reopen', note? }
+ *       moves it through review; the rules live in reviewTransition().
  */
 
 interface LiveLead {
@@ -70,12 +79,24 @@ export async function GET(
     }
     if (!req) return NextResponse.json({ error: 'No such run' }, { status: 404 });
 
-    // Who launched it.
-    let ownerName: string | null = null;
-    if (req.created_by) {
-        const { data: u } = await supabaseAdmin.from('users').select('full_name').eq('id', req.created_by).maybeSingle();
-        ownerName = (u as { full_name: string | null } | null)?.full_name ?? null;
+    // Who launched it, sent it for review and reviewed it.
+    const people = [req.created_by, req.submitted_by, req.reviewed_by].filter(Boolean) as string[];
+    const names = new Map<string, string | null>();
+    if (people.length) {
+        const { data: us } = await supabaseAdmin.from('users').select('id, full_name').in('id', [...new Set(people)]);
+        for (const u of (us || []) as { id: string; full_name: string | null }[]) names.set(u.id, u.full_name);
     }
+    const ownerName = req.created_by ? names.get(req.created_by) ?? null : null;
+    const reviewStatus: ReviewStatus = isReviewStatus(req.review_status) ? req.review_status : 'approved';
+    const review = {
+        status: reviewStatus,
+        submitted_by_name: req.submitted_by ? names.get(req.submitted_by) ?? null : null,
+        reviewed_by_name: req.reviewed_by ? names.get(req.reviewed_by) ?? null : null,
+        is_author: req.created_by === access.user.id,
+        // Whether the person looking can approve it: an admin who did not write it.
+        can_review: reviewStatus === 'in_review' && access.isAdmin && req.created_by !== access.user.id,
+        checks: req.icp ? checkIcp(sanitizeIcp(req.icp)) : [],
+    };
 
     // The live leads this campaign produced, for the per-contact truth.
     const abm = getAbmClient();
@@ -145,7 +166,8 @@ export async function GET(
     const rest = { ...(req as Record<string, unknown>) };
     delete rest.csv_leads; // the contacts carry them, shaped; no need to send the blob twice
     return NextResponse.json({
-        request: { ...rest, status, status_detail: statusDetail, owner_name: ownerName },
+        request: { ...rest, status, status_detail: statusDetail, owner_name: ownerName, review_status: reviewStatus },
+        review,
         contacts,
         live: {
             configured: Boolean(abm),
@@ -162,14 +184,19 @@ export async function PATCH(
     { params }: { params: Promise<{ id: string }> }
 ) {
     const { id } = await params;
-    const body = (await request.json().catch(() => null)) as { action?: unknown } | null;
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 
-    const access = await resolveCrmAccess(request, readOrgId(request, body as Record<string, unknown> | undefined));
+    const access = await resolveCrmAccess(request, readOrgId(request, body ?? undefined));
     if (isCrmAccessError(access)) return access;
     if (!access.isAdmin) {
         return NextResponse.json({ error: 'ABM is restricted to CRM admins' }, { status: 403 });
     }
-    if (body?.action !== 'requeue') {
+    const action = body?.action;
+    if (action === 'save_draft') return saveDraft(id, access.organizationId, body!);
+    if (action === 'submit' || action === 'approve' || action === 'request_changes' || action === 'reopen') {
+        return review(id, access.organizationId, access.user.id, access.isAdmin, action, body!);
+    }
+    if (action !== 'requeue') {
         return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
     }
 
@@ -192,4 +219,88 @@ export async function PATCH(
         return NextResponse.json({ error: 'Only a failed run can be requeued' }, { status: 409 });
     }
     return NextResponse.json({ ok: true, status: 'queued' });
+}
+
+async function readForReview(id: string, orgId: string) {
+    return supabaseAdmin
+        .from('abm_campaign_requests')
+        .select('id, created_by, review_status, status, started_at, icp')
+        .eq('id', id)
+        .eq('organization_id', orgId)
+        .maybeSingle();
+}
+
+/** Edit a draft's ICP and brief. Locked while it is with a reviewer or approved. */
+async function saveDraft(id: string, orgId: string, body: Record<string, unknown>) {
+    const { data: row, error } = await readForReview(id, orgId);
+    if (error) return NextResponse.json({ error: 'Could not read that draft', detail: error.message }, { status: 502 });
+    if (!row) return NextResponse.json({ error: 'No such campaign' }, { status: 404 });
+    const current = isReviewStatus(row.review_status) ? row.review_status : 'approved';
+    if (!canEditDraft(current)) {
+        return NextResponse.json(
+            { error: 'This draft is locked', detail: 'It is with a reviewer or already approved. Take it back to draft first.' },
+            { status: 409 }
+        );
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (body.icp !== undefined) patch.icp = sanitizeIcp(body.icp);
+    if (typeof body.intent === 'string') patch.intent = body.intent.trim().slice(0, 500) || null;
+    if (typeof body.campaign_name === 'string' && body.campaign_name.trim()) {
+        patch.campaign_name = body.campaign_name.trim().slice(0, 120);
+    }
+    if (typeof body.target_area === 'string') patch.target_area = body.target_area.trim() || null;
+
+    const { error: upErr } = await supabaseAdmin
+        .from('abm_campaign_requests').update(patch).eq('id', id).eq('organization_id', orgId);
+    if (upErr) return NextResponse.json({ error: 'Could not save the draft', detail: upErr.message }, { status: 502 });
+    return NextResponse.json({ ok: true, review_status: current });
+}
+
+async function review(
+    id: string, orgId: string, userId: string, isAdmin: boolean,
+    action: ReviewAction, body: Record<string, unknown>
+) {
+    const { data: row, error } = await readForReview(id, orgId);
+    if (error) return NextResponse.json({ error: 'Could not read that draft', detail: error.message }, { status: 502 });
+    if (!row) return NextResponse.json({ error: 'No such campaign' }, { status: 404 });
+
+    const current = isReviewStatus(row.review_status) ? row.review_status : 'approved';
+    const note = typeof body.note === 'string' ? body.note.trim().slice(0, 1000) : '';
+    const step = reviewTransition(current, action, {
+        isAuthor: row.created_by === userId,
+        isAdmin,
+        hasRun: Boolean(row.started_at) || row.status !== 'queued',
+        note,
+    });
+    if (!step.ok) return NextResponse.json({ error: step.error }, { status: 409 });
+
+    // A draft cannot go to a reviewer, or be approved, with an ICP the
+    // search cannot run (no location, no seniority, a contradiction).
+    if ((action === 'submit' || action === 'approve') && row.icp && icpBlocked(sanitizeIcp(row.icp))) {
+        return NextResponse.json(
+            { error: 'The ICP has problems that stop the search running', detail: checkIcp(sanitizeIcp(row.icp)).filter((c) => c.level === 'block').map((c) => c.message).join(' ') },
+            { status: 409 }
+        );
+    }
+
+    const now = new Date().toISOString();
+    const patch: Record<string, unknown> = { review_status: step.next };
+    if (action === 'submit') Object.assign(patch, { submitted_by: userId, submitted_at: now, review_note: null });
+    if (action === 'approve') Object.assign(patch, { reviewed_by: userId, reviewed_at: now, review_note: note || null });
+    if (action === 'request_changes') Object.assign(patch, { reviewed_by: userId, reviewed_at: now, review_note: note });
+    if (action === 'reopen') Object.assign(patch, { reviewed_by: null, reviewed_at: null });
+
+    // Guard on the status we read, so two reviewers clicking at once cannot both win.
+    const { data: updated, error: upErr } = await supabaseAdmin
+        .from('abm_campaign_requests')
+        .update(patch)
+        .eq('id', id)
+        .eq('organization_id', orgId)
+        .eq('review_status', current)
+        .select('id, review_status')
+        .maybeSingle();
+    if (upErr) return NextResponse.json({ error: 'Could not update the review', detail: upErr.message }, { status: 502 });
+    if (!updated) return NextResponse.json({ error: 'Someone else changed this draft just now. Reload and try again.' }, { status: 409 });
+    return NextResponse.json({ ok: true, review_status: step.next });
 }

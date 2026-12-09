@@ -6,6 +6,9 @@ import { Rocket, AlertTriangle, Loader2, CheckCircle2, Info, Upload, Search, Fil
 import AbmCsvGuide from '@/frontend/components/crm/AbmCsvGuide';
 import PlaceAutocompleteInput from '@/frontend/components/crm/PlaceAutocompleteInput';
 import AbmRequestDetail, { type RequestDetail } from '@/frontend/components/crm/AbmRequestDetail';
+import AbmIcpEditor from '@/frontend/components/crm/AbmIcpEditor';
+import { ReviewBadge } from '@/frontend/components/crm/AbmCampaignReview';
+import { defaultIcp, isReviewStatus, type AbmIcp } from '@/frontend/lib/crm/abmIcp';
 import {
     OUTREACH_BANDS,
     estimateCredits,
@@ -21,9 +24,10 @@ import {
 /**
  * "Launch ABM campaign" — the CRM-side entry point for an outbound run.
  *
- * Submitting QUEUES a request. It does not source leads, spend credits or
- * message anyone; see app/api/crm/abm/campaigns/route.ts. The button and the
- * warning both say so, because "launch" would overstate what happens.
+ * Submitting saves a DRAFT with its ICP. It does not source leads, spend
+ * credits or message anyone; see app/api/crm/abm/campaigns/route.ts. The
+ * draft is reviewed and approved by another CRM admin on its own page, and
+ * only then can it be run.
  */
 
 interface PropertyOption { id: string; name: string; code?: string | null }
@@ -41,6 +45,7 @@ interface CampaignRequest {
     csv_row_count?: number | null;
     csv_filename?: string | null;
     intent?: string | null;
+    review_status?: string | null;
     status_detail?: string | null;
     started_at?: string | null;
     completed_at?: string | null;
@@ -69,6 +74,8 @@ export default function LaunchAbmCampaign() {
     const [loadError, setLoadError] = React.useState<string | null>(null);
 
     const [intent, setIntent] = React.useState('');
+    const [icp, setIcp] = React.useState<AbmIcp>(() => defaultIcp());
+    const [icpNote, setIcpNote] = React.useState<string | null>(null);
     const [campaignName, setCampaignName] = React.useState('');
     const [propertyId, setPropertyId] = React.useState('');
     const [targetArea, setTargetArea] = React.useState('');
@@ -93,7 +100,6 @@ export default function LaunchAbmCampaign() {
     const [runMsg, setRunMsg] = React.useState<{ id: string; text: string; ok: boolean } | null>(null);
     const [drafting, setDrafting] = React.useState(false);
     const [draftError, setDraftError] = React.useState<string | null>(null);
-    const [confirming, setConfirming] = React.useState(false);
     const [submitting, setSubmitting] = React.useState(false);
     const [submitError, setSubmitError] = React.useState<string | null>(null);
     const [justQueued, setJustQueued] = React.useState<CampaignRequest | null>(null);
@@ -137,7 +143,6 @@ export default function LaunchAbmCampaign() {
         setCsvParsed(null);
         setCsvRows([]);
         setCsvName('');
-        setConfirming(false);
         if (!file) return;
 
         setCsvName(file.name);
@@ -192,21 +197,24 @@ export default function LaunchAbmCampaign() {
         }
     }
 
-    async function draftBrief() {
+    /** Turn the prompt into a structured ICP the user then edits. */
+    async function buildIcp() {
         setDrafting(true);
         setDraftError(null);
+        setIcpNote(null);
         try {
             const res = await fetch('/api/crm/abm/assist', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
+                    mode: 'icp',
+                    prompt: intent.trim(),
                     campaign_name: campaignName.trim() || undefined,
                     property_name: properties.find((p) => p.id === propertyId)?.name,
                     target_area: targetArea.trim() || undefined,
                     size: usingCsv
                         ? `${csvParsed?.leads.length ?? 0} from an uploaded list`
                         : band === 'custom' ? String(customNum ?? '') : band || undefined,
-                    hint: intent.trim() || undefined,
                 }),
             });
             const body = await res.json();
@@ -214,9 +222,16 @@ export default function LaunchAbmCampaign() {
                 setDraftError(body?.detail ? `${body.error}: ${body.detail}` : body?.error || `Failed (${res.status})`);
                 return;
             }
-            if (body.brief) setIntent(body.brief);
+            if (body.icp) {
+                setIcp(body.icp);
+                setIcpNote(
+                    Array.isArray(body.dropped) && body.dropped.length
+                        ? `ICP built. Dropped ${body.dropped.join(', ')}: not an industry Oppora recognises. Check every section below before saving.`
+                        : 'ICP built from your description. Check every section below before saving.'
+                );
+            }
         } catch (e) {
-            setDraftError(e instanceof Error ? e.message : 'Could not draft the brief');
+            setDraftError(e instanceof Error ? e.message : 'Could not build the ICP');
         } finally {
             setDrafting(false);
         }
@@ -231,6 +246,7 @@ export default function LaunchAbmCampaign() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     intent: intent.trim() || undefined,
+                    icp: usingCsv ? undefined : icp,
                     campaign_name: campaignName.trim(),
                     target_property_id: propertyId || undefined,
                     target_area: targetArea.trim() || undefined,
@@ -248,14 +264,13 @@ export default function LaunchAbmCampaign() {
                 return;
             }
             setJustQueued(body.request);
-            setConfirming(false);
-            setIntent(''); setCampaignName(''); setPropertyId(''); setTargetArea(''); setBand('');
+            setIntent(''); setIcp(defaultIcp()); setIcpNote(null); setCampaignName(''); setPropertyId(''); setTargetArea(''); setBand('');
             setCustomCount('');
             setCsvRows([]); setCsvParsed(null); setCsvName(''); setCsvError(null);
             if (fileRef.current) fileRef.current.value = '';
             load();
         } catch (e) {
-            setSubmitError(e instanceof Error ? e.message : 'Failed to queue');
+            setSubmitError(e instanceof Error ? e.message : 'Could not save the draft');
         } finally {
             setSubmitting(false);
         }
@@ -291,7 +306,7 @@ export default function LaunchAbmCampaign() {
                     <div className="min-w-0 mr-auto">
                         <h2 className="text-sm font-black text-text-primary">Launch an ABM campaign</h2>
                         <p className="text-xs text-text-secondary">
-                            Pick who to reach, review the cost, then queue it
+                            Describe who to reach, check the ICP, save a draft for review
                         </p>
                     </div>
                     <button
@@ -360,30 +375,32 @@ export default function LaunchAbmCampaign() {
                     <div>
                         <div className="flex items-center gap-2 mb-1.5">
                             <label htmlFor="abm-intent" className="block text-xs font-bold text-text-primary uppercase tracking-wider">
-                                What do you want to run?
+                                Who do you want to reach?
                             </label>
                             <button
                                 type="button"
-                                onClick={draftBrief}
-                                disabled={drafting}
-                                title="Write this line from the fields below"
+                                onClick={buildIcp}
+                                disabled={drafting || (!intent.trim() && !campaignName.trim() && !targetArea.trim())}
+                                title="Turn this description into the filters below"
                                 className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-sm shadow-violet-500/25 hover:from-violet-600 hover:to-indigo-700 disabled:opacity-50 transition-all"
                             >
                                 {drafting ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
-                                {drafting ? 'Writing…' : 'Write it for me'}
+                                {drafting ? 'Building…' : 'Build the ICP'}
                             </button>
                         </div>
-                        <input
+                        <textarea
                             id="abm-intent"
-                            type="text"
+                            rows={3}
+                            maxLength={500}
                             value={intent}
                             onChange={(e) => setIntent(e.target.value)}
-                            placeholder="e.g. Andheri campaign for growing companies near SEEPZ"
-                            className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30"
+                            placeholder="e.g. Founders and COOs of 20 to 80 person SaaS and fintech startups in Mumbai who are hiring and outgrowing their coworking space. They need 15 to 60 desks. Skip agencies and anyone in government."
+                            className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30 resize-y"
                         />
                         <p className="text-xs text-text-primary mt-1">
-                            One line, in your own words. Stored with the request for context. Fill in the fields
-                            below, or type a few words, then press <strong>Write it for me</strong> to have it drafted.
+                            Say as much as you know: company size or desks needed, the roles to reach, sectors, where they are,
+                            who to leave out, and why they would move now. <strong>Build the ICP</strong> turns it into exact
+                            search filters below, which you then check and correct.
                         </p>
                         {draftError && (
                             <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">{draftError}</p>
@@ -397,7 +414,7 @@ export default function LaunchAbmCampaign() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <button
                                 type="button"
-                                onClick={() => { setLeadSource('oppora'); setConfirming(false); }}
+                                onClick={() => { setLeadSource('oppora'); }}
                                 className={`text-left p-4 rounded-xl border-2 transition-all duration-150 ${
                                     !usingCsv
                                         ? 'border-violet-400 bg-gradient-to-br from-violet-50 to-indigo-50 dark:from-violet-950/30 dark:to-indigo-950/20 shadow-sm'
@@ -418,7 +435,7 @@ export default function LaunchAbmCampaign() {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => { setLeadSource('csv'); setConfirming(false); }}
+                                onClick={() => { setLeadSource('csv'); }}
                                 className={`text-left p-4 rounded-xl border-2 transition-all duration-150 ${
                                     usingCsv
                                         ? 'border-emerald-400 bg-gradient-to-br from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 shadow-sm'
@@ -512,7 +529,7 @@ export default function LaunchAbmCampaign() {
                                 <select
                                     id="abm-band"
                                     value={band}
-                                    onChange={(e) => { setBand(e.target.value as OutreachBand | ''); setConfirming(false); }}
+                                    onChange={(e) => { setBand(e.target.value as OutreachBand | ''); }}
                                     className="w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border border-border text-text-primary focus:outline-none focus:ring-2 focus:ring-primary/30"
                                 >
                                     <option value="">Select a range…</option>
@@ -529,7 +546,7 @@ export default function LaunchAbmCampaign() {
                                             max={CUSTOM_MAX}
                                             step={1}
                                             value={customCount}
-                                            onChange={(e) => { setCustomCount(e.target.value); setConfirming(false); }}
+                                            onChange={(e) => { setCustomCount(e.target.value); }}
                                             placeholder={`Exact number, 1 to ${CUSTOM_MAX}`}
                                             className={`w-full px-3 py-2 text-sm rounded-xl bg-surface-elevated border text-text-primary placeholder:text-text-secondary focus:outline-none focus:ring-2 focus:ring-primary/30 ${
                                                 customValid ? 'border-border' : 'border-rose-400'
@@ -692,11 +709,25 @@ export default function LaunchAbmCampaign() {
                         </div>
                     )}
 
+                    {!usingCsv && (
+                        <div className="rounded-2xl border border-violet-200 dark:border-violet-900/50 p-4 sm:p-5">
+                            <div className="mb-4">
+                                <h3 className="text-sm font-black text-text-primary">Ideal customer profile</h3>
+                                <p className="text-xs text-text-secondary mt-0.5">
+                                    These are the exact filters Oppora searches with. They start from our house ICP for a managed
+                                    office; change anything that does not fit this campaign.
+                                </p>
+                                {icpNote && <p className="text-xs font-bold text-violet-700 dark:text-violet-300 mt-2">{icpNote}</p>}
+                            </div>
+                            <AbmIcpEditor value={icp} onChange={setIcp} />
+                        </div>
+                    )}
+
                     <div className="rounded-xl border border-border bg-surface-elevated p-3 flex gap-2.5">
                         <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
                         <p className="text-xs text-text-primary">
-                            Queuing records the request. It does not source leads, spend credits or message
-                            anyone yet — that is a separate step.
+                            Saving creates a draft. Nothing is searched, charged or sent. Open the draft, send it for review,
+                            and once another CRM admin approves it the <strong>Run campaign</strong> button appears below the ICP.
                         </p>
                     </div>
 
@@ -711,46 +742,26 @@ export default function LaunchAbmCampaign() {
                         <div className="rounded-xl border border-emerald-300/60 bg-emerald-50 dark:bg-emerald-950/20 p-3 flex gap-2.5">
                             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                             <p className="text-xs text-text-primary">
-                                Queued <span className="font-bold text-text-primary">{justQueued.campaign_name}</span> for{' '}
-                                {justQueued.outreach_band} people. Nothing has been sent.
+                                Draft saved: <a href={`/crm/abm/requests/${justQueued.id}`} className="font-bold text-text-primary underline">{justQueued.campaign_name}</a>.
+                                Open it and press <strong>Send for review</strong>. Nothing has been searched or sent.
                             </p>
                         </div>
                     )}
 
                     <div className="flex items-center gap-2">
-                        {!confirming ? (
-                            <button
-                                type="button"
-                                disabled={!canSubmit}
-                                onClick={() => setConfirming(true)}
-                                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-600 text-white text-sm font-bold shadow-md shadow-violet-500/25 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none hover:from-violet-600 hover:to-indigo-700 transition-all"
-                            >
-                                Queue campaign
-                            </button>
-                        ) : (
-                            <>
-                                <button
-                                    type="button"
-                                    disabled={submitting}
-                                    onClick={submit}
-                                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 text-white text-sm font-bold shadow-md shadow-amber-500/25 disabled:opacity-40 hover:from-amber-600 hover:to-orange-600 transition-all inline-flex items-center gap-2"
-                                >
-                                    {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                    {submitting
-                                        ? 'Queuing…'
-                                        : usingCsv
-                                            ? `Confirm, import ${csvParsed?.leads.length ?? 0} leads`
-                                            : `Confirm, use ~${estimate?.credits ?? 0} credits`}
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={submitting}
-                                    onClick={() => setConfirming(false)}
-                                    className="px-3 py-2 rounded-xl text-sm font-semibold text-text-primary hover:text-text-primary transition-colors"
-                                >
-                                    Cancel
-                                </button>
-                            </>
+                        <button
+                            type="button"
+                            disabled={!canSubmit || submitting}
+                            onClick={submit}
+                            className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-600 text-white text-sm font-bold shadow-md shadow-violet-500/25 disabled:opacity-40 disabled:cursor-not-allowed disabled:shadow-none hover:from-violet-600 hover:to-indigo-700 transition-all inline-flex items-center gap-2"
+                        >
+                            {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                            {submitting ? 'Saving…' : 'Save draft'}
+                        </button>
+                        {!usingCsv && estimate && (
+                            <span className="text-xs text-text-secondary">
+                                Running it later will use about {estimate.credits} Oppora credits.
+                            </span>
                         )}
                     </div>
                 </div>
@@ -808,12 +819,15 @@ export default function LaunchAbmCampaign() {
                                                 {r.status}
                                                 <ChevronDown className={`w-2.5 h-2.5 transition-transform ${openDetail === r.id ? 'rotate-180' : ''}`} />
                                             </button>
+                                            {isReviewStatus(r.review_status) && r.review_status !== 'approved' && (
+                                                <span className="ml-1.5 align-middle"><ReviewBadge status={r.review_status} /></span>
+                                            )}
                                         </td>
                                         <td className="py-2.5 px-4 text-text-secondary text-xs">
                                             {new Date(r.requested_at).toLocaleDateString()}
                                         </td>
                                         <td className="py-2.5 px-4 text-right">
-                                            {['queued', 'failed', 'running', 'sourcing'].includes(r.status) ? (
+                                            {['queued', 'failed', 'running', 'sourcing'].includes(r.status) && (r.review_status ?? 'approved') === 'approved' ? (
                                                 <button
                                                     type="button"
                                                     disabled={running === r.id}
@@ -838,9 +852,9 @@ export default function LaunchAbmCampaign() {
                                             <a
                                                 href={`/crm/abm/requests/${r.id}`}
                                                 title="Every contact in this run, with full details and live progress"
-                                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg border border-border bg-surface text-text-primary hover:border-violet-400 hover:bg-surface-elevated transition-colors ${['queued', 'failed', 'running', 'sourcing'].includes(r.status) ? 'ml-1.5' : ''}`}
+                                                className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg border border-border bg-surface text-text-primary hover:border-violet-400 hover:bg-surface-elevated transition-colors ${['queued', 'failed', 'running', 'sourcing'].includes(r.status) && (r.review_status ?? 'approved') === 'approved' ? 'ml-1.5' : ''}`}
                                             >
-                                                Open <ExternalLink className="w-3 h-3" />
+                                                {(r.review_status ?? 'approved') === 'approved' ? 'Open' : 'Review'} <ExternalLink className="w-3 h-3" />
                                             </a>
                                         </td>
                                     </tr>

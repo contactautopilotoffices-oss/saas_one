@@ -8,6 +8,7 @@ import {
     CircleCheck, CircleDashed, CircleAlert, Clock, Users, Target, MessageSquare, Sparkles,
 } from 'lucide-react';
 import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
+import AbmCampaignReview, { type ReviewInfo } from '@/frontend/components/crm/AbmCampaignReview';
 
 /**
  * One campaign run, in full: every contact that was scraped or uploaded, with
@@ -50,6 +51,9 @@ interface RunDetail {
         completed_at: string | null;
         csv_filename: string | null;
         owner_name: string | null;
+        icp?: unknown;
+        review_note?: string | null;
+        reviewed_at?: string | null;
         result: {
             leads_sent?: number;
             oppora?: { found?: number; phones_found?: number; phones_pending?: number; creditsCharged?: number; creditsRemaining?: number };
@@ -57,6 +61,7 @@ interface RunDetail {
         } | null;
     };
     contacts: Contact[];
+    review?: ReviewInfo;
     live: { configured: boolean; campaign_leads: number; imported: number; in_sequence: number; replied: number };
 }
 
@@ -317,6 +322,21 @@ export default function AbmRunPage() {
                     </blockquote>
                 )}
             </header>
+
+            {data.review && (
+                <AbmCampaignReview
+                    // Remount on a review change so the editor picks up the saved ICP.
+                    key={`${data.review.status}-${r.reviewed_at ?? ''}`}
+                    requestId={r.id}
+                    icp={r.icp}
+                    leadSource={r.lead_source}
+                    review={data.review}
+                    reviewNote={r.review_note ?? null}
+                    reviewedAt={r.reviewed_at ?? null}
+                    runStatus={r.status}
+                    onChanged={() => load(true)}
+                />
+            )}
 
             <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
                 <Tile icon={Users} value={contacts.length} label={r.lead_source === 'csv' ? 'Uploaded' : 'Scraped'} />

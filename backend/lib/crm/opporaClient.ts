@@ -200,7 +200,7 @@ export async function openOpporaSession(): Promise<
                 // Oppora reports a tool-level failure inside a successful
                 // JSON-RPC reply, as isError plus an "error:" line.
                 if ((out.result as { isError?: boolean } | null)?.isError) {
-                    return { ok: false, error: `Oppora refused ${name}`, detail: text.slice(0, 500) };
+                    return { ok: false, error: `Oppora refused ${name}`, detail: text.slice(0, 3000) };
                 }
                 return { ok: true, data: text };
             } catch (e) {

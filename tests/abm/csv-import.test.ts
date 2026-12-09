@@ -290,17 +290,45 @@ test('the playbook has exactly one step a person owns, and it is the call', () =
  * and step spacing that drifts away from the cadence the page describes.
  */
 import {
-    buildLinkedinNodes, cleanArea, toonNumber, toonList, usableLinkedinAccountIds, linkedinKey, LINKEDIN_INVITE_MAX,
+    buildLinkedinNodes, cleanArea, toonNumber, toonList, usableLinkedinAccountIds, linkedinKey, LINKEDIN_INVITE_MAX, ACCEPT_WAIT_DAYS,
 } from '../../backend/lib/crm/abmLinkedinSequence';
-import { sequenceState } from '../../backend/lib/crm/opporaLinkedin';
+import { sequenceState, launchBlockers, scheduleIdByName, ABM_SCHEDULE } from '../../backend/lib/crm/opporaLinkedin';
 
-test('the LinkedIn steps land on days 1, 3, 6 and 8 and are chained together', () => {
+test('the LinkedIn steps are invite, accepted check, then three messages, chained together', () => {
     const nodes = buildLinkedinNodes('Marol');
-    let day = 1;
-    const days = nodes.map((n) => (day += n.delay_value));
-    assert.deepEqual(days, [1, 3, 6, 8]);
-    assert.deepEqual(nodes.map((n) => n.next_id), ['n2', 'n3', 'n4', null]);
+    assert.deepEqual(nodes.map((n) => n.id), ['n1', 'c1', 'n2', 'n3', 'n4']);
+    assert.deepEqual(nodes.map((n) => n.next_id), ['c1', 'n2', 'n3', 'n4', null]);
+    assert.deepEqual(nodes.map((n) => n.order), [0, 1, 2, 3, 4]);
     assert.equal(nodes[0].action_type, 'send_connection');
+    assert.deepEqual(nodes.map((n) => n.delay_value), [0, 0, 1, 3, 2]);
+});
+
+test('nobody is messaged on LinkedIn until they accept the invite', () => {
+    const c = buildLinkedinNodes('Marol')[1];
+    assert.equal(c.action_type, 'condition');
+    assert.equal((c.meta as { kind?: string }).kind, 'linkedin_connected');
+    assert.equal((c.meta as { wait_value?: number }).wait_value, ACCEPT_WAIT_DAYS);
+    assert.equal(c.fallback_id, null, 'people who never accept leave the LinkedIn flow');
+});
+
+test('an Oppora launch refusal is turned into readable blocker titles', () => {
+    const refusal = 'issues[2]{dimension,severity,title,fix}:\n  Schedule,blocker,No sending schedule,Pick the days\n  Steps,warning,No accepted check,Add one\n';
+    assert.deepEqual(launchBlockers(refusal), ['No sending schedule']);
+    assert.deepEqual(launchBlockers('status: active'), []);
+});
+
+test('the ABM sending schedule is found by name in a list_schedules reply', () => {
+    const t = 'schedules[2]{id,name,from_time,to_time,timezone,days}:\n  10936,Default,09:00,17:00,UTC,"[Monday]"\n  11002,ABM business hours (IST),10:00,19:00,Asia/Kolkata,"[Monday]"\n';
+    assert.equal(scheduleIdByName(t, ABM_SCHEDULE.name), 11002);
+    assert.equal(scheduleIdByName('schedules[0]:', ABM_SCHEDULE.name), null);
+    assert.equal(ABM_SCHEDULE.timezone, 'Asia/Kolkata');
+});
+
+test('every launch path sets the sending schedule before activating', () => {
+    const src = readFileSync('backend/lib/crm/opporaLinkedin.ts', 'utf8');
+    const sched = src.indexOf("schedule_id: schedule.id");
+    assert.ok(sched > 0 && sched < src.indexOf("call('activate_sequence'"));
+    assert.ok(sched > src.indexOf('if (opts.existing) {'), 'resumed drafts get a schedule too');
 });
 
 test('the connection note stays inside the LinkedIn limit even after names are filled in', () => {
@@ -313,7 +341,7 @@ test('the connection note stays inside the LinkedIn limit even after names are f
 });
 
 test('name and company variables never carry a fallback value', () => {
-    for (const n of buildLinkedinNodes('Marol')) {
+    for (const n of buildLinkedinNodes('Marol').filter((x) => x.action_type !== 'condition')) {
         assert.ok(!/\{(first_name|company)\|/.test(n.content), n.id);
         assert.ok(n.content.includes('{first_name}'), n.id);
     }
@@ -405,7 +433,7 @@ test('saved edits replace the default and reach the Oppora sequence', () => {
     assert.equal(linkedinTemplates({ li_connect: edited })[0].body, edited);
     const nodes = buildLinkedinNodes('Marol', { li_connect: edited }, 'hiring fast');
     assert.equal(nodes[0].content, 'Hello {first_name}, noticed {company} is hiring fast. Open to connecting?');
-    assert.ok(nodes[1].content.includes('in Marol'), 'unedited messages keep the default wording');
+    assert.ok(nodes[2].content.includes('in Marol'), 'unedited messages keep the default wording');
 });
 
 /**
@@ -533,4 +561,97 @@ test('sequenceState reads status and enrolment from an Oppora reply', () => {
     assert.deepEqual(sequenceState('campaign_id: 16299\nstatus: draft\nenrolled_leads: 0\n'), { status: 'draft', enrolled: 0 });
     assert.deepEqual(sequenceState('status: active\nenrolled_leads: 25\n'), { status: 'active', enrolled: 25 });
     assert.equal(sequenceState('no status here'), null);
+});
+
+/**
+ * The ICP: every value sent to Oppora must be one it accepts exactly, since
+ * a misspelt filter does not error, it silently finds nobody.
+ */
+import {
+    defaultIcp, sanitizeIcp, checkIcp, icpBlocked, icpToDiscoverArgs, bucketsForSeats, reviewTransition,
+    OPPORA_INDUSTRIES, OFFICE_HEAVY_INDUSTRIES, DEFAULT_EXCLUDED_INDUSTRIES, EMPLOYEE_BUCKETS, emptyIcp,
+} from '../../frontend/lib/crm/abmIcp';
+
+test('every industry the house ICP uses is a real Oppora industry', () => {
+    assert.equal(OPPORA_INDUSTRIES.length, 433);
+    for (const i of [...OFFICE_HEAVY_INDUSTRIES, ...DEFAULT_EXCLUDED_INDUSTRIES]) {
+        assert.ok(OPPORA_INDUSTRIES.includes(i), `${i} is not an Oppora industry`);
+    }
+});
+
+test('the house ICP targets 11 to 200 person companies in Mumbai and passes its own checks', () => {
+    const icp = defaultIcp();
+    assert.deepEqual(icp.employee_count, ['11-50', '51-200']);
+    assert.deepEqual(icp.locations, ['Mumbai, India']);
+    assert.equal(icpBlocked(icp), false);
+    assert.ok(icp.exclude_companies.includes('WeWork'));
+});
+
+test('sanitizeIcp drops values Oppora would not recognise and fixes their spelling', () => {
+    const icp = sanitizeIcp({
+        employee_count: ['11-50', '10-50', '51-200'],
+        management_levels: ['c-level', 'Boss'],
+        industries: ['software development', 'IT companies', 'Technology, Information and Internet'],
+        years_experience: ['6 to 10 years', 'lots'],
+        titles: 'Founder, CEO\nCOO',
+        seats_min: 80, seats_max: 20,
+        summary: 'Hi {company}\nthere',
+        recently_changed_jobs: 'yes',
+    });
+    assert.deepEqual(icp.employee_count, ['11-50', '51-200']);
+    assert.deepEqual(icp.management_levels, ['C-Level']);
+    assert.deepEqual(icp.industries, ['Software Development', 'Technology, Information and Internet']);
+    assert.deepEqual(icp.years_experience, ['6 to 10 years']);
+    assert.deepEqual(icp.titles, ['Founder', 'CEO', 'COO']);
+    assert.equal(icp.seats_min, 20);
+    assert.equal(icp.seats_max, 80);
+    assert.equal(icp.summary, 'Hi company there');
+    assert.equal(icp.recently_changed_jobs, false, 'only a real true switches the signal on');
+});
+
+test('the ICP becomes exact discover_people arguments, with empty filters left out', () => {
+    const args = icpToDiscoverArgs(defaultIcp());
+    assert.deepEqual(args.employee_count, ['11-50', '51-200']);
+    assert.deepEqual(args.location, ['Mumbai, India']);
+    assert.ok(Array.isArray(args.company_industries));
+    assert.ok(!('title' in args), 'no titles means no title filter, not an empty one');
+    assert.ok(!('departments' in args));
+    assert.ok(!('recently_changed_jobs' in args));
+    for (const b of args.employee_count as string[]) assert.ok((EMPLOYEE_BUCKETS as readonly string[]).includes(b));
+});
+
+test('ICP checks block a search with no location or no seniority, and flag poor fits', () => {
+    const empty = emptyIcp();
+    assert.ok(icpBlocked(empty));
+    const big = { ...defaultIcp(), employee_count: ['10001+'] };
+    assert.ok(checkIcp(big).some((c) => c.message.includes('1,000')));
+    const clash = { ...defaultIcp(), industries: ['Real Estate Agents and Brokers'] };
+    assert.ok(icpBlocked(clash), 'included and excluded at once');
+    const misfit = { ...defaultIcp(), seats_min: 300, seats_max: 400, employee_count: ['11-50'] };
+    assert.ok(checkIcp(misfit).some((c) => c.message.includes('do not match the desks')));
+    assert.deepEqual(bucketsForSeats(15, 60), ['11-50', '51-200']);
+});
+
+test('nobody approves their own draft, and a reviewer must say why when sending it back', () => {
+    const author = { isAuthor: true, isAdmin: true, hasRun: false };
+    const reviewer = { isAuthor: false, isAdmin: true, hasRun: false };
+    assert.deepEqual(reviewTransition('draft', 'submit', author), { ok: true, next: 'in_review' });
+    assert.equal(reviewTransition('in_review', 'approve', author).ok, false);
+    assert.deepEqual(reviewTransition('in_review', 'approve', reviewer), { ok: true, next: 'approved' });
+    assert.equal(reviewTransition('in_review', 'request_changes', reviewer).ok, false);
+    assert.deepEqual(reviewTransition('in_review', 'request_changes', { ...reviewer, note: 'Too broad' }), { ok: true, next: 'changes_requested' });
+    assert.deepEqual(reviewTransition('changes_requested', 'submit', author), { ok: true, next: 'in_review' });
+    assert.equal(reviewTransition('draft', 'approve', reviewer).ok, false, 'a draft must be sent for review first');
+    assert.deepEqual(reviewTransition('approved', 'reopen', author), { ok: true, next: 'draft' });
+    assert.equal(reviewTransition('approved', 'reopen', { ...author, hasRun: true }).ok, false);
+});
+
+test('only an approved campaign can run, and new campaigns start as drafts', () => {
+    const run = readFileSync('app/api/crm/abm/campaigns/[id]/run/route.ts', 'utf8');
+    const gate = run.indexOf("req.review_status !== 'approved'");
+    assert.ok(gate > 0, 'run route checks approval');
+    assert.ok(gate < run.indexOf('discoverLeads({'), 'before any credit is spent');
+    assert.ok(run.includes('icp: req.icp ? sanitizeIcp(req.icp)'), 'the approved ICP drives discovery');
+    const create = readFileSync('app/api/crm/abm/campaigns/route.ts', 'utf8');
+    assert.ok(create.includes("review_status: 'draft'"));
 });
