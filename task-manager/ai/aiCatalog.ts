@@ -25,7 +25,7 @@ export type AiJob =
     // Owner 2026-11-15: "every AI model configurable" (Brain → AI models). The rest of the application's model calls.
     // Each of these can only be pointed at models its own code can call, and each keeps today's model as its fallback.
     | 'assistant_interpret'
-    | 'hr_plan' | 'hr_answer' | 'hr_form_overview'
+    | 'hr_plan' | 'hr_answer' | 'hr_form_overview' | 'hr_form_report'
     | 'wiki_answer' | 'document_ocr'
     | 'invoice_text' | 'ocr_vision'
     | 'bill_ocr' | 'meter_ocr' | 'electricity_explain' | 'sop_photo' | 'sop_layout'
@@ -186,6 +186,7 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'hr_plan', label: 'Otto — Working out the question', hint: 'Decides what to look up in the HR policies. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
     { key: 'hr_answer', label: 'Otto — Writing the answer', hint: 'Writes the answer from the HR policies it found. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
     { key: 'hr_form_overview', label: 'HR Forms', hint: 'Turns pasted questions into forms and summarises responses with supporting comments.', group: 'HR', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
+    { key: 'hr_form_report', label: 'HR Forms reports', hint: 'Writes reports on form responses from a request, and edits only the parts HR asks to change.', group: 'HR', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
     { key: 'wiki_answer', label: 'Wiki answers', hint: 'Answers a question from the organisation wiki (also what the brain\'s knowledge skill uses)', group: 'Documents', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'WIKI_MODEL' },
     { key: 'document_ocr', label: 'Reading uploaded documents', hint: 'Document Bank: reads the details out of an uploaded document or picture', group: 'Documents', needs: 'vision', providers: ['groq'], defaults: ['groq:qwen/qwen3.8-27b'], single: true },
     { key: 'invoice_text', label: 'Reading invoices from text', hint: 'Reads supplier, amounts and line items out of an invoice PDF that has text in it', group: 'Finance', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'INVOICE_EXTRACT_MODEL' },

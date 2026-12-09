@@ -62,11 +62,14 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   assert.equal(await page.getByRole('region', { name: 'Organization forms' }).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
   await create.click();
   await page.getByLabel('Form title').fill('Shift survey');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Welcome message').fill('Welcome! Tell us about your shift.');
   await page.getByLabel('Thank-you message').fill('Thank you! HR will review your shift preference.');
+  await page.getByRole('button', { name: 'Questions', exact: true }).click();
   await page.getByRole('textbox', { name: 'Question 1', exact: true }).fill('Preferred shift?');
   await page.getByLabel('Question type').selectOption('choice');
-  await page.getByLabel('Options (one per line)').fill('Early\nLate');
+  await page.getByLabel('Option 1', { exact: true }).fill('Early');
+  await page.getByLabel('Option 2', { exact: true }).fill('Late');
   await page.getByLabel('Required').check();
   await page.getByRole('button', { name: 'Add question' }).click();
   await page.getByRole('textbox', { name: 'Question 2', exact: true }).fill('What would help?');
@@ -99,6 +102,7 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   await page.getByRole('button', { name: 'Analyze responses' }).click();
   await page.getByText('Scheduling', { exact: true }).click();
   await page.getByText('Earlier notice for shifts.', { exact: true }).filter({ visible: true }).waitFor();
+  await page.getByRole('button', { name: 'Individual', exact: true }).click();
   await page.locator('summary').filter({ hasText: /^Response 1 / }).click();
   await page.getByRole('definition').filter({ hasText: 'Earlier notice for shifts.' }).waitFor();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -121,7 +125,8 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   f.failModel(false);
   await fill.click();
   await page.getByRole('heading', { name: 'Training registration' }).waitFor();
-  assert.equal(await page.getByLabel('Options (one per line)').inputValue(), 'Morning\nAfternoon');
+  assert.equal(await page.getByLabel('Option 1', { exact: true }).inputValue(), 'Morning');
+  assert.equal(await page.getByLabel('Option 2', { exact: true }).inputValue(), 'Afternoon');
   await page.getByRole('textbox', { name: 'Question 1', exact: true }).fill('Choose a training session');
   await paste.fill(secondPaste);
   await fill.click();
@@ -136,6 +141,7 @@ test('HR publishes two custom forms, collects a mobile response, reviews its sou
   assert.equal(await page.getByRole('textbox', { name: 'Question 1', exact: true }).inputValue(), 'Choose a training session');
   assert.equal(await secondQuestion.inputValue(), 'Anything we should prepare?');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   assert.equal(await page.getByLabel('Welcome message').inputValue(), welcome);
   assert.equal(await page.getByLabel('Thank-you message').inputValue(), thanks);
   await page.getByRole('link', { name: 'All forms' }).click();

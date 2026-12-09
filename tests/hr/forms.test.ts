@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { addImportedQuestions, answerBody, definition, followUpKey, MAX_PASTE_LENGTH, MAX_QUESTIONS, newQuestion, validateAnswers, type Detail } from '../../backend/lib/hr-forms/schema';
+import ExcelJS from 'exceljs';
+import type { JsonCaller } from '../../backend/lib/candidates/models';
+import { addImportedQuestions, answerBody, definition, followUpKey, MAX_PASTE_LENGTH, MAX_QUESTIONS, newQuestion, publicQuestions, scoreOf, validateAnswers, type Detail, type ManagedForm } from '../../backend/lib/hr-forms/schema';
+import { exportName, responsesWorkbook, uploadToSheets } from '../../backend/lib/hr-forms/export';
+import { applyEdits, editReport, reportData } from '../../backend/lib/hr-forms/report';
 import { analyseForm } from '../../backend/lib/hr-forms/overview';
 import { formsFixture } from './forms-fixture';
 
@@ -149,7 +153,7 @@ test('published forms collect isolated, retry-safe responses and keep historical
   assert.equal((await f.request(link)).status, 404);
   assert.equal((await f.request(api, save(1,'open'))).status, 200);
   assert.equal((await f.request(api, save(1,'open'))).status, 409);
-  assert.deepEqual(Object.keys(await (await f.request(link)).json()).sort(), ['description','questions','title','version','welcome_message']);
+  assert.deepEqual(Object.keys(await (await f.request(link)).json()).sort(), ['description','questions','settings','title','version','welcome_message']);
   const submission = { version: 2, id: randomUUID(), answers: { [q.id]: ['Early','Late'], [note.id]: 'Review scheduling.' } };
   f.setUser(null);
   assert.equal((await f.request(link, { ...submission, answers: {} })).status, 400);
@@ -190,4 +194,110 @@ test('published forms collect isolated, retry-safe responses and keep historical
     await assert.rejects(f.db.query('select hr_form_counts($1,9)', [id]), /permission denied/);
     await f.db.exec('reset role');
   }
+});
+
+test('quiz answers stay on the server, scores are exact, and typed emails are required when collected', () => {
+  const pick = { ...newQuestion(), label: 'Capital?', kind: 'choice' as const, options: ['Delhi','Mumbai'], points: 2, correct: ['Delhi'] };
+  const many = { ...newQuestion(), label: 'Even?', kind: 'checkbox' as const, options: ['2','3','4'], points: 3, correct: ['2','4'] };
+  const typed = { ...newQuestion(), label: 'Colour of sky?', points: 1, correct: ['Blue'] };
+  const qs = [pick, many, typed];
+  assert.deepEqual(scoreOf(qs, { [pick.id]: 'Delhi', [many.id]: ['4','2'], [typed.id]: ' blue ' }), { score: 6, total: 6 });
+  assert.deepEqual(scoreOf(qs, { [pick.id]: 'Mumbai', [many.id]: ['2'] }), { score: 0, total: 6 });
+  assert.equal(scoreOf([{ ...pick, points: 0 }], {}), null);
+  assert.ok(publicQuestions(qs).every(q => !('correct' in q)));
+  const form = (questions: unknown[]) => definition.safeParse({ title: 'Quiz', description: '', questions, settings: { quiz: true } }).success;
+  assert.equal(form(qs), true);
+  assert.equal(form([{ ...pick, correct: ['Chennai'] }]), false);
+  assert.equal(form([{ ...pick, correct: ['Delhi','Mumbai'] }]), false);
+  assert.equal(form([{ ...newQuestion(), label: 'Story', kind: 'paragraph', correct: ['x'] }]), false);
+  assert.equal(definition.safeParse({ title: 'Quiz', description: '', questions: qs, settings: { quiz: 'yes' } }).success, false);
+  const settings = { collectEmail: 'input' as const };
+  assert.throws(() => validateAnswers([typed], { [typed.id]: 'Blue' }, settings), /email/);
+  assert.throws(() => validateAnswers([typed], { email: 'not-an-email' }, settings), /email/);
+  assert.equal(validateAnswers([typed], { email: ' hr@example.com ' }, settings).email, 'hr@example.com');
+  assert.throws(() => validateAnswers([typed], { email: 'hr@example.com' }), /unknown question/);
+});
+
+test('report edits change only the sections they name, and a selected part cannot leak into others', async () => {
+  const sections = [{ id: 'a', title: 'Summary', body: 'Long.' }, { id: 'b', title: 'Themes', body: 'Pay.' }];
+  assert.deepEqual(applyEdits(sections, [{ op: 'replace', id: 'a', title: 'Summary', body: 'Short.' }]), [{ id: 'a', title: 'Summary', body: 'Short.' }, sections[1]]);
+  assert.deepEqual(applyEdits(sections, [{ op: 'add', after: 'a', title: 'Managers', body: 'Few.' }], null, () => 'c').map(s => s.id), ['a', 'c', 'b']);
+  assert.deepEqual(applyEdits(sections, [{ op: 'remove', id: 'b' }]).map(s => s.id), ['a']);
+  assert.throws(() => applyEdits(sections, [{ op: 'replace', id: 'b', title: 'Themes', body: 'x' }], 'a'), /did not select/);
+  assert.throws(() => applyEdits(sections, [{ op: 'remove', id: 'a' }], 'a'), /did not select/);
+  assert.throws(() => applyEdits(sections, [{ op: 'replace', id: 'zzz', title: 'x', body: 'x' }]), /missing/);
+  assert.throws(() => applyEdits([sections[0]], [{ op: 'remove', id: 'a' }]), /empty/);
+  const data = reportData('Form', [], [], []);
+  const leak: JsonCaller = async () => ({ model: 'test', text: JSON.stringify({ reply: 'x', edits: [{ op: 'replace', id: 'b', after: '', title: 'Themes', body: 'changed' }] }) });
+  const strict: JsonCaller = async req => { const out = await leak(req); return req.accept?.(out.text) === false ? Promise.reject(Error('rejected')) : out; };
+  await assert.rejects(editReport(sections, 'shorter', 'a', data, strict));
+  const edited = await editReport(sections, 'shorter', null, data, leak);
+  assert.equal(edited.sections[0], sections[0]);
+  assert.equal(edited.sections[1].body, 'changed');
+});
+
+test('exports neutralise formulas, include follow-ups, emails and scores, and upload to Google Sheets as a sheet', async () => {
+  const q = { ...newQuestion(), label: 'Idea', followUp: true, followUpPrompt: 'Why?', points: 1, correct: ['Yes'] };
+  const form = { id: randomUUID(), title: 'Ideas / 2026', description: '', questions: [q], settings: { collectEmail: 'input' as const, quiz: true },
+    version: 1, status: 'open' as const, response_count: 1, updated_at: '', share_token: '', overview: null } as unknown as ManagedForm;
+  const responses = [{ number: 1, submitted_at: '2026-12-09T10:00:00Z', questions: [q], answers: { [q.id]: '=HYPERLINK("x")', [followUpKey(q.id)]: 'Because', email: 'a@b.co' } }];
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await responsesWorkbook(form, responses) as unknown as ArrayBuffer);
+  const rows = book.getWorksheet('Responses')!.getSheetValues().slice(1) as unknown[][];
+  assert.deepEqual(rows[0].slice(1), ['Response', 'Submitted at', 'Email', 'Score', 'Out of', 'Idea', 'Idea (follow-up: Why?)']);
+  assert.deepEqual(rows[1].slice(3), ['a@b.co', 0, 1, '\'=HYPERLINK("x")', 'Because']);
+  assert.equal(exportName(form.title), 'Ideas  2026 responses');
+  let sent: RequestInit | undefined;
+  const url = await uploadToSheets({ Authorization: 'Bearer t' }, 'Ideas', Buffer.from('xlsx'), async (_u, init) => {
+    sent = init; return Response.json({ id: 'sheet123', webViewLink: 'https://docs.google.com/spreadsheets/d/sheet123/edit' });
+  });
+  assert.equal(url, 'https://docs.google.com/spreadsheets/d/sheet123/edit');
+  assert.match(String(Buffer.from(sent!.body as Buffer)), /application\/vnd\.google-apps\.spreadsheet/);
+  await assert.rejects(uploadToSheets({}, 'x', Buffer.from(''), async () => new Response('no', { status: 403 })), /Google Sheets/);
+});
+
+test('HR writes, edits a part of, regenerates and exports reports; people filling a quiz see scores but never answers', async t => {
+  const f = await formsFixture();
+  t.after(() => f.db.close());
+  const api = '/api/hr/forms?orgId=' + f.org;
+  const id = randomUUID();
+  const q = { ...newQuestion(), label: 'Capital?', kind: 'choice' as const, required: true, options: ['Delhi','Mumbai'], points: 1, correct: ['Delhi'] };
+  const form = { title: 'Quiz', description: '', questions: [q], settings: { quiz: true, showSummary: true } };
+  assert.equal((await f.request(api, { action: 'create', id, form })).status, 200);
+  assert.equal((await f.request(api, { action: 'save', id, version: 1, status: 'open', form })).status, 200);
+  const detail: Detail = await (await f.request(api + '&id=' + id)).json();
+  const link = '/api/public/hr-forms/' + detail.form.share_token;
+  f.setUser(null);
+  const shown = await (await f.request(link)).json();
+  assert.equal('correct' in shown.questions[0], false);
+  assert.equal(shown.settings.quiz, true);
+  const sent = await (await f.request(link, { id: randomUUID(), version: 2, answers: { [q.id]: 'Delhi' } })).json();
+  assert.deepEqual(sent.score, { score: 1, total: 1 });
+  assert.deepEqual(sent.summary[0].counts, { Delhi: 1 });
+  assert.equal('correct' in sent.summary[0].question, false);
+  f.setUser(f.hr);
+  const xlsx = await f.request(api + '&id=' + id + '&export=xlsx');
+  assert.equal(xlsx.status, 200);
+  assert.match(xlsx.headers.get('content-disposition') ?? '', /Quiz responses\.xlsx/);
+  const reportId = randomUUID();
+  const made = await (await f.request(api, { action: 'report', id, reportId, prompt: '' })).json();
+  assert.equal(made.report.title, 'Report: (general report)');
+  assert.equal((await f.request(api, { action: 'report', id, reportId, prompt: '' })).status, 503);
+  const [summary, themes] = made.report.sections;
+  const edited = await (await f.request(api, { action: 'reportEdit', id, reportId, version: 1, request: 'two lines', target: summary.id })).json();
+  assert.equal(edited.report.version, 2);
+  assert.deepEqual(edited.report.sections[1], themes);
+  assert.equal(edited.report.sections[0].body, 'Shorter: two lines');
+  assert.equal(edited.report.chat.at(-1).text, 'Updated one part.');
+  assert.equal((await f.request(api, { action: 'reportEdit', id, reportId, version: 1, request: 'again', target: null })).status, 409);
+  f.replyToReports(() => JSON.stringify({ reply: 'x', edits: [{ op: 'replace', id: themes.id, after: '', title: 'Themes', body: 'leak' }] }));
+  assert.equal((await f.request(api, { action: 'reportEdit', id, reportId, version: 2, request: 'summary only', target: summary.id })).status, 503);
+  f.replyToReports(null);
+  const again = await (await f.request(api, { action: 'reportRegenerate', id, reportId, version: 2 })).json();
+  assert.equal(again.report.version, 3);
+  assert.notEqual(again.report.sections[0].id, summary.id);
+  assert.equal((await (await f.request(api, { action: 'reports', id })).json()).reports.length, 1);
+  assert.equal((await f.request('/api/hr/forms?orgId=' + f.otherOrg, { action: 'reports', id })).status, 404);
+  assert.equal((await f.request(api, { action: 'reportDelete', id, reportId })).status, 200);
+  assert.equal((await (await f.request(api, { action: 'reports', id })).json()).reports.length, 0);
 });

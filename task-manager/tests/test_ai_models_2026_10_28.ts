@@ -126,7 +126,8 @@ async function run() {
     // 2026-11-24: candidate_assignment_score (scoring a candidate's assignment) makes the newest list this one
     // 2026-11-30: ECHO's two jobs (candidate_assistant_route, candidate_assistant_answer) make the newest list this one
     // 2026-12-01: abm_assist (ABM tracker writing help) makes the newest list this one
-    const sqlJobs = read('supabase/migrations/20261207000003_hr_forms.sql').split('check (job in (')[1];
+    // 2026-12-09: hr_form_report (HR Forms AI reports) makes the newest list this one
+    const sqlJobs = read('supabase/migrations/20261209000002_hr_forms_settings_reports_sheets.sql').split('check (job in (')[1];
     check('every job in the catalog is allowed by the newest job list (which replaces the earlier ones)', C.AI_JOBS.every(j => sqlJobs.includes(`'${j.key}'`)));
     const earlier = [...read('supabase/migrations/20261114000001_unified_brain_ai_model_job.sql').matchAll(/'([a-z_]+)'/g)].map(m => m[1]).filter(j => /^(wa_|voice_|import_|superuser_|learning_|duplicate_|candidate_|brain_)/.test(j));
     check('and every job that could be saved before can still be saved', earlier.length >= 16 && earlier.every(j => sqlJobs.includes(`'${j}'`)), earlier.filter(j => !sqlJobs.includes(`'${j}'`)));
@@ -249,6 +250,7 @@ async function run() {
     console.log('\n11. Each call site reads its choice and keeps today\'s model as the fallback');
     const SITES: Array<[string, RegExp]> = [
         ['backend/lib/hr-forms/overview.ts', /jobCaller\('hr_form_overview'\)/],
+        ['backend/lib/hr-forms/report.ts', /jobCaller\('hr_form_report'\)/],
         ['backend/lib/ticketing/aiClassifier.ts', /chainFor\('ticket_classify'\)/],
         ['backend/lib/ticketing/categoryConfig.ts', /chainFor\('ticket_category_suggest'\)[\s\S]*withModelFallback\(chain, async model => \{\s+const res = await llm\.complete\(\{ model,/],
         ['backend/lib/ticketing/ticketPhoto.ts', /chainFor\('ticket_photo'\)[\s\S]*withModelFallback\(chain, async m => checkPhotoVerdict\(extractJson\(await \(o\.deps\?\.read \?\? readWithModel\)\(m,/],
