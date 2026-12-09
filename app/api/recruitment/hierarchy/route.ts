@@ -4,7 +4,7 @@ import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { loadRecruitmentConfig, mayConfigureRaisers, saveHierarchy } from "@/backend/lib/candidates/requisitions";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireOrgMember } from "../_lib/auth";
-import { employeeMasterHierarchy } from "../_lib/people";
+import { employeeMasterHierarchy, formHierarchy } from "../_lib/people";
 
 export const runtime = "nodejs";
 
@@ -15,14 +15,16 @@ export const runtime = "nodejs";
  * uses the employee master: the departments and designations of the active employee profiles.
  */
 
-/** Query: orgId. { departments, canConfigure, employeeMaster }: the saved list, and the employee master to start from. */
+/** Query: orgId. { departments, canConfigure, employeeMaster, formDepartments }: the saved list, the employee master to start
+ * from, and the department names every form offers (the saved list, else the employee master), for the position form. */
 export async function GET(request: Request) {
   const auth = await requireOrgMember(new URL(request.url).searchParams.get("orgId"));
   if (auth.error) return auth.error;
   try {
     const [config, canConfigure] = await Promise.all([loadRecruitmentConfig(auth.admin, auth.orgId), mayConfigureRaisers(auth.admin, auth.user.id, auth.orgId)]);
     const employeeMaster = canConfigure ? await employeeMasterHierarchy(auth.admin, auth.orgId).catch((error) => { console.error("[recruitment] employee master hierarchy failed", error); return []; }) : [];
-    return NextResponse.json({ departments: config.hierarchy, canConfigure, employeeMaster });
+    const formDepartments = (await formHierarchy(auth.admin, auth.orgId, config)).departments.map((d) => d.department);
+    return NextResponse.json({ departments: config.hierarchy, canConfigure, employeeMaster, formDepartments });
   } catch (error) {
     return errorResponse(error, "Couldn't load the departments and designations");
   }

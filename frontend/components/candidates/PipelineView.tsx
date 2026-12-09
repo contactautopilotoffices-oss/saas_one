@@ -42,9 +42,9 @@ const WAITING_DAYS = 2;
 const ZONE_SHOWN = 4;
 const STAGE_MOVE_HINTS: Record<string, string> = {
     approval_granted: 'Approval Granted updates when a reviewer approves the request from Approval & Offer.',
-    salary_pending: 'Salary Discussion Pending updates when the candidate agrees to the proposed salary.',
-    salary_completed: 'The candidate must agree to the salary before HR can complete the discussion.',
-    offer: 'Offer Letter updates when the candidate accepts the LOI.',
+    pending_approval: 'Pending Approval updates when the candidate accepts the LOI.',
+    salary_completed: 'Move the candidate to Salary Discussion Pending first.',
+    offer: 'Offer Letter updates when the department HOD approves the candidate.',
 };
 
 const daysSince = (iso: string) => Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000));
@@ -604,7 +604,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                                 <ul className="mt-2 space-y-2.5">
                                                                     {shown.map(card)}
                                                                     {!items.length && <li className="px-1 pb-1 text-xs text-text-tertiary">
-                                                                        {st.key === 'approval_granted' ? 'Moves here when approved' : st.key === 'salary_pending' ? 'Moves here when the candidate agrees' : 'Drop a card here'}
+                                                                        {st.key === 'approval_granted' ? 'Moves here when approved' : st.key === 'pending_approval' ? 'Moves here when the LOI is accepted' : 'Drop a card here'}
                                                                     </li>}
                                                                     {!folds && items.length > ZONE_SHOWN && (
                                                                         <li>

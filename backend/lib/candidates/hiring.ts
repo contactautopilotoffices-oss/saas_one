@@ -43,7 +43,7 @@ import { activeRoles, headOfDepartment, HR_ROLES, loadRecruitmentConfig } from "
 import { findStage } from "./stage-list";
 import { loadStages } from "./stages";
 import { moveMember } from "./positions";
-import { requireInterviewSlot } from "./interview-availability";
+import { interviewSlotWarning } from "./interview-availability";
 import { addWorkingDays, workingHoursBetween } from "./workdays";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { candidateIdentityIds } from "./identity";
@@ -309,7 +309,7 @@ async function panelWhatsApp(client: SupabaseClient, orgId: string, deps: FlowDe
 
 const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional(),
   scorecardChannel: z.enum(["email", "whatsapp"]).default("email"),
-  scorecardChannels: z.array(z.enum(["email", "whatsapp"])).min(1).max(2).optional() });
+  scorecardChannels: z.array(z.enum(["email", "whatsapp"])).max(2).optional() });
 
 async function scorecardWhatsAppDelivery(client: SupabaseClient, orgId: string, deps: FlowDeps) {
   const { outreach } = await loadRecruitmentConfig(client, orgId);
@@ -368,7 +368,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
 const RescheduleInput = z.object({ at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Pick the new date and time."), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional() });
 
 /** Moves an interview to a new time: the reminders start again, and the candidate and the panel are told (T07). */
-export async function rescheduleInterview(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ at: string; told: number }> {
+export async function rescheduleInterview(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ at: string; told: number; warning?: string }> {
   const parsed = RescheduleInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Pick the new date and time.");
   const row = await loadInterview(client, orgId, id);
@@ -379,7 +379,7 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
   const original = await client.from("candidate_actions").select("meta").eq("organization_id", orgId)
     .contains("meta", { kind: "interview", interviewId: id }).limit(1).maybeSingle();
   if (original.error) throw original.error;
-  await requireInterviewSlot(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
+  const warning = await interviewSlotWarning(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id,
     at: when.toISOString(), at_local: parsed.data.at, wa_reminded_at: null, rsvp: null, status: "scheduled", status_reason: null, reminded_24_at: null, reminded_2_at: null, nudged_at: null, escalated_at: null, updated_at: now.toISOString(),
   }).eq("organization_id", orgId).eq("id", row.id).eq("at", row.at).eq("status", row.status)
@@ -400,7 +400,7 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
     const candidateTold=await candidateFlowMessage(client,orgId,deps,'interview_rescheduled',row.candidate_id,{round:row.round,role:ctx.role,interview_time:istText(when),interview_page:(await pageToken(client,row.id))?`${deps.appUrl}/interview/${await pageToken(client,row.id)}`:link??deps.appUrl},[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
     told = candidateTold + await panelWhatsApp(client, orgId, deps, ctx, 'panel_rescheduled', istText(when), [row.venue || link, parsed.data.reason].filter(Boolean).join(' · ')) + await send(client, orgId, deps, 'panel_rescheduled', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, ctx.panel.map(p=>p.email), `Interview moved · ${ctx.role ?? ""} · ${istText(when)}`, html,[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
   }
-  return { at: parsed.data.at, told };
+  return { at: parsed.data.at, told, ...(warning ? { warning } : {}) };
 }
 
 /** Each interview's status and scorecards, for the Interviews tab (HR sees every scorecard). */
@@ -435,6 +435,7 @@ export async function interviewExtras(client: SupabaseClient, orgId: string, ids
 const toScorecard = (c: Record<string, unknown>): Scorecard => ({
   id: c.id as string, interviewId: c.interview_id as string, panelName: (c.panel_name as string | null) ?? null, ratings: (c.ratings as Record<string, number>) ?? {},
   overall: num(c.overall), recommendation: (c.recommendation as Scorecard["recommendation"]) ?? null, comments: (c.comments as string | null) ?? null, submittedAt: iso(c.submitted_at),
+  requestedAt: iso(c.requested_at),
 });
 
 export async function listScorecardInterviews(client: SupabaseClient, orgId: string, candidateId: string): Promise<ScorecardInterview[]> {
@@ -555,13 +556,22 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
     if (gaps.length) throw new CandidateActionError(409, "The scorecard is missing details required by the WhatsApp template. Use Resend by email or Copy scorecard link.");
     const result = await whatsapp.send({ phone: `91${phone}`, campaignName: whatsapp.template.campaign, templateParams: params, userName: card.panelName ?? undefined });
     if (!result.success) throw new CandidateActionError(502, "Could not send the scorecard by WhatsApp. Retry or copy the link.");
+    await markScorecardRequested(client, id, deps);
     return { sentByWhatsApp: true };
   }
   if (!email) return { url: link };
   const sent = await send(client, orgId, deps, 'scorecard_request', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [email], `Interview scorecard: ${ctx.candidate.name} · ${row.round ?? "Interview"} · ${when}`,
     mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Submit your feedback so HR can move the candidate forward. This link is personal to you."));
   if (!sent) throw new CandidateActionError(502, "Could not send the scorecard email. Retry or copy the link.");
+  await markScorecardRequested(client, id, deps);
   return { email };
+}
+
+/** Owner 2026-12-09: a scorecard becomes mandatory once HR sends its request (email or WhatsApp); the invite link and a
+ * copied link do not count. Migration 20261209000001 adds the column; before it, sending still works. */
+async function markScorecardRequested(client: SupabaseClient, id: string, deps: FlowDeps) {
+  const { error } = await client.from(CARDS).update({ requested_at: (deps.now?.() ?? new Date()).toISOString() }).eq("id", id);
+  if (error && error.code !== "42703" && error.code !== "PGRST204") console.error("[candidates] scorecard request time not saved", { code: error.code });
 }
 
 /** A dashboard shortcut to the same assigned-reviewer form; no notification or submission happens here. */
@@ -640,7 +650,11 @@ export async function runInterviewJobs(client: SupabaseClient, orgId: string, de
   }
   reminders += await whatsappReminders(client, orgId, deps, (data ?? []) as unknown as InterviewRow[], now);
   // Scorecard chasers: past interviews with cards still empty: 24 h, 48 h, then the HR Head at 72 h.
-  const { data: cards } = await client.from(CARDS).select("id, interview_id, panel_user_id, panel_profile_id, panel_name, chased_24_at, chased_48_at, escalated_at").eq("organization_id", orgId).is("submitted_at", null);
+  // Owner 2026-12-09: only scorecards HR sent are chased or escalated. Before migration 20261209000001 every open card is.
+  const cardColumns = "id, interview_id, panel_user_id, panel_profile_id, panel_name, chased_24_at, chased_48_at, escalated_at";
+  const sentCards = await client.from(CARDS).select(cardColumns).eq("organization_id", orgId).is("submitted_at", null).not("requested_at", "is", null);
+  const { data: cards } = sentCards.error && (sentCards.error.code === "42703" || sentCards.error.code === "PGRST204")
+    ? await client.from(CARDS).select(cardColumns).eq("organization_id", orgId).is("submitted_at", null) : sentCards;
   const pending = cards ?? [];
   if (pending.length) {
     const { data: ivs } = await client.from(INTERVIEWS).select(INTERVIEW_COLUMNS).in("id", [...new Set(pending.map((c) => c.interview_id))]).neq("status", "cancelled").neq("status", "no_show");
@@ -1258,10 +1272,12 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
     if (row.profile_approved_revision == null || row.profile_approved_revision !== row.approval_revision) throw new CandidateActionError(409, "Complete offer approval for this salary before sending.");
     const packet = await client.from('recruitment_candidate_approvals').select('details,state').eq('organization_id', orgId).eq('id',row.candidate_approval_id).maybeSingle();
     if (packet.error) fail('read the approved salary',packet.error);
-    if (packet.data?.state !== 'approved') throw new CandidateActionError(409,'Candidate salary approval is required.');
+    // Owner 2026-12-08: the LOI now goes out before the HOD approval, from the saved salary draft ('draft' packet).
+    if (packet.data?.state !== 'approved' && packet.data?.state !== 'draft') throw new CandidateActionError(409,'Save the salary calculation before sending the LOI.');
     const amounts = breakupGroups((row.breakup ?? {}) as Record<string,number>,config.outreach.offer);
-    const issue = approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc});
-    if (issue || Number(row.proposed_ctc) !== Number(packet.data.details.proposedCtc)) throw new CandidateActionError(409,issue || 'The LOI must match the approved annual CTC.');
+    const issue = packet.data.state === 'approved' ? approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc}) : '';
+    const expected = packet.data.state === 'approved' ? Number(packet.data.details.proposedCtc) : amounts.annualCtc;
+    if (issue || Number(row.proposed_ctc) !== expected) throw new CandidateActionError(409,issue || 'The LOI must match the calculated annual CTC.');
   }
   const legacyRelease = !channels;
   channels = {email:(channels?.email ?? true) && channelEnabled(config.outreach,'loi','email'), whatsapp:(channels?.whatsapp ?? true) && channelEnabled(config.outreach,'loi','whatsapp')};

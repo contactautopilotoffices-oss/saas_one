@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { assessmentChoices, assessmentReceipts, sendAssessment } from '@/backend/lib/candidates/assessments';
+import { assessmentChoices, assessmentReceipts, assessmentResults, sendAssessment } from '@/backend/lib/candidates/assessments';
 import { emailConnections } from '@/backend/lib/candidates/email';
 import { isProctorAccessError, resolveProctorAccess } from '@/backend/lib/proctor/access';
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from '../_lib/auth';
@@ -17,10 +17,11 @@ export async function GET(request: Request) {
   const applicationId = p.get('applicationId') ?? '';
   if (!UUID.test(applicationId)) return NextResponse.json({ error: 'Choose a candidate.' }, { status: 400 });
   try {
-    const [tests, receipts, mail] = await Promise.all([
+    const [tests, receipts, mail, results] = await Promise.all([
       assessmentChoices(auth.admin, auth.orgId, appUrl(request)), assessmentReceipts(auth.admin, auth.orgId, applicationId), emailConnections(auth.admin, auth.orgId, auth.user.id),
+      assessmentResults(auth.admin, auth.orgId, applicationId),
     ]);
-    return NextResponse.json({ tests, receipts, connections: mail.connections.filter(c => c.connected && c.active && c.can_send).map(c => ({ id: c.id, address: c.address })) }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ tests, receipts, results, connections: mail.connections.filter(c => c.connected && c.active && c.can_send).map(c => ({ id: c.id, address: c.address })) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) { return errorResponse(e, 'Could not load assessments.'); }
 }
 export async function POST(request: Request) {

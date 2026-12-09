@@ -156,6 +156,19 @@ describe("the hiring flow after booking", () => {
     assert.equal(moved.told, 3, "the candidate and two interviewers");
     const [row] = await q<{ at_local: string; reminded_24_at: string | null }>("select at_local, reminded_24_at from public.recruitment_interviews where id = $1", [interviewId]);
     assert.deepEqual(row, { at_local: "2026-11-23T15:00", reminded_24_at: null });
+    // Owner 2026-12-08: an interview can move into its own current hour (15:00–16:00 → 15:30–16:30).
+    await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps);
+    assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T15:30");
+    // Owner 2026-12-09: a clash never blocks a reschedule; it is saved with a warning.
+    const other = "22222222-2222-4222-8222-222222222229";
+    await fileInterview(client, ORG, ME, { id: other, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: "Extra", atLocal: "2026-11-23T17:00",
+      mode: "in_person", venue: null, interviewers: [{ id: PANEL, name: "Priya Shah" }], joinPath: null });
+    const clash = await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T17:30", notify: false }, deps);
+    assert.match(clash.warning ?? "", /moved anyway/);
+    assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T17:30");
+    assert.equal((await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps)).warning, undefined);
+    await q("delete from public.recruitment_scorecards where interview_id = $1", [other]);
+    await q("delete from public.recruitment_interviews where id = $1", [other]);
     sent.length = 0;
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 2 });
     assert.deepEqual(sent.map(mail => mail.to).sort(), ['kunal@example.com', 'priya@example.com']);
@@ -383,6 +396,30 @@ describe("the hiring flow after booking", () => {
     });
     await db.query('update recruitment_scorecards set submitted_at=now() where id=$1', [cards.get(PANEL2)]);
     await db.query('update users set phone=$1 where id=$2', ['9876500024', PANEL]);
+    // Owner 2026-12-09 (migration 20261209000001): the invite link does not count as a sent scorecard; Done with no channel sends none.
+    await db.query('alter table recruitment_scorecards add column if not exists requested_at timestamptz');
+    const requestedAt = async (card: string | undefined) => (await q<{ requested_at: Date | null }>('select requested_at from recruitment_scorecards where id=$1', [card]))[0].requested_at;
+    assert.equal(await requestedAt(cards.get(PANEL)), null);
+    const quiet = '22222222-2222-4222-8222-222222222226';
+    const quietCards = await fileInterview(client, ORG, ME, {
+      id: quiet, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: 'L2', atLocal: '2026-11-24T16:00', mode: 'in_person', venue: null,
+      interviewers: [{ id: PANEL, name: 'Priya Shah' }], joinPath: null,
+    });
+    assert.deepEqual(await setInterviewStatus(client, ORG, ME, quiet, { status: 'done', scorecardChannels: [] }, deps), { status: 'done', told: 0 });
+    assert.equal(await requestedAt(quietCards.get(PANEL)), null);
+    await shareScorecard(client, ORG, quietCards.get(PANEL), 'copy', deps);
+    assert.equal(await requestedAt(quietCards.get(PANEL)), null);
+    // An unsent scorecard is never chased or escalated, however late it is.
+    await runInterviewJobs(client, ORG, { ...deps, now: () => new Date(istToInstant('2026-11-24T16:00').getTime() + 10 * 24 * 3_600_000) });
+    assert.deepEqual((await q<{ chased_24_at: Date | null; chased_48_at: Date | null; escalated_at: Date | null }>('select chased_24_at, chased_48_at, escalated_at from recruitment_scorecards where id=$1', [quietCards.get(PANEL)]))[0],
+      { chased_24_at: null, chased_48_at: null, escalated_at: null });
+    await db.query('update recruitment_scorecards set requested_at=now() where id=$1', [quietCards.get(PANEL)]);
+    const sentBeforeChase = sent.length;
+    await runInterviewJobs(client, ORG, { ...deps, now: () => new Date(istToInstant('2026-11-24T16:00').getTime() + 10 * 24 * 3_600_000) });
+    const chased = (await q<{ chased_24_at: Date | null; chased_48_at: Date | null; escalated_at: Date | null }>('select chased_24_at, chased_48_at, escalated_at from recruitment_scorecards where id=$1', [quietCards.get(PANEL)]))[0];
+    assert.ok(chased.chased_24_at || chased.chased_48_at || chased.escalated_at, 'a sent scorecard is chased');
+    sent.length = sentBeforeChase;
+    await db.query('update recruitment_scorecards set requested_at=null, chased_24_at=null, chased_48_at=null, escalated_at=null where id=$1', [quietCards.get(PANEL)]);
     const messages: string[][] = [];
     const whatsapp: FlowDeps = { ...deps, async sendWhatsApp({ phone, campaignName, templateParams }) {
       messages.push([phone, campaignName, ...templateParams]);
@@ -407,6 +444,7 @@ describe("the hiring flow after booking", () => {
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, { status:'done', scorecardChannels:['email','whatsapp'] }, whatsapp), { status: 'done', told: 2 });
     const sentScorecard = ['919876500024', 'hr_interview_scorecard_v1', 'Priya', 'L1', 'Accounts Executive', `https://app.test/score/${cards.get(PANEL)}`];
     assert.deepEqual(messages, [sentScorecard]);
+    assert.ok(await requestedAt(cards.get(PANEL)));
     await assert.rejects(shareScorecard(client, PANEL, cards.get(PANEL), 'whatsapp', whatsapp), /no longer there/);
     await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL2), 'whatsapp', whatsapp), /already submitted/);
     assert.deepEqual(await shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), { sentByWhatsApp: true });

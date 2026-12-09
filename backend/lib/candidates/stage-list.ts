@@ -83,13 +83,15 @@ export const MAX_STAGES = 60;
 export const CANDIDATE_APPROVAL_STAGES = ['pending_approval', 'approval_granted', 'salary_pending', 'salary_completed'] as const;
 
 export const REQUIRED_INTERVIEW_ROUNDS = ['L1', 'L2', 'L3', 'Director', 'Final'] as const;
+/** Owner 2026-12-08: the salary discussion is scheduled and scored like any interview round. */
+export const SALARY_DISCUSSION_ROUND = 'Salary discussion';
 
 export function interviewRoundKey(label: string): string {
   return label.trim().toLowerCase().replace(/^(l[123]|director|final)( round)?( · .+)?$/, '$1');
 }
 
 export function interviewRoundOptions(plan: readonly string[] = []): string[] {
-  const options = new Map([...REQUIRED_INTERVIEW_ROUNDS, ...plan].map(round => [interviewRoundKey(round), round]));
+  const options = new Map([...REQUIRED_INTERVIEW_ROUNDS, ...plan, SALARY_DISCUSSION_ROUND].map(round => [interviewRoundKey(round), round]));
   return [...options.values()];
 }
 
@@ -100,8 +102,12 @@ export function defaultInterviewRound(stages: StageDef[], key: string, plan: rea
   return options.find(option => interviewRoundKey(option) === round) ?? options[0];
 }
 
+/**
+ * Owner 2026-12-08 order: Final → Salary Discussion Pending (HR moves) → Completed → LOI accepted → Pending Approval
+ * (automatic) → HOD approves → Offer Letter (automatic).
+ */
 export function canManuallyMoveStage(from: string, to: string): boolean {
-  if (to === 'approval_granted' || to === 'salary_pending') return false;
+  if (to === 'approval_granted' || to === 'pending_approval') return false;
   if (to === 'salary_completed') return from === 'salary_pending';
   return to !== 'offer' || !CANDIDATE_APPROVAL_STAGES.some(stage => stage === from);
 }
@@ -137,10 +143,10 @@ export const DEFAULT_STAGES: readonly StageDef[] = [
   }),
   s("final_select", "Final round select", "Final", "progress", "green"),
   s("final_reject", "Final round reject", "Final", "rejected", "red", { whatsapp: true, message: REJECT_TEXT }),
-  s("pending_approval", "Pending Approval", "Approval", "progress", "amber"),
-  s("approval_granted", "Approval Granted", "Approval", "progress", "green"),
   s("salary_pending", "Salary Discussion Pending", "Salary discussion", "progress", "teal"),
   s("salary_completed", "Salary Discussion Completed", "Salary discussion", "progress", "green"),
+  s("pending_approval", "Pending Approval", "Approval", "progress", "amber"),
+  s("approval_granted", "Approval Granted", "Approval", "progress", "green"),
   s("offer", "Offer Letter", "Offer Letter", "progress", "violet"),
   s("joined", "Joined", "Joined", "progress", "green"),
   s("feedback_pending", "L1/L2/L3 Feedback Pending", null, "out", "amber"),

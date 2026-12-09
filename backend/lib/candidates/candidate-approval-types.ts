@@ -25,7 +25,8 @@ export const DEFAULT_APPROVAL_FORM: ApprovalFormField[] = (Object.keys(APPROVAL_
 export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previousCtc', 'proposedCtc', 'budgetMin', 'budgetMax', 'vendorFee',
   'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount', ...Object.keys(CTC_BONUSES)];
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
-export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
+// hodNote (owner 2026-12-09): HR's note shown at the top of the HOD's approval page.
+export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES | 'hodNote', string>>;
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';
 export type DeliveryChannels = { email: boolean; whatsapp: boolean };
@@ -34,7 +35,8 @@ export type SalaryCtcDraft = ApprovalCompensation & { id: string; savedAt: strin
 
 export interface ApprovalPacket {
   id: string;
-  state: 'pending' | ApprovalDecision;
+  /** draft: a salary calculation saved before any approval request (owner 2026-12-08: salary and LOI come first). */
+  state: 'draft' | 'pending' | ApprovalDecision;
   reviewer: string | null;
   reviewReason: string | null;
   reviewedAt: string | null;
