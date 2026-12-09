@@ -8,6 +8,8 @@
 import { randomInt } from 'crypto';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { sha256 } from './context';
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Row = Record<string, any>;
 
 export const TERMINAL_STATES = ['CHECKED_OUT', 'REJECTED', 'CANCELLED', 'MANUALLY_CLOSED'] as const;
 export type VisitState =
@@ -52,7 +54,7 @@ export interface NewVisit {
 }
 
 export interface CreatedVisit {
-    visit: Record<string, any>;
+    visit: Row;
     checkoutCode: string | null;
     duplicate: boolean;
 }
@@ -104,7 +106,8 @@ export async function createVisit(v: NewVisit): Promise<CreatedVisit> {
         source: v.source,
         idempotency_key: v.idempotencyKey,
         checkout_token_hash: hashCheckoutCode(checkoutCode),
-        invitation_id: v.invitationId ?? null,
+        // invitation_id exists only once P2 is applied: send it only for invitation visits.
+        ...(v.invitationId ? { invitation_id: v.invitationId } : {}),
         otp_verified_at: v.otpVerifiedAt ?? null,
         id_verification_id: v.idVerificationId ?? null,
         expected_departure_at: v.expectedDepartureAt ?? null,
@@ -164,7 +167,7 @@ export async function transitionVisit(args: {
         console.error('[vms] transition failed:', error.message);
         throw new VisitError('Could not update the visit.', 500, 'transition');
     }
-    return data as Record<string, any>;
+    return data as Row;
 }
 
 /** Append an event that is not a state change (OTP verified, ID checked, face match, override). */
@@ -199,5 +202,5 @@ export async function findVisit(propertyId: string, ref: { id?: string; visitorI
     else if (ref.visitorId) q = q.eq('visitor_id', ref.visitorId);
     else return null;
     const { data } = await q.maybeSingle();
-    return data as Record<string, any> | null;
+    return data as Row | null;
 }

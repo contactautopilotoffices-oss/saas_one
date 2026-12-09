@@ -8,6 +8,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import VMSKiosk from './VMSKiosk';
 import ClientQRGeneratorModal from './ClientQRGeneratorModal';
+import VmsWorkspace from './VmsWorkspace';
 import { useAuth } from '@/frontend/context/AuthContext';
 
 interface VMSAdminDashboardProps {
@@ -34,7 +35,7 @@ interface VisitorLog {
 
 type DateFilter = 'today' | 'yesterday' | 'week' | 'month' | 'custom' | 'all';
 
-const VMSAdminDashboard: React.FC<VMSAdminDashboardProps> = ({ propertyId }) => {
+const VMSVisitorLog: React.FC<VMSAdminDashboardProps> = ({ propertyId }) => {
     const { user, membership } = useAuth();
     const propertyName = membership?.properties?.find(p => p.id === propertyId)?.name || '';
     const [visitors, setVisitors] = useState<VisitorLog[]>([]);
@@ -901,5 +902,10 @@ const VMSAdminDashboard: React.FC<VMSAdminDashboardProps> = ({ propertyId }) => 
         </div>
     );
 };
+
+/** The visitor log above, unchanged, as the first tab of the VMS workspace. */
+const VMSAdminDashboard: React.FC<VMSAdminDashboardProps> = ({ propertyId }) => (
+    <VmsWorkspace propertyId={propertyId} log={<VMSVisitorLog propertyId={propertyId} />} />
+);
 
 export default VMSAdminDashboard;

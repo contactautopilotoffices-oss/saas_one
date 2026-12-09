@@ -6,9 +6,9 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { requireVms, isResponse } from '@/backend/lib/vms/context';
-import { handleError, startOfTodayIST, todayIST, type PropertyParams } from '@/backend/lib/vms/http';
+import { handleError, startOfTodayIST, todayIST, type PropertyParams, type Row } from '@/backend/lib/vms/http';
 
-const VISIT_COLS = 'id, visitor_id, name, mobile, coming_from, category, whom_to_meet, host_id, checkin_time, checkout_time, visit_state, approval_status, source, photo_url, invitation_id';
+const VISIT_COLS = 'id, visitor_id, name, mobile, coming_from, category, whom_to_meet, host_id, checkin_time, checkout_time, visit_state, approval_status, source, photo_url';
 
 export async function GET(request: Request, { params }: PropertyParams) {
     const { propertyId } = await params;
@@ -32,7 +32,7 @@ export async function GET(request: Request, { params }: PropertyParams) {
             supabaseAdmin.from('visitor_logs').select('id', { count: 'exact', head: true }).eq('property_id', propertyId).gte('checkin_time', since),
             supabaseAdmin.from('visitor_logs').select('id', { count: 'exact', head: true }).eq('property_id', propertyId).gte('checkin_time', since).not('checkout_time', 'is', null),
         ]);
-        const visits = (open.data ?? []) as Array<Record<string, any>>;
+        const visits = (open.data ?? []) as Row[];
         // Mobile numbers are masked on the board.
         for (const v of visits) v.mobile = v.mobile ? `••••${String(v.mobile).slice(-4)}` : null;
         return NextResponse.json({

@@ -14,7 +14,7 @@ import { categoryRule } from '@/backend/lib/vms/settings';
 import { newToken, tokenHash, registerUrl, messageFor, hostName, type InvitationRow } from '@/backend/lib/vms/invitations';
 import { sendInvitation } from '@/backend/lib/vms/notify';
 import { checkRateLimit } from '@/frontend/utils/rate-limiter';
-import { readJson, text, handleError, todayIST, type PropertyParams } from '@/backend/lib/vms/http';
+import { readJson, text, handleError, todayIST, type PropertyParams, type Row } from '@/backend/lib/vms/http';
 
 const LIST_COLS = 'id, visitor_name, mobile_e164, email, company, purpose, category, visit_date, expected_arrival_at, guest_count, state, approval_status, host_user_id, registered_at, pass_issued_at, visit_id, created_at';
 
@@ -69,7 +69,7 @@ export async function POST(request: Request, { params }: PropertyParams) {
         // Reception may invite on behalf of a host; a tenant always invites for themselves.
         const hostId = atLeast(ctx.level, 'reception') && isUuid(body.host_id) ? body.host_id : ctx.caller.userId;
         const guests = (Array.isArray(body.guests) ? body.guests : []).slice(0, 20)
-            .map((g: any) => ({ name: text(g?.name, 100), mobile: normalizeMobile(g?.mobile) }))
+            .map((g: Row) => ({ name: text(g?.name, 100), mobile: normalizeMobile(g?.mobile) }))
             .filter((g: { name: string | null; mobile: string | null }): g is { name: string; mobile: string | null } => !!g.name);
 
         const token = newToken();

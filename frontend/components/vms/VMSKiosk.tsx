@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { X, User, Truck, Building2, ArrowRight, ArrowLeft, LogIn, LogOut, Check } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import CameraCapture from './CameraCapture';
+import { kioskHeaders } from './vmsApi';
 import HostAutoComplete from './HostAutoComplete';
 
 interface VMSKioskProps {
@@ -88,7 +89,7 @@ const VMSKioskContent: React.FC<VMSKioskProps> = ({ propertyId, propertyName }) 
             // First create visitor log (without photo)
             const response = await fetch(`/api/vms/${propertyId}`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...kioskHeaders(propertyId) },
                 body: JSON.stringify({
                     category,
                     name: formData.name,
@@ -115,6 +116,7 @@ const VMSKioskContent: React.FC<VMSKioskProps> = ({ propertyId, propertyName }) 
 
                 await fetch(`/api/vms/${propertyId}/photos`, {
                     method: 'POST',
+                    headers: kioskHeaders(propertyId),
                     body: photoFormData,
                 }).catch(console.error); // Non-blocking
             }
@@ -141,7 +143,7 @@ const VMSKioskContent: React.FC<VMSKioskProps> = ({ propertyId, propertyName }) 
         try {
             const response = await fetch(`/api/vms/${propertyId}`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', ...kioskHeaders(propertyId) },
                 body: JSON.stringify({ visitor_id: checkoutId }),
             });
 

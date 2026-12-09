@@ -19,7 +19,7 @@ import { findVisitorByMobile, upsertVisitor } from '@/backend/lib/vms/identity';
 import { otpRequired, requirementsFor, categoryRule } from '@/backend/lib/vms/settings';
 import { createVisit, logVisitEvent, findByIdempotencyKey } from '@/backend/lib/vms/visits';
 import { notifyHostArrived } from '@/backend/lib/vms/notify';
-import { readJson, text, idempotencyKey, handleError, startOfTodayIST, type PropertyParams } from '@/backend/lib/vms/http';
+import { readJson, text, idempotencyKey, handleError, startOfTodayIST, type PropertyParams, type Row } from '@/backend/lib/vms/http';
 
 export async function POST(request: Request, { params }: PropertyParams) {
     const { propertyId } = await params;
@@ -174,6 +174,6 @@ export async function POST(request: Request, { params }: PropertyParams) {
     }
 }
 
-function slim(v: Record<string, any>) {
+function slim(v: Row) {
     return { id: v.id, visitor_id: v.visitor_id, name: v.name, visit_state: v.visit_state, approval_status: v.approval_status, checkin_time: v.checkin_time };
 }

@@ -12,14 +12,14 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { requireVms, isResponse, jsonError, isUuid, atLeast } from '@/backend/lib/vms/context';
 import { transitionVisit, logVisitEvent } from '@/backend/lib/vms/visits';
 import { notifyHostArrived } from '@/backend/lib/vms/notify';
-import { readJson, text, handleError } from '@/backend/lib/vms/http';
+import { readJson, text, handleError, type Row } from '@/backend/lib/vms/http';
 
 type Params = { params: Promise<{ propertyId: string; visitId: string }> };
 
 async function loadVisit(propertyId: string, visitId: string) {
     if (!isUuid(visitId)) return null;
     const { data } = await supabaseAdmin.from('visitor_logs').select('*').eq('id', visitId).eq('property_id', propertyId).maybeSingle();
-    return data as Record<string, any> | null;
+    return data as Row | null;
 }
 
 export async function GET(request: Request, { params }: Params) {

@@ -168,6 +168,9 @@ export async function proxy(request: NextRequest) {
                        // Keep the trailing slash. The token is the only key; it shows only that offer.
         '/guest/',     // Meeting Assistant guest links (/guest/<secret>) — people without a login ask to join an
                        // online meeting; staff let them in (stage 2, owner 2026-11-18). Keep the trailing slash.
+        '/visitor/',   // Visitor registration and QR pass links (/visitor/register/<token>, /visitor/pass/<token>):
+                       // visitors have no login. Keep the trailing slash. The token is the only key; registering
+                       // never checks anyone in (docs/vms/VMS_IMPLEMENTATION_PLAN.md).
         '/api',        // API routes handle their own auth
         '/.well-known/', // Public RFC/MCP discovery metadata (RFC 9728, RFC 8414, OIDC); no user data
         '/kiosk',

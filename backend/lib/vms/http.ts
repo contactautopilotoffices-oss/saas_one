@@ -3,9 +3,13 @@ import { NextResponse } from 'next/server';
 import { VisitError } from './visits';
 import { jsonError } from './context';
 
+/** A row from an untyped Supabase query. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Row = Record<string, any>;
+
 export type PropertyParams = { params: Promise<{ propertyId: string }> };
 
-export async function readJson(request: Request): Promise<Record<string, any>> {
+export async function readJson(request: Request): Promise<Row> {
     try {
         const body = await request.json();
         return body && typeof body === 'object' && !Array.isArray(body) ? body : {};
@@ -15,7 +19,7 @@ export async function readJson(request: Request): Promise<Record<string, any>> {
 }
 
 /** Idempotency key from the header or body; only safe characters, 8–80 long. */
-export function idempotencyKey(request: Request, body: Record<string, any>): string | null {
+export function idempotencyKey(request: Request, body: Row): string | null {
     const raw = request.headers.get('idempotency-key') || body.idempotency_key || '';
     return /^[A-Za-z0-9_-]{8,80}$/.test(String(raw)) ? String(raw) : null;
 }

@@ -1,6 +1,7 @@
 import { cache } from 'react';
 import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import VMSKiosk from '@/frontend/components/vms/VMSKiosk';
+import KioskPairing from '@/frontend/components/vms/KioskPairing';
 import { notFound } from 'next/navigation';
 
 interface Props {
@@ -47,10 +48,13 @@ export default async function KioskPage({ params }: Props) {
     }
 
     return (
-        <VMSKiosk
-            propertyId={propertyId}
-            propertyName={property.name}
-        />
+        <>
+            <VMSKiosk
+                propertyId={propertyId}
+                propertyName={property.name}
+            />
+            <KioskPairing propertyId={propertyId} />
+        </>
     );
 }
 

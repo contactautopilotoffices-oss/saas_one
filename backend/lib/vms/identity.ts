@@ -4,6 +4,7 @@
  */
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { maskMobile } from './phone';
+import type { Row } from './http';
 
 export interface VisitorProfile {
     id: string;
@@ -105,7 +106,7 @@ export async function visitHistory(visitorRefId: string, propertyId: string, cro
         .limit(limit);
     if (!crossProperty) q = q.eq('property_id', propertyId);
     const { data } = await q;
-    const visits: VisitSummary[] = (data || []).map((v: any) => ({
+    const visits: VisitSummary[] = (data || []).map((v: Row) => ({
         id: v.id, visitor_id: v.visitor_id, property_id: v.property_id,
         property_name: v.properties?.name ?? null,
         checkin_time: v.checkin_time, checkout_time: v.checkout_time, visit_state: v.visit_state,
