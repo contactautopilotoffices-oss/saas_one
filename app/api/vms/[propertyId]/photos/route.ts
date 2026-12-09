@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { publicKioskGate, kioskDevice, getProperty, levelFor, atLeast } from '@/backend/lib/vms/context';
+import { resolveCaller, isCallerError } from '@/backend/lib/auth/callerAccess';
+
+/** Without staff login or a paired kiosk, a photo may only be added to a visit made in the last few minutes that has none yet. */
+const FRESH_VISIT_MS = 15 * 60_000;
 
 const BUCKET_NAME = 'visitor-photos';
 
@@ -20,6 +25,8 @@ export async function POST(
 ) {
     try {
         const { propertyId } = await params;
+        const gate = await publicKioskGate(request, propertyId, 'photo', 20);
+        if (gate) return gate;
         const supabaseAdmin = getAdminClient();
 
         const formData = await request.formData();
@@ -32,6 +39,32 @@ export async function POST(
 
         if (!visitorId) {
             return NextResponse.json({ error: 'visitor_id required' }, { status: 400 });
+        }
+
+        if (!['image/webp', 'image/jpeg', 'image/png'].includes(file.type)) {
+            return NextResponse.json({ error: 'Only image files are allowed' }, { status: 400 });
+        }
+
+        // Staff and paired kiosks may (re)place any photo at this property. Anyone else
+        // only the first photo of a visit that was just created, so existing visitors'
+        // photos cannot be overwritten by guessing their visitor ID.
+        let trusted = !!(await kioskDevice(request, propertyId));
+        if (!trusted) {
+            const caller = await resolveCaller(request);
+            const property = await getProperty(propertyId);
+            trusted = !isCallerError(caller) && !!property && atLeast(levelFor(caller, property), 'reception');
+        }
+        if (!trusted) {
+            const { data: visit } = await supabaseAdmin
+                .from('visitor_logs')
+                .select('id, photo_url, checkin_time')
+                .eq('visitor_id', visitorId)
+                .eq('property_id', propertyId)
+                .maybeSingle();
+            const fresh = visit?.checkin_time && Date.now() - new Date(visit.checkin_time).getTime() < FRESH_VISIT_MS;
+            if (!visit || visit.photo_url || !fresh) {
+                return NextResponse.json({ error: 'This photo can no longer be changed here. Ask reception.' }, { status: 403 });
+            }
         }
 
         // Validate file size (max 100KB after compression)

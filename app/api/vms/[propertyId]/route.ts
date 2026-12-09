@@ -4,6 +4,7 @@ import { createClient as createAdminClient } from '@supabase/supabase-js';
 import { NotificationService } from '@/backend/services/NotificationService';
 import { getISTDateBounds } from '@/backend/utils/timezone';
 import { resolveCaller, isCallerError, forbidden, canUseProperty, propertyOrgId, type CallerAccess } from '@/backend/lib/auth/callerAccess';
+import { publicKioskGate, safeSearch } from '@/backend/lib/vms/context';
 
 // Create admin client for operations that need to bypass RLS
 const getAdminClient = () => createAdminClient(
@@ -36,6 +37,9 @@ export async function POST(
     { params }: { params: Promise<{ propertyId: string }> }
 ) {
     const { propertyId } = await params;
+    // The kiosk has no login: rate-limited, and paired-tablet-only when the property asks for it.
+    const gate = await publicKioskGate(request, propertyId, 'checkin', 20);
+    if (gate) return gate;
     const supabaseAdmin = getAdminClient(); // Use admin client for check-in
     const body = await request.json();
 
@@ -185,6 +189,8 @@ export async function GET(
     const search = searchParams.get('search'); // Visitor ID or name
     let hostId = searchParams.get('host_id') || searchParams.get('host_user_id') || searchParams.get('user_id');
     let hostName = searchParams.get('host_name');
+    // These values go into PostgREST or() filters: only a real UUID is accepted as host id.
+    if (hostId && !/^[0-9a-f-]{36}$/i.test(hostId)) hostId = null;
 
     const caller = await resolveCaller(request);
     if (isCallerError(caller)) return caller;
@@ -218,12 +224,13 @@ export async function GET(
 
         // Apply search filter (searches visitor_id, name, and mobile)
         if (search) {
-            filteredQ = filteredQ.or(`visitor_id.ilike.%${search}%,name.ilike.%${search}%,mobile.ilike.%${search}%`);
+            const term = safeSearch(search);
+            if (term) filteredQ = filteredQ.or(`visitor_id.ilike.%${term}%,name.ilike.%${term}%,mobile.ilike.%${term}%`);
         }
 
         // Apply Host user filter if provided
         if (hostId && hostName) {
-            filteredQ = filteredQ.or(`host_id.eq.${hostId},whom_to_meet_uid.eq.${hostId},whom_to_meet.ilike.%${hostName}%`);
+            filteredQ = filteredQ.or(`host_id.eq.${hostId},whom_to_meet_uid.eq.${hostId},whom_to_meet.ilike.%${safeSearch(hostName)}%`);
         } else if (hostId) {
             filteredQ = filteredQ.or(`host_id.eq.${hostId},whom_to_meet_uid.eq.${hostId}`);
         } else if (hostName) {
@@ -327,6 +334,11 @@ export async function PATCH(
     const { propertyId } = await params;
     const supabaseAdmin = getAdminClient(); // Use admin client for checkout / approval
     const body = await request.json();
+    // Approvals check the signed-in caller below; the no-login kiosk checkout is gated here.
+    if (!(body.action === 'approval' || body.approval_status)) {
+        const gate = await publicKioskGate(request, propertyId, 'checkout', 20);
+        if (gate) return gate;
+    }
 
     const visitorId = body.visitor_id || body.id;
 
@@ -352,7 +364,7 @@ export async function PATCH(
 
     if (findError || !visitor) {
         console.error('[VMS PATCH] Visitor lookup failed:', findError, 'for visitorId:', visitorId);
-        return NextResponse.json({ error: findError?.message || 'Visitor not found' }, { status: 404 });
+        return NextResponse.json({ error: 'Visitor not found' }, { status: 404 });
     }
 
     // Handle Visitor Entry Approval / Rejection action

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/frontend/utils/supabase/server';
+import { resolveCaller, isCallerError, forbidden, guardProperty } from '@/backend/lib/auth/callerAccess';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 /**
@@ -13,12 +13,14 @@ export async function GET(
 ) {
     const { propertyId } = await params;
 
-    const supabase = await createClient();
-    const { data: { user }, error: authError } = await supabase.auth.getUser();
-
-    if (authError || !user) {
-        console.error('[VMS API] Auth error:', authError?.message || 'No user found');
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    // Only someone who works at this property (or a master admin, for 'all') may read its counts.
+    if (propertyId === 'all') {
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
+        if (!caller.isMasterAdmin) return forbidden('Forbidden: no access to all properties');
+    } else {
+        const denied = await guardProperty(request, propertyId);
+        if (denied) return denied;
     }
 
     const { searchParams } = new URL(request.url);

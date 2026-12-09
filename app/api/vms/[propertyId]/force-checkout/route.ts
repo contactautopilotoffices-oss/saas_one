@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient } from '@/frontend/utils/supabase/server';
+import { resolveCaller, isCallerError, forbidden, canUseProperty, propertyOrgId } from '@/backend/lib/auth/callerAccess';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 /**
@@ -14,12 +14,13 @@ export async function POST(
     try {
         const { propertyId } = await params;
 
-        // Auth check — ensure caller is logged in
-        const supabase = await createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) {
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-        }
+        // Only staff of this property (security, admins) may force a checkout.
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
+        const orgId = await propertyOrgId(propertyId);
+        if (!orgId) return NextResponse.json({ error: 'Property not found' }, { status: 404 });
+        if (!canUseProperty(caller, propertyId, orgId)) return forbidden('Forbidden: no access to this property');
+        const user = { id: caller.userId };
 
         const body = await request.json();
         const { visitor_log_id, reason } = body;
