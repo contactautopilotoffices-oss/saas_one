@@ -1,4 +1,6 @@
 import { usesBulkApprovalSummary, siteVendorQuotation } from '@/backend/lib/procurement/requisition-approval.mjs';
+import { REIMBURSEMENT_FEATURES, reimbursementText, reimbursementVariables, type ReimbursementPayload } from '@/backend/services/ReimbursementNotificationService';
+import { REIMB_WHATSAPP_TEMPLATES } from '@/frontend/lib/notifications/reimbursementTemplates';
 import { requisitionNotes, batchWhatsAppOptions, reapprovalWhatsAppOptions } from '@/backend/lib/procurement/requisition-approval.mjs';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { WhatsAppRecipientResolver, type ResolvedWhatsAppUser } from '@/backend/services/WhatsAppRecipientResolver';
@@ -103,6 +105,11 @@ export const WhatsAppEventProcessor = {
         if(event_type?.startsWith('PETTY_CASH_')) {
             if(!event.id||!event.entity_id)throw new Error('Petty Cash outbox identity required');
             await PettyCashNotificationService.dispatch({...event,id:event.id,entity_id:event.entity_id},'whatsapp');
+            return;
+        }
+
+        if (event_type?.startsWith('REIMBURSEMENT_CLAIM_')) {
+            await this.handleReimbursementClaim(event_type, payload);
             return;
         }
 
@@ -293,6 +300,22 @@ export const WhatsAppEventProcessor = {
         }
     },
 
+    /** Monthly reimbursement claims: recipients and the template come from Settings -> Notifications -> Reimbursements. */
+    async handleReimbursementClaim(eventType: string, payload: ReimbursementPayload): Promise<void> {
+        const feature = REIMBURSEMENT_FEATURES[eventType];
+        if (!feature || !payload?.organization_id) return;
+        const text = reimbursementText(feature, payload);
+        await this.dispatch({
+            featureKey: feature,
+            templateEventKey: feature,
+            organizationId: payload.organization_id,
+            entityId: payload.claim_id,
+            paramValues: { ...reimbursementVariables(feature, payload, 'Team') },
+            summaryMessage: text.message,
+            contextualUserIds: { requesterId: payload.requester_id, approverId: payload.manager_id ?? null },
+        });
+    },
+
     /**
      * Shared dispatch: resolve recipients → read template → map ordered params → enqueue.
      */
@@ -397,6 +420,7 @@ export const WhatsAppEventProcessor = {
         const templatesMap = (orgData as any)?.whatsapp_templates || {};
 
         const DEFAULT_TEMPLATES: Record<string, { campaign_name: string; params: string[] }> = {
+            ...REIMB_WHATSAPP_TEMPLATES,
             monthly_requisition_uploaded: { campaign_name: 'requisition_submitted_v1', params: ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'] },
             requisition_submitted: { campaign_name: 'requisition_submitted_v1', params: ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'] },
             requisition_approval_requested: { campaign_name: 'requisition_approval_requested_v1', params: ['approver_name', 'property', 'month', 'year', 'vendor_name', 'total_amount', 'notes'] },
@@ -492,6 +516,7 @@ export const WhatsAppEventProcessor = {
 
         // Canonical parameter signatures for Meta / AiSensy approved templates
         const CANONICAL_CAMPAIGN_PARAMS: Record<string, string[]> = {
+            ...Object.fromEntries(Object.values(REIMB_WHATSAPP_TEMPLATES).map(template => [template.campaign_name, template.params])),
             'requisition_submitted_v1': ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'],
             'monthly_requisition_uploaded': ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'],
 

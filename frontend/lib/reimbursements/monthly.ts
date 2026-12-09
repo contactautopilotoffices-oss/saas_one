@@ -38,6 +38,7 @@ export const sheetSchema = z.object({
     month: monthSchema,
     revision: revision.nullable(),
     expenses: z.array(expenseSchema).max(500),
+    manager_id: z.string().uuid().nullish(),
 }).superRefine(({ action, month, expenses }, ctx) => {
     if (action === 'submit' && expenses.length === 0) {
         ctx.addIssue({ code: 'custom', path: ['expenses'], message: 'Add at least one expense before submitting' });
@@ -58,6 +59,7 @@ export const decisionSchema = z.object({
 
 export type Expense = z.infer<typeof expenseSchema> & { bill_file_name?: string };
 export type PropertyOption = { id: string; name: string; code?: string | null };
+export type ManagerOption = { id: string; full_name: string; is_default?: boolean };
 export type Claim = {
     id: string;
     month: string;

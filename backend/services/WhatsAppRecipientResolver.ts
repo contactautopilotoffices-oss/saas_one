@@ -195,7 +195,12 @@ export const DEFAULT_WHATSAPP_SERVICE_CONFIG: Record<string, FeatureWhatsAppConf
     visitor_approved: { enabled: true, roles: [], user_ids: [], notify_requester: true },
     visitor_rejected: { enabled: true, roles: [], user_ids: [], notify_requester: true },
     facility_request_created: { enabled: true, roles: ['property_admin', 'mst', 'staff', 'soft_service_staff'], user_ids: [], notify_assignee: true },
-    facility_request_resolved: { enabled: true, roles: ['property_admin'], user_ids: [] }
+    facility_request_resolved: { enabled: true, roles: ['property_admin'], user_ids: [] },
+    // Reimbursement claims use the live reimb_* AiSensy campaigns (frontend/lib/notifications/reimbursementTemplates.ts).
+    reimbursement_claim_submitted: { enabled: true, roles: [], user_ids: [], notify_approver: true },
+    reimbursement_claim_approved: { enabled: true, roles: [], user_ids: [], notify_requester: true },
+    reimbursement_claim_rejected: { enabled: true, roles: [], user_ids: [], notify_requester: true },
+    reimbursement_claim_paid: { enabled: true, roles: [], user_ids: [], notify_requester: true }
 };
 
 const OPT_IN_CONTEXTUAL_FEATURES = new Set(['client_ticket_created', 'critical_ticket_created']);

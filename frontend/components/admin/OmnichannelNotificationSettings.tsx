@@ -8,7 +8,7 @@ import {
     UserCheck, X, Building, Search, UserPlus, ChevronDown,
     User, Ticket, Wrench, Clock, FileText, Truck, Layers,
     ClipboardCheck, BarChart3, ShoppingBag, Eye, Copy,
-    Phone, PhoneCall, Volume2, Sparkles, Play, ShieldAlert, Activity, QrCode, Briefcase
+    Phone, PhoneCall, Volume2, Sparkles, Play, ShieldAlert, Activity, QrCode, Briefcase, Receipt
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import WhatsAppServiceSettings from './WhatsAppServiceSettings';
@@ -683,6 +683,39 @@ const MODULES_META: ModuleMeta[] = [
         ]
     },
     {
+        id: 'reimbursements',
+        name: 'Reimbursements',
+        description: 'Monthly expense claims: submitted to a manager, approved or rejected, and marked paid by Accounts.',
+        icon: Receipt,
+        color: 'text-indigo-600 bg-indigo-50 border-indigo-100',
+        events: [
+            {
+                key: 'reimbursement_claim_submitted',
+                name: 'Claim submitted (to the approving manager)',
+                description: 'Sent when an employee submits a monthly claim. The approver is the manager the employee chose. Add Accounts or others who should know.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_approved',
+                name: 'Claim approved',
+                description: 'Sent when the manager approves a claim. Add the Accounts role here so they know a claim is ready to pay.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_rejected',
+                name: 'Claim rejected',
+                description: 'Sent when the manager rejects a claim, with the reason.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_paid',
+                name: 'Claim paid',
+                description: 'Sent when Accounts marks an approved claim paid.',
+                hasContextual: { approver: true, requester: true }
+            }
+        ]
+    },
+    {
         id: 'visitor_management',
         name: 'Visitor Management & Host Approvals',
         description: 'Omnichannel alerts for visitor check-in, host approval requests, and entry confirmations.',
@@ -790,6 +823,12 @@ const DEFAULT_NOTIFICATION_MATRIX: NotificationMatrix = {
     user_management: {
         user_pending_approval: { channels: { email: true, whatsapp: true, push: true }, roles: ['org_super_admin', 'property_admin'], user_ids: [] },
         user_approved: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_requester: true }
+    },
+    reimbursements: {
+        reimbursement_claim_submitted: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false },
+        reimbursement_claim_approved: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_rejected: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_paid: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true }
     },
     facility_requests: {
         facility_request_created: { channels: { email: true, whatsapp: true, push: true }, roles: ['property_admin', 'mst', 'staff', 'soft_service_staff'], user_ids: [], notify_assignee: true },

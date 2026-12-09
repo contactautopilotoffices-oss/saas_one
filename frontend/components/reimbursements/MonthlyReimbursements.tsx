@@ -1,14 +1,15 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, FileText, IndianRupee, Inbox, Paperclip, Plus, Send, Trash2, Upload as UploadIcon, UserRound, X } from 'lucide-react';
 import { cn } from '@/backend/lib/utils';
 import { Button } from '@/frontend/components/ui/button';
 import { Input, inputClassName } from '@/frontend/components/ui/input';
 import { pcJson, pettyCashToday, type Upload } from '@/frontend/components/pettyCash/workflowTypes';
-import { amountInPaise, categories, MAX_BILL_BYTES, monthSchema, type Claim, type Expense, type PropertyOption } from '@/frontend/lib/reimbursements/monthly';
+import { amountInPaise, categories, MAX_BILL_BYTES, monthSchema, type Claim, type Expense, type ManagerOption, type PropertyOption } from '@/frontend/lib/reimbursements/monthly';
 import { copyExpenses, expenseColumns, pasteExpenses } from '@/frontend/lib/reimbursements/clipboard';
+import { claimRef } from '@/frontend/lib/notifications/reimbursementTemplates';
 
 type ListedClaim = Claim & { can_pay?: boolean };
 type DraftRow = Expense & { key: string };
@@ -167,12 +168,18 @@ function ExpenseTable({ rows, properties, orgId, claim, update, remove, attachBi
 export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
     const searchParams = useSearchParams();
     const [tab, setTab] = useState<Tab>('mine');
+    // A notification link (?claim_id=…) opens that claim: the employee's own month, or Team Claims for a reviewer.
+    const focusParam = searchParams?.get('claim_id') ?? null;
+    const focusClaimId = focusParam && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(focusParam) ? focusParam : null;
+    const focusState = useRef<'pending' | 'team' | 'done'>(focusClaimId ? 'pending' : 'done');
     const [defaultMonth] = useState(() => pettyCashToday().slice(0, 7));
     const selectedMonth = monthSchema.safeParse(searchParams?.get('claim_month'));
     const month = selectedMonth.success ? selectedMonth.data : defaultMonth;
     const [rows, setRows] = useState<DraftRow[]>([]);
     const [claims, setClaims] = useState<ListedClaim[]>([]);
     const [properties, setProperties] = useState<PropertyOption[]>([]);
+    const [managers, setManagers] = useState<ManagerOption[]>([]);
+    const [managerId, setManagerId] = useState('');
     const [loadedKey, setLoadedKey] = useState('');
     const [reload, setReload] = useState(0);
     const [dirty, setDirty] = useState(false);
@@ -191,18 +198,37 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
         if (!orgId || !month) return;
         const controller = new AbortController();
         const query = new URLSearchParams({ org_id: orgId, month, tab });
-        void api<{ claims: ListedClaim[]; properties: PropertyOption[] }>(`${endpoint}?${query}`, { signal: controller.signal, cache: 'no-store' })
+        void api<{ claims: ListedClaim[]; properties: PropertyOption[]; managers?: ManagerOption[] }>(`${endpoint}?${query}`, { signal: controller.signal, cache: 'no-store' })
             .then(data => {
                 if (controller.signal.aborted) return;
                 setClaims(data.claims);
                 setProperties(data.properties);
+                if (tab === 'mine') {
+                    const options = data.managers ?? [];
+                    setManagers(options);
+                    setManagerId(data.claims[0]?.manager_id || options.find(option => option.is_default)?.id || '');
+                }
                 setRows(tab === 'mine' ? (data.claims[0]?.expenses ?? []).map(withKey) : []);
                 setDirty(false);
                 setLoadedKey(loadKey);
+                if (focusState.current === 'pending' && tab === 'mine') {
+                    if (data.claims[0]?.id === focusClaimId) focusState.current = 'done';
+                    else { focusState.current = 'team'; setTab('team'); }
+                }
             })
             .catch(err => { if (!controller.signal.aborted) setError(err.message); });
         return () => controller.abort();
-    }, [orgId, month, tab, loadKey]);
+    }, [orgId, month, tab, loadKey, focusClaimId]);
+
+    useEffect(() => {
+        if (!ready || tab !== 'team' || focusState.current !== 'team' || !focusClaimId) return;
+        focusState.current = 'done';
+        const card = document.getElementById(`claim-${focusClaimId}`);
+        if (card instanceof HTMLDetailsElement) {
+            card.open = true;
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+    }, [ready, tab, focusClaimId]);
 
     useEffect(() => {
         if (!dirty) return;
@@ -225,12 +251,12 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
     function save(action: 'save' | 'submit') {
         rememberClaimMonth(month);
         void run(async () => {
-            const data = await api<{ claim: ListedClaim }>(endpoint, pcJson({ organization_id: orgId, month, action, revision: claim?.revision ?? null, expenses: rows }));
+            const data = await api<{ claim: ListedClaim }>(endpoint, pcJson({ organization_id: orgId, month, action, revision: claim?.revision ?? null, expenses: rows, manager_id: action === 'submit' ? managerId || null : null }));
             setClaims([data.claim]);
             setRows(data.claim.expenses.map(withKey));
             setShowPaste(false);
             setDirty(false);
-            setMessage(action === 'submit' ? 'Monthly claim submitted to your reporting manager.' : 'Draft expenses saved.');
+            setMessage(action === 'submit' ? `Monthly claim submitted to ${data.claim.manager?.full_name || 'your manager'}. They will be notified shortly.` : 'Draft expenses saved.');
         });
     }
 
@@ -319,6 +345,7 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold text-text-primary">{monthLabel(month)} claim <StatusBadge status={status} />
+                            {claim && <span className="font-mono text-xs font-medium text-text-secondary">{claimRef(claim.month, claim.id)}</span>}
                             {dirty && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">Unsaved edits</span>}
                         </h2>
                         <p className="mt-0.5 text-sm text-text-secondary">{draft
@@ -330,7 +357,7 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
                 <div className="grid gap-3 sm:grid-cols-3">
                     <Stat icon={FileText} label="Expenses">{rows.length}</Stat>
                     <Stat icon={IndianRupee} label="Total">{inr(claimTotal)}</Stat>
-                    <Stat icon={UserRound} label="Reporting manager">{claim?.manager?.full_name || <span className="font-medium text-text-secondary">Assigned on submit</span>}</Stat>
+                    <Stat icon={UserRound} label={draft ? 'Approving manager' : 'Sent to'}>{(draft ? managers.find(option => option.id === managerId)?.full_name : claim?.manager?.full_name) || <span className="font-medium text-text-secondary">Choose on submit</span>}</Stat>
                 </div>
 
                 {claim?.rejection_reason && <Banner tone="error"><span><span className="font-semibold">Rejected:</span> {claim.rejection_reason}</span></Banner>}
@@ -379,11 +406,20 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
                         <Button type="button" disabled={rows.length === 0} aria-expanded={showSubmit} onClick={() => setShowSubmit(value => !value)}><Send className="mr-1.5 size-4" /> Submit monthly claim</Button>
                     </div>}
                 </div>
-                {draft && showSubmit && <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-primary/30 bg-primary/5 p-4">
-                    <p className="text-sm">Send <strong>{rows.length} {rows.length === 1 ? 'expense' : 'expenses'}</strong> totalling <strong className="tabular-nums">{inr(claimTotal)}</strong> for {monthLabel(month)} to your reporting manager?{dirty && ' Unsaved edits will be saved first.'}</p>
-                    <div className="flex gap-2">
-                        <Button type="button" variant="solid" onClick={() => setShowSubmit(false)}>Cancel</Button>
-                        <Button type="button" disabled={rows.length === 0} onClick={() => { setShowSubmit(false); save('submit'); }}>Confirm submission</Button>
+                {draft && showSubmit && <div className="space-y-3 rounded-[var(--radius-md)] border border-primary/30 bg-primary/5 p-4">
+                    <p className="text-sm">Send <strong>{rows.length} {rows.length === 1 ? 'expense' : 'expenses'}</strong> totalling <strong className="tabular-nums">{inr(claimTotal)}</strong> for {monthLabel(month)} for approval.{dirty && ' Unsaved edits will be saved with it.'}</p>
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                        <label className="grid min-w-64 flex-1 gap-1 text-sm font-medium sm:max-w-sm">Approving manager
+                            <select className={inputClassName} value={managerId} required onChange={event => setManagerId(event.target.value)}>
+                                <option value="" disabled>Choose a manager</option>
+                                {managers.map(option => <option key={option.id} value={option.id}>{option.full_name}{option.is_default ? ' (your reporting manager)' : ''}</option>)}
+                            </select>
+                            {managers.length > 0 && !managers.some(option => option.is_default) && <span className="text-xs font-normal text-text-secondary">HR hasn&apos;t set a reporting manager for you, so choose who should approve this.</span>}
+                        </label>
+                        <div className="flex gap-2">
+                            <Button type="button" variant="solid" onClick={() => setShowSubmit(false)}>Cancel</Button>
+                            <Button type="button" disabled={rows.length === 0 || !managerId} onClick={() => { setShowSubmit(false); save('submit'); }}><Send className="mr-1.5 size-4" /> Confirm submission</Button>
+                        </div>
                     </div>
                 </div>}
             </fieldset>
@@ -391,12 +427,12 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
             <div className="space-y-3">
                 <p className="text-sm text-text-secondary">Reporting managers review the monthly claims submitted by employees assigned to them. Accounts can mark approved claims paid.</p>
                 {claims.length === 0 && <div className="enterprise-card rounded-[var(--radius-lg)]"><EmptyState title="No team claims" hint="Claims submitted by people who report to you will show up here." /></div>}
-                {claims.map(item => <details key={item.id} className="enterprise-card group overflow-hidden rounded-[var(--radius-lg)]">
+                {claims.map(item => <details key={item.id} id={`claim-${item.id}`} className={cn('enterprise-card group overflow-hidden rounded-[var(--radius-lg)]', item.id === focusClaimId && 'ring-2 ring-primary')}>
                     <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 p-4 hover:bg-surface-elevated/50 [&::-webkit-details-marker]:hidden">
                         <span className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/10 text-sm font-bold text-primary">{initials(item.requester?.full_name)}</span>
                         <div className="min-w-0 flex-1">
                             <p className="truncate font-semibold text-text-primary">{item.requester?.full_name || 'Employee'}</p>
-                            <p className="text-xs text-text-secondary">{monthFormat.format(new Date(item.month))} · {item.expenses.length} {item.expenses.length === 1 ? 'expense' : 'expenses'}</p>
+                            <p className="text-xs text-text-secondary"><span className="font-mono">{claimRef(item.month, item.id)}</span> · {monthFormat.format(new Date(item.month))} · {item.expenses.length} {item.expenses.length === 1 ? 'expense' : 'expenses'}</p>
                         </div>
                         <span className="text-base font-bold tabular-nums text-text-primary">{inr(total(item.expenses))}</span>
                         <StatusBadge status={item.status} />
