@@ -46,7 +46,8 @@ it('runs Final → salary discussion → LOI → HOD approval → Offer Letter, 
       '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates',
       '20261206000008_recruitment_scorecard_gates', '20261206000009_recruitment_match_jobs', '20261206000017_recruitment_profile_offer_approval',
       '20261207000001_recruitment_candidate_hod', '20261207000005_recruitment_required_interview_rounds', '20261207000007_recruitment_loi_budget',
-      '20261208000005_recruitment_free_stage_moves', '20261208000008_recruitment_salary_before_approval', '20261209000001_recruitment_scorecard_sent_gate']) {
+      '20261208000005_recruitment_free_stage_moves', '20261208000008_recruitment_salary_before_approval', '20261209000001_recruitment_scorecard_sent_gate',
+      '20261209000002_recruitment_loi_after_approval']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
     const stages = (await db.query<{ key: string }>('select key from recruitment_stages where organization_id=$1 and deleted_at is null order by sort_order', [org])).rows;

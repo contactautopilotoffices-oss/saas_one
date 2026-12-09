@@ -33,6 +33,11 @@ export type DeliveryChannels = { email: boolean; whatsapp: boolean };
 export type ApprovalCompensation = { scenario: CtcScenario; inputs: CtcInputs; skill: CtcSkill; lines: CtcBreakup };
 export type SalaryCtcDraft = ApprovalCompensation & { id: string; savedAt: string };
 
+export function canPrepareLoi(stage: string, state?: ApprovalPacket['state']): boolean {
+  return (stage === 'salary_completed' && (state === 'draft' || state === 'approved'))
+    || (stage === 'approval_granted' && state === 'approved');
+}
+
 export interface ApprovalPacket {
   id: string;
   /** draft: a salary calculation saved before any approval request (owner 2026-12-08: salary and LOI come first). */

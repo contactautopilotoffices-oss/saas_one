@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, Calculator, CalendarClock, ClipboardList, FileCheck2, Handshake, History, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
-import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
+import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, canPrepareLoi, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
 import { approvedPayIssue, ctcTotals, CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
 import type { approvalLetter } from '@/backend/lib/candidates/candidate-approval';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
@@ -91,9 +91,9 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
             const canEdit = (salaryStage || p.stage === 'approval_granted' && packet?.state === 'approved')
                 && (!p.loi || !['released', 'accepted', 'joined'].includes(p.loi.status));
             const action = p.stage === 'pending_approval' ? 'request'
-                : p.stage === 'salary_completed' && (packet?.state === 'draft' || packet?.state === 'approved') && (!p.loi || ['approved', 'pending', 'rejected', 'withdrawn'].includes(p.loi.status)) ? 'loi' : null;
+                : canPrepareLoi(p.stage, packet?.state) && (!p.loi || ['approved', 'pending', 'rejected', 'withdrawn'].includes(p.loi.status)) ? 'loi' : null;
             const actionLabel = action === 'request' ? packet?.state === 'changes' || packet?.state === 'rejected' ? 'Revise and resend approval' : packet?.state === 'pending' ? 'Resend approval request' : 'Request approval'
-                : 'Preview LOI and annexure';
+                : p.stage === 'approval_granted' ? 'Preview and send LOI' : 'Preview LOI and annexure';
             const needsChanges = packet?.state === 'changes';
             return <article key={p.memberId} className="space-y-4 p-4 @lg:p-6">
                 {needsChanges && <section aria-label="Approval changes requested" className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/30 bg-warning/10 p-3 text-sm">

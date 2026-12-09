@@ -206,6 +206,39 @@ it('routes approval to the department HOD, revises candidate approval, moves sta
     assert.equal(ctcTotals(firstDraft.lines).net, 44950);
     assert.deepEqual((await overview()).packet?.salaryDraft?.inputs, { ...inputs, ...overrides });
     assert.deepEqual((await overview()).packet?.salaryDraft?.lines, firstDraft.lines);
+    await t.test('sends an LOI from an existing HOD approval and advances only on acceptance', async () => {
+      const copy = new PGlite({ loadDataDir: await db.dumpDataDir() });
+      try {
+        for (const migration of ['20261207000005_recruitment_required_interview_rounds', '20261208000005_recruitment_free_stage_moves',
+          '20261208000008_recruitment_salary_before_approval', '20261209000001_recruitment_scorecard_sent_gate', '20261209000002_recruitment_loi_after_approval']) {
+          await copy.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
+        }
+        const migrated = pgliteSupabase(copy);
+        const status = async () => (await candidateApprovalOverview(migrated, org, record.candidateId))[0];
+        const preview = await approvalLetter(migrated, org, member.id, hr);
+        assert.equal(preview.approvalId, second.row.id);
+        let link = '';
+        const delivery = { ...deps, async sendWhatsApp(input: Parameters<NonNullable<FlowDeps['sendWhatsApp']>>[0]) {
+          link = input.templateParams.find(p => p.includes('/offer/')) ?? '';
+          return { success: true };
+        } };
+        const send = () => approvalAction(migrated, org, hr, { action: 'loi', memberId: member.id, latestId: preview.approvalId,
+          draftId: preview.draftId, letter: 'Dear candidate, your joining date is {{joining_date}}.', joiningDate: '2026-12-15',
+          channels: { email: false, whatsapp: true }, allowDirect: true }, delivery);
+        assert.deepEqual((await send()).warnings, []);
+        assert.equal((await status()).stage, 'approval_granted');
+        assert.equal((await status()).loi?.status, 'released');
+        await assert.rejects(send(), /already been sent/);
+        await respondOnPage(migrated, link.split('/').at(-1)!, { response: 'accepted', joiner: {
+          dateOfBirth: '1995-01-20', gender: 'Male', currentAddress: '4 Hill View, Bandra West, Mumbai', phone: '9820011224', noticePeriodDays: 15,
+        } }, delivery);
+        const accepted = await status();
+        assert.equal(accepted.stage, 'offer');
+        assert.equal(accepted.loi?.status, 'accepted');
+        assert.equal(accepted.packet?.id, second.row.id);
+        assert.equal(accepted.packet?.state, 'approved');
+      } finally { await copy.close(); }
+    });
     const salary = { action: 'share', memberId: member.id, latestId: second.row.id, meetingAt, draftId: firstDraft.id, email: true, payrollConfirmed: true };
     await assert.rejects(approvalAction(client, org, hr, { ...salary, payrollConfirmed: undefined }, deps), /Confirm payroll/);
     await assert.rejects(approvalAction(client, org, hr, { ...salary, meetingAt: '2020-01-01T10:00' }, deps), /future date and time/);
