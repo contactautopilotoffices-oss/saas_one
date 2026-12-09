@@ -72,8 +72,6 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const roundListId = React.useId();
     const [round,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => defaultInterviewRound(stages, member.stage, position.interviewRounds));
     const [at,setAt,clearat]=useDraftState(`${orgId}:interview:${member.id}:at`,tomorrowAt11);
-    const [slots, setSlots] = useState<string[]>([]);
-    const [findingSlots, setFindingSlots] = useState(false);
     const [mode,setMode,clearmode]=useDraftState<InterviewMode>(`${orgId}:interview:${member.id}:mode`,'online');
     const [venue,setVenue,clearvenue]=useDraftState(`${orgId}:interview:${member.id}:venue`,'');
     const [picked, setPicked, clearPicked] = useDraftState<string[]>(`${orgId}:interview:${member.id}:panel`, []);
@@ -115,16 +113,6 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const first = record.fullName.split(' ')[0];
     const preview = inviteConfig && at && candidateInvite(inviteConfig, record.fullName, position.title, round.trim(), at,
         mode === 'online', venue.trim() || null, '[interview page link]', '[video meeting link]');
-    const findSlots = async () => {
-        const from = new Date(`${at}:00+05:30`);
-        if (!Number.isFinite(+from)) { notify('Choose a valid starting time.', 'error'); return; }
-        setFindingSlots(true);
-        const res = await api<{ slots: string[] }>(`/api/candidates/interviews${qs({ orgId, slots: '1', positionId: position.id, applicationId: record.id, panel: [...picked].join(','), from: from.toISOString() })}`);
-        setFindingSlots(false);
-        if (!res.ok) { notify(res.error, 'error'); return; }
-        setSlots(res.data.slots);
-        if (!res.data.slots.length) notify('No free slots found in the next 14 days.', 'info');
-    };
 
     const save = async () => {
         if (!at || !round.trim() || busy) return;
@@ -244,12 +232,6 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                         {!shown.length && <li className="px-3 py-2 text-sm text-text-tertiary">{people === null ? 'Loading Employee Directory…' : 'No matching employees found in the Employee Directory.'}</li>}
                     </ul>
                 )}
-            </div>
-
-            <div className="mt-3 space-y-2">
-                <button type="button" className={BTN_SECONDARY} disabled={findingSlots} onClick={() => void findSlots()}>{findingSlots ? 'Finding slots…' : 'Find available 60-minute slots'}</button>
-                <p className="text-xs text-text-tertiary">Checks the candidate and selected panel against bookings in this application, during working days, 9 am–7 pm IST. External calendars are not connected.</p>
-                <div className="flex flex-wrap gap-2">{slots.map(slot => <button key={slot} type="button" className={BTN_GHOST} onClick={() => { setAt(slot); setSlots([]); }}>{interviewWhen(slot)}</button>)}</div>
             </div>
             </FormGroup>
 
@@ -549,7 +531,8 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         const delivery = res.data.told ? ` · ${res.data.told} sent` : '';
-        notify(`${done}${delivery}${res.data.scorecardWarning ? ` · ${res.data.scorecardWarning}` : ''}`, res.data.scorecardWarning ? 'error' : 'success');
+        const warning = res.data.scorecardWarning ?? res.data.warning;
+        notify(`${done}${delivery}${warning ? ` · ${warning}` : ''}`, res.data.scorecardWarning ? 'error' : res.data.warning ? 'info' : 'success');
         setMoving(false); setReason('');
         onChanged(res.data.status ? { status: res.data.status, statusReason: typeof json.reason === 'string' ? json.reason : null } : {});
     };

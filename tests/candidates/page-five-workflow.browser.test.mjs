@@ -262,8 +262,9 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.deepEqual([saved.title, saved.department, saved.location, saved.openings], [undefined, undefined, undefined, undefined]);
             assert.deepEqual([saved.filters.expMin, saved.filters.expMax, saved.prefer.locations], [0, 1, undefined]);
             await page.goto(`${base}/slots`);
-            await page.getByRole('button', { name: 'Find available 60-minute slots' }).click();
-            await page.getByRole('button', { name: /Tue.*1 Dec.*11:00/ }).click();
+            // Owner 2026-12-09: the 60-minute slot finder is removed; HR picks any time.
+            assert.equal(await page.getByRole('button', { name: /available 60-minute slots/ }).count(), 0);
+            await page.locator('input[type="datetime-local"]').fill('2026-12-01T11:00');
             assert.equal(await page.locator('input[type="datetime-local"]').inputValue(), '2026-12-01T11:00');
             const round = page.getByRole('combobox', { name: /^Round/ });
             assert.equal(await round.inputValue(), 'L1');

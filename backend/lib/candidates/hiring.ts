@@ -43,7 +43,7 @@ import { activeRoles, headOfDepartment, HR_ROLES, loadRecruitmentConfig } from "
 import { findStage } from "./stage-list";
 import { loadStages } from "./stages";
 import { moveMember } from "./positions";
-import { requireInterviewSlot } from "./interview-availability";
+import { interviewSlotWarning } from "./interview-availability";
 import { addWorkingDays, workingHoursBetween } from "./workdays";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { candidateIdentityIds } from "./identity";
@@ -368,7 +368,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
 const RescheduleInput = z.object({ at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Pick the new date and time."), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional() });
 
 /** Moves an interview to a new time: the reminders start again, and the candidate and the panel are told (T07). */
-export async function rescheduleInterview(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ at: string; told: number }> {
+export async function rescheduleInterview(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ at: string; told: number; warning?: string }> {
   const parsed = RescheduleInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Pick the new date and time.");
   const row = await loadInterview(client, orgId, id);
@@ -379,7 +379,7 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
   const original = await client.from("candidate_actions").select("meta").eq("organization_id", orgId)
     .contains("meta", { kind: "interview", interviewId: id }).limit(1).maybeSingle();
   if (original.error) throw original.error;
-  await requireInterviewSlot(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
+  const warning = await interviewSlotWarning(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id,
     at: when.toISOString(), at_local: parsed.data.at, wa_reminded_at: null, rsvp: null, status: "scheduled", status_reason: null, reminded_24_at: null, reminded_2_at: null, nudged_at: null, escalated_at: null, updated_at: now.toISOString(),
   }).eq("organization_id", orgId).eq("id", row.id).eq("at", row.at).eq("status", row.status)
@@ -400,7 +400,7 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
     const candidateTold=await candidateFlowMessage(client,orgId,deps,'interview_rescheduled',row.candidate_id,{round:row.round,role:ctx.role,interview_time:istText(when),interview_page:(await pageToken(client,row.id))?`${deps.appUrl}/interview/${await pageToken(client,row.id)}`:link??deps.appUrl},[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
     told = candidateTold + await panelWhatsApp(client, orgId, deps, ctx, 'panel_rescheduled', istText(when), [row.venue || link, parsed.data.reason].filter(Boolean).join(' · ')) + await send(client, orgId, deps, 'panel_rescheduled', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, ctx.panel.map(p=>p.email), `Interview moved · ${ctx.role ?? ""} · ${istText(when)}`, html,[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
   }
-  return { at: parsed.data.at, told };
+  return { at: parsed.data.at, told, ...(warning ? { warning } : {}) };
 }
 
 /** Each interview's status and scorecards, for the Interviews tab (HR sees every scorecard). */

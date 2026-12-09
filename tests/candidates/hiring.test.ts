@@ -159,6 +159,16 @@ describe("the hiring flow after booking", () => {
     // Owner 2026-12-08: an interview can move into its own current hour (15:00–16:00 → 15:30–16:30).
     await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps);
     assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T15:30");
+    // Owner 2026-12-09: a clash never blocks a reschedule; it is saved with a warning.
+    const other = "22222222-2222-4222-8222-222222222229";
+    await fileInterview(client, ORG, ME, { id: other, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: "Extra", atLocal: "2026-11-23T17:00",
+      mode: "in_person", venue: null, interviewers: [{ id: PANEL, name: "Priya Shah" }], joinPath: null });
+    const clash = await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T17:30", notify: false }, deps);
+    assert.match(clash.warning ?? "", /moved anyway/);
+    assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T17:30");
+    assert.equal((await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps)).warning, undefined);
+    await q("delete from public.recruitment_scorecards where interview_id = $1", [other]);
+    await q("delete from public.recruitment_interviews where id = $1", [other]);
     sent.length = 0;
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 2 });
     assert.deepEqual(sent.map(mail => mail.to).sort(), ['kunal@example.com', 'priya@example.com']);
