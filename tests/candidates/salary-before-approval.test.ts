@@ -13,6 +13,7 @@ import { createRecord } from '../../backend/lib/candidates/records';
 import { saveDepartmentHeads } from '../../backend/lib/candidates/requisitions';
 import { freshDb } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
+import { approvalReviewPreview } from '../../backend/lib/candidates/candidate-approval-review-page';
 
 const org = '11111111-1111-4111-8111-111111111111';
 const manager = { id: '22222222-2222-4222-8222-222222222222', name: 'Hiring Manager' };
@@ -66,11 +67,11 @@ it('runs Final → salary discussion → LOI → HOD approval → Offer Letter, 
     await addMembers(client, org, hr, position.id, [record.id]);
     const [member] = await listMembers(client, org, position.id);
     const move = (stage: string) => moveMember(client, org, hr, position.id, member.id, stage, null);
-    const email: { to: string; html: string }[] = [];
+    const email: { to: string; subject?: string; html: string }[] = [];
     const wa: string[][] = [];
     const deps: ApprovalWorkflowDeps = {
       appUrl: 'https://app.test', async scorecardLink() { return null; },
-      async sendEmail(to, _subject, html) { email.push({ to, html }); },
+      async sendEmail(to, subject, html) { email.push({ to, subject, html }); },
       async sendWhatsApp(input) { wa.push(input.templateParams); return { success: true }; },
       async notifyInApp() {},
     };
@@ -130,7 +131,27 @@ it('runs Final → salary discussion → LOI → HOD approval → Offer Letter, 
 
     const details = { ...Object.fromEntries(Object.keys(APPROVAL_FIELDS).map(key => [key, ''])), ...pending.packet!.details, ...pending.defaults,
       previousSalary: '22000', previousCtc: '480000', reason: 'Growth', joiningGrossMonthly: '45000', performanceBonus: '15000', joiningBonus: '5004' } as ApprovalDetails;
-    await approvalAction(client, org, hr, { action: 'request', memberId: member.id, latestId: packet.id, details, channels: { email: true, whatsapp: false } }, deps);
+    // Owner 2026-12-09: HR previews the HOD's email and page, can edit both, and nothing is sent or saved by the preview.
+    const withNote = { ...details, hodNote: 'Strong finance background.\n\nPlease approve by Friday.' };
+    const sentBefore = email.length;
+    const ask = { memberId: member.id, latestId: packet.id, details: withNote, channels: { email: true, whatsapp: false } };
+    const preview = await approvalAction(client, org, hr, { action: 'preview', ...ask }, deps) as unknown as {
+      email: { subject: string; html: string; editable: { subject: string; body: string } }; page: { organizationId: string; details: ApprovalDetails & { _salaryDraft?: unknown } } };
+    assert.equal(email.length, sentBefore, 'a preview sends nothing');
+    assert.notEqual((await overview()).packet!.state, 'pending', 'a preview saves nothing');
+    assert.match(preview.email.html, /candidate-approval\/preview/);
+    assert.equal(preview.page.details.hodNote, withNote.hodNote);
+    assert.ok(preview.page.details._salaryDraft, 'the page preview carries the salary annexure');
+    const pageHtml = await approvalReviewPreview(client as never, preview.page.organizationId, preview.page.details as never);
+    assert.match(pageHtml, /Note from HR/);
+    assert.match(pageHtml, /Please approve by Friday/);
+    assert.match(pageHtml, /Salary annexure/);
+    assert.match(pageHtml, /<fieldset disabled>/, 'the HOD buttons are shown but switched off');
+    await assert.rejects(approvalAction(client, org, hr, { action: 'request', ...ask, emailText: { subject: 'Hi', body: 'See {{no_such_value}}' } }, deps), /unknown placeholders/);
+    const emailText = { subject: 'Please approve Candidate Name', body: `${preview.email.editable.body}\n\nThanks, HR team` };
+    await approvalAction(client, org, hr, { action: 'request', ...ask, emailText }, deps);
+    assert.equal(email.at(-1)!.subject, 'Please approve Candidate Name');
+    assert.match(email.at(-1)!.html, /Thanks, HR team/);
     const requested = (await overview()).packet!;
     assert.equal(requested.id, packet.id, 'the approval request reuses the packet that carries the accepted LOI');
     assert.equal(requested.state, 'pending');

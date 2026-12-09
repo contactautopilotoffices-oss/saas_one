@@ -233,6 +233,8 @@ function OfferLetterUpload({ orgId, letter, record, role, template, company, can
 }
 
 type LetterPreview = Awaited<ReturnType<typeof approvalLetter>>;
+type HodPreview = { reviewer: { name: string; email: string | null }; pageHtml: string; whatsapp: { text: string } | null;
+    email: { subject: string; html: string; editable: { subject: string; body: string } } | null };
 function HodName({ position }: { position: ApprovalPosition }) {
     if (!position.defaults.department?.trim() && !position.hod) return <span>Record the hiring department before sending approval.</span>;
     return position.hod ? <strong className="w-fit rounded-md bg-primary/10 px-2 py-1 text-primary">{position.hod}</strong>
@@ -263,6 +265,28 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, onC
     const [joiningDate, setJoiningDate] = useState('');
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
+    // Owner 2026-12-09: HR previews (and can edit) the HOD's email, WhatsApp text and approval page before sending.
+    const [view, setView] = useState<'form' | 'preview'>('form');
+    const [hodPreview, setHodPreview] = useState<HodPreview | null>(null);
+    const [emailText, setEmailText] = useState<{ subject: string; body: string } | null>(null);
+    const [previewError, setPreviewError] = useState('');
+    const [detailsOpen, setDetailsOpen] = useState(false);
+
+    useEffect(() => {
+        if (step !== 'request' || view !== 'preview') return;
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => {
+            void api<HodPreview>(PATH, { signal: controller.signal, json: { orgId, memberId: p.memberId, latestId: packet?.id ?? null, action: 'preview',
+                details, channels: { email, whatsapp }, ...(email && emailText ? { emailText } : {}) } }).then(res => {
+                if (controller.signal.aborted) return;
+                if (!res.ok) { setPreviewError(res.error); return; }
+                setPreviewError('');
+                setHodPreview(res.data);
+                if (res.data.email) setEmailText(current => current ?? res.data.email!.editable);
+            });
+        }, 450);
+        return () => { controller.abort(); window.clearTimeout(timer); };
+    }, [step, view, orgId, p.memberId, packet?.id, details, email, whatsapp, emailText]);
 
     useEffect(() => {
         const popup = dialog.current;
@@ -294,7 +318,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, onC
         if (busy || step === 'request' && !p.hod || step === 'calculate' && (!calculation || calculation.issue) || step === 'loi' && !preview) return;
         const channels = { email, whatsapp };
         const draftId = packet?.salaryDraft?.id ?? null;
-        const input = step === 'request' ? { details, channels }
+        const input = step === 'request' ? { details, channels, ...(email && emailText ? { emailText } : {}) }
             : step === 'calculate' ? { draftId, compensation: calculation?.compensation }
             : { draftId: preview!.draftId, letter, joiningDate, channels, allowDirect: true };
         setBusy(true); setError('');
@@ -306,45 +330,82 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, onC
         else setError(res.error);
     }
 
+    const detailFields = (
+                <div className="grid gap-3 rounded-2xl border border-border-subtle p-4 sm:grid-cols-2 xl:grid-cols-3">
+                    {fields.filter(field => field.visible).map(({ key, label, required }) => {
+                        const change = (value: string) => setDetails(d => ({
+                            ...d, [key]: value, ...(key === 'joiningCtcMonthly' ? { proposedCtc: value ? (Number(value) * 12).toFixed(2) : '' } : {}),
+                        }));
+                        const options = key === 'hiringType' ? ['Internal', 'External'] : key === 'positionType' ? ['New Position', 'Replacement'] : null;
+                        const amount = APPROVAL_MONEY_FIELDS.includes(key) || APPROVAL_PERCENT_FIELDS.includes(key) || key === 'serialNumber';
+                        return <label key={key} className="block min-w-0 text-sm"><span className={LABEL}>{label}{key === 'consultantFees' && <span aria-hidden="true"> (%)</span>}</span>
+                            {key === 'percentageHike' ? <input className={INPUT} readOnly value={netHike === null ? '' : `${Math.round(netHike)}%`} />
+                                : options ? <select className={INPUT} value={details[key] ?? ''} required={required} onChange={e => change(e.target.value)}><option value="">Select</option>{options.map(option => <option key={option}>{option}</option>)}</select>
+                                : key === 'reason' ? <textarea aria-label={label} className={INPUT} maxLength={2000} required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />
+                                : <input className={INPUT} type={amount ? 'number' : key === 'joiningDate' ? 'date' : 'text'} min={amount ? 0 : undefined}
+                                    max={key === 'consultantFees' ? 100 : undefined} step={amount ? key === 'serialNumber' ? '1' : '0.01' : undefined}
+                                    required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />}
+                        </label>;
+                    })}
+                    {(Object.keys(CTC_BONUSES) as (keyof typeof CTC_BONUSES)[]).map(key => <label key={key} className="block min-w-0 text-sm">
+                        <span className={LABEL}>{CTC_BONUSES[key]} {key === 'performanceBonus' ? '(₹/year)' : '(₹)'}</span>
+                        <input className={INPUT} type="number" min={0} max={1_000_000_000} step="0.01" placeholder="0" value={details[key] ?? ''}
+                            onChange={e => setDetails(d => ({ ...d, [key]: e.target.value }))} />
+                    </label>)}
+                    <p className="text-sm text-text-secondary sm:col-span-2 xl:col-span-3">First-year CTC <strong>{salaryMoney(Number(details.proposedCtc))}</strong> includes {salaryMoney(Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0))} in bonuses.</p>
+                </div>
+    );
+    const noteField = <label className="block text-sm"><span className={LABEL}>Note to HOD · shown at the top of the approval page</span>
+        <textarea className={INPUT} rows={3} maxLength={2000} value={details.hodNote ?? ''} onChange={e => setDetails(d => ({ ...d, hodNote: e.target.value }))} /></label>;
+
     return <dialog ref={dialog} aria-labelledby={id} aria-modal="true"
         className={`m-auto w-[calc(100%-1rem)] overflow-hidden rounded-2xl border border-primary/20 bg-surface text-text-primary shadow-2xl backdrop:bg-slate-950/60 sm:w-[calc(100%-2rem)] ${step === 'calculate'
             ? 'h-[min(calc(96dvh/var(--app-zoom,1)),60rem)] max-w-[90rem]' : 'h-[min(calc(92dvh/var(--app-zoom,1)),56rem)] max-w-[78rem]'}`}
         onKeyDown={e => { if (e.key === 'Escape') e.stopPropagation(); }}
         onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}>
-        <form onSubmit={submit} aria-labelledby={id} className="flex h-full min-h-0 flex-col">
+        <form onSubmit={submit} onInvalidCapture={() => setDetailsOpen(true)} aria-labelledby={id} className="flex h-full min-h-0 flex-col">
             <header className="flex items-start justify-between gap-3 border-b border-border-subtle bg-primary/5 px-4 py-3 sm:px-6">
                 <div><h3 id={id} className="font-display text-lg font-semibold">{heading}</h3><p className="text-sm text-text-secondary">{record.fullName} · {p.title}</p></div>
                 <button type="button" className={BTN_GHOST} aria-label="Close" onClick={onClose} disabled={busy}><X aria-hidden className="size-5" /></button>
             </header>
             <fieldset disabled={busy} className={`min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3 sm:px-6 ${step === 'calculate' ? 'bg-slate-50/75 dark:bg-slate-950/20' : ''}`}>
-                {step === 'request' && <>
+                {step === 'request' && view === 'preview' && <div className="grid gap-4 xl:grid-cols-2">
+                    <section aria-label="Message to the HOD" className="min-w-0 space-y-3">
+                        <h4 className="text-base font-semibold">Email to {hodPreview?.reviewer.name ?? p.hod}{hodPreview?.reviewer.email && <span className="font-normal text-text-secondary"> · {hodPreview.reviewer.email}</span>}</h4>
+                        {!email ? <p className="text-sm text-text-secondary">Email is not selected below.</p> : emailText ? <>
+                            <label className="block text-sm"><span className={LABEL}>Subject</span>
+                                <input className={INPUT} required maxLength={250} value={emailText.subject} onChange={e => setEmailText({ ...emailText, subject: e.target.value })} /></label>
+                            <label className="block text-sm"><span className={LABEL}>Message</span>
+                                <textarea className={INPUT} required rows={8} maxLength={8000} value={emailText.body} onChange={e => setEmailText({ ...emailText, body: e.target.value })} /></label>
+                            <p className="text-xs text-text-secondary"><code>{'{{event_details}}'}</code> shows the department, location and joining date. <code>{'{{approval_link}}'}</code> is the HOD’s link, created when you send. These edits apply to this send only.</p>
+                            <button type="button" className={BTN_GHOST} onClick={() => setEmailText(null)}>Reset to the standard text</button>
+                            {hodPreview?.email && <iframe title="Email preview" sandbox="" srcDoc={hodPreview.email.html} className="h-80 w-full rounded-xl border border-border-subtle bg-white" />}
+                        </> : <p role="status" className="text-sm">Loading the email…</p>}
+                        {whatsapp && <div className="space-y-1">
+                            <h4 className="text-base font-semibold">WhatsApp to the HOD</h4>
+                            <p className="text-xs text-text-secondary">WhatsApp sends the approved template, so its wording cannot be edited here; edit the details to change what is filled in.</p>
+                            <p className="whitespace-pre-wrap break-words rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">{hodPreview?.whatsapp?.text ?? 'Loading…'}</p>
+                        </div>}
+                    </section>
+                    <section aria-label="HOD approval page" className="min-w-0 space-y-3">
+                        <h4 className="text-base font-semibold">Approval page the HOD opens</h4>
+                        {noteField}
+                        {hodPreview ? <iframe title="HOD approval page preview" sandbox="" srcDoc={hodPreview.pageHtml} className="h-[34rem] w-full rounded-xl border border-border-subtle bg-white" />
+                            : !previewError && <p role="status" className="text-sm">Loading the preview…</p>}
+                        <details open={detailsOpen} onToggle={e => setDetailsOpen(e.currentTarget.open)} className="rounded-xl border border-border-subtle p-3">
+                            <summary className="cursor-pointer text-sm font-semibold">Edit page details</summary>
+                            <div className="mt-3">{detailFields}</div>
+                        </details>
+                    </section>
+                    {previewError && <p role="alert" className="text-sm text-error xl:col-span-2">{previewError}</p>}
+                </div>}
+                {step === 'request' && view === 'form' && <>
                     {reviewReason && <div className="rounded-xl border border-border-subtle bg-surface-elevated p-3 text-sm">
                         <p className="font-semibold">Reviewer’s notes</p>
                         <p className="mt-1 whitespace-pre-wrap break-words text-text-secondary">{reviewReason}</p>
                     </div>}
-                    <div className="grid gap-3 rounded-2xl border border-border-subtle p-4 sm:grid-cols-2 xl:grid-cols-3">
-                        {fields.filter(field => field.visible).map(({ key, label, required }) => {
-                            const change = (value: string) => setDetails(d => ({
-                                ...d, [key]: value, ...(key === 'joiningCtcMonthly' ? { proposedCtc: value ? (Number(value) * 12).toFixed(2) : '' } : {}),
-                            }));
-                            const options = key === 'hiringType' ? ['Internal', 'External'] : key === 'positionType' ? ['New Position', 'Replacement'] : null;
-                            const amount = APPROVAL_MONEY_FIELDS.includes(key) || APPROVAL_PERCENT_FIELDS.includes(key) || key === 'serialNumber';
-                            return <label key={key} className="block min-w-0 text-sm"><span className={LABEL}>{label}{key === 'consultantFees' && <span aria-hidden="true"> (%)</span>}</span>
-                                {key === 'percentageHike' ? <input className={INPUT} readOnly value={netHike === null ? '' : `${Math.round(netHike)}%`} />
-                                    : options ? <select className={INPUT} value={details[key] ?? ''} required={required} onChange={e => change(e.target.value)}><option value="">Select</option>{options.map(option => <option key={option}>{option}</option>)}</select>
-                                    : key === 'reason' ? <textarea aria-label={label} className={INPUT} maxLength={2000} required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />
-                                    : <input className={INPUT} type={amount ? 'number' : key === 'joiningDate' ? 'date' : 'text'} min={amount ? 0 : undefined}
-                                        max={key === 'consultantFees' ? 100 : undefined} step={amount ? key === 'serialNumber' ? '1' : '0.01' : undefined}
-                                        required={required} value={details[key] ?? ''} onChange={e => change(e.target.value)} />}
-                            </label>;
-                        })}
-                        {(Object.keys(CTC_BONUSES) as (keyof typeof CTC_BONUSES)[]).map(key => <label key={key} className="block min-w-0 text-sm">
-                            <span className={LABEL}>{CTC_BONUSES[key]} {key === 'performanceBonus' ? '(₹/year)' : '(₹)'}</span>
-                            <input className={INPUT} type="number" min={0} max={1_000_000_000} step="0.01" placeholder="0" value={details[key] ?? ''}
-                                onChange={e => setDetails(d => ({ ...d, [key]: e.target.value }))} />
-                        </label>)}
-                        <p className="text-sm text-text-secondary sm:col-span-2 xl:col-span-3">First-year CTC <strong>{salaryMoney(Number(details.proposedCtc))}</strong> includes {salaryMoney(Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0))} in bonuses.</p>
-                    </div>
+                    {detailFields}
+                    {noteField}
                     <div className="space-y-1 text-sm" role="group" aria-label="Approval recipient">
                         <p className={LABEL}>Department HOD</p>
                         <HodName position={p} />
@@ -383,6 +444,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, onC
             </fieldset>
             <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface px-4 py-3 sm:px-6">
                 <button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
+                {step === 'request' && <button type="button" className={BTN_SECONDARY} disabled={busy || !p.hod || view === 'form' && !email && !whatsapp}
+                    onClick={() => setView(v => v === 'form' ? 'preview' : 'form')}>{view === 'form' ? 'Preview' : 'Back to form'}</button>}
                 <button type="submit" className={BTN_PRIMARY} disabled={busy || step === 'calculate' && (!calculation || !!calculation.issue)
                     || (step === 'loi' || step === 'request') && !email && !whatsapp || step === 'loi' && !preview
                     || step === 'request' && !p.hod}>

@@ -53,7 +53,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
         for (const width of [1440, 390]) {
             const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
             page.setDefaultTimeout(12000);
-            let saved;
+            let saved, previewed;
             const reactivated = new Set();
             let applicationAnswers;
             let fields = [{ key: 'candidateName', label: 'Candidate Name', visible: true, required: true }, { key: 'reason', label: 'Reason', visible: true, required: false }];
@@ -102,6 +102,11 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                             benefits: [['Employer PF', 22704]], bonuses: [['Performance bonus', 30000], ['Joining bonus (one-time)', 10000]],
                             gross: 30000, net: 27908, netLabel: 'In-hand salary', benefitsTotal: 200000, annualCtc: 600000 } } });
                     if (route.request().method() === 'GET') return route.fulfill({ json: workflow });
+                    if (route.request().postDataJSON().action === 'preview') {
+                        previewed = route.request().postDataJSON();
+                        return route.fulfill({ json: { reviewer: { name: 'Priya Shah', email: 'priya@example.com' }, whatsapp: null, pageHtml: `<p>${previewed.details.hodNote ?? ''}</p>`,
+                            email: { subject: 'Approve candidate', html: '<p>Approval email</p>', editable: { subject: 'Approve candidate', body: 'Hello Priya,\n\n{{event_details}}' } } } });
+                    }
                     saved = route.request().postDataJSON();
                     if (saved.action === 'request') approval.packet = { ...approval.packet, id: 'request', state: 'pending', reviewer: approval.hod, details: saved.details };
                     if (saved.action === 'draft') approval.packet ??= { id: 'request', state: 'draft', reviewer: null, details: { location: 'Mumbai' } };
@@ -433,8 +438,19 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.equal(await requestPopup.getByLabel('Joining Gross Monthly', {exact:true}).inputValue(), '30000', 'filled from the accepted LOI');
             await requestPopup.getByLabel('Performance bonus (₹/year)', { exact: true }).fill('30000');
             await requestPopup.getByLabel('Joining bonus (one-time) (₹)', { exact: true }).fill('10000');
+            // Owner 2026-12-09: HR previews the HOD email and approval page, edits them, and sends from the preview.
+            await requestPopup.getByRole('button', { name: 'Preview', exact: true }).click();
+            const subject = requestPopup.getByLabel('Subject', { exact: true });
+            await subject.waitFor();
+            assert.equal(await subject.inputValue(), 'Approve candidate');
+            await subject.fill('Please approve Candidate Name');
+            await requestPopup.getByLabel('Note to HOD', { exact: false }).fill('Please approve by Friday');
+            await requestPopup.locator('iframe[title="HOD approval page preview"]').waitFor();
             await requestPopup.getByRole('button', { name: 'Send approval request', exact: true }).click();
             await summary.getByText('Awaiting approval', { exact: true }).waitFor();
+            assert.equal(previewed.details.performanceBonus, '30000', 'the preview is built from the form details');
+            assert.equal(saved.emailText.subject, 'Please approve Candidate Name');
+            assert.equal(saved.details.hodNote, 'Please approve by Friday');
             assert.equal(saved.target, undefined);
             assert.equal(saved.reviewerId, undefined);
             assert.equal(saved.details.proposedCtc, '600000');
