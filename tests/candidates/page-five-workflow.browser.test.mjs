@@ -467,6 +467,12 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             approval.packet.state = 'approved'; approval.packet.reviewReason = 'Budget confirmed';
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));
             await summary.getByText('Budget confirmed', { exact: true }).waitFor();
+            approval.stage = 'approval_granted'; approval.stageName = 'Approval Granted'; approval.loi = null;
+            Object.assign(approval.packet.details, { proposedCtc: '389496', joiningGrossMonthly: '30000', proposedSalary: '27908' });
+            await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+            await summary.getByRole('button', { name: 'Preview and send LOI', exact: true }).click();
+            await preview.getByText('Dear Candidate, your start date is 2026-12-15.', { exact: true }).waitFor();
+            await letterForm.getByRole('button', { name: 'Cancel', exact: true }).click();
             approval.stage = 'offer'; approval.stageName = 'Offer Letter'; approval.loi = { status: 'accepted' };
             approval.offerLetter = { offerId: 'offer', fileName: null };
             await page.evaluate(() => window.dispatchEvent(new Event('focus')));

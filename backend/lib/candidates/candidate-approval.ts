@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Actor } from './actions';
 import { canContactCandidate, canUseCandidate, candidateConsent } from './candidate-consent';
 import type { ApprovalDetails, ApprovalPacket, ApprovalPosition, DeliveryChannels } from './candidate-approval-types';
-import { DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalCompensation, type ApprovalFormField, type SalaryCtcDraft } from './candidate-approval-types';
+import { canPrepareLoi, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalCompensation, type ApprovalFormField, type SalaryCtcDraft } from './candidate-approval-types';
 import { CANDIDATE_ACCESS_ROLES } from './config';
 import { approvedPayIssue, calculateCompensation, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, ctcSnapshot, ctcTotals, type CtcMode } from './ctc-calculator';
 import { interviewCalendar } from './flow-message';
@@ -368,7 +368,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     return { url, warnings };
   }
 
-  if (member.stage !== 'salary_completed' || (packet.state !== 'draft' && packet.state !== 'approved')) {
+  if (!canPrepareLoi(member.stage, packet.state)) {
     throw new CandidateActionError(409, 'Complete the salary discussion before sending the LOI.');
   }
   const letter = input.letter.replace(/\{\{\s*joining_date\s*\}\}/g, input.joiningDate);
@@ -463,10 +463,10 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
 
 export async function approvalLetter(client: SupabaseClient, orgId: string, memberId: string, by: Actor) {
   const member = await memberFor(client, orgId, memberId);
-  if (member.stage !== 'salary_completed') throw new CandidateActionError(409, 'Complete the salary discussion before opening the LOI.');
   const row = checked(await client.from(TABLE).select('id,state,details,breakup').eq('organization_id', orgId).eq('member_id', memberId)
     .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle());
   if (!row || (row.state !== 'draft' && row.state !== 'approved')) throw new CandidateActionError(409, 'Save the salary calculation in the CTC calculator first.');
+  if (!canPrepareLoi(member.stage, row.state)) throw new CandidateActionError(409, 'Complete the salary discussion before opening the LOI.');
   const saved = checked(await client.from('recruitment_offers').select('letter,joining_date,proposed_ctc').eq('organization_id', orgId).eq('candidate_approval_id', row.id).maybeSingle());
   const config = await loadRecruitmentConfig(client, orgId);
   const d = row.details as PacketRow['details'];
