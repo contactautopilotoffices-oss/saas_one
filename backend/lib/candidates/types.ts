@@ -1489,6 +1489,8 @@ export interface Scorecard {
   recommendation: Recommendation | null;
   comments: string | null;
   submittedAt: string | null;
+  /** When HR sent the scorecard request; only sent scorecards are mandatory before moving the candidate. */
+  requestedAt?: string | null;
 }
 
 export const OFFER_STATUSES = ["pending", "approved", "rejected", "released", "accepted", "declined", "joined", "dropped", "withdrawn"] as const;

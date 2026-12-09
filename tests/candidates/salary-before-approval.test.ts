@@ -45,7 +45,7 @@ it('runs Final → salary discussion → LOI → HOD approval → Offer Letter, 
       '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates',
       '20261206000008_recruitment_scorecard_gates', '20261206000009_recruitment_match_jobs', '20261206000017_recruitment_profile_offer_approval',
       '20261207000001_recruitment_candidate_hod', '20261207000005_recruitment_required_interview_rounds', '20261207000007_recruitment_loi_budget',
-      '20261208000005_recruitment_free_stage_moves', '20261208000008_recruitment_salary_before_approval']) {
+      '20261208000005_recruitment_free_stage_moves', '20261208000008_recruitment_salary_before_approval', '20261209000001_recruitment_scorecard_sent_gate']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
     const stages = (await db.query<{ key: string }>('select key from recruitment_stages where organization_id=$1 and deleted_at is null order by sort_order', [org])).rows;
@@ -94,13 +94,17 @@ it('runs Final → salary discussion → LOI → HOD approval → Offer Letter, 
     const draft = (await save(packet.id, firstDraft.id)).draft!;
     assert.equal(ctcTotals(draft.lines).annual, 600000);
 
-    // A scheduled salary discussion must be Done with every scorecard before the discussion is completed.
+    // Owner 2026-12-09: a scheduled or conducted interview never blocks by itself; only a scorecard HR sent is mandatory.
     const interview = randomUUID();
     await db.query("insert into recruitment_interviews(id,organization_id,candidate_id,position_id,round,at,at_local,status,interviewer_ids) values($1,$2,$3,$4,'Salary discussion',now(),'2026-12-08T10:00','scheduled',$5)", [interview, org, record.candidateId, position.id, [manager.id]]);
-    await assert.rejects(move('salary_completed'), /Mark the Salary discussion interview Done/);
-    await db.query("update recruitment_interviews set status='done' where id=$1", [interview]);
     await db.query("insert into recruitment_scorecards(organization_id,interview_id,panel_user_id,panel_name) values($1,$2,$3,'Hiring Manager')", [org, interview, manager.id]);
-    await assert.rejects(move('salary_completed'), /Waiting for Hiring Manager/);
+    await move('salary_completed');
+    await move('salary_pending');
+    await db.query("update recruitment_interviews set status='done' where id=$1", [interview]);
+    await move('salary_completed');
+    await move('salary_pending');
+    await db.query('update recruitment_scorecards set requested_at=now() where interview_id=$1', [interview]);
+    await assert.rejects(move('salary_completed'), /Waiting for Hiring Manager to submit a scorecard for Salary discussion/);
     await db.query('update recruitment_scorecards set submitted_at=now(),overall=4 where interview_id=$1', [interview]);
     await move('salary_completed');
 

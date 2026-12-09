@@ -368,7 +368,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
 
                 {/* 4. Summary */}
                 <FormGroup step={4} title="Interview plan and summary"><div className="space-y-3">
-                    <p className="text-sm text-text-secondary">Every position requires {REQUIRED_INTERVIEW_ROUNDS.join(' → ')}. Mark each interview Done and collect a scorecard from every interviewer before moving forward.</p>
+                    <p className="text-sm text-text-secondary">Every position requires {REQUIRED_INTERVIEW_ROUNDS.join(' → ')}. A scorecard is required before moving forward only when it was sent to the interviewer.</p>
                     {field('Additional required interview rounds (one per line)', 'pos-rounds', <textarea id="pos-rounds" rows={3} value={roundPlan} onChange={e => setRoundPlan(e.target.value)} placeholder={'Functional\nHR'} className={`${INPUT} h-auto`} />)}
                     {field('Summary', 'pos-summary', <textarea id="pos-summary" rows={3} value={f.summary} onChange={e => set('summary', e.target.value)} maxLength={2000} placeholder="The role in two or three sentences, for the recruiter and the hiring manager" className={`${INPUT} h-auto min-h-[80px] resize-y py-2.5 leading-relaxed`} />, 'shown on the position')}
                 </div></FormGroup>
