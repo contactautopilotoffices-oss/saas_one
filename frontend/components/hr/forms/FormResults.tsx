@@ -1,6 +1,6 @@
 'use client';
 import { Sparkles } from 'lucide-react';
-import { followUpKey, optionsFor, PAGE_SIZE, type Detail } from '@/backend/lib/hr-forms/schema';
+import { EMAIL_KEY, followUpKey, optionsFor, PAGE_SIZE, scoreOf, settingsOf, type Detail } from '@/backend/lib/hr-forms/schema';
 import { button, card, muted, primary } from './styles';
 
 export function FormSummary({ data }: { data: Detail }) {
@@ -22,12 +22,13 @@ export function FormSummary({ data }: { data: Detail }) {
   </section>;
 }
 
-export default function FormResults({ data, page, setPage, onAnalyse, busy }: {
-  data: Detail; page: number; setPage: (page: number) => void; onAnalyse: () => void; busy: boolean;
+export default function FormResults({ data, page, setPage, onAnalyse, busy, part }: {
+  data: Detail; page: number; setPage: (page: number) => void; onAnalyse: () => void; busy: boolean; part: 'summary' | 'individual';
 }) {
   const { form, responses } = data;
   const overview = form.overview;
-  return <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,30%)]">
+  const quiz = settingsOf(form).quiz;
+  if (part === 'summary') return <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(240px,34%)]">
     <div className="min-w-0 space-y-4">
       <section className={card + ' space-y-4 p-5'}>
         <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="flex items-center gap-2 font-bold"><Sparkles size={18} className="text-[#587e85]" />AI overview</h2>
@@ -44,11 +45,16 @@ export default function FormResults({ data, page, setPage, onAnalyse, busy }: {
             </blockquote>)}</details>)}
         </> : <p className={muted}>{form.response_count ? 'Summarize patterns and review the comments behind each theme.' : 'Analysis becomes available after the first response.'}</p>}
       </section>
+    </div><FormSummary data={data} />
+  </div>;
+  return <div className="min-w-0 space-y-4">
       <section className={card + ' space-y-3 p-5'}>
         <h2 className="font-bold">Individual responses</h2>
         {!responses.length && <p className={muted}>No responses on this page.</p>}
         {responses.map(r => <details key={r.number} className="rounded-xl border border-border p-4">
-          <summary className="cursor-pointer text-sm font-bold">Response {r.number} <span className="ml-2 font-normal text-text-secondary">{new Date(r.submitted_at).toLocaleString()}</span></summary>
+          <summary className="cursor-pointer text-sm font-bold">Response {r.number} <span className="ml-2 font-normal text-text-secondary">{new Date(r.submitted_at).toLocaleString()}</span>
+            {quiz && (() => { const s = scoreOf(r.questions, r.answers); return s ? <span className="ml-2 rounded-full bg-[#587e85]/10 px-2 py-0.5 font-semibold">{s.score} / {s.total}</span> : null; })()}</summary>
+          {typeof r.answers[EMAIL_KEY] === 'string' && <p className={muted + ' mt-3'}>Email: <span className="text-text-primary">{r.answers[EMAIL_KEY] as string}</span></p>}
           <dl className="mt-4 space-y-3">{r.questions.map(q => <div key={q.id}>
             <dt className={muted}>{q.label}</dt><dd className="whitespace-pre-wrap break-words">{Array.isArray(r.answers[q.id]) ? (r.answers[q.id] as string[]).join(', ') : r.answers[q.id] || 'No answer'}</dd>
             {typeof r.answers[followUpKey(q.id)] === 'string' && <dd className="mt-1 border-l-2 border-[#587e85] pl-3">
@@ -62,6 +68,5 @@ export default function FormResults({ data, page, setPage, onAnalyse, busy }: {
           <button className={button} disabled={(page + 1) * PAGE_SIZE >= form.response_count || busy} onClick={() => setPage(page + 1)}>Next</button>
         </div>}
       </section>
-    </div><FormSummary data={data} />
   </div>;
 }

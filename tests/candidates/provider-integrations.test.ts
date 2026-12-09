@@ -19,7 +19,7 @@ it('binds one-use OAuth to its user and org, encrypts refresh tokens, and refuse
  assert.equal(auth.searchParams.get('redirect_uri'),'https://app.test/api/candidates/providers/callback');assert.match(scopes('zoho_calendar'),/event.ALL/);
  let exchanges=0;const send=async()=>{exchanges++;return Response.json({access_token:'access',refresh_token:'private-refresh'});};
  await assert.rejects(finishProvider(client,other,state,'code',send),/expired|already/);assert.equal(exchanges,0);
- assert.equal(await finishProvider(client,user,state,'code',send),org);await assert.rejects(finishProvider(client,user,state,'code',send),/expired|already/);
+ assert.equal((await finishProvider(client,user,state,'code',send)).orgId,org);await assert.rejects(finishProvider(client,user,state,'code',send),/expired|already/);
  const rows=(await db.query<{refresh_token_enc:string}>('select refresh_token_enc from recruitment_provider_connections')).rows;assert.notEqual(rows[0].refresh_token_enc,'private-refresh');
  const g=await providerGrant(client,org,'google_calendar',send);assert.equal(g.headers.Authorization,'Bearer access');await assert.rejects(providerGrant(client,other,'google_calendar',send),/Connect/);
  await db.query("update recruitment_provider_connections set calendar_id='primary'");
