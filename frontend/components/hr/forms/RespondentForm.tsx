@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import Image from 'next/image';
-import { optionsFor, validateAnswers, type Answers, type Definition, type PublicForm } from '@/backend/lib/hr-forms/schema';
+import { answerLimit, followUpKey, followUpLimit, hasFollowUp, optionsFor, validateAnswers, type Answers, type Definition, type PublicForm } from '@/backend/lib/hr-forms/schema';
 import { card, field, primary } from './styles';
 import { formRequest } from './request';
 
@@ -56,13 +56,21 @@ export function RespondentForm({ form, onSubmit }: { form: Definition; onSubmit?
           </p>}
         </fieldset> : <label className="block">
           <span className="mb-3 block break-words font-semibold">{label}</span>
-          {q.kind === 'paragraph' ? <textarea required={q.required} disabled={busy} rows={4} maxLength={4000}
+          {q.kind === 'paragraph' ? <textarea required={q.required} disabled={busy} rows={4} maxLength={answerLimit(q)}
             className={field} value={text} onChange={e => change(q.id, e.target.value)} />
             : q.kind === 'dropdown' ? <select required={q.required} disabled={busy} className={field}
               value={text} onChange={e => change(q.id, e.target.value)}><option value="">Choose an option</option>
               {q.options.map(o => <option key={o}>{o}</option>)}</select>
-            : <input required={q.required} disabled={busy} type={q.kind === 'date' ? 'date' : 'text'} maxLength={500}
+            : <input required={q.required} disabled={busy} type={q.kind === 'date' ? 'date' : 'text'} maxLength={q.kind === 'date' ? undefined : answerLimit(q)}
               className={field} value={text} onChange={e => change(q.id, e.target.value)} />}
+          {(q.kind === 'short' || q.kind === 'paragraph') && <span className="mt-1 block text-right text-xs text-text-secondary">{text.length} / {answerLimit(q)}</span>}
+        </label>}
+        {hasFollowUp(q) && <label className="mt-4 block space-y-2 rounded-xl bg-[#587e85]/5 p-3">
+          <span className="block break-words text-sm font-semibold">{q.followUpPrompt} <span className="font-normal text-text-secondary">(optional)</span></span>
+          <textarea disabled={busy} rows={2} maxLength={followUpLimit(q)} className={field} placeholder="Type here if you like"
+            value={typeof answers[followUpKey(q.id)] === 'string' ? answers[followUpKey(q.id)] as string : ''}
+            onChange={e => change(followUpKey(q.id), e.target.value)} />
+          <span className="block text-right text-xs text-text-secondary">{(typeof answers[followUpKey(q.id)] === 'string' ? (answers[followUpKey(q.id)] as string).length : 0)} / {followUpLimit(q)}</span>
         </label>}
       </div>;
     })}
