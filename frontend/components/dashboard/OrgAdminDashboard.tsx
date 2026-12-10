@@ -371,23 +371,25 @@ const OrgAdminDashboard = () => {
 
     // Property selector pill + dropdown — shared between the per-tab header and the
     // Dashboard/Overview header, so both scope the same way and never drift apart.
-    const renderPropertySelector = () => properties.length > 0 && (
-        <div className="hidden lg:block relative">
+    const renderPropertySelector = (className = '') => properties.length > 0 && (
+        <div className={`relative min-w-0 ${className}`}>
             <button
+                type="button"
+                aria-expanded={isSelectorOpen}
                 onClick={() => setIsSelectorOpen(!isSelectorOpen)}
-                className="flex items-center gap-3 bg-surface-elevated border border-border rounded-xl px-4 py-2.5 hover:border-primary transition-all group min-w-[200px]"
+                className="group flex min-h-11 w-full items-center gap-3 rounded-xl border border-border bg-surface-elevated px-4 py-2.5 transition-all hover:border-primary lg:w-auto lg:min-w-[200px]"
             >
-                <div className="w-6 h-6 rounded-lg bg-background flex items-center justify-center overflow-hidden">
+                <div className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-background">
                     {activeProperty && activeProperty.image_url ? (
                         <img src={activeProperty.image_url} alt="" className="w-full h-full object-cover" />
                     ) : (
                         <Building2 className="w-3.5 h-3.5 text-text-tertiary" />
                     )}
                 </div>
-                <span className="text-sm font-body font-medium text-text-primary flex-1 text-left">
+                <span className="min-w-0 flex-1 truncate text-left font-body text-sm font-medium text-text-primary">
                     {selectedPropertyId === 'all' ? 'All Properties' : activeProperty?.name}
                 </span>
-                <ChevronDown className={`w-4 h-4 text-text-tertiary transition-transform ${isSelectorOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`h-4 w-4 shrink-0 text-text-tertiary transition-transform ${isSelectorOpen ? 'rotate-180' : ''}`} />
             </button>
 
             <AnimatePresence>
@@ -401,7 +403,7 @@ const OrgAdminDashboard = () => {
                             initial={{ opacity: 0, y: 10, scale: 0.95 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
                             exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                            className="absolute right-0 mt-2 w-80 bg-surface-elevated rounded-2xl shadow-2xl border border-border z-[70] overflow-hidden"
+                            className="absolute right-0 z-[70] mt-2 w-80 max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-border bg-surface-elevated shadow-2xl"
                         >
                             {/* Search Header */}
                             <div className="p-3 bg-surface-elevated border-b border-border space-y-2">
@@ -1093,7 +1095,7 @@ const OrgAdminDashboard = () => {
                     )}
                     subtitle={showCommandCenter || dashboardContent !== undefined ? undefined : <span className="hidden md:inline">Manage your organization&apos;s resources.</span>}
                     onOpenMenu={() => setSidebarOpen(true)}
-                    property={showCommandCenter || dashboardContent !== undefined ? undefined : (renderPropertySelector() || undefined)}
+                    property={showCommandCenter || dashboardContent !== undefined ? undefined : renderPropertySelector(activeTab === 'requests' ? 'hidden lg:block' : '')}
                     actions={activeTab === 'requests' ? (
                         <>
                             {/* Owner 2026-11-15: New button beside the "Requests" heading on phones */}
@@ -1122,7 +1124,7 @@ const OrgAdminDashboard = () => {
                 the same selectedPropertyId via the propertyId prop. */}
             {showCommandCenter ? (
                 <>
-                    <div className="flex items-center justify-between gap-4 mb-6">
+                    <div className="mb-4 flex flex-col gap-2 sm:mb-6 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <div>
                             <h1 className="text-2xl md:text-3xl font-display font-semibold text-text-primary tracking-tight">Dashboard</h1>
                             <p className="hidden md:block text-text-tertiary text-xs font-body font-medium mt-1">

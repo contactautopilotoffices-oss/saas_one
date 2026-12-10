@@ -531,11 +531,13 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
                         /* Property Selector Dropdown */
                         <div className="relative">
                             <button
+                                type="button"
+                                aria-expanded={assignedProperties.length > 1 ? showPropDropdown : undefined}
                                 onClick={() => setShowPropDropdown(v => !v)}
                                 className="flex items-center gap-2 px-3.5 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-black text-slate-800 hover:bg-slate-50 transition-all shadow-xs"
                             >
                                 <Building2 className="w-4 h-4 text-primary" />
-                                <span className="max-w-[160px] truncate">
+                                <span className="min-w-0 flex-1 truncate text-left lg:max-w-[160px]">
                                     {assignedProperties.find(p => p.id === propertyId)?.name || property?.name || 'Select Property'}
                                 </span>
                                 {assignedProperties.length > 1 && (

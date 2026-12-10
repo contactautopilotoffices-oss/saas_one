@@ -2,10 +2,11 @@
 
 import React from 'react';
 import dynamic from 'next/dynamic';
-import { Activity, Building2, ChevronDown, LayoutDashboard, Plus, Ticket } from 'lucide-react';
+import { Activity, LayoutDashboard, Plus, Ticket } from 'lucide-react';
 import AgentPulse from '@/frontend/components/agents/AgentPulse';
 import TabLoading from '@/frontend/components/dashboard/TabLoading';
 import TicketsView from '@/frontend/components/dashboard/TicketsView';
+import RequestsPropertyPicker from './RequestsPropertyPicker';
 
 /**
  * The Requests tab shared by the Super Admin console (OrgAdminDashboard) and the Tech console (TechDashboard)
@@ -143,18 +144,8 @@ export default function RequestsWorkspace({
                 <div className="px-3 lg:px-0">
                     {/* Below `lg` the property choice gets its own full-width row (the header has no room for it on a phone). */}
                     {properties.length > 0 && (
-                        <div className="relative mb-2.5 lg:hidden">
-                            <Building2 className="pointer-events-none absolute left-3 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-gray-500" aria-hidden="true" />
-                            <select
-                                aria-label="Property"
-                                value={selectedPropertyId}
-                                onChange={(e) => onPropertyChange(e.target.value)}
-                                className="h-11 w-full appearance-none truncate rounded-[12px] border border-gray-300 bg-white pl-10 pr-10 text-[15px] font-semibold text-gray-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
-                            >
-                                <option value="all">All properties</option>
-                                {properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                            </select>
-                            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-[18px] w-[18px] -translate-y-1/2 text-gray-500" aria-hidden="true" />
+                        <div className="mb-2.5 lg:hidden">
+                            <RequestsPropertyPicker properties={properties} selectedId={selectedPropertyId} onChange={onPropertyChange} />
                         </div>
                     )}
                     <TicketsView
