@@ -12,7 +12,7 @@ Always start by reading the closest existing analogue and matching it — the re
 - Widgets: `frontend/components/dashboard/widgets/`
 - Role dashboards: `frontend/components/dashboard/*Dashboard.tsx`, and `UnifiedDashboard.tsx` for composition
 - Workspaces: `frontend/components/layout/AccountsWorkspace.tsx`
-- Contracts: `COMPONENT_CONTRACT.md` and `TICKET_CARD_CONTRACT.md` at the repo root — read these before creating a new card or widget type
+- Contracts: `docs/COMPONENT_CONTRACT.md` and `docs/TICKET_CARD_CONTRACT.md` — read these before creating a new card or widget type
 
 Rules for this codebase:
 - Routes are org-scoped: the `[orgId]` param is real and must flow into every query. Never fetch across orgs.

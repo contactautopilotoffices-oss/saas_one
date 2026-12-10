@@ -7,7 +7,7 @@ import { requireMasterAdmin, isCouncilAccessError } from '@/backend/lib/council/
  * Closing the loop. 'done' with an outcome_note is what makes impact measurable rather
  * than asserted; 'dismissed' with a reason is the false-positive record, kept
  * deliberately because a council whose wrong findings quietly vanish cannot be evaluated
- * (EVAL.md REQ-04 asks for an honest false-positive count).
+ * (docs/EVAL.md REQ-04 asks for an honest false-positive count).
  */
 
 export const dynamic = 'force-dynamic';

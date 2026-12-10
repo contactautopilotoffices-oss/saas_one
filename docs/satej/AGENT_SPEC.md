@@ -70,7 +70,7 @@ a fixed rulebook, and sends the ranked shortlist to the purchase team on WhatsAp
 
 1. Apply `supabase/migrations/20260928000001_satej_vendor_discovery.sql` (applied 2026-10-03) and `supabase/migrations/20261003000001_satej_chat.sql` (the chat panel).
 2. In Vercel, add `SATEJ_BOLNA_AGENT_ID`, `SATEJ_BOLNA_WEBHOOK_TOKEN` and `SATEJ_ELEVENLABS_AGENT_ID` (same values as the local `.env`), and `ELEVENLABS_API_KEY` if it is not there; and check that `EXA`, `BOLNA_API_KEY`, `COUNCIL_PROVIDER` / `COUNCIL_BASE_URL` / `COUNCIL_API_KEY` / `COUNCIL_MODEL`, `AISENSY_API_KEY` and `CRON_SECRET` are set there too (they are in the local `.env`; Vercel was not checked).
-3. In AiSensy, create the two templates in `WHATSAPP_META_TEMPLATES.md` (section "Meera") and wait for Meta approval.
+3. In AiSensy, create the two templates in `docs/WHATSAPP_META_TEMPLATES.md` (section "Meera") and wait for Meta approval.
 4. Deploy. The Meera worker cron (every minute) comes with `vercel.json`.
 5. Open Vendor Discovery (Meera): the setup line must say **Ready**. Anything else names what is missing.
 6. First real run: 3 vendors, approve the list by hand, listen to every recording.

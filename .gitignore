@@ -104,3 +104,73 @@ PROJECT_PERFORMANCE_AUDIT_2026-10-11.md
 VERCEL_BUILD_AUDIT_2026-10-12.md
 # HR resume samples (personal data; never committed)
 /resumes/
+
+# Root-level scratch scripts and agent notes
+/check_*
+/fix_*
+/add_*
+/test_*
+/tmp_*
+/debug_*
+/fetch_*
+/inject_*
+/update_*
+/walkthrough*.md
+/implementation_plan*.md
+/task.md
+/task_user_delete.md
+/a.py
+/apply.js
+/cleanup_ui.js
+/finalize_sop_ui.js
+/list_roles.ts
+/run_water_sql.js
+/sc.ts
+/sc2.ts
+
+# Generated reports, logs, and local inputs
+/*.log
+/*_lint*.txt
+/lint_output*.txt
+/check_output*.txt
+/audit.json
+/audit_output.txt
+/debug_output.txt
+/lint_errors.json
+/output.json
+/roles.json
+/tunnel.txt
+/run-3005.bat
+/test-image.jpg
+/scripts/.wiki-run.tmp.mjs
+/scripts/scratch_check_*
+/scripts/find-the-9-json.js
+/scripts/find-the-9.js
+/scripts/find-today.js
+/scripts/list_props_temp.js
+/scripts/june26_analysis_report.json
+/scripts/june26_final_verification.json
+
+# Local exports and retired root SQL files
+/AI Agents Handbook .pdf
+/Autopilot Offices - Performance Marketing Review (1).pdf
+/Lead_Qualification_Standard.pdf
+/Autopilot Logo Animation.html
+/Architectural_Security_Report.html
+/Errors before go live.txt
+/QA_CHECKLIST_PHASES_0-3.txt
+/APPLY_PAYMENT_TRACKER.sql
+/procurement_schema.sql
+/sql/procurement_tables_fix.sql
+
+# Local agent worktrees, scratch, and generated media
+/.claude/plans/
+/.claude/tmp/
+/.claude/worktrees/
+/.worktrees/
+/brain/
+/Claude outputs/
+/evals/
+/knowledge/
+/output/
+/sample_images/
