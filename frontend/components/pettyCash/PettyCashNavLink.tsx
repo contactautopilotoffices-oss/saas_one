@@ -40,7 +40,9 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     };
 
     const reimbHref = `/${org}/reimbursements${inCrm ? '?from=crm' : ''}`;
-    const reimbursementsTab = !!pathname?.endsWith('/dashboard') && !inCrm;
+    // Only /dashboard and /<org>/dashboard swap the screen in place (app/(dashboard)/layout.tsx wraps them in PettyCashShell).
+    // Consoles under /property/<id>/… have no such layout, so there the link opens /<org>/reimbursements instead.
+    const reimbursementsTab = !!pathname && /^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/') && !inCrm;
     const reimbActive = !!pathname && (/\/reimbursements(\/|$)/.test(pathname) ||
         (reimbursementsTab && searchParams?.get('tab') === 'reimbursements'));
 

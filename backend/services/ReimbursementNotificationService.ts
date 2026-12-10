@@ -12,13 +12,21 @@ import { claimRef, renderReimbEmail, type ReimbVariables } from '@/frontend/lib/
 
 export type ReimbursementPayload = {
     claim_id: string; organization_id: string; month: string; status: string;
+    property_id?: string | null;
     requester_id: string; requester_name?: string; manager_id?: string | null; manager_name?: string;
     expense_count?: number; total_amount?: string; rejection_reason?: string | null; occurred_at?: string;
+    /** Everyone on the step the claim is waiting on (configurable approval flows). */
+    approver_ids?: string[] | null; step_name?: string | null; step_number?: number | null;
 };
+
+/** Approvers to notify: every person on the waiting step, else the single manager on older events. */
+export const approverIdsOf = (p: ReimbursementPayload): string[] =>
+    [...new Set((Array.isArray(p.approver_ids) && p.approver_ids.length ? p.approver_ids : [p.manager_id]).filter((id): id is string => typeof id === 'string' && id.length > 0))];
 
 type Rule = {
     enabled?: boolean; channels?: { email?: boolean; push?: boolean; whatsapp?: boolean };
     roles?: string[]; user_ids?: string[]; notify_requester?: boolean; notify_approver?: boolean;
+    property_overrides?: Record<string, Rule>;
 };
 
 export const REIMBURSEMENT_FEATURES: Record<string, string> = {
@@ -26,6 +34,8 @@ export const REIMBURSEMENT_FEATURES: Record<string, string> = {
     REIMBURSEMENT_CLAIM_APPROVED: 'reimbursement_claim_approved',
     REIMBURSEMENT_CLAIM_REJECTED: 'reimbursement_claim_rejected',
     REIMBURSEMENT_CLAIM_PAID: 'reimbursement_claim_paid',
+    REIMBURSEMENT_CLAIM_EVIDENCE_REQUESTED: 'reimbursement_claim_evidence_requested',
+    REIMBURSEMENT_CLAIM_EVIDENCE_PROVIDED: 'reimbursement_claim_evidence_provided',
 };
 
 /** Same defaults as the settings screen shows before an admin saves the matrix. */
@@ -34,6 +44,8 @@ const DEFAULT_RULES: Record<string, Rule> = {
     reimbursement_claim_approved: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
     reimbursement_claim_rejected: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
     reimbursement_claim_paid: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
+    reimbursement_claim_evidence_requested: { channels: { email: true, push: true, whatsapp: false }, notify_approver: false, notify_requester: true },
+    reimbursement_claim_evidence_provided: { channels: { email: true, push: true, whatsapp: false }, notify_approver: true, notify_requester: false },
 };
 
 const inr = (amount?: string) => `₹${Number(amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -50,13 +62,18 @@ export function reimbursementText(feature: string, p: ReimbursementPayload) {
     const count = `${p.expense_count ?? 0} ${p.expense_count === 1 ? 'expense' : 'expenses'}`;
     const employee = p.requester_name || 'An employee';
     const manager = p.manager_name || 'the manager';
+    const step = p.step_name && (p.step_number ?? 1) > 1 ? ` It is now at step ${p.step_number}: ${p.step_name}.` : '';
     switch (feature) {
         case 'reimbursement_claim_submitted':
-            return { title: 'Reimbursement claim to review', message: `${employee} submitted a ${month} claim of ${total} (${count}) for approval by ${manager}.` };
+            return { title: 'Reimbursement claim to review', message: `${employee} submitted a ${month} claim of ${total} (${count}) for approval${p.step_name ? ` (${p.step_name})` : ` by ${manager}`}.${step}` };
         case 'reimbursement_claim_approved':
             return { title: 'Reimbursement claim approved', message: `${manager} approved ${employee}'s ${month} claim of ${total}. It is ready for payment.` };
         case 'reimbursement_claim_rejected':
             return { title: 'Reimbursement claim rejected', message: `${manager} rejected ${employee}'s ${month} claim of ${total}. Reason: ${p.rejection_reason || 'not given'}.` };
+        case 'reimbursement_claim_evidence_requested':
+            return { title: 'Supporting documents requested', message: `Open claim ${reimbursementRef(p)} to see what your approver needs for ${count}.` };
+        case 'reimbursement_claim_evidence_provided':
+            return { title: 'Supporting documents uploaded', message: `${employee} uploaded documents for ${count} in claim ${reimbursementRef(p)}.` };
         default:
             return { title: 'Reimbursement claim paid', message: `${employee}'s ${month} claim of ${total} has been marked paid.` };
     }
@@ -97,15 +114,17 @@ export function reimbursementVariables(feature: string, p: ReimbursementPayload,
     };
 }
 
-async function loadRule(organizationId: string, feature: string): Promise<Rule> {
+async function loadRule(organizationId: string, feature: string, propertyId?: string | null): Promise<Rule> {
     const { data, error } = await supabaseAdmin.from('organization_settings')
         .select('notification_matrix').eq('organization_id', organizationId).maybeSingle();
     if (error) throw error;
-    return (data?.notification_matrix as Record<string, Record<string, Rule>> | null)?.reimbursements?.[feature] ?? DEFAULT_RULES[feature];
+    const rule = (data?.notification_matrix as Record<string, Record<string, Rule>> | null)?.reimbursements?.[feature] ?? DEFAULT_RULES[feature];
+    const override = propertyId ? rule.property_overrides?.[propertyId] : undefined;
+    return override ? { ...rule, ...override, channels: { ...rule.channels, ...override.channels } } : rule;
 }
 
 export const ReimbursementNotificationService = {
-    async dispatch(event: { event_type: string; payload: ReimbursementPayload }) {
+    async dispatch(event: { id?: string; event_type: string; payload: ReimbursementPayload }) {
         const feature = REIMBURSEMENT_FEATURES[event.event_type];
         const p = event.payload;
         if (!feature || !p?.organization_id || !p.requester_id) return;
@@ -113,17 +132,17 @@ export const ReimbursementNotificationService = {
         const deepLink = reimbursementDeepLink(p);
 
         // Push + in-app
-        const rule = await loadRule(p.organization_id, feature);
+        const rule = await loadRule(p.organization_id, feature, p.property_id);
         if (rule && rule.enabled !== false && rule.channels?.push === true) {
             const { NotificationService } = await import('@/backend/services/NotificationService');
             const ids = new Set(await NotificationService.resolveMatrixRecipientIds({
-                organizationId: p.organization_id, roles: rule.roles, userIds: rule.user_ids,
+                organizationId: p.organization_id, propertyId: p.property_id, roles: rule.roles, userIds: rule.user_ids,
             }));
             if (rule.notify_requester) ids.add(p.requester_id);
-            if (rule.notify_approver && p.manager_id) ids.add(p.manager_id);
+            if (rule.notify_approver) approverIdsOf(p).forEach(id => ids.add(id));
             for (const userId of ids) {
                 await NotificationService.send({
-                    userId, organizationId: p.organization_id, type: event.event_type,
+                    userId, organizationId: p.organization_id, propertyId: p.property_id ?? undefined, type: event.event_type,
                     title: text.title, message: text.message, deepLink,
                     priority: feature === 'reimbursement_claim_submitted' ? 'HIGH' : 'NORMAL',
                 });
@@ -132,12 +151,14 @@ export const ReimbursementNotificationService = {
 
         // Email (EmailRecipientResolver applies the same rule's email channel, roles, users and ticks)
         const { data: people } = await supabaseAdmin.from('users').select('id, email')
-            .in('id', [p.requester_id, p.manager_id].filter(Boolean) as string[]);
+            .in('id', [p.requester_id, ...approverIdsOf(p)]);
         const emailOf = (id?: string | null) => people?.find(person => person.id === id)?.email || null;
+        const approverEmails = approverIdsOf(p).map(emailOf).filter((email): email is string => Boolean(email));
         const emails = await EmailRecipientResolver.resolveRecipients({
             organizationId: p.organization_id,
+            propertyId: p.property_id ?? undefined,
             featureKey: feature,
-            contextualRecipients: { requesterEmail: emailOf(p.requester_id), approverEmail: emailOf(p.manager_id) },
+            contextualRecipients: { requesterEmail: emailOf(p.requester_id), approverEmail: approverEmails[0] ?? null, approverEmails },
         });
         if (!emails.enabled || !emails.emails.length) return;
         const [{ data: settings }, { data: named }] = await Promise.all([
@@ -148,7 +169,7 @@ export const ReimbursementNotificationService = {
         for (const email of emails.emails) {
             const name = named?.find(user => user.email?.toLowerCase() === email.toLowerCase())?.full_name;
             const { subject, html } = renderReimbEmail(feature, reimbursementVariables(feature, p, name), custom);
-            await EmailService.sendEmail({ to: email, subject, html });
+            await EmailService.sendEmail({ to: email, subject, html, dedupeId: event.id });
         }
     },
 };

@@ -1,4 +1,6 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../frontend";
 
 /* Meeting overlays can open inside Recruitment without changing the URL. */
 body:has([data-meeting-surface]) [data-hr-policy-bot] { display: none; }
@@ -1890,7 +1892,7 @@ body:has([data-meeting-surface]) [data-hr-policy-bot] { display: none; }
   }
   .w-led[data-sev='ok'] { display: none; }
 
-  /* Label discipline (design.md / monopo): chrome whispers at 10.5px with
+  /* Label discipline (docs/design.md / monopo): chrome whispers at 10.5px with
      wide tracking; it never competes with the numbers. */
   .w-title {
     font-family: var(--font-display), sans-serif;

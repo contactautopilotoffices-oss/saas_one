@@ -9,10 +9,8 @@ export const metadata: Metadata = {
 
 export default function ReimbursementsPage() {
     return (
-        <div className="p-4 sm:p-6 lg:p-8">
-            <Suspense fallback={<p role="status">Loading reimbursements…</p>}>
-                <ReimbursementsDashboard />
-            </Suspense>
-        </div>
+        <Suspense fallback={<p role="status" className="p-4 sm:px-6 lg:px-8">Loading reimbursements…</p>}>
+            <ReimbursementsDashboard />
+        </Suspense>
     );
 }

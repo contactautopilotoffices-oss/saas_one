@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
+import { claimScope } from '@/backend/lib/reimbursements/visibility';
 
 const SELECT_COLS = `
     id, organization_id, property_id, requester_id, title, category, amount,
@@ -14,6 +15,8 @@ const SELECT_COLS = `
 export async function GET(request: NextRequest) {
     const access = await resolvePettyCashAccess(request, readOrgId(request));
     if (isPettyCashAccessError(access)) return access;
+    const scope = await claimScope(access);
+    if (scope instanceof NextResponse) return scope;
 
     const tab = request.nextUrl.searchParams.get('tab') || 'mine';
     const canReview = access.isAdmin || access.canApprove;
@@ -26,10 +29,8 @@ export async function GET(request: NextRequest) {
         .order('created_at', { ascending: false })
         .limit(100);
 
-    if (tab === 'team' && (canReview || canDisburse)) {
-        if (!access.isAdmin && access.propertyIds.length > 0) {
-            query = query.or(`property_id.in.(${access.propertyIds.join(',')}),property_id.is.null`);
-        }
+    if (tab === 'team') {
+        if (scope === 'assigned') query = query.eq('reviewed_by', access.user.id);
     } else {
         query = query.eq('requester_id', access.user.id);
     }
@@ -60,6 +61,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
         reimbursements: rows || [],
         properties: properties || [],
-        capabilities: { canReview, canDisburse },
+        capabilities: { canReview, canDisburse, canViewTeam: scope === 'all' || canReview || canDisburse },
     });
 }

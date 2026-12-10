@@ -67,6 +67,7 @@ test('a saved draft restores its expenses and private bill, then the assigned ma
     const { GET, POST, PATCH } = loadTs('app/api/reimbursements/monthly/route.ts', {
         '@/backend/lib/supabase/admin': { supabaseAdmin: createClient('https://db.example.test', 'unused', { global: { fetch: async (input, init) => {
             const url = new URL(input);
+            if (url.pathname.endsWith('/reimbursement_claim_visibility')) return Response.json([]);
             if (url.pathname.endsWith('/employee_profiles')) return Response.json([employee]);
             if (url.pathname.endsWith('/properties')) return Response.json([{ id: property, name: 'Test Site' }]);
             if (url.pathname.endsWith('/petty_cash_uploads')) {
@@ -99,7 +100,7 @@ test('a saved draft restores its expenses and private bill, then the assigned ma
             readOrgId: () => org,
             isPettyCashAccessError: value => value instanceof NextResponse,
             resolvePettyCashAccess: async request => ({ user: { id: request.headers.get('actor') }, organizationId: org,
-                isAdmin: false, canDisburse: request.headers.get('actor') === finance, propertyIds: [property] }),
+                isAdmin: false, canDisburse: request.headers.get('actor') === finance, propertyIds: [property], roles: [] }),
             resolvePettyCashAccessForUser: async () => ({ roles: ['staff'] }),
         },
     });

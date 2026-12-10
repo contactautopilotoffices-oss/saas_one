@@ -50,16 +50,74 @@ export const sheetSchema = z.object({
     }
 });
 
-export const decisionSchema = z.object({
+const claimAction = z.object({
     id: z.string().uuid(),
-    action: z.enum(['approve', 'reject', 'mark_paid']),
     revision,
-    rejection_reason: z.string().trim().max(1000).optional(),
 });
+const requestEvidence = z.object({ action: z.literal('request_evidence'), expenses: z.array(z.object({
+    expense_index: z.number().int().min(0).max(499), note: z.string().trim().max(1000).default(''),
+})).min(1).max(500) });
+const provideEvidence = z.object({ action: z.literal('provide_evidence'), uploads: z.array(z.object({
+    request_id: z.string().uuid(), bill_upload_id: z.string().uuid(),
+})).min(1).max(500) });
+export const decisionSchema = z.discriminatedUnion('action', [
+    claimAction.extend({ action: z.enum(['approve', 'reject', 'mark_paid']), rejection_reason: z.string().trim().max(1000).optional() }),
+    claimAction.extend(requestEvidence.shape),
+    claimAction.extend(provideEvidence.shape),
+]);
+
+export type EvidenceChange = z.infer<typeof requestEvidence> | z.infer<typeof provideEvidence>;
+export type ExpenseEvidenceRequest = {
+    id: string; expense_index: number; note: string; requested_by: string; requested_at: string;
+    response?: { bill_upload_id: string; bill_file_name: string; uploaded_at: string };
+};
 
 export type Expense = z.infer<typeof expenseSchema> & { bill_file_name?: string };
 export type PropertyOption = { id: string; name: string; code?: string | null };
 export type ManagerOption = { id: string; full_name: string; is_default?: boolean };
+export type Person = { id: string; full_name: string };
+export type StepType = 'manager' | 'people';
+
+/** One step of an approval flow as an admin configures it. */
+export const flowStepSchema = z.object({
+    id: z.string().trim().min(1).max(64),
+    name: z.string().trim().min(1, 'Give every step a name').max(60),
+    type: z.enum(['manager', 'people']),
+    user_ids: z.array(z.string().uuid()).max(25),
+}).superRefine((step, ctx) => {
+    if (step.type === 'people' && step.user_ids.length === 0) {
+        ctx.addIssue({ code: 'custom', path: ['user_ids'], message: `Add at least one person to "${step.name}"` });
+    }
+});
+export const flowSchema = z.object({
+    property_id: z.string().uuid().nullable(),
+    steps: z.array(flowStepSchema).min(1, 'Add at least one approval step').max(10, 'A flow can have up to 10 steps'),
+    payer_ids: z.array(z.string().uuid()).max(25),
+});
+export type FlowStep = z.infer<typeof flowStepSchema>;
+export type Flow = z.infer<typeof flowSchema> & { updated_at?: string | null };
+
+/** A step frozen on a claim when it is submitted, with who acted on it. */
+export type ClaimStep = {
+    name: string;
+    type: StepType;
+    approver_ids: string[];
+    status: 'waiting' | 'pending' | 'approved' | 'rejected';
+    acted_by?: string | null;
+    acted_at?: string | null;
+    remarks?: string | null;
+    approvers?: Person[];
+    acted_by_name?: string | null;
+};
+
+/** Where a new claim will go, shown to the employee before they submit. */
+export type RoutePreview = {
+    property: { id: string; name: string } | null;
+    source: 'property' | 'default' | 'builtin';
+    steps: { name: string; type: StepType; people: Person[] }[];
+    payers: Person[];
+};
+
 export type Claim = {
     id: string;
     month: string;
@@ -68,7 +126,17 @@ export type Claim = {
     revision: number;
     status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'paid';
     expenses: Expense[];
+    expense_evidence_requests?: ExpenseEvidenceRequest[];
     rejection_reason: string | null;
+    property_id?: string | null;
+    approval_steps?: ClaimStep[];
+    current_step?: number;
+    payer_ids?: string[];
+    submitted_at?: string | null;
+    paid_at?: string | null;
     requester?: { full_name: string | null } | null;
     manager?: { full_name: string | null } | null;
+    paid_by_user?: { full_name: string | null } | null;
+    property?: { name: string | null } | null;
+    payers?: Person[];
 };
