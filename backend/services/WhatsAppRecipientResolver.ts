@@ -60,6 +60,8 @@ export interface ResolveWhatsAppRecipientsOptions {
         assigneeId?: string | null;
         requesterId?: string | null;
         approverId?: string | null;
+        /** Several approvers at once (e.g. every person on a reimbursement approval step). */
+        approverIds?: string[];
         extraUserIds?: string[];
     };
 }
@@ -331,10 +333,11 @@ export const WhatsAppRecipientResolver = {
 
         // Include contextual users strictly according to each individual flag in the Omnichannel matrix
         if (options.contextualUsers) {
-            const { assigneeId, requesterId, approverId, extraUserIds } = options.contextualUsers;
+            const { assigneeId, requesterId, approverId, approverIds, extraUserIds } = options.contextualUsers;
             if (featureConfig.notify_assignee && assigneeId) recipientIds.add(assigneeId.trim());
             if (featureConfig.notify_requester && requesterId) recipientIds.add(requesterId.trim());
             if (featureConfig.notify_approver && approverId) recipientIds.add(approverId.trim());
+            if (featureConfig.notify_approver) approverIds?.forEach(id => { if (id?.trim()) recipientIds.add(id.trim()); });
             if ((featureConfig.notify_assignee || featureConfig.notify_requester) && extraUserIds) {
                 extraUserIds.forEach(id => { if (id?.trim()) recipientIds.add(id.trim()); });
             }

@@ -12,6 +12,8 @@ export const REIMB_EVENTS = [
     { key: 'reimbursement_claim_approved', name: 'Claim approved' },
     { key: 'reimbursement_claim_rejected', name: 'Claim rejected' },
     { key: 'reimbursement_claim_paid', name: 'Claim paid' },
+    { key: 'reimbursement_claim_evidence_requested', name: 'Expense evidence requested' },
+    { key: 'reimbursement_claim_evidence_provided', name: 'Expense evidence uploaded' },
 ] as const;
 
 /**
@@ -31,6 +33,8 @@ export const REIMB_WHATSAPP_TEMPLATES: Record<string, { campaign_name: string; p
     reimbursement_claim_approved: ACTION_UPDATE,
     reimbursement_claim_rejected: ACTION_UPDATE,
     reimbursement_claim_paid: { campaign_name: 'reimb_paid_v1', params: ['user_name', 'claim_ref', 'total_amount', 'paid_date', 'utr', 'claim_path'] },
+    reimbursement_claim_evidence_requested: { campaign_name: '', params: ['user_name', 'claim_ref', 'expense_count', 'claim_path'] },
+    reimbursement_claim_evidence_provided: { campaign_name: '', params: ['user_name', 'claim_ref', 'expense_count', 'claim_path'] },
 };
 
 export const REIMB_EMAIL_VARIABLES = [
@@ -71,6 +75,16 @@ export const REIMB_EMAIL_TEMPLATES: Record<string, { subject: string; html: stri
         subject: 'Reimbursement paid: {{month}} · {{total_amount}}',
         html: card('#059669', 'Claim paid', 'The {{month}} reimbursement claim of <strong>{{employee_name}}</strong> has been paid.',
             [['Reference', '{{claim_ref}}'], ['Employee', '{{employee_name}}'], ['Month', '{{month}}'], ['Amount paid', '{{total_amount}}'], ['Paid on', '{{paid_date}}'], ['UTR', '{{utr}}']], 'View claim'),
+    },
+    reimbursement_claim_evidence_requested: {
+        subject: 'Supporting documents requested for {{claim_ref}}',
+        html: card('#4f46e5', 'Supporting documents requested', 'Open your reimbursement claim to read the approver’s notes and upload the requested documents.',
+            [['Reference', '{{claim_ref}}'], ['Expenses', '{{expense_count}}']], 'Open claim'),
+    },
+    reimbursement_claim_evidence_provided: {
+        subject: 'Supporting documents uploaded for {{claim_ref}}',
+        html: card('#0284c7', 'Supporting documents uploaded', '<strong>{{employee_name}}</strong> uploaded supporting documents for your review.',
+            [['Reference', '{{claim_ref}}'], ['Expenses', '{{expense_count}}']], 'Review claim'),
     },
 };
 

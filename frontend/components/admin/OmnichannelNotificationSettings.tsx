@@ -712,6 +712,18 @@ const MODULES_META: ModuleMeta[] = [
                 name: 'Claim paid',
                 description: 'Sent when Accounts marks an approved claim paid.',
                 hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_evidence_requested',
+                name: 'Expense evidence requested',
+                description: 'Sent when an approver requests bills or supporting documents for selected expenses.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_evidence_provided',
+                name: 'Expense evidence uploaded',
+                description: 'Sent when the submitter shares the requested documents for review.',
+                hasContextual: { approver: true, requester: true }
             }
         ]
     },
@@ -828,7 +840,9 @@ const DEFAULT_NOTIFICATION_MATRIX: NotificationMatrix = {
         reimbursement_claim_submitted: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false },
         reimbursement_claim_approved: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
         reimbursement_claim_rejected: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
-        reimbursement_claim_paid: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true }
+        reimbursement_claim_paid: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_evidence_requested: { channels: { email: true, whatsapp: false, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_evidence_provided: { channels: { email: true, whatsapp: false, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false }
     },
     facility_requests: {
         facility_request_created: { channels: { email: true, whatsapp: true, push: true }, roles: ['property_admin', 'mst', 'staff', 'soft_service_staff'], user_ids: [], notify_assignee: true },

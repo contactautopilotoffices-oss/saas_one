@@ -1,11 +1,16 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { CheckCircle2, ChevronDown, XCircle, Banknote, Trash2, ExternalLink, Receipt } from 'lucide-react';
+import { Inter } from 'next/font/google';
+import { CheckCircle2, ChevronDown, XCircle, Banknote, Trash2, ExternalLink } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { Button } from '@/frontend/components/ui/button';
 import { Card } from '@/frontend/components/ui/card';
+import { cn } from '@/backend/lib/utils';
 import MonthlyReimbursements, { StatusBadge } from './MonthlyReimbursements';
+import styles from './reimbursements.module.css';
+
+const inter = Inter({ subsets: ['latin'], weight: ['400', '500', '600', '700', '800'], variable: '--font-reimb', display: 'swap' });
 
 interface ReimbursementRow {
     id: string;
@@ -30,14 +35,7 @@ export default function ReimbursementsDashboard({ organizationId }: { organizati
     const { membership } = useAuth();
     const orgId = organizationId || (typeof params?.orgId === 'string' ? params.orgId : '') || membership?.org_id || '';
     return (
-        <div className="space-y-6">
-            <header className="flex items-center gap-3">
-                <span className="grid size-11 shrink-0 place-items-center rounded-[var(--radius-md)] bg-primary/10 text-primary"><Receipt className="size-5" /></span>
-                <div>
-                    <h1 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white">Reimbursements</h1>
-                    <p className="text-sm text-text-secondary">Log monthly expenses with bills and send them to your reporting manager in one claim.</p>
-                </div>
-            </header>
+        <div className={cn(inter.variable, styles.ui, 'min-w-0 space-y-5')}>
             <MonthlyReimbursements key={orgId} orgId={orgId} />
             {orgId && <EarlierClaims key={orgId} orgId={orgId} />}
         </div>
@@ -119,11 +117,11 @@ function EarlierClaims({ orgId }: { orgId: string }) {
     };
 
     return (
-        <details className="enterprise-card group space-y-4 rounded-[var(--radius-lg)] p-4" onToggle={event => setOpen(event.currentTarget.open)}>
+        <details className={cn(styles.panel, 'group space-y-4 px-5 py-4')} onToggle={event => setOpen(event.currentTarget.open)}>
             <summary className="flex cursor-pointer list-none items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
                 <span>
                     <span className="block font-semibold text-text-primary">Earlier individual claims</span>
-                    <span className="block text-xs text-text-secondary">Single-expense claims raised before monthly claims</span>
+                    <span className="mt-1 block text-xs text-text-secondary">Single-expense claims raised before monthly claims</span>
                 </span>
                 <ChevronDown aria-hidden className="size-4 text-text-secondary transition-transform group-open:rotate-180" />
             </summary>
@@ -156,28 +154,28 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                 </Card>
             )}
 
-            <Card className="overflow-hidden">
+            <Card className={cn(styles.panel, "overflow-hidden")}>
                 <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm">
-                        <thead className="bg-surface-elevated border-b border-border text-xs uppercase text-text-secondary">
-                            <tr>
-                                <th className="p-3.5 font-bold">Claim</th>
-                                <th className="p-3.5 font-bold">Property</th>
-                                <th className="p-3.5 font-bold">Requester</th>
-                                <th className="p-3.5 font-bold">Date</th>
-                                <th className="p-3.5 font-bold">Amount</th>
-                                <th className="p-3.5 font-bold">Status</th>
-                                <th className="p-3.5 font-bold text-right">Actions</th>
+                        <thead className="border-b border-[var(--reimb-divider)] bg-surface-elevated text-xs text-[var(--reimb-table-text)]">
+                            <tr className="[&>th]:px-3.5 [&>th]:py-3 [&>th]:font-medium">
+                                <th scope="col">Claim</th>
+                                <th scope="col">Property</th>
+                                <th scope="col">Requester</th>
+                                <th scope="col">Date</th>
+                                <th scope="col">Amount</th>
+                                <th scope="col">Status</th>
+                                <th scope="col" className="text-right">Actions</th>
                             </tr>
                         </thead>
-                        <tbody className="divide-y divide-border">
+                        <tbody className="divide-y divide-[var(--reimb-divider)]">
                             {loading ? (
                                 <tr><td colSpan={7} className="p-8 text-center text-text-secondary">Loading reimbursements…</td></tr>
                             ) : rows.length === 0 ? (
                                 <tr><td colSpan={7} className="p-8 text-center text-text-secondary">No reimbursement claims yet.</td></tr>
                             ) : rows.map(r => (
-                                <tr key={r.id} className="hover:bg-surface-elevated/50">
-                                    <td className="p-3.5">
+                                <tr key={r.id} className="hover:bg-surface-elevated/50 [&>td]:px-3.5 [&>td]:py-4">
+                                    <td>
                                         <div className="font-bold text-text-primary">{r.title}</div>
                                         <div className="text-xs text-text-secondary capitalize">{r.category}{r.description ? ` · ${r.description}` : ''}</div>
                                         {r.receipt_url && (
@@ -186,15 +184,15 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                                             </a>
                                         )}
                                     </td>
-                                    <td className="p-3.5 text-xs text-text-secondary">{r.property?.name || '—'}</td>
-                                    <td className="p-3.5 text-xs font-medium text-text-primary">{r.requester?.full_name || r.requester?.email || '—'}</td>
-                                    <td className="p-3.5 text-xs text-text-secondary whitespace-nowrap">{r.expense_date}</td>
-                                    <td className="p-3.5 font-bold tabular-nums whitespace-nowrap">{inr(r.amount)}</td>
-                                    <td className="p-3.5">
+                                    <td className="text-xs text-text-secondary">{r.property?.name || '—'}</td>
+                                    <td className="text-xs font-medium text-text-primary">{r.requester?.full_name || r.requester?.email || '—'}</td>
+                                    <td className="text-xs text-text-secondary whitespace-nowrap">{r.expense_date}</td>
+                                    <td className="font-semibold tabular-nums whitespace-nowrap">{inr(r.amount)}</td>
+                                    <td>
                                         <StatusBadge status={r.status} />
                                         {r.rejection_reason && <div className="text-[11px] text-rose-600 mt-1">{r.rejection_reason}</div>}
                                     </td>
-                                    <td className="p-3.5 text-right whitespace-nowrap space-x-1.5">
+                                    <td className="text-right whitespace-nowrap space-x-1.5">
                                         {caps.canReview && r.status === 'submitted' && (
                                             <>
                                                 <Button type="button" size="sm" variant="success" disabled={busyId === r.id} onClick={() => handleAction(r.id, 'approve')} className="gap-1">
