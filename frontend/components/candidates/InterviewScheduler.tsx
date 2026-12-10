@@ -61,16 +61,17 @@ function CopyLink({ url }: { url: string }) {
     );
 }
 
-export function ScheduleInterviewForm({ orgId, record, position, member, stages, onCancel, onSaved }: {
-    orgId: string; record: CandidateRecord; position: Position; member: PositionMember; stages: StageDef[];
+export function ScheduleInterviewForm({ orgId, record, position, member, stages, workflowRounds, onCancel, onSaved }: {
+    orgId: string; record: CandidateRecord; position: Position; member: PositionMember; stages: StageDef[]; workflowRounds?: string[];
     onCancel: () => void;
     /** The interview was made (the history and the board refetch). `moved` is the stage's name when they were moved too. */
     onSaved: (moved: string | null) => void;
 }) {
     const { notify, reportError } = useUi();
-    const roundOptions = interviewRoundOptions(position.interviewRounds);
+    const roundOptions = workflowRounds ?? interviewRoundOptions(position.interviewRounds);
     const roundListId = React.useId();
-    const [round,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => defaultInterviewRound(stages, member.stage, position.interviewRounds));
+    const [draftRound,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => defaultInterviewRound(stages, member.stage, position.interviewRounds));
+    const round=workflowRounds && !workflowRounds.includes(draftRound) ? workflowRounds[0]??'' : draftRound;
     const [at,setAt,clearat]=useDraftState(`${orgId}:interview:${member.id}:at`,tomorrowAt11);
     const [mode,setMode,clearmode]=useDraftState<InterviewMode>(`${orgId}:interview:${member.id}:mode`,'online');
     const [venue,setVenue,clearvenue]=useDraftState(`${orgId}:interview:${member.id}:venue`,'');
@@ -168,7 +169,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             <FormGroup step={1} title="When and how">
             <div className="grid gap-2 sm:grid-cols-2">
                 <label className="block"><span className={K_FORM_LABEL}>Round</span>
-                    {position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}>{roundOptions.map(r => <option key={r}>{r}</option>)}</select> : <>
+                    {workflowRounds || position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}>{roundOptions.map(r => <option key={r}>{r}</option>)}</select> : <>
                         <input list={roundListId} value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />
                         <datalist id={roundListId}>{roundOptions.map(r => <option key={r} value={r} />)}</datalist>
                     </>}

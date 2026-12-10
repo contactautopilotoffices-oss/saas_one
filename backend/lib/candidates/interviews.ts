@@ -27,6 +27,8 @@ import { randomUUID } from "node:crypto";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireInterviewSlot } from "./interview-availability";
+import { positionWorkflow } from "./pipeline-workflow-store";
+import { stepFor, workflowInterviewRounds } from "./pipeline-workflow";
 import { interviewRoundKey, interviewRoundOptions } from "./stage-list";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { z } from "zod";
@@ -141,11 +143,13 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const { data: member, error: memberError } = await client.from("candidate_position_members").select("id,screening_completed_at")
     .eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();
   if (memberError || !member) throw new CandidateActionError(409, "Couldn't confirm the candidate's position. Refresh and try again.");
-  if (!member.screening_completed_at) throw new CandidateActionError(409,"Mark screening complete in Calls before scheduling an interview.");
+  const workflow=await positionWorkflow(client,orgId,positionId);
+  if ((!workflow || stepFor(workflow.steps,'screening_pending') || stepFor(workflow.steps,'screening')) && !member.screening_completed_at) throw new CandidateActionError(409,"Mark screening complete in Calls before scheduling an interview.");
   const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
-  if (pos.interview_rounds?.length && !interviewRoundOptions(pos.interview_rounds).some(round => interviewRoundKey(round) === interviewRoundKey(input.round))) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
+  const rounds=workflow?workflowInterviewRounds(workflow.steps):pos.interview_rounds?.length?interviewRoundOptions(pos.interview_rounds):null;
+  if (rounds && !rounds.some(round => interviewRoundKey(round) === interviewRoundKey(input.round))) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
   const role = (pos as { title: string }).title;
 
   const ids = [...new Set(input.interviewerIds.map(id => id.toLowerCase()))];

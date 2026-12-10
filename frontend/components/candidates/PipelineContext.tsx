@@ -26,6 +26,8 @@ import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, Spinner, Tag, useUi
 
 export interface PipelineContext {
     position: Position;
+    stages?: StageDef[];
+    workflowRounds?: string[];
     member: PositionMember;
     /** 1-based place among the people the panel walks through, and how many there are. */
     index: number;
@@ -58,7 +60,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
     const { notify, reportError } = useUi();
     const { position, member } = ctx;
     const stageList = useStages(orgId);
-    const stages = stageList?.stages ?? [];
+    const stages = ctx.stages ?? stageList?.stages ?? [];
     const rejectionReasons = useRejectionReasons(orgId);
     const [reason, setReason] = useState('');
     const here: StageDef = findStage(stages, member.stage) ?? unlistedStage(member.stage);
@@ -188,7 +190,7 @@ export function PipelineStrip({ orgId, record, ctx, onHistory, tab }: {
             )}
 
             {form?.kind === 'interview' && (
-                <ScheduleInterviewForm orgId={orgId} record={record} position={position} member={member} stages={stages} onCancel={() => setForm(null)}
+                <ScheduleInterviewForm orgId={orgId} record={record} position={position} member={member} stages={stages} workflowRounds={ctx.workflowRounds} onCancel={() => setForm(null)}
                     onSaved={(moved) => {
                         onHistory();
                         ctx.onMoved();

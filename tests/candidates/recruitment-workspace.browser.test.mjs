@@ -236,6 +236,68 @@ async function buildWorkspace() {
  });
 }
 
+test('HR configures the chosen position and switches its saved workflow on mobile', {timeout:90000}, async()=>{
+ const bundle=await buildWorkspace();
+ const browser=await chromium.launch({headless:true,executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || ['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
+ try {
+   const page=await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+   page.setDefaultTimeout(10000);
+   const org='https://recruitment.test';
+   const templateList=[],appliedWorkflows=new Map();
+   const positions=['Operations Manager','Standalone Designer'].map((title,i)=>({id:'position-'+(i+1),title,status:'open',daysOpen:1,targetDays:30,openings:1,inPipeline:0,counts:{},filters:{},prefer:{}}));
+   await page.route('**/*',async route=>{
+    const u=new URL(route.request().url());
+    let data;
+    if(u.pathname==='/test-org/recruitment')return route.fulfill({contentType:'text/html',body:'<div id="root"></div><script src="/workspace.js"></script>'});
+    if(u.pathname==='/workspace.js')return route.fulfill({contentType:'application/javascript',body:bundle.outputFiles[0].text});
+    if(u.pathname.endsWith('/pipeline-workflows')) {
+      const payload=route.request().method()==='POST'?route.request().postDataJSON():null;
+      const positionId=payload?.positionId??u.searchParams.get('positionId');
+      if(payload?.action==='save'){
+        const template={id:'flow-1',family:'family-1',name:payload.name,revision:1,steps:payload.steps};
+        templateList.push(template);data={template};
+      } else if(payload?.action==='apply'){appliedWorkflows.set(positionId,payload.template);data={ok:true};}
+      else data={templates:templateList,applied:templateList.find(t=>t.id===appliedWorkflows.get(positionId))??null,results:{},canEdit:true};
+    } else if(u.pathname.endsWith('/members')) data={members:[]};
+    else if(u.pathname.endsWith('/stages')) data={stages:[['sourced','Sourced','Sourced'],['l2_pending','L2 Pending','L2'],['director_pending','Director Round Pending','Director'],['offer','Offer Letter','Offer Letter']].map(([key,name,column])=>({key,name,column,kind:'progress',tone:'blue',hidden:false,whatsapp:false,needsRemark:false,message:null})),changes:[],counts:{}};
+    else if(u.pathname.endsWith('/access')) data={hr:true,configure:false,requests:true,reports:true};
+    else if(u.pathname.endsWith('/positions')) data={positions};
+    else if(u.pathname.endsWith('/recruiters')) data={people:[]};
+    await route.fulfill(data?{json:data}:{status:404,json:{error:'Unavailable in test'}});
+   });
+   await page.goto(org+'/test-org/recruitment?view=positions');
+   await page.getByRole('button',{name:'Configure workflow for Standalone Designer'}).click();
+   const workflows=page.getByRole('dialog',{name:'Position workflows',exact:true});
+   await workflows.getByRole('button',{name:'Create workflow'}).click();
+   const editor=page.getByRole('dialog',{name:'Create workflow',exact:true});
+   await editor.getByLabel('Workflow name').fill('Design hiring');
+   await editor.getByRole('button',{name:'Director',exact:true}).click();
+   await editor.getByRole('button',{name:'Remove stage',exact:true}).click();
+   await editor.getByRole('button',{name:'L2',exact:true}).click();
+   await editor.getByRole('button',{name:'Add activity',exact:true}).click();
+   await editor.getByLabel('Activity name',{exact:true}).fill('Portfolio review');
+   await editor.getByRole('button',{name:'Save workflow',exact:true}).click();
+   await page.getByRole('dialog',{name:'Apply Design hiring?'}).getByRole('button',{name:'Apply workflow'}).click();
+   await page.getByRole('dialog',{name:'Apply Design hiring?'}).waitFor({state:'hidden'});
+   assert.equal(appliedWorkflows.get('position-2'),'flow-1');
+   assert.equal(appliedWorkflows.has('position-1'),false);
+   await page.setViewportSize({width:390,height:844});
+   const selector=page.getByRole('combobox',{name:'Position workflow',exact:true});
+   await selector.locator('option[value="flow-1"]:checked').waitFor({state:'attached'});
+   await selector.selectOption('');
+   const reset=page.getByRole('dialog',{name:'Apply organization default?'});
+   await reset.getByRole('button',{name:'Apply workflow'}).click();
+   await reset.waitFor({state:'hidden'});
+   assert.equal(appliedWorkflows.get('position-2'),null);
+   await selector.locator('option[value=""]:checked').waitFor({state:'attached'});
+   await selector.selectOption('flow-1');
+   const reapply=page.getByRole('dialog',{name:'Apply Design hiring?'});
+   await reapply.getByRole('button',{name:'Apply workflow'}).click();
+   await reapply.waitFor({state:'hidden'});
+   assert.equal(appliedWorkflows.get('position-2'),'flow-1');
+ } finally {await browser.close();}
+});
+
 test('onboarding case links stay in Recruitment and survive reload', {timeout:90000}, async () => {
  const bundle = await buildWorkspace();
  const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || ['C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium'].find(existsSync)});
