@@ -150,7 +150,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [withoutCounts, setWithoutCounts] = useState<{ key: string; counts: Record<string, number | null> }>({ key: '', counts: {} });
     const [reading, setReading] = useState(false);
     const [statusBusy, setStatusBusy] = useState<Record<string, boolean>>({});
-    const [loosen, setLoosen] = useState<{ label: string; count: number; clear: Partial<SearchFilters> } | null>(null);
+    const [loosen, setLoosen] = useState<{ key: string; label: string; count: number; clear: Partial<SearchFilters> } | null>(null);
     const [details, setDetails] = useState<{ record: CandidateRecord; open: boolean } | null>(null);
     const [editor, setEditor] = useState<{ record: CandidateRecord; key: number; open: boolean } | null>(null);
     const [fields, setFields] = useState<{ key: string; data: FieldAvailability } | null>(null);
@@ -211,7 +211,6 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     }, [orgId, fieldKey, availability, filtersVisible, resultsSettled]);
 
     useEffect(() => {
-        if (showShared) return;
         const ctrl = new AbortController();
         setListError('');
         setLoading(true);
@@ -232,28 +231,39 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         return () => { clearTimeout(t); ctrl.abort(); };
         // filterKey stands for filters; dataVersion refetches after an edit, an upload or a delete in another view.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [filterKey, page, orgId, dataVersion, retry, reportError, showShared]);
+    }, [filterKey, page, orgId, dataVersion, retry, reportError]);
 
-    // No results: find the one filter whose removal brings back the most candidates.
     const total = list?.key === filterKey ? list.total : null;
     const blankCount = list?.key === filterKey ? list.blankCount : 0;
+    const jdSearch = !!(jobText || positionTitle);
+    const suggestionKey = JSON.stringify([filterKey, total, dataVersion]);
     useEffect(() => {
         setLoosen(null);
-        if (total !== 0) return;
-        const chips = filterChips(filters).slice(0, 8);
+        if (total === null || listError || (!jdSearch && total > 0)) return;
+        const chips = filterChips(filters).filter(chip => chip.id !== 'incomplete');
+        const required = filters.keywords.filter(k => k.required);
+        if (jdSearch && required.length < filters.keywords.length) chips.push({
+            id: 'keywords', label: 'optional keyword filter', clear: { keywords: required },
+        });
+        if (jdSearch && filters.excludes.length) chips.push({
+            id: 'excludes', label: 'excluded keywords', clear: { excludes: [] },
+        });
         if (!chips.length) return;
         const ctrl = new AbortController();
-        void Promise.all(chips.map(async chip => {
-            const res = await api<{ total: number }>('/api/candidates/filter', { json: { orgId, filters: { ...filters, ...chip.clear }, countOnly: true }, signal: ctrl.signal });
-            return { chip, count: res.ok ? res.data.total : 0 };
-        })).then(all => {
-            if (ctrl.signal.aborted) return;
-            const best = all.filter(a => a.count > 0).sort((a, b) => b.count - a.count)[0];
-            if (best) setLoosen({ label: best.chip.label, count: best.count, clear: best.chip.clear });
-        });
+        void (async () => {
+            let best = null;
+            for (const chip of chips) {
+                const res = await api<{ total: number }>('/api/candidates/filter', { json: { orgId, filters: { ...filters, ...chip.clear }, countOnly: true }, signal: ctrl.signal });
+                if (ctrl.signal.aborted) return;
+                if (res.ok && res.data.total > total && (!best || res.data.total - total > best.count)) {
+                    best = { key: suggestionKey, label: chip.label, count: res.data.total - total, clear: chip.clear };
+                }
+            }
+            setLoosen(best);
+        })();
         return () => ctrl.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [total, filterKey, orgId]);
+    }, [suggestionKey, jdSearch, listError]);
 
     const clearAll = () => {
         setSharedRequest(null);
@@ -265,6 +275,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         setPrefer({});
         setPreferred([]);
         setJobText('');
+        setPositionTitle('');
         setJobNote('');
     };
 
@@ -335,13 +346,13 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
 
     // "+N without": each starred chip asked for on its own, after the list has settled (one count query per chip).
     const starred = filters.keywords.filter(k => k.required).map(k => k.text);
-    const starredKey = JSON.stringify([filterKey, total]);
+    const starredKey = suggestionKey;
     /** "N more have one of the starred keywords": the same search with every star taken off, minus this total. */
     const [nearly, setNearly] = useState<{ key: string; n: number | null }>({ key: '', n: null });
     useEffect(() => {
         if (!starred.length || total === null || loading) return;
         const ctrl = new AbortController();
-        if (jobText) setWithoutCounts({ key: starredKey, counts: Object.fromEntries(starred.map(t => [t, null])) });
+        if (jdSearch) setWithoutCounts({ key: starredKey, counts: Object.fromEntries(starred.map(t => [t, null])) });
         setNearly({ key: starredKey, n: null });
         const count = (keywords: SearchFilters['keywords']) => api<{ total: number }>('/api/candidates/filter',
             { json: { orgId, filters: { ...filters, keywords }, countOnly: true }, signal: ctrl.signal });
@@ -349,8 +360,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
             const broader = await count(filters.keywords.map(k => ({ ...k, required: false })));
             if (ctrl.signal.aborted) return;
             setNearly({ key: starredKey, n: broader.ok ? Math.max(0, broader.data.total - total) : null });
-            if (!jobText) return;
-            for (const text of starred.slice(0, 6)) {
+            if (!jdSearch) return;
+            for (const text of starred) {
                 const res = await count(filters.keywords.filter(k => k.text !== text));
                 if (ctrl.signal.aborted) return;
                 setWithoutCounts(current => ({ key: starredKey, counts: { ...current.counts, [text]: res.ok ? Math.max(0, res.data.total - total) : null } }));
@@ -358,8 +369,17 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         })();
         return () => ctrl.abort();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [starredKey, jobText, loading]);
+    }, [starredKey, jdSearch, loading]);
     const nearlyN = starred.length && nearly.key === starredKey ? nearly.n : null;
+    let suggestion = loosen?.key === suggestionKey ? loosen : null;
+    if (jdSearch && withoutCounts.key === starredKey) {
+        for (const [text, count] of Object.entries(withoutCounts.counts)) {
+            if (count && count > (suggestion?.count ?? 0)) suggestion = {
+                key: suggestionKey, label: `required keyword “${text}”`, count,
+                clear: { keywords: filters.keywords.filter(k => k.text !== text) },
+            };
+        }
+    }
 
     const rank = async () => {
         if (sharedRequest) { setShowShared(true); return; }
@@ -473,7 +493,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     </summary>
                     {startingPointsOpen && <div className="mt-3 space-y-3">
                         <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
-                        <Suspense fallback={<Spinner />}><SavedSearches orgId={orgId} filters={filters} onLoad={f => { update(f); }} /></Suspense>
+                        <Suspense fallback={<Spinner />}><SavedSearches orgId={orgId} filters={filters} onLoad={f => { clearAll(); update({ ...EMPTY_FILTERS, ...f }); }} /></Suspense>
                     </div>}
                 </details>
             </section>
@@ -541,6 +561,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 </div>
 
                 <section aria-label="Search results" className="min-w-0 flex-1 space-y-3">
+                    {suggestion && !loading && !listError && (
+                        <button type="button" className={BTN_SECONDARY} onClick={() => update(suggestion.clear)}>
+                            Remove {suggestion.label} to see {formatCount(suggestion.count)} more {suggestion.count === 1 ? 'candidate' : 'candidates'}{showShared ? ' in résumé search' : ''}
+                        </button>
+                    )}
                     {showShared && sharedRequest ? <>
                         {activeTab && <Suspense fallback={<Spinner />}><RequestMatches key={sharedRequest} org={orgId} id={sharedRequest} /></Suspense>}
                         <button type="button" className={BTN_SECONDARY} onClick={() => setShowShared(false)}>Show filtered résumés</button>
@@ -642,9 +667,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                         <div className={`${PANEL} flex flex-col items-center gap-y-3 px-4 py-10 text-center`}>
                             <DotGrid icon={UserSearch} />
                             <p className="mt-2 font-display text-[17px] font-bold text-text-primary">{active ? 'No candidates match' : 'No candidates yet'}</p>
-                            {loosen
-                                ? <button type="button" onClick={() => update(loosen.clear)} className={BTN_PRIMARY}>Remove {loosen.label} to see {formatCount(loosen.count)} {loosen.count === 1 ? 'candidate' : 'candidates'}</button>
-                                : <p className="max-w-sm text-sm text-text-secondary">{active ? 'Try removing a few filters or keywords.' : 'Upload a sheet from the Sheets tab to get started.'}</p>}
+                            {!suggestion && <p className="max-w-sm text-sm text-text-secondary">{active ? 'Try removing a few filters or keywords.' : 'Upload a sheet from the Sheets tab to get started.'}</p>}
                         </div>
                     )}
 

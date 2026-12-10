@@ -218,13 +218,17 @@ export default function FilterRail({ orgId, filters, update, availability, canCl
                 <div className="space-y-2">
                     <span className={FIELD_LABEL}>Notice period</span>
                     <div role="group" aria-label="Notice period. Choose one or more." className="flex flex-wrap gap-1.5">
-                        <Pill on={f.notice.length === 0 && !f.servingNotice} onClick={() => update({ notice: [], servingNotice: false })}>Any</Pill>
+                        <Pill on={f.notice.length === 0 && !f.servingNotice && f.includeUnknownNotice !== false} onClick={() => update({ notice: [], servingNotice: false, includeUnknownNotice: true })}>Any</Pill>
                         {NOTICE_BUCKETS.map(b => <Pill key={b.id} on={f.notice.includes(b.id)} onClick={() => toggleNotice(b.id)}>{b.label}</Pill>)}
                         <span className={has('servingNotice') ? '' : 'opacity-55'} title={has('servingNotice') ? undefined : RESUME_NOTE}>
                             <Pill on={f.servingNotice} disabled={!has('servingNotice')} onClick={() => update({ servingNotice: !f.servingNotice })}>Currently serving notice</Pill>
                         </span>
                     </div>
                     {!has('servingNotice') && <p className="text-xs text-text-tertiary">Currently serving notice: {RESUME_NOTE.toLowerCase()}</p>}
+                    <label className={CHECK_ROW}>
+                        <input type="checkbox" checked={f.includeUnknownNotice !== false} onChange={e => update({ includeUnknownNotice: e.target.checked })} className={CHECK_BOX} />
+                        Include unknown notice periods
+                    </label>
                 </div>
 
                 <div className="space-y-2">

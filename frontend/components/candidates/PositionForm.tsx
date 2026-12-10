@@ -218,6 +218,7 @@ export default function PositionForm({ open, orgId, seed, position, draft, jdLin
         if (d.expMinYears !== null && d.expMaxYears !== null && d.expMinYears > d.expMaxYears) { notify('The experience minimum is above its maximum.', 'error'); return; }
         setBusy(true);
         const filters = filtersFromDraft(d);
+        filters.includeUnknownNotice = position?.filters?.includeUnknownNotice ?? seed?.filters?.includeUnknownNotice ?? true;
         const body = {
             interviewRounds: roundPlan.split('\n').map(s => s.trim()).filter(Boolean),
             orgId, ...(!approvedScope ? { title: d.title, department: d.department, location: d.location } : {}), designation: d.designation, employmentType: d.employmentType,

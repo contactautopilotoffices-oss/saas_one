@@ -238,6 +238,7 @@ describe("ranking", () => {
 
   it("scores location, notice and salary in code", () => {
     assert.deepEqual(deterministicScores(record(), spec), { location: 0, notice: 100, salary: 81 });
+    assert.equal(deterministicScores(record({ noticePeriodDays: null }), spec).notice, 50);
     assert.deepEqual(deterministicScores(record({ location: null, noticePeriodDays: 45, expectedInhand: null }), spec), {
       location: 50,
       notice: 50,
