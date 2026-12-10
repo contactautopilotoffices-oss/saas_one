@@ -38,7 +38,7 @@ const nextConfig: NextConfig = {
    * Reached from backend/lib/ocr/rasterize.ts, which turns a scanned PDF into
    * page images for OCR.
    */
-  serverExternalPackages: ['@napi-rs/canvas', 'pdfjs-dist'],
+  serverExternalPackages: ['@napi-rs/canvas', 'pdfjs-dist', 'ffmpeg-static'],
 
   /**
    * Chromium for routes that generate PDFs.
@@ -51,6 +51,8 @@ const nextConfig: NextConfig = {
    * must not be copied into every function.
    */
   outputFileTracingIncludes: {
+    '/api/cron/meeting-assistant': ['./node_modules/ffmpeg-static/ffmpeg'],
+    '/api/task-manager/meetings/*': ['./node_modules/ffmpeg-static/ffmpeg'],
     '/api/public/interview/*/jd': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/hr/onboarding': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/hr/exits': ['./node_modules/@sparticuz/chromium/bin/**/*'],

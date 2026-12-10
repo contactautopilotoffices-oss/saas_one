@@ -14,9 +14,10 @@ import { MEETING_LINK_CAMPAIGN, linkEmailHtml, linkEmailSubject, linkParams, lin
 import { EmailService } from '@/backend/services/EmailService';
 import { TaskMessagingService } from '../TaskMessagingService';
 import {
-    SARVAM_MAX_FILES, baseMime, checkSarvamJob, meetingAudioExtension, startSarvamJob, transcribeWithWhisper,
+    SARVAM_MAX_FILES, WHISPER_MAX_BYTES, baseMime, checkSarvamJob, meetingAudioExtension, startSarvamJob, transcribeWithWhisper,
     type AudioFile, type TranscriptLine,
 } from './MeetingTranscriber';
+import { advanceWindow, whisperWindow, windowDuration, type WhisperCursor } from './WhisperWindow';
 import { TaskAccessService } from '../TaskAccessService';
 import { health as voiceHealth, identify as voiceIdentify, voiceIdConfig, VOICEPRINT_DIM } from '../voice/VoiceIdClient';
 import { applyNames, segmentsFor, voiceLabels } from './MeetingSpeakers';
@@ -551,7 +552,7 @@ export class MeetingService {
         if (m.kind === 'online') await OnlineMeetingService.cleanup(m);
         // Deleting removes the transcript and notes too; tasks already sent stay with the people
         const { error } = await supabaseAdmin.from('meeting_notes')
-            .update({ status: 'discarded', transcript: null, summary: null, updated_at: new Date().toISOString() }).eq('id', id);
+            .update({ status: 'discarded', transcript: null, summary: null, stt: null, updated_at: new Date().toISOString() }).eq('id', id);
         if (error) dbFail(error, 'Could not delete the meeting');
         await supabaseAdmin.from('meeting_note_tasks').update({ status: 'deleted' }).eq('meeting_id', id).eq('status', 'draft');
         await this.deleteAudio(id);
@@ -835,9 +836,9 @@ export class MeetingService {
     static async retry(userId: string, id: string) {
         const m = await this.visible(userId, id);
         if (m.status !== 'failed') throw new MeetingError(409, 'Only a meeting that failed can be tried again.');
-        const next: MeetingStatus | null = m.transcript?.length ? 'extracting' : m.stt?.audioDeleted !== true ? 'uploaded' : null;
+        const next: MeetingStatus | null = m.transcript?.length ? 'extracting' : m.stt?.audioDeleted === true ? null : m.stt?.split ? 'transcribing' : 'uploaded';
         if (!next) throw new MeetingError(409, 'The recording has already been deleted, so this meeting cannot be tried again.');
-        const stt = next === 'uploaded' ? null : m.stt;
+        const stt = next === 'transcribing' ? { ...m.stt, split: { ...(m.stt!.split as WhisperCursor), failures: 0 } } : next === 'uploaded' ? null : m.stt;
         const { data, error } = await supabaseAdmin.from('meeting_notes')
             .update({ status: next, error: null, stt, lease_until: null, attempts: 0, updated_at: new Date().toISOString() })
             .eq('id', id).eq('status', 'failed').select('id');
@@ -852,9 +853,9 @@ export class MeetingService {
      * The stored pieces of each continuous recording, in order. Recordings with no pieces are left out, so index i here is
      * file i for the speech service (and for voice naming).
      */
-    private static async audioPieces(id: string): Promise<Array<{ seg: string; names: string[] }>> {
+    private static async audioPieces(id: string, onlySegment?: string): Promise<Array<{ seg: string; names: string[] }>> {
         const out: Array<{ seg: string; names: string[] }> = [];
-        for (const seg of await this.segments(id)) {
+        for (const seg of onlySegment ? [onlySegment] : await this.segments(id)) {
             const { data, error } = await supabaseAdmin.storage.from(MEETING_BUCKET).list(`${id}/${seg}`, { limit: 10_000, sortBy: { column: 'name', order: 'asc' } });
             if (error) throw new Error(`could not list ${seg}`);
             const names = (data ?? []).map(f => f.name).filter(n => /^c\d{5}\.\w+$/.test(n)).sort();
@@ -864,9 +865,9 @@ export class MeetingService {
     }
 
     /** Every continuous recording as one file: its pieces joined in order (pieces of one recording form one valid file). */
-    private static async readAudio(id: string): Promise<AudioFile[]> {
+    private static async readAudio(id: string, onlySegment?: string): Promise<AudioFile[]> {
         const files: AudioFile[] = [];
-        for (const { seg, names } of await this.audioPieces(id)) {
+        for (const { seg, names } of await this.audioPieces(id, onlySegment)) {
             const parts: Buffer[] = [];
             for (let i = 0; i < names.length; i += 10) {
                 const batch = await Promise.all(names.slice(i, i + 10).map(async n => {
@@ -976,7 +977,7 @@ export class MeetingService {
             // `attempts` only goes up when a step was cut off before it could finish (the platform stopped it): the
             // normal end of every step puts it back to 0. A step cut off again and again is given up, not repeated forever.
             if ((m.attempts ?? 0) >= MAX_CUT_OFF) {
-                await this.update(id, { status: 'failed', error: 'Processing kept stopping before it finished (the recording may be too long). Press "Try again", or upload a shorter recording.', lease_until: null });
+                await this.update(id, { status: 'failed', error: 'Processing kept stopping before it finished (the recording may be too long). Press "Try again", or upload a shorter recording.', lease_until: null }, lease);
                 return;
             }
             await supabaseAdmin.from('meeting_notes').update({ attempts: (m.attempts ?? 0) + 1 }).eq('id', id).eq('lease_until', lease);
@@ -987,7 +988,7 @@ export class MeetingService {
                 else if (m.status === 'extracting') await this.stepExtract(m);
             } catch (err) {
                 console.error('[MeetingService] processing failed:', id, err instanceof Error ? err.message : err);
-                await this.update(id, { status: 'failed', error: 'Something went wrong while processing. Press "Try again".' }).catch(() => undefined);
+                await this.update(id, { status: 'failed', error: 'Something went wrong while processing. Press "Try again".' }, lease).catch(() => undefined);
             }
             // Only release OUR lease: a poll that took over after a very slow step keeps its own
             await supabaseAdmin.from('meeting_notes').update({ lease_until: null, attempts: 0 }).eq('id', id).eq('lease_until', lease);
@@ -1000,10 +1001,13 @@ export class MeetingService {
      * Saves a processing step's result. Only while the meeting is still processing: if it was deleted (or reset) in the
      * meantime, the late result is dropped instead of bringing the meeting back.
      */
-    private static async update(id: string, patch: Record<string, unknown>) {
-        const { error } = await supabaseAdmin.from('meeting_notes').update({ ...patch, updated_at: new Date().toISOString() })
+    private static async update(id: string, patch: Record<string, unknown>, lease?: string | null) {
+        let query = supabaseAdmin.from('meeting_notes').update({ ...patch, updated_at: new Date().toISOString() })
             .eq('id', id).in('status', PROCESSING as MeetingStatus[]);
+        if (lease) query = query.eq('lease_until', lease);
+        const { data, error } = await query.select('id');
         if (error) throw new Error(`could not save the meeting: ${error.message}`);
+        return !!data?.length;
     }
 
     private static async namesPresent(m: MeetingRow): Promise<string[]> {
@@ -1028,6 +1032,7 @@ export class MeetingService {
     /** transcribing → is Sarvam done? Done → save the transcript; failed or too slow → Whisper. */
     private static async stepCheck(m: MeetingRow) {
         const stt = m.stt ?? {};
+        if (stt.split) { await this.stepWhisperWindow(m, stt.split as WhisperCursor); return; }
         const check = await checkSarvamJob({ jobId: String(stt.jobId ?? ''), files: Array.isArray(stt.files) ? stt.files.map(String) : [] });
         if (check.state === 'done') { await this.afterTranscript(m, check.lines, { ...stt, finishedAt: new Date().toISOString(), fileOffsets: check.offsets }); return; }
         const tooSlow = Date.now() - Date.parse(String(stt.startedAt ?? m.updated_at)) > SARVAM_GIVE_UP_MS;
@@ -1038,22 +1043,64 @@ export class MeetingService {
     }
 
     private static async whisper(m: MeetingRow, files: AudioFile[], sarvamProblem: string) {
-        const w = await transcribeWithWhisper(files);
+        const large = files.reduce((total, file) => total + file.bytes.length, 0) >= WHISPER_MAX_BYTES;
+        const w = large ? null : await transcribeWithWhisper(files);
+        if (!w || (!w.ok && w.reason === 'too_large')) {
+            const segments = (await this.audioPieces(m.id)).map(part => part.seg);
+            if (!segments.length) throw new Error('No recording available to split');
+            const split: WhisperCursor = { segments, index: 0, sample: 0, elapsedSamples: 0, lines: [], failures: 0 };
+            await this.update(m.id, { status: 'transcribing', stt: { provider: 'whisper', sarvamProblem, split } }, m.lease_until);
+            return;
+        }
         if (!w.ok) {
             const msg = w.reason === 'silent' ? 'No speech was found in the recording.'
-                : w.reason === 'too_large' ? 'The recording is too large to transcribe.'
-                    : 'The recording could not be turned into text. Press "Try again" in a few minutes.';
+                : 'The recording could not be turned into text. Press "Try again" in a few minutes.';
             await this.update(m.id, { status: 'failed', error: msg, stt: { provider: 'none', problems: [sarvamProblem, `whisper: ${w.reason}`] } });
             return;
         }
         await this.saveTranscript(m, w.lines, { provider: 'whisper', model: w.model, sarvamProblem });
     }
 
+    /** Each poll processes one playable section. Keep partial text private until all sections have succeeded. */
+    private static async stepWhisperWindow(m: MeetingRow, cursor: WhisperCursor) {
+        const [source] = await this.readAudio(m.id, cursor.segments[cursor.index]);
+        if (!source) throw new Error('Original recording section is missing');
+        const window = await whisperWindow(source, cursor.sample, cursor.windowSamples);
+        const result = await transcribeWithWhisper([window.file], { signal: AbortSignal.timeout(90000), preferredKey: process.env.GROQ_WHISPER });
+        // A provider limit can be lower than our configured cap. Retry the same audio at half the size.
+        if (!result.ok && result.reason === 'too_large' && window.samples > 16000) {
+            const split = { ...cursor, windowSamples: Math.floor(window.samples / 2) };
+            await this.update(m.id, { stt: { ...m.stt, split } }, m.lease_until);
+            return;
+        }
+        if (!result.ok && result.reason !== 'silent') {
+            const failures = cursor.failures + 1;
+            const retry = failures < 4 && (result.reason === 'rate_limited' || result.reason === 'failed');
+            await this.update(m.id, {
+                status: retry ? 'transcribing' : 'failed',
+                error: retry ? null : 'A recording section could not be transcribed. Try again to resume from this section.',
+                attempts: 0, lease_until: retry ? new Date(Date.now() + failures * 60000).toISOString() : null,
+                stt: { ...m.stt, split: { ...cursor, failures } },
+            }, m.lease_until);
+            return;
+        }
+        const next = advanceWindow(cursor, window, result.ok ? result.lines : []);
+        const stt = { provider: 'whisper', model: result.ok ? result.model : m.stt?.model, sarvamProblem: m.stt?.sarvamProblem };
+        if (next.index < next.segments.length) {
+            await this.update(m.id, { stt: { ...stt, split: next } }, m.lease_until);
+        } else if (next.lines.length) {
+            await this.saveTranscript(m, next.lines, stt, windowDuration(next));
+        } else {
+            await this.update(m.id, { status: 'failed', error: 'No speech was found in the recording.', stt }, m.lease_until);
+        }
+    }
+
     /** Saves the text, then deletes the audio (owner rule: transcript only). */
-    private static async saveTranscript(m: MeetingRow, lines: TranscriptLine[], stt: Record<string, unknown>) {
-        const duration = lines.length ? Math.round(Math.max(...lines.map(l => l.end))) : null;
-        await this.update(m.id, { status: 'extracting', transcript: lines, duration_seconds: duration, stt });
-        await this.deleteAudio(m.id);
+    private static async saveTranscript(m: MeetingRow, lines: TranscriptLine[], stt: Record<string, unknown>, duration?: number) {
+        const saved = await this.update(m.id, {
+            status: 'extracting', transcript: lines, duration_seconds: duration ?? (lines.length ? Math.round(Math.max(...lines.map(l => l.end))) : null), stt,
+        }, m.lease_until);
+        if (saved) await this.deleteAudio(m.id);
     }
 
     // ── LiveVoice ID: naming who spoke (plan: docs/LIVEVOICE_ID_PLAN.md) ───────────────────────────────────────
