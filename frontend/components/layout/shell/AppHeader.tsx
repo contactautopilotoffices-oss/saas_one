@@ -44,8 +44,8 @@ export default function AppHeader({
     const menuItem = 'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-text-secondary hover:bg-muted hover:text-text-primary';
 
     return (
-        <header className={`sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-border bg-surface/90 px-3 font-body backdrop-blur-md md:px-6 ${className}`}>
-            <button type="button" onClick={onOpenMenu} aria-label="Open menu" className="-ml-1 rounded-lg p-2 text-text-secondary hover:bg-muted lg:hidden">
+        <header className={`sticky top-0 z-30 flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface/90 px-3 py-2 font-body backdrop-blur-md md:px-6 lg:h-14 lg:flex-nowrap lg:gap-3 lg:py-0 ${className}`}>
+            <button type="button" onClick={onOpenMenu} aria-label="Open menu" className="-ml-1 shrink-0 rounded-lg p-2 text-text-secondary hover:bg-muted lg:hidden">
                 <Menu className="h-5 w-5" />
             </button>
             <div className={`min-w-0 flex-1 ${hideTitleOnMobile ? 'hidden sm:block' : ''}`}>
@@ -53,9 +53,13 @@ export default function AppHeader({
                 {subtitle && <p className="truncate text-xs text-text-tertiary">{subtitle}</p>}
             </div>
             {hideTitleOnMobile && <div className="flex-1 sm:hidden" />}
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="contents lg:flex lg:shrink-0 lg:items-center lg:gap-2">
                 {actions}
-                {property}
+                {property && (
+                    <div className="contents lg:block max-lg:[&>*]:order-last max-lg:[&>*]:basis-full max-lg:[&>div>button]:min-h-11 max-lg:[&>div>button]:w-full max-lg:[&>div>div.absolute]:max-w-full">
+                        {property}
+                    </div>
+                )}
                 {showPendingBell && <PendingActionsBell />}
                 <NotificationBell align="right" />
                 <div className="relative">
