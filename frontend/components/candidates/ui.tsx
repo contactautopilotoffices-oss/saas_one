@@ -25,7 +25,7 @@ import type { ApiFailure } from './api';
  *  - Semantic colour: Binance "applied as text colour rather than badge background ... don't use them as background
  *    fills on cards". Status = neutral pill + coloured dot + label, so shape/text is the redundant channel
  *    (glass-ambient B0, via the Ops Board audit).
- *  - Labels: small and quiet (monopo design.md: small labels "label everything else with confident minimalism"), but
+ *  - Labels: small and quiet (monopo docs/design.md: small labels "label everything else with confident minimalism"), but
  *    sentence case at weight 500: app/globals.css forces `label { text-transform: none !important; font-weight: 500 }`
  *    ("Kill all caps permanently"), so every label here follows that house rule for consistency.
  *  - Warning amber (#F59E0B) is never a text colour: 2.07:1 on light (app/globals.css, glass-ambient note). Icons only.

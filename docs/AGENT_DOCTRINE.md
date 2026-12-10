@@ -4,7 +4,7 @@
 
 Source of authority: **Sinan Ozdemir, _Building Agentic AI: Workflows, Fine-Tuning,
 Optimization, and Deployment_** (Pearson / Addison-Wesley, 2026, ISBN 978-0-13-548968-0),
-Jon Krohn's Pearson AI Signature Series. Local copy: `AI Agents Handbook .pdf` (repo root).
+Jon Krohn's Pearson AI Signature Series. Local copy: `AI Agents Handbook .pdf` (archived outside the repo).
 
 Citations are written `[BAA p.N]` where N is the **printed book page**. The PDF is a
 68-page sampler; add 65 to a PDF page to get the book page (PDF p.23 = book p.88).

@@ -561,7 +561,7 @@ only decides whether a call may start, the real usage is charged, the test skips
 them), the cap is $0.50 per candidate (a full test ≈ $0.13), and a technical stop frees the labelled cases for the next
 night. **Still open (unchanged):** the drafting model is the same as the live one (glm-5.3-flash), not a stronger one.
 
-**Templates now wired** (all approved, UTILITY; full text in `WHATSAPP_META_TEMPLATES.md` §11):
+**Templates now wired** (all approved, UTILITY; full text in `docs/WHATSAPP_META_TEMPLATES.md` §11):
 - `task_handover_v1` replaces the "…, handed over" workaround.
 - `task_completed_notice_v1` — **every** completion tells the giver (owner decision), from all four places a task can be
   marked done; grouped per giver; at most once an hour per task; no duplicate when a superuser's reply is relayed.

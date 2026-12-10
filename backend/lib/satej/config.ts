@@ -131,7 +131,7 @@ export const satejConfig = {
         return envInt('SATEJ_CALL_BATCH_TIMEOUT_HOURS', 6);
     },
 
-    // --- WhatsApp through AiSensy. Both templates are in WHATSAPP_META_TEMPLATES.md.
+    // --- WhatsApp through AiSensy. Both templates are in docs/WHATSAPP_META_TEMPLATES.md.
     get waSummaryTemplate() {
         return env('SATEJ_WA_SUMMARY_TEMPLATE', 'satej_vendor_summary_v1');
     },
