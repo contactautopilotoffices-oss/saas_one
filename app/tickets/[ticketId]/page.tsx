@@ -279,8 +279,8 @@ export default function TicketDetailPage() {
   };
 
   // Creator Role State
-  const [creatorRole, setCreatorRole] = useState<string>("Client");
-  const [assigneeRole, setAssigneeRole] = useState<string>("MST");
+  const [creatorRole, setCreatorRole] = useState<string>("");
+  const [assigneeRole, setAssigneeRole] = useState<string>("");
 
   // Notification State
   const [notification, setNotification] = useState<{
@@ -470,111 +470,29 @@ export default function TicketDetailPage() {
         );
       }
 
-      if (t.raised_by && t.property_id) {
+      if (t.raised_by || t.assigned_to) {
+        // Other people's membership rows are hidden from the browser by RLS, so read the
+        // raiser's and assignee's real roles through the server.
+        const formatPersonRole = (role: string) =>
+          role === "mst"
+            ? "MST"
+            : role === "tenant"
+              ? "Client"
+              : role
+                .split("_")
+                .map((word: string) => word.charAt(0).toUpperCase() + word.slice(1))
+                .join(" ");
         secondaryTasks.push(
-          (async () => {
-            try {
-              const { data: creatorMembership } = await supabase
-                .from("property_memberships")
-                .select("role")
-                .eq("user_id", t.raised_by)
-                .eq("property_id", t.property_id)
-                .maybeSingle();
-
-              if (creatorMembership?.role) {
-                const formattedRole =
-                  creatorMembership.role === "mst"
-                    ? "MST"
-                    : creatorMembership.role === "tenant"
-                      ? "Client"
-                      : creatorMembership.role
-                        .split("_")
-                        .map(
-                          (word: string) =>
-                            word.charAt(0).toUpperCase() + word.slice(1),
-                        )
-                        .join(" ");
-                setCreatorRole(formattedRole);
-              } else if ((t.property as any)?.organization_id) {
-                const { data: orgMembership } = await supabase
-                  .from("organization_memberships")
-                  .select("role")
-                  .eq("user_id", t.raised_by)
-                  .eq("organization_id", (t.property as any).organization_id)
-                  .maybeSingle();
-
-                if (orgMembership?.role) {
-                  const formattedRole = orgMembership.role
-                    .split("_")
-                    .map(
-                      (word: string) =>
-                        word.charAt(0).toUpperCase() + word.slice(1),
-                    )
-                    .join(" ");
-                  setCreatorRole(formattedRole);
-                } else {
-                  setCreatorRole("Client");
-                }
-              } else {
-                setCreatorRole("Client");
-              }
-            } catch {
+          fetch(`/api/tickets/${t.id}/people-roles`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((roles) => {
+              setCreatorRole(roles?.creatorRole ? formatPersonRole(roles.creatorRole) : "Client");
+              setAssigneeRole(roles?.assigneeRole ? formatPersonRole(roles.assigneeRole) : "MST");
+            })
+            .catch(() => {
               setCreatorRole("Client");
-            }
-          })(),
-        );
-      }
-
-      if (t.assigned_to && t.property_id) {
-        secondaryTasks.push(
-          (async () => {
-            try {
-              const { data: assigneeMembership } = await supabase
-                .from("property_memberships")
-                .select("role")
-                .eq("user_id", t.assigned_to)
-                .eq("property_id", t.property_id)
-                .maybeSingle();
-
-              if (assigneeMembership?.role) {
-                const formattedRole =
-                  assigneeMembership.role === "mst"
-                    ? "MST"
-                    : assigneeMembership.role
-                      .split("_")
-                      .map(
-                        (word: string) =>
-                          word.charAt(0).toUpperCase() + word.slice(1),
-                      )
-                      .join(" ");
-                setAssigneeRole(formattedRole);
-              } else if ((t.property as any)?.organization_id) {
-                const { data: orgMembership } = await supabase
-                  .from("organization_memberships")
-                  .select("role")
-                  .eq("user_id", t.assigned_to)
-                  .eq("organization_id", (t.property as any).organization_id)
-                  .maybeSingle();
-
-                if (orgMembership?.role) {
-                  const formattedRole = orgMembership.role
-                    .split("_")
-                    .map(
-                      (word: string) =>
-                        word.charAt(0).toUpperCase() + word.slice(1),
-                    )
-                    .join(" ");
-                  setAssigneeRole(formattedRole);
-                } else {
-                  setAssigneeRole("MST");
-                }
-              } else {
-                setAssigneeRole("MST");
-              }
-            } catch {
               setAssigneeRole("MST");
-            }
-          })(),
+            }),
         );
       }
 
@@ -2319,11 +2237,13 @@ export default function TicketDetailPage() {
                       {ticket.creator?.full_name || "Unknown User"}
                     </p>
                     <div className="flex items-center gap-2 mt-0.5">
-                      <span
-                        className={`px-3 py-1 ${isDark ? "bg-info/10 text-info" : "bg-info/5 text-info"} text-[9px] font-black uppercase tracking-wider rounded`}
-                      >
-                        {creatorRole}
-                      </span>
+                      {creatorRole && (
+                        <span
+                          className={`px-3 py-1 ${isDark ? "bg-info/10 text-info" : "bg-info/5 text-info"} text-[9px] font-black uppercase tracking-wider rounded`}
+                        >
+                          {creatorRole}
+                        </span>
+                      )}
                       <span
                         className={`text-[10px] ${isDark ? "text-slate-500" : "text-slate-400"} font-medium whitespace-nowrap`}
                       >
@@ -2396,11 +2316,13 @@ export default function TicketDetailPage() {
                         {ticket.assignee.full_name}
                       </p>
                       <div className="flex items-center gap-2 mt-0.5">
-                        <span
-                          className={`px-1.5 py-0.5 ${isDark ? "bg-primary/10 text-primary-light" : "bg-primary/5 text-primary"} text-[9px] font-black uppercase tracking-wider rounded`}
-                        >
-                          {assigneeRole}
-                        </span>
+                        {assigneeRole && (
+                          <span
+                            className={`px-1.5 py-0.5 ${isDark ? "bg-primary/10 text-primary-light" : "bg-primary/5 text-primary"} text-[9px] font-black uppercase tracking-wider rounded`}
+                          >
+                            {assigneeRole}
+                          </span>
+                        )}
                         <span
                           className={`text-[10px] ${isDark ? "text-slate-500" : "text-slate-400"} font-medium uppercase tracking-tighter`}
                         >
