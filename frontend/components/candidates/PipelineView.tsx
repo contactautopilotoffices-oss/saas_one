@@ -16,6 +16,8 @@ import { downloadCsv, recordsToCsv } from './export-csv';
 import { formatCount, formatDate } from './format';
 import { OutreachDialog } from './OutreachPanel';
 import type { PipelineContext } from './PipelineContext';
+import { ActivityReview, WorkflowControls, useWorkflowBoard } from './PipelineWorkflows';
+import { ruleSummary, stepFor, workflowInterviewRounds, workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
 import PositionForm, { type PositionSeed } from './PositionForm';
 import RecordForm from './RecordForm';
 import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
@@ -155,13 +157,14 @@ function CardMenu({ name, canOpen, busy, onOpen, onAssess, onNotify, onRemove }:
  */
 type MemberCardProps = {
     member: PositionMember; stage: StageDef; early: boolean; busy: boolean;
+    activityLabel?: string; onActivity?: () => void;
     onRemove?: (member: PositionMember) => void; onOpen?: (member: PositionMember) => void; onAssess?: (member: PositionMember) => void; onNotify?: () => void;
 };
 
 function MemberCard(props: MemberCardProps) {
     const { member, busy } = props;
     const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: member.id, disabled: busy, attributes: { role: 'listitem', roleDescription: 'draggable candidate' } });
-    const fromMenu = (target: EventTarget) => target instanceof Element && !!target.closest('[aria-haspopup="menu"], [role="menu"]');
+    const fromMenu = (target: EventTarget) => target instanceof Element && !!target.closest('[aria-haspopup="menu"], [role="menu"], [data-activity-review]');
     return (
         <li ref={setNodeRef} {...attributes} aria-label={`Move ${member.record?.fullName ?? 'candidate'}`}
             onMouseDown={e => { if (!fromMenu(e.target)) listeners?.onMouseDown?.(e); }}
@@ -173,7 +176,7 @@ function MemberCard(props: MemberCardProps) {
     );
 }
 
-const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy, onRemove, onOpen, onAssess, onNotify }: MemberCardProps) {
+const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy, onRemove, onOpen, onAssess, onNotify, activityLabel, onActivity }: MemberCardProps) {
     const r = member.record;
     const name = r?.fullName ?? 'Record removed';
     const where = r ? [[r.currentDesignation, r.currentOrganization].filter(Boolean).join(' @ '), r.location].filter(Boolean).join(' · ') : '';
@@ -191,6 +194,7 @@ const MemberCardBody = memo(function MemberCardBody({ member, stage, early, busy
                 </div>
             </div>
             {where && <p className="mt-2 truncate text-xs leading-snug text-text-tertiary" title={where}>{where}</p>}
+            {onActivity && <button type="button" data-activity-review onClick={onActivity} className={BTN_GHOST+' mt-1 max-w-full text-left'} aria-label={'Review stage activities for '+name}><ListChecks className="size-4 shrink-0"/>{activityLabel}</button>}
             {member.remark && <p className="mt-1.5 text-[13px] italic leading-snug text-text-secondary">“{member.remark}”</p>}
             <div className="mt-2.5 flex min-w-0 items-center gap-x-2 border-t border-border-subtle pt-2">
                 <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
@@ -237,7 +241,7 @@ function Kpi({ label, value, hint, alert = false }: { label: string; value: Reac
 export default function PipelineView({ orgId, dataVersion, onDataChanged, selectPosition = null, onSearch }: {
     orgId: string; dataVersion: number; onDataChanged: () => void;
     /** A position to show (from the Positions tab); the nonce reopens the same one. */
-    selectPosition?: { positionId: string; nonce: number } | null;
+    selectPosition?: { positionId: string; nonce: number; configure?: boolean } | null;
     /** Opens Search with the position's filters loaded ("+ Add candidates", "search the database for this JD"). */
     onSearch?: (position: Position) => void;
 }) {
@@ -257,7 +261,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     // Owner 2026-11-25: the position's own screening questions, drafted by the AI from its JD.
     const [questionsOpen, setQuestionsOpen] = useState(false);
     const [sourcingOpen, setSourcingOpen] = useState(false);
-    const stageList = useStages(orgId);
+    const orgStageList = useStages(orgId);
+    const [configure, setConfigure] = useState(!!selectPosition?.configure);
+    const [review, setReview] = useState<{id:string;position:string;stage:string;workflow:string}|null>(null);
     const rejectionReasons = useRejectionReasons(orgId);
     // Owner 2026-11-17: the panel knows which person of the pipeline it shows and the people it walks through (the
     // stage the card was opened in, or the whole table), so the arrows step through them; `record` is kept for when
@@ -280,7 +286,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 
     const selectNonce = selectPosition?.nonce ?? 0;
     const [seenSelect, setSeenSelect] = useState(selectNonce);
-    if (selectNonce !== seenSelect) { setSeenSelect(selectNonce); if (selectPosition) setSelectedId(selectPosition.positionId); }
+    if (selectNonce !== seenSelect) { setSeenSelect(selectNonce); setConfigure(!!selectPosition?.configure); if (selectPosition) setSelectedId(selectPosition.positionId); }
 
     // Every position, open ones first: a closed one is still readable here.
     // Owner 2026-11-30: no "mine" scope; every HR login sees every position's pipeline, not only the ones they recruit for.
@@ -302,6 +308,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
 
     const position = positions?.find(p => p.id === selectedId) ?? null;
     const positionId = position?.id ?? (positions === null ? selectedId || undefined : undefined);
+    const workflow = useWorkflowBoard(orgId, positionId, nonce, dataVersion);
+    const applied = workflow?.data?.applied;
+    const stageList = applied && orgStageList ? { ...orgStageList, stages: workflowStages(applied.steps, orgStageList.stages) } : orgStageList;
     useEffect(() => {
         if (!positionId) return;
         const ctrl = new AbortController();
@@ -446,7 +455,9 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     };
     const card = (m: PositionMember) => {
         const stage = stageOf(m);
-        return <MemberCard key={m.id} member={m} stage={stage} early={isEarly(m)} {...cardProps} onNotify={canNotify(m, stage) ? () => void notifyCandidate(m, stage) : undefined} />;
+        const step = applied && stepFor(applied.steps,m.stage);
+        const activityLabel = step?.activities.length ? ruleSummary(step,workflow?.data?.results[m.id]??{}).text : undefined;
+        return <MemberCard activityLabel={activityLabel} onActivity={activityLabel && applied && positionId ? ()=>setReview({id:m.id,position:positionId,stage:m.stage,workflow:applied.id}) : undefined} key={m.id} member={m} stage={stage} early={isEarly(m)} {...cardProps} onNotify={canNotify(m, stage) ? () => void notifyCandidate(m, stage) : undefined} />;
     };
     const groups = stageGroups(listed);
 
@@ -459,7 +470,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         if (m?.record) setDetails(d => (d ? { ...d, memberId: m.id, record: m.record as CandidateRecord } : d));
     };
     const pipelineCtx: PipelineContext | null = details && position && shownMember ? {
-        position, member: shownMember, index: at + 1, total: walk.length, scopeLabel: details.scopeLabel,
+        stages: listed, workflowRounds: applied ? workflowInterviewRounds(applied.steps) : undefined, position, member: shownMember, index: at + 1, total: walk.length, scopeLabel: details.scopeLabel,
         onPrev: at > 0 ? () => step(at - 1) : null,
         onNext: at >= 0 && at < walk.length - 1 ? () => step(at + 1) : null,
         onMoved: refresh,
@@ -485,6 +496,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
             {outreach && <OutreachDialog orgId={orgId} {...outreach} onClose={() => setOutreach(null)}
                 onSent={() => { setOutreach(null); refresh(); }} />}
 
+            {applied && review?.workflow===applied.id && review.position===positionId && list?.some(m=>m.id===review.id&&m.stage===review.stage) && <ActivityReview key={review.id} ctx={{orgId,positionId:review.position}} template={applied} member={list.find(m=>m.id===review.id)!} results={workflow?.data?.results[review.id]??{}} canEdit={!!workflow?.data?.canEdit && position?.status==='open'} onClose={()=>setReview(null)} onChanged={refresh}/>}
             {/* Position row */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <label htmlFor="pipe-position" className="text-sm text-text-secondary">Position</label>
@@ -501,6 +513,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                         </span>
                     </>
                 )}
+                {position && orgStageList && <WorkflowControls key={position.id} ctx={{orgId,positionId:position.id}} positionName={position.title} stages={orgStageList.stages} data={workflow?.data} error={workflow?.error} members={list} disabled={position.status!=='open'||busy} configure={configure} onConfigured={()=>setConfigure(false)} refresh={refresh}/>}
                 <span className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-2">
                     {busy && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}
                     <div role="group" aria-label="View" className="inline-grid grid-cols-2 gap-x-1 rounded-xl bg-surface-elevated px-1 py-1 ring-1 ring-inset ring-border-subtle">

@@ -25,7 +25,7 @@ import { audit } from "./audit";
 import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
-import { loadStages } from "./stages";
+import { positionFunnels, positionStageList } from "./pipeline-workflow-store";
 import { loadRecruitmentConfig } from "./requisitions";
 import { workingDaysBetween } from "./workdays";
 import {
@@ -151,13 +151,15 @@ export async function listPositions(client: SupabaseClient, orgId: string, statu
   for (let i = 0; i < rows.length; i += 100) {
     const batch = rows.slice(i, i + 100);
     const ids = batch.map(r => r.id as string);
-    const [activity, names, jds] = await Promise.all([
+    const [activity, names, jds, funnels] = await Promise.all([
       includeActivity ? positionActivity(client, orgId, ids) : null,
       namesOf(client, batch.flatMap(assignedRecruiters)),
       jdLinksFor(client, orgId, ids),
+      includeActivity ? positionFunnels(client, orgId, ids) : null,
     ]);
     positions.push(...batch.map(row => ({
       ...toPosition(row, activity?.counts.get(row.id as string) ?? emptyCounts(), false, names, outreach.holidays), jd: jds.get(row.id as string) ?? null,
+      ...(funnels?.has(row.id as string) ? { workflowColumns: funnels.get(row.id as string) } : {}),
       ...(activity?.done ? { interviewsDone: activity.done.get(row.id as string) ?? 0 } : {}),
     })));
   }
@@ -323,7 +325,7 @@ export async function updatePosition(client: SupabaseClient, orgId: string, id: 
  */
 export async function deletePosition(client: SupabaseClient, orgId: string, by: Actor, id: string): Promise<{ removed: number }> {
   const position = await getPosition(client, orgId, id);
-  const { stages } = await loadStages(client, orgId);
+  const { stages } = await positionStageList(client, orgId, id);
   const now = new Date().toISOString();
   const { data: gone, error } = await client
     .from("candidate_positions")
@@ -452,7 +454,7 @@ export async function addMembers(client: SupabaseClient, orgId: string, by: Acto
   const ids = idList.safeParse(applicationIds);
   if (!ids.success) throw new CandidateActionError(400, "Pick at least one candidate (up to 200 at a time).");
   const position = await getPosition(client, orgId, positionId);
-  const start = firstStage((await loadStages(client, orgId)).stages).key;
+  const start = firstStage((await positionStageList(client, orgId, positionId)).stages).key;
   const records = await getRecordRows(client, orgId, [...new Set(ids.data)]);
   const byCandidate = new Map<string, string>();
   for (const row of records) if (!byCandidate.has(row.candidate_id)) byCandidate.set(row.candidate_id, row.id);
@@ -514,7 +516,7 @@ async function getMember(client: SupabaseClient, orgId: string, positionId: stri
  * remark given is kept as the latest on the row.
  */
 export async function moveMember(client: SupabaseClient, orgId: string, by: Actor, positionId: string, memberId: string, stageInput: unknown, remarkInput: unknown, expectedStage?: string): Promise<PositionMember> {
-  const { stages } = await loadStages(client, orgId);
+  const { stages } = await positionStageList(client, orgId, positionId);
   const target: StageDef | undefined = typeof stageInput === "string" ? findStage(stages, stageInput) : undefined;
   if (!target) throw new CandidateActionError(400, "That stage does not exist. Reload the page to see the current stages.");
   const stage = target.key;
@@ -558,7 +560,7 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
 export async function removeMember(client: SupabaseClient, orgId: string, by: Actor, positionId: string, memberId: string, remarkInput: unknown): Promise<void> {
   const remark = cleanRemark(remarkInput);
   const before = await getMember(client, orgId, positionId, memberId);
-  const { stages } = await loadStages(client, orgId);
+  const { stages } = await positionStageList(client, orgId, positionId);
   const now = new Date().toISOString();
   const { error } = await client.from("candidate_position_members").update({ updated_by: by.id, deleted_at: now, updated_at: now }).eq("organization_id", orgId).eq("id", memberId);
   if (error) fail("remove from the position", error);

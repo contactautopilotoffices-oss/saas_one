@@ -8,7 +8,7 @@ import { runRecruitmentFollowups, startsDecisionFollowup } from "@/backend/lib/c
 import { onStageMove } from "@/backend/lib/candidates/screening";
 import { stageNotification } from "@/backend/lib/candidates/outreach-settings";
 import type { StageNotification } from "@/backend/lib/candidates/types";
-import { loadStages } from "@/backend/lib/candidates/stages";
+import { positionStageList } from "@/backend/lib/candidates/pipeline-workflow-store";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../../../../_lib/auth";
 
@@ -52,7 +52,7 @@ export async function PATCH(request: Request, { params }: Params) {
     }
     let notification: StageNotification | null = null;
     try {
-      const [list, config] = await Promise.all([loadStages(auth.admin, auth.orgId), loadRecruitmentConfig(auth.admin, auth.orgId)]);
+      const [list, config] = await Promise.all([positionStageList(auth.admin, auth.orgId, id), loadRecruitmentConfig(auth.admin, auth.orgId)]);
       const stage = list.stages.find((s) => s.key === member.stage);
       if (stage) notification = stageNotification(stage, list.source !== "legacy", config.outreach.rejectionEmailTemplateId);
     } catch { /* The stage move is already saved. */ }
