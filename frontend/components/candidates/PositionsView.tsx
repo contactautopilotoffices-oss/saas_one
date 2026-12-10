@@ -35,8 +35,8 @@ const GROUP_BTN = `inline-flex h-10 items-center gap-x-2 bg-surface px-3.5 text-
 const FUNNEL_SHADES = ['bg-primary/25', 'bg-primary/40', 'bg-primary/55', 'bg-primary/70', 'bg-primary/85', 'bg-primary'];
 
 /** People per round as one thin segmented bar (owner 2026-11-19: one per board column; rejected people are not counted). */
-function Funnel({ counts, stages }: { counts: Position['counts']; stages: StageDef[] }) {
-    const columns = boardColumns(stages).map(c => ({ name: c.name, n: c.stages.filter(s => s.kind !== 'rejected').reduce((t, s) => t + (counts[s.key] ?? 0), 0) }));
+function Funnel({ counts, stages, workflow }: { counts: Position['counts']; stages: StageDef[]; workflow?: Position['workflowColumns'] }) {
+    const columns = workflow?.map(c=>({name:c.name,n:c.keys.reduce((n,key)=>n+(counts[key]??0),0)})) ?? boardColumns(stages).map(c => ({ name: c.name, n: c.stages.filter(s => s.kind !== 'rejected').reduce((t, s) => t + (counts[s.key] ?? 0), 0) }));
     const total = columns.reduce((t, c) => t + c.n, 0);
     const label = `Pipeline by round: ${columns.map(c => `${c.name} ${c.n}`).join(', ')}`;
     return (
@@ -158,7 +158,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
     /** Opens Search with the position's filters loaded. */
     onSearch: (position: Position) => void;
     /** Opens the Pipeline tab on this position. */
-    onPipeline: (position: Position) => void;
+    onPipeline: (position: Position, configure?: boolean) => void;
 }) {
     const { notify, reportError } = useUi();
     const stages = useStages(orgId)?.stages ?? [];
@@ -500,7 +500,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                                     </p>
                                                 </div>
                                             </div>
-                                            {stages.length > 0 && <Funnel counts={p.counts} stages={stages} />}
+                                            {stages.length > 0 && <Funnel counts={p.counts} stages={stages} workflow={p.workflowColumns} />}
                                         </div>
                                     </div>
 
@@ -525,7 +525,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                 </div>
 
                                 {/* Footer: the recruiter, and the way into the pipeline. */}
-                                <div className="flex items-center justify-between gap-x-3 border-t border-border-subtle px-5 pb-4 pt-3">
+                                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border-subtle px-5 pb-4 pt-3">
                                     <div className="flex min-w-0 flex-1 items-center gap-x-1.5 text-[13px]">
                                         <label htmlFor={`pos-recruiter-${p.id}`} className="shrink-0 text-text-tertiary">Recruiter:</label>
                                         {recruiters.length || p.recruiterId ? (
@@ -543,6 +543,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                             </span>
                                         ) : <span className="truncate font-semibold text-text-primary">{p.recruiterName ?? <span className="font-normal text-text-tertiary">—</span>}</span>}
                                     </div>
+                                    <button type="button" onClick={()=>onPipeline(p,true)} aria-label={`${p.status==='open'?'Configure':'View'} workflow for ${p.title}`} className={`rounded text-[13px] font-semibold text-primary hover:underline ${FOCUS}`}>{p.status==='open'?'Configure workflow':'View workflow'}</button>
                                     <button type="button" onClick={() => onPipeline(p)} aria-label={`View the pipeline for ${p.title}`}
                                         className={`inline-flex shrink-0 items-center gap-x-0.5 rounded text-[13px] font-semibold text-primary hover:text-primary-dark hover:underline underline-offset-2 ${FOCUS}`}>
                                         View pipeline<ChevronRight className="h-4 w-4" aria-hidden />

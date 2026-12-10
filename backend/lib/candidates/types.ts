@@ -44,6 +44,7 @@ export const PRIORITY_LABELS: Record<PositionPriority, string> = {
 };
 
 export interface Position {
+  workflowColumns?: { name: string; keys: string[] }[];
   id: string;
   title: string;
   department: string | null;

@@ -26,6 +26,8 @@ import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { screeningNoteMissing } from "./screening-review";
 import { requireInterviewSlot } from "./interview-availability";
+import { positionWorkflow } from "./pipeline-workflow-store";
+import { workflowInterviewRounds } from "./pipeline-workflow";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { z } from "zod";
 
@@ -164,10 +166,12 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const { data: member, error: memberError } = await client.from("candidate_position_members").select("id")
     .eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();
   if (memberError || !member) throw new CandidateActionError(409, "Couldn't confirm the candidate's position. Refresh and try again.");
+  const workflow=await positionWorkflow(client,orgId,positionId);
   const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
-  if (pos.interview_rounds?.length && !pos.interview_rounds.some((r: string) => r.toLowerCase() === input.round.toLowerCase())) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
+  const rounds=workflow?workflowInterviewRounds(workflow.steps):pos.interview_rounds?.length?pos.interview_rounds:null;
+  if (rounds && !rounds.some((round: string) => round.toLowerCase() === input.round.toLowerCase())) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
   const role = (pos as { title: string }).title;
 
   // The interviewers: only people on the Task Manager's list (the meeting's own check is the same).
