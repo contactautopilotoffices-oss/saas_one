@@ -115,6 +115,7 @@ export interface SearchFilters {
   expMin: number | null;
   expMax: number | null;
   notice: NoticeBucket[];
+  includeUnknownNotice: boolean;
   /** "Currently serving notice", alongside the notice periods. */
   servingNotice: boolean;
   salaryBasis: "current" | "expected";
@@ -166,6 +167,7 @@ export const EMPTY_FILTERS: SearchFilters = {
   expMin: null,
   expMax: null,
   notice: [],
+  includeUnknownNotice: true,
   servingNotice: false,
   salaryBasis: "expected",
   salaryUnit: "year",
@@ -294,9 +296,9 @@ export function filterChips(f: SearchFilters): FilterChip[] {
   if (f.expMin !== null || f.expMax !== null) {
     add("experience", `${f.expBasis === "total" ? "Total" : "Relevant"} exp ${range(f.expMin, f.expMax, " yrs")}`, { expMin: null, expMax: null });
   }
-  if (f.notice.length || f.servingNotice) {
+  if (f.notice.length || f.servingNotice || f.includeUnknownNotice === false) {
     const parts = [...NOTICE_BUCKETS.filter((b) => f.notice.includes(b.id)).map((b) => b.label), ...(f.servingNotice ? ["Currently serving"] : [])];
-    add("notice", `Notice: ${parts.join(" / ")}`, { notice: [], servingNotice: false });
+    add("notice", parts.length ? `Notice: ${parts.join(" / ")}` : "Known notice period", { notice: [], servingNotice: false, includeUnknownNotice: true });
   }
   if (f.salaryMin !== null || f.salaryMax !== null) {
     const year = f.salaryUnit === "year";
@@ -339,7 +341,7 @@ const educationFiltered = (f: SearchFilters) =>
 /** Filters on columns that can be empty: only these can hide a record for being blank. */
 export function hasBlankableFilter(f: SearchFilters): boolean {
   return (
-    f.locations.length > 0 || f.expMin !== null || f.expMax !== null || f.notice.length > 0 || f.servingNotice ||
+    f.locations.length > 0 || f.expMin !== null || f.expMax !== null ||
     ((f.salaryMin !== null || f.salaryMax !== null) && !f.includeNoSalary) ||
     !!f.role.trim() || !!f.company.trim() || !!f.designation.trim() || !!f.industry.trim() ||
     f.sourcedMonths !== null || f.sourcedAfter !== null || f.sourcedBefore !== null ||
@@ -368,7 +370,6 @@ export function blankFields(r: CandidateRecord, f: SearchFilters): string[] {
   if (f.expMin !== null || f.expMax !== null) {
     if ((f.expBasis === "total" ? r.totalExpMonths : r.relevantExpMonths) === null) out.push("experience");
   }
-  if ((f.notice.length || f.servingNotice) && !f.notice.includes("15") && r.noticePeriodDays === null) out.push("notice period");
   const salary = salaryRupees(f);
   if (salary && (salary.column === "current_ctc" ? r.currentAnnualCtc : salary.column === "expected_ctc" ? r.expectedAnnualCtc : salary.column === "current_inhand" ? r.currentInhand : r.expectedInhand) === null) out.push("salary");
   if (f.role.trim() && r.role === null) out.push("role");

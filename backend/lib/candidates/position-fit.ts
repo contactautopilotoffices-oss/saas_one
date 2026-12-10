@@ -55,8 +55,8 @@ export function positionFit(record: CandidateRecord, position: Position): Positi
   // Notice, against the longest the position accepts.
   if (d.noticeMaxDays !== null) {
     const has = record.noticePeriodDays;
-    const verdict: FitVerdict = (has ?? 0) <= d.noticeMaxDays ? "meets" : "off";
-    checks.push({ key: "notice", label: "Notice period", verdict, candidate: has === null ? "Not provided · treated as immediate" : has === 0 ? "Immediate" : `${has} ${has === 1 ? "day" : "days"}`,
+    const verdict: FitVerdict = has === null ? "unknown" : has <= d.noticeMaxDays ? "meets" : "off";
+    checks.push({ key: "notice", label: "Notice period", verdict, candidate: has === null ? "Notice unknown" : has === 0 ? "Immediate" : `${has} ${has === 1 ? "day" : "days"}`,
       requirement: d.noticeMaxDays === 0 ? "Immediate" : `${d.noticeMaxDays} ${d.noticeMaxDays === 1 ? "day" : "days"} or less` });
   }
 

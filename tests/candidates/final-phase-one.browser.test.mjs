@@ -23,9 +23,12 @@ test('Search retries loading, sends to all matches, and audits selected exports'
     searchReads++;
     if (searchReads === 1 && width === 390) return route.abort('internetdisconnected');
     if (searchReads === 1) return route.fulfill({status:503,json:{error:'Search temporarily unavailable'}});
-    return route.fulfill({json:{records:[record],total:43,blankCount:0,page:1,pageSize:20,resumeFields:true}});
+    const {filters}=route.request().postDataJSON();
+    const total=43-(filters.company ? 8 : 0)-(filters.locations.length ? 2 : 0);
+    return route.fulfill({json:{records:[record],total,blankCount:0,page:1,pageSize:20,resumeFields:true}});
    }
    if(url.pathname.endsWith('/positions')) { positionReads++;return route.fulfill({json:{positions:[{id:'position-1',title:'Engineer',location:'Bengaluru'}]}}); }
+   if(url.pathname.endsWith('/positions/position-1')) return route.fulfill({json:{position:{id:'position-1',title:'Engineer',filters:{company:'Acme',locations:['Bengaluru']}}}});
    if(url.pathname.endsWith('/outreach/settings')) return route.fulfill({json:{settings:{templates:[{id:'wa_job_opening',channel:'whatsapp'}]}}});
    if(url.pathname.endsWith('/outreach/campaigns')) return route.fulfill({json:route.request().method()==='GET'?{mailboxes:[]}:
     {campaign:{id:'campaign-1',status:'done',counts:{sent:43,queued:0,sending:0,failed:0,unknown:0,skipped:0}},done:true}});
@@ -48,7 +51,15 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   await dialog.getByRole('button',{name:'Close',exact:true}).last().click();
   await page.getByRole('checkbox',{name:'Select all shown',exact:true}).check();
   await page.getByRole('button',{name:'Export to Excel',exact:true}).click();await page.getByText('Export stopped: the audit record could not be saved.').waitFor();assert.equal(downloads,0);
-  auditOk=true;const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel',exact:true}).click();const file=await downloaded;assert.match(file.suggestedFilename(),/^candidate-search-.*\.csv$/);assert.equal(downloads,1);assert.deepEqual(errors,[]);await page.close();
+  auditOk=true;const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel',exact:true}).click();const file=await downloaded;assert.match(file.suggestedFilename(),/^candidate-search-.*\.csv$/);assert.equal(downloads,1);
+  await page.getByText('Start from a role or a saved search').click();
+  await page.getByLabel('Search for a saved position').selectOption('position-1');
+  await page.getByText('Notice unknown',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Remove Company: Acme to see 8 more candidates'}).click();
+  await page.getByRole('button',{name:'Message all 41 matches'}).waitFor();
+  await page.getByRole('button',{name:'Remove Location: Bengaluru to see 2 more candidates'}).click();
+  await all.waitFor();
+  assert.deepEqual(errors,[]);await page.close();
  }
  }finally{await browser?.close();await new Promise(done=>server.close(done));}
 });

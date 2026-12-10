@@ -6,6 +6,8 @@ import type { PGlite } from '@electric-sql/pglite';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sourceFromResumeName } from '../../backend/lib/candidates/resume-source';
 import { resumeReferrers } from '../../backend/lib/candidates/resume-referrals';
+import { countSearchMatches, filterOptions, filterRecords, topOptions } from '../../backend/lib/candidates/filter-search';
+import { EMPTY_FILTERS } from '../../backend/lib/candidates/filters';
 import { listResumeFiles, parseResumeQuery, prepareResumeUploads, resumeManifest, resumeWorkbook, updateResumeMetadata, type ResumeStorage } from '../../backend/lib/candidates/resumes';
 import { freshDb, RESUME_SOURCING_MIGRATION } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
@@ -18,6 +20,42 @@ const storage = {
 } as ResumeStorage;
 const file = (index: number, name: string, extra = {}) => ({ index, name, size: 1000, sha256: createHash('sha256').update(name).digest('hex'), ...extra });
 const query = (params = {}) => parseResumeQuery(new URLSearchParams(params));
+
+it('finds 700 previously tagged candidates and follows later links and tag edits', async () => {
+    const db = await freshDb();
+    try {
+        const client = pgliteSupabase(db);
+        await db.query('insert into organizations(id) values ($1), ($2)', [ORG, OTHER]);
+        await db.exec('create role service_role');
+        await db.exec(readFileSync('supabase/migrations/20261130000003_recruitment_search_performance.sql', 'utf8'));
+        await db.query(`insert into candidates(id, organization_id, full_name, email, email_key)
+            select md5(n::text)::uuid, case when n=701 then $2::uuid else $1::uuid end, 'Applicant ' || n,
+                   n || '@example.test', n || '@example.test' from generate_series(1,701) n`, [ORG, OTHER]);
+        await db.exec(`insert into candidate_applications(organization_id,candidate_id,role,status)
+            select organization_id,id,'Legacy role','new' from candidates;
+            insert into candidate_resume_files(organization_id,candidate_id,sha256,file_name,file_type,file_size,storage_path,status,sourced_role)
+            select organization_id,id,md5(id::text)||md5(id::text),'Profile.pdf','application/pdf',123,id::text,'ready','Facility Manager' from candidates`);
+        const migration = readFileSync('supabase/migrations/20261210000002_recruitment_resume_role_search.sql', 'utf8');
+        await db.exec(migration);
+        await db.exec(migration);
+        const filters = { ...EMPTY_FILTERS, roles: ['facility manager'] };
+        assert.equal(await countSearchMatches(client, ORG, filters), 700);
+        assert.equal((await filterRecords(client, ORG, filters, 7, 100, undefined, true)).records.length, 100);
+        assert.equal((await filterRecords(client, ORG, filters, 1, 10)).total, 700);
+        assert.deepEqual(await filterOptions(client, ORG, 'role', 'Facility'), [{text:'Facility Manager', kind:'Role', count:700}]);
+        assert.ok((await topOptions(client, ORG, 'role')).some(o => o.text === 'Facility Manager'));
+        const pick = await db.query<{id:string; candidate_id:string}>(`select id,candidate_id from candidate_resume_files where organization_id=$1 limit 1`, [ORG]);
+        const {id, candidate_id} = pick.rows[0];
+        await db.query('update candidate_resume_files set candidate_id=null where id=$1', [id]);
+        assert.equal(await countSearchMatches(client, ORG, filters), 699);
+        await db.query('update candidate_resume_files set candidate_id=$2, sourced_role=$3 where id=$1', [id, candidate_id, 'Building Manager']);
+        assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, role:'Building Manager' }), 1);
+        assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, roles:['Legacy role','Building Manager'] }), 700);
+        assert.equal(await countSearchMatches(client, ORG, filters), 699);
+    } finally {
+        await db.close();
+    }
+});
 
 it('detects filename sources case-insensitively and leaves conflicting markers unknown', () => {
     assert.deepEqual(sourceFromResumeName('NAUKRI_Asha.pdf'), { kind: 'naukri', name: null });
