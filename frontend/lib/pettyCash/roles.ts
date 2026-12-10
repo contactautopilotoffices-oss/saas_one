@@ -2,7 +2,7 @@
 // Mirrors backend/lib/pettyCash/access.ts so the UI shows the right tabs/actions.
 // (The API still enforces permissions server-side.)
 
-export const isInternalPettyCashRole = (role: string | null | undefined) => Boolean(role && !/tenant|vendor/i.test(role));
+export const isInternalPettyCashRole = (role: string | null | undefined) => Boolean(role && !/tenant|vendor/i.test(role) && !['client', 'resident'].includes(role.toLowerCase()));
 const ORG_ADMIN = new Set(['org_super_admin', 'ops_super_admin']);
 export interface PettyCashCaps {
     canSee: boolean;

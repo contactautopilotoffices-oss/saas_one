@@ -22,7 +22,7 @@ test('mixed external and internal memberships select an internal shell for petty
 });
 
 test('property-only internal memberships have navigation into their verified organization', () => {
-    for (const role of ['staff', 'mst', 'property_admin', 'tech', 'it', 'design', 'tenant', 'food_vendor']) {
+    for (const role of ['staff', 'mst', 'property_admin', 'tech', 'it', 'design', 'tenant', 'client', 'resident', 'food_vendor']) {
         const { default: Nav } = loadTs('frontend/components/pettyCash/PettyCashNavLink.tsx', {
             react: React,
             'next/link': { __esModule: true, default: ({ children, scroll, ...props }) => React.createElement('a', props, children) },
@@ -30,8 +30,8 @@ test('property-only internal memberships have navigation into their verified org
             '@/frontend/context/AuthContext': { useAuth: () => ({ membership: { properties: [{ id: 'property', name: 'Fixture', organization_id: 'org', role }] } }) },
         });
         const html = renderToStaticMarkup(React.createElement(Nav));
-        assert.equal(html.includes('href="/petty-cash"'), !/tenant|vendor/.test(role), role);
-        assert.equal(html.includes('href="/org/reimbursements"'), !/tenant|vendor/.test(role), role);
+        assert.equal(html.includes('href="/petty-cash"'), !/tenant|vendor|client|resident/.test(role), role);
+        assert.equal(html.includes('href="/org/reimbursements"'), !/tenant|vendor|client|resident/.test(role), role);
     }
 });
 
