@@ -6,12 +6,14 @@ import Image from 'next/image';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import {
     BrainCircuit, Building2, ChevronDown, ClipboardList, DoorOpen, Droplets, FlaskConical, FolderOpen, Fuel, GitBranch, Layers, LayoutDashboard, MessageSquarePlus,
-    Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wrench, Zap,
+    Mic, Plus, ScanFace, Settings, ShieldCheck, SlidersHorizontal, Ticket, TrendingUp, Gauge, UserCircle, UserSearch, Users, Wallet, Wrench, Zap,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
 import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
 import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
+import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
@@ -57,6 +59,8 @@ const HrWorkflowSettings = dynamic(() => import('@/frontend/components/admin/HrW
 const ApprovalSettings = dynamic(() => import('@/frontend/components/candidates/ApprovalSettings'), { loading: TabLoading });
 // Owner 2026-12-08: a switch to move candidates from the old HR records past interview rounds held before the platform
 const PipelineMigrationSetting = dynamic(() => import('@/frontend/components/candidates/PipelineMigrationSetting'), { loading: TabLoading });
+// Owner 2026-12-10: Petty Cash and Reimbursements, the same screens and sidebar rows as every other console
+const PettyCashDashboard = dynamic(() => import('@/frontend/components/pettyCash/PettyCashDashboard'), { loading: TabLoading });
 const HrModelSettings = dynamic(() => import('@/frontend/components/brain/ModelsScreen').then(m => m.HrModelSettings), { loading: TabLoading });
 // Owner 2026-11-24: the hiring request form's department → designations list
 const HierarchySettings = dynamic(() => import('@/frontend/components/admin/HierarchySettings'), { loading: TabLoading });
@@ -66,7 +70,7 @@ type TechTab =
     | 'tasks' | 'control_centre' | 'brain' | 'meetings' | 'meeting_room' | 'vms_face' | 'files' | 'candidates' | 'hr_configs'
     | 'water_logger' | 'water' | 'diesel_logger' | 'diesel' | 'electricity_logger' | 'ppm'
     | 'org_progress' | 'org_efficiency' | 'visitors' | 'escalation'
-    | 'profile' | 'settings' | 'grievance';
+    | 'profile' | 'settings' | 'grievance' | 'petty-cash';
 
 interface NavItem { id: TechTab; label: string; icon: React.ComponentType<{ className?: string }>; group: ShellGroupId }
 
@@ -143,8 +147,10 @@ export default function TechDashboard() {
     const supabase = useMemo(() => createClient(), []);
     const orgId = decodeURIComponent((params?.orgId as string) || membership?.org_id || '').trim().replace(/\s+/g, '');
 
+    // On /petty-cash, /reimbursements and ?tab=reimbursements the shared screen comes in as dashboardContent (PettyCashShell).
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const tabParam = searchParams.get('tab');
-    const activeTab: TechTab = isTechTab(tabParam) ? tabParam : DEFAULT_TAB;
+    const activeTab: TechTab = dashboardContent !== undefined ? 'petty-cash' : tabParam === 'petty-cash' ? 'petty-cash' : isTechTab(tabParam) ? tabParam : DEFAULT_TAB;
     // Owner 2026-10-29: the Meeting Assistant stays mounted once opened (hidden on other tabs), so switching tabs never stops a recording
     const [assistantOpened, setAssistantOpened] = useState(false);
     if (activeTab === 'meetings' && !assistantOpened) setAssistantOpened(true);
@@ -193,6 +199,7 @@ export default function TechDashboard() {
     const openTab = (tab: TechTab) => {
         setSidebarOpen(false);
         if (tab === 'candidates') { router.push('/recruitment'); return; }
+        if (dashboardContent !== undefined) { navigateDashboard(tab); return; }
         setQuery({ tab, view: null });
     };
     useEffect(() => {
@@ -201,7 +208,9 @@ export default function TechDashboard() {
     const pickProperty = (id: string) => { setSelectorOpen(false); setQuery({ propertyId: id === 'all' ? null : id }); };
 
     const activeProperty = properties.find(p => p.id === selectedPropertyId) || null;
-    const tabLabel = ALL_TABS.find(t => t.id === activeTab)?.label || 'Tech Console';
+    const tabLabel = activeTab === 'petty-cash'
+        ? (dashboardTitle ?? 'Petty Cash')
+        : ALL_TABS.find(t => t.id === activeTab)?.label || 'Tech Console';
     const fullName = (user?.user_metadata?.full_name as string | undefined) || user?.email || 'Tech';
     const photo = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
 
@@ -250,7 +259,11 @@ export default function TechDashboard() {
                 caption="Tech Console"
                 ariaLabel="Tech console"
                 quickActions={[{ id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreate(true) }]}
-                items={NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) }))}
+                items={[
+                    ...NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
+                    // Draws both Petty Cash and Reimbursements, and hides itself for anyone without petty cash access
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                ]}
                 accountItems={[
                     ...ACCOUNT_NAV.map(item => ({ id: item.id, label: item.label, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
                     { id: 'feedback', label: 'Feedback / Bug', icon: MessageSquarePlus, onSelect: () => setShowFeedback(true) },
@@ -303,7 +316,8 @@ export default function TechDashboard() {
                     onSignOut={() => setShowSignOut(true)}
                 />
 
-                {/* Requests tab: the list sets its own 12px phone padding (RequestsWorkspace), so no side padding here below `lg`. */}
+                {dashboardContent ?? (
+                /* Requests tab: the list sets its own 12px phone padding (RequestsWorkspace), so no side padding here below `lg`. */
                 <div className={activeTab === 'requests' ? 'pt-3 pb-4 lg:p-8' : 'p-4 md:p-8'}>
                     {errorMsg &&<p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{errorMsg}</p>}
 
@@ -331,6 +345,7 @@ export default function TechDashboard() {
                                 />
                             )}
                             {activeTab === 'settings' && <SettingsView />}
+                            {activeTab === 'petty-cash' && org && <PettyCashDashboard orgId={org.id} />}
                             {activeTab === 'grievance' && org && <HRTicketsContent orgId={org.id} />}
                             {activeTab === 'tasks' && <TaskManagerSuperuserDashboard orgId={org?.id || ''} />}
                             {activeTab === 'control_centre' && <TaskManagerTestingDashboard orgId={org?.id || ''} />}
@@ -375,6 +390,7 @@ export default function TechDashboard() {
                         </>
                     )}
                 </div>
+                )}
             </main>
         </div>
     );

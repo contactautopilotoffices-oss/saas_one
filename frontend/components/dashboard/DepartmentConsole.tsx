@@ -8,13 +8,15 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
     Boxes, Briefcase, Building2, Bug, ChevronDown, ClipboardList, DoorOpen, FolderOpen, LayoutDashboard, Mic, Plus, Settings, ShieldCheck,
-    Ticket, UserCircle,
+    Ticket, UserCircle, Wallet,
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
 import AppSidebar from '@/frontend/components/layout/shell/AppSidebar';
 import AppHeader from '@/frontend/components/layout/shell/AppHeader';
+import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
+import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import type { ShellGroupId } from '@/frontend/components/layout/shell/shellLook';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
@@ -27,6 +29,8 @@ import TabLoading from './TabLoading';
  * The HR policy chatbot is mounted app-wide (app/layout.tsx) and already admits these roles.
  */
 
+// Owner 2026-12-10: Petty Cash and Reimbursements, the same screens and sidebar rows as every other console
+const PettyCashDashboard = dynamic(() => import('@/frontend/components/pettyCash/PettyCashDashboard'), { loading: TabLoading });
 const DepartmentTasksTab = dynamic(() => import('@/frontend/components/task-manager/DepartmentTasksTab'), { loading: TabLoading });
 const AssetsModule = dynamic(() => import('@/frontend/components/assets/AssetsModule'), { loading: TabLoading });
 const HRTicketsContent = dynamic(() => import('@/frontend/components/hr/HRTicketsContent'), { loading: TabLoading });
@@ -100,7 +104,10 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
     ], [dept]);
     const tabs = useMemo(() => nav.flatMap(s => s.items).filter(t => t.id !== 'feedback'), [nav]);
 
+    // On /petty-cash, /reimbursements and ?tab=reimbursements the shared screen comes in as dashboardContent (PettyCashShell).
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const tabParam = searchParams.get('tab');
+    const pettyCashOpen = dashboardContent !== undefined || tabParam === 'petty-cash';
     // Sign-in opens the first tab in the list (owner 2026-10-29): Assets for IT, Meeting Room for Design.
     const activeTab = (tabs.some(t => t.id === tabParam) ? tabParam : dept.work[0].id) as ConsoleTab;
     const selectedPropertyId = searchParams.get('propertyId') || 'all';
@@ -148,13 +155,14 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
     const openItem = (id: NavItem['id']) => {
         setSidebarOpen(false);
         if (id === 'feedback') { setShowFeedback(true); return; }
+        if (dashboardContent !== undefined) { navigateDashboard(id); return; }
         setQuery({ tab: id });
     };
     const pickProperty = (id: string) => { setSelectorOpen(false); setQuery({ propertyId: id === 'all' ? null : id }); };
 
     const activeProperty = properties.find(p => p.id === selectedPropertyId) || null;
     const propertyFilter = selectedPropertyId === 'all' ? undefined : selectedPropertyId;
-    const tabLabel = tabs.find(t => t.id === activeTab)?.label || `${dept.name} Console`;
+    const tabLabel = pettyCashOpen ? (dashboardTitle ?? 'Petty Cash') : tabs.find(t => t.id === activeTab)?.label || `${dept.name} Console`;
     const fullName = (user?.user_metadata?.full_name as string | undefined) || user?.email || dept.name;
     const photo = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
 
@@ -227,9 +235,11 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
                 ariaLabel={`${dept.name} console`}
                 quickActions={dept.canRaiseTickets ? [{ id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreate(true) }] : []}
                 items={[
-                    ...dept.work.map(item => ({ id: item.id, label: item.label, group: item.group || 'work', icon: item.icon, active: activeTab === item.id, onSelect: () => openItem(item.id) })),
+                    ...dept.work.map(item => ({ id: item.id, label: item.label, group: item.group || 'work', icon: item.icon, active: !pettyCashOpen && activeTab === item.id, onSelect: () => openItem(item.id) })),
                     // Owner 2026-11-21: shown only to the people HR Configs picks
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people' as const, icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    // Draws both Petty Cash and Reimbursements, and hides itself for anyone without petty cash access
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
                 ]}
                 accountItems={[
                     { id: 'settings', label: 'Settings', icon: Settings, active: activeTab === 'settings', onSelect: () => openItem('settings') },
@@ -271,6 +281,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
                     onSignOut={() => setShowSignOut(true)}
                 />
 
+                {dashboardContent ?? (pettyCashOpen && org ? <div className="p-4 md:p-8"><PettyCashDashboard orgId={org.id} /></div> : (
                 <div className="p-4 md:p-8">
                     {errorMsg && <p role="alert" className="mb-4 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{errorMsg}</p>}
 
@@ -319,6 +330,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
                         </div>
                     )}
                 </div>
+                ))}
             </main>
         </div>
     );
