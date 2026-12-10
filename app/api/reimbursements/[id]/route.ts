@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
+import { claimScope } from '@/backend/lib/reimbursements/visibility';
 
 export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;
@@ -22,6 +23,14 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     if (fetchErr) return NextResponse.json({ error: fetchErr.message }, { status: 500 });
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    const scope = await claimScope(access);
+    if (scope instanceof NextResponse) return scope;
+    if (scope !== 'all' && existing.requester_id !== access.user.id && existing.reviewed_by !== access.user.id) {
+        return NextResponse.json({ error: 'Not found' }, { status: 404 });
+    }
+    if (!access.isAdmin && existing.property_id && access.propertyIds.length && !access.propertyIds.includes(existing.property_id)) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
 
     const canReview = access.isAdmin || access.canApprove;
     const canDisburse = access.isAdmin || access.canDisburse;
@@ -95,8 +104,11 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
         .maybeSingle();
 
     if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-    if (existing.requester_id !== access.user.id && !access.isAdmin) {
-        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    if (existing.requester_id !== access.user.id) {
+        if (!access.isAdmin) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+        const scope = await claimScope(access);
+        if (scope instanceof NextResponse) return scope;
+        if (scope !== 'all') return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
     if (existing.status !== 'submitted') {
         return NextResponse.json({ error: 'Only submitted claims can be deleted' }, { status: 400 });

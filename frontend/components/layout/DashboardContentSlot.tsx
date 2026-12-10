@@ -4,6 +4,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { isInternalPettyCashRole } from '@/frontend/lib/pettyCash/roles';
+import { pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
 
 export const DashboardContentContext = createContext<ReactNode>(undefined);
 
@@ -33,8 +34,13 @@ export function useDashboardContent() {
         for (const [key, value] of Object.entries(query)) {
             if (value === undefined) search.delete(key); else search.set(key, value);
         }
-        const targetPath = typeof params?.orgId === 'string' ? `/${orgId}/dashboard` : '/dashboard';
-        router.push(`${targetPath}?${search.toString()}`, { scroll: false });
+        const { pathname, hash } = window.location;
+        if (pathname.endsWith('/dashboard')) {
+            pushDashboardNavigation(`${pathname}?${search}${hash}`);
+        } else {
+            const targetPath = typeof params?.orgId === 'string' ? `/${orgId}/dashboard` : '/dashboard';
+            router.push(`${targetPath}?${search}`, { scroll: false });
+        }
     };
     return { dashboardContent: content, dashboardPropertyId: propertyId || '', dashboardRole, dashboardOrgId: orgId, navigateDashboard: navigate };
 }

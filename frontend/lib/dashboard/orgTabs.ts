@@ -19,3 +19,10 @@ export function pushDashboardNavigation(href: string, history = window.history, 
     if (href === `${location.pathname}${location.search}${location.hash}`) return;
     history.pushState(null, '', href);
 }
+
+export function pushDashboardTab(tab: string) {
+    const { pathname, search, hash } = window.location;
+    const params = new URLSearchParams(search);
+    params.set('tab', tab);
+    pushDashboardNavigation(`${pathname}?${params}${hash}`);
+}

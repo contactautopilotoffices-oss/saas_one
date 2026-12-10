@@ -1,4 +1,6 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source "../app";
+@source "../frontend";
 
 /* Meeting overlays can open inside Recruitment without changing the URL. */
 body:has([data-meeting-surface]) [data-hr-policy-bot] { display: none; }

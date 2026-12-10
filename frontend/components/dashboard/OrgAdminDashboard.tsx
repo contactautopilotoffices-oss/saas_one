@@ -978,9 +978,13 @@ const OrgAdminDashboard = () => {
             params.set('view', requestsView);
         }
         
-        const path = dashboardContent !== undefined ? (typeof routeParams?.orgId === 'string' ? `/${orgSlugOrId}/dashboard` : '/dashboard') : window.location.pathname;
-        if (dashboardContent !== undefined) router.push(`${path}?${params.toString()}`, { scroll: false });
-        else pushDashboardNavigation(`${path}?${params.toString()}${window.location.hash}`);
+        const { pathname, hash } = window.location;
+        if (dashboardContent !== undefined && !pathname.endsWith('/dashboard')) {
+            const path = typeof routeParams?.orgId === 'string' ? `/${orgSlugOrId}/dashboard` : '/dashboard';
+            router.push(`${path}?${params}`, { scroll: false });
+        } else {
+            pushDashboardNavigation(`${pathname}?${params}${hash}`);
+        }
     };
 
     // COMMAND CENTER — the body of the Overview tab, and nothing else. This dashboard
@@ -1090,7 +1094,7 @@ const OrgAdminDashboard = () => {
                     two the bar is shown on phones and tablets only, where it carries the menu button. */}
                 <AppHeader
                     className={showCommandCenter || dashboardContent !== undefined ? 'lg:hidden' : ''}
-                    title={dashboardContent !== undefined ? 'Petty Cash' : showCommandCenter ? 'Dashboard' : (
+                    title={dashboardContent !== undefined ? (searchParams.get('tab') === 'reimbursements' ? 'Reimbursements' : 'Petty Cash') : showCommandCenter ? 'Dashboard' : (
                         <span className="capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</span>
                     )}
                     subtitle={showCommandCenter || dashboardContent !== undefined ? undefined : <span className="hidden md:inline">Manage your organization&apos;s resources.</span>}

@@ -2,17 +2,23 @@
 
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
 import React, { useState } from 'react';
-import { usePathname, useParams } from 'next/navigation';
+import dynamic from 'next/dynamic';
+import { usePathname, useParams, useSearchParams } from 'next/navigation';
 import { Wallet, Receipt, IndianRupee, ArrowLeft, Lock, Target, Siren, Crosshair, ShieldCheck, Briefcase } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { accountsCaps } from '@/frontend/lib/accounts/roles';
 import { canSeeAop } from '@/frontend/lib/aop/access';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
 import { FMS_ROLES } from '@/frontend/lib/auth/silos';
+import { pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import AppSidebar, { type ShellNavItem } from '@/frontend/components/layout/shell/AppSidebar';
 import AppHeader from '@/frontend/components/layout/shell/AppHeader';
 import { useStoredValue } from '@/frontend/components/layout/shell/useStoredValue';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
+
+const ReimbursementsDashboard = dynamic(() => import('@/frontend/components/reimbursements/ReimbursementsDashboard'), {
+    loading: () => <p role="status">Loading reimbursements…</p>,
+});
 
 /**
  * Accounts (Finance) workspace chrome.
@@ -27,6 +33,7 @@ import SignOutModal from '@/frontend/components/ui/SignOutModal';
 export default function AccountsWorkspace({ children }: { children: React.ReactNode }) {
     const pathname = usePathname();
     const params = useParams();
+    const searchParams = useSearchParams();
     const orgId = params?.orgId as string;
     const { membership, signOut, user } = useAuth();
     const [mobileOpen, setMobileOpen] = useState(false);
@@ -38,6 +45,8 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
     const caps = accountsCaps(membership, orgId);
     const roles = [membership?.org_role, ...(membership?.properties?.map((p) => p.role) || [])].filter(Boolean) as string[];
     const canSeePettyCash = pettyCashCaps(membership, orgId).canSee;
+    const canOpenInPlace = !!pathname && /\/(accounts|aop)(\/|$)/.test(pathname);
+    const reimbursementsTab = canOpenInPlace && canSeePettyCash && searchParams?.get('tab') === 'reimbursements';
 
     // A siloed finance user has no FMS dashboard to go back to — offering the link would
     // bounce them into a screen they cannot access.
@@ -68,10 +77,12 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
 
     const items: ShellNavItem[] = [
         ...(hasFmsHome ? [{ id: 'back-to-dashboard', label: 'Back to Dashboard', group: 'home' as const, icon: ArrowLeft, href: `/${orgId}/dashboard` }] : []),
-        ...links.map((l) => ({ id: l.href, label: l.label, group: l.group, icon: l.icon, href: l.href, active: isActive(l.href) })),
+        ...links.map((l) => ({ id: l.href, label: l.label, group: l.group, icon: l.icon, href: l.href, active: !reimbursementsTab && isActive(l.href) })),
         ...(canSeePettyCash ? [
             { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, href: `/${orgId}/petty-cash`, active: !!pettyCashWorkspace },
-            { id: 'reimbursements', label: 'Reimbursements', group: 'fin' as const, icon: Receipt, href: `/${orgId}/reimbursements`, active: !!pathname && /\/reimbursements(\/|$)/.test(pathname) },
+            { id: 'reimbursements', label: 'Reimbursements', group: 'fin' as const, icon: Receipt,
+                ...(canOpenInPlace ? { onSelect: () => pushDashboardTab('reimbursements') } : { href: `/${orgId}/reimbursements` }),
+                active: reimbursementsTab || (!!pathname && /\/reimbursements(\/|$)/.test(pathname)) },
         ] : []),
         // Owner 2026-11-21: shown only to the people HR Configs picks
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
@@ -124,7 +135,9 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
                     user={{ name: fullName, photoUrl: photo }}
                     onSignOut={() => setShowSignOut(true)}
                 />
-                <div className="responsive-container py-4 lg:py-6">{children}</div>
+                <div className="responsive-container py-4 lg:py-6">
+                    {reimbursementsTab ? <ReimbursementsDashboard organizationId={orgId} /> : children}
+                </div>
             </main>
         </div>
     );

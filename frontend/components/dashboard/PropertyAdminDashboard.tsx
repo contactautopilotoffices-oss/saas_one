@@ -704,7 +704,8 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
 
     const userName = user?.user_metadata?.full_name || user?.email || (isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Admin');
     const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
-    const headerTitle = openTab === 'ppm' ? 'Planned Preventive Maintenance'
+    const headerTitle = dashboardContent !== undefined && searchParams.get('tab') === 'reimbursements' ? 'Reimbursements'
+        : openTab === 'ppm' ? 'Planned Preventive Maintenance'
         : openTab === 'rooms' ? 'Meeting Rooms'
         : openTab === 'tasks' ? 'Task Manager'
         : openTab.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());

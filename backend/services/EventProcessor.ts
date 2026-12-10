@@ -2,6 +2,7 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { EmailService } from '@/backend/services/EmailService';
 import { EmailRecipientResolver } from '@/backend/services/EmailRecipientResolver';
 import { PettyCashNotificationService } from '@/backend/services/PettyCashNotificationService';
+import { ReimbursementNotificationService } from '@/backend/services/ReimbursementNotificationService';
 import {
     isCriticalPriority,
     isInternalTicket,
@@ -13,6 +14,11 @@ import { resolveTicketReplyContext } from '@/backend/lib/ticketing/ticketReplyCo
 export const EventProcessor = {
     async processEvent(event: any) {
         const { event_type, payload } = event;
+
+        if (event_type?.startsWith('REIMBURSEMENT_CLAIM_')) {
+            await ReimbursementNotificationService.dispatch(event);
+            return;
+        }
 
         if(event_type?.startsWith('PETTY_CASH_')) {
             await PettyCashNotificationService.dispatch(event,'email');

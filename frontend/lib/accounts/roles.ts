@@ -71,6 +71,16 @@ export function formatAppRole(emp: any): string {
     return 'Staff / App User';
 }
 
+// The role the linked account really holds in the app (from its memberships), without the
+// designation-based guess formatAppRole falls back to. Rows from an older API response that
+// carry no actual_app_role keep the old label.
+export function formatActualAppRole(emp: Parameters<typeof formatAppRole>[0] & { actual_app_role?: string | null }): string {
+    if (!emp) return 'N/A';
+    if (!('actual_app_role' in emp)) return formatAppRole(emp);
+    if (!emp.actual_app_role) return 'No app role';
+    return formatAppRole({ app_role: emp.actual_app_role });
+}
+
 // Colours are the agreed Payment Tracker signal set:
 //   To Align -> orange, Aligned -> yellow, Completed -> green.
 export interface StatusMeta { label: string; color: string; }

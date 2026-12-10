@@ -1,0 +1,62 @@
+.ui {
+    --font-display: var(--font-reimb), system-ui, sans-serif;
+    --font-body: var(--font-reimb), system-ui, sans-serif;
+    --reimb-heading: var(--color-text-primary);
+    --reimb-quiet: var(--color-text-secondary);
+    --reimb-table-text: var(--color-text-secondary);
+    --reimb-divider: var(--color-border);
+    --reimb-tabs: var(--color-surface-elevated);
+    --reimb-chip-on: var(--color-surface-elevated);
+    font-family: var(--font-body);
+    color: var(--color-text-primary);
+    padding: 24px 16px;
+}
+
+:global(html:not(.dark)) .ui {
+    --color-primary: #2F6F73;
+    --color-primary-light: #4C8B8F;
+    --color-primary-dark: #1F4F52;
+    --color-text-primary: #0F172A;
+    --color-text-secondary: #64748B;
+    --color-text-inverse: #FFFFFF;
+    --color-border: #E2E8F0;
+    --color-surface: #FFFFFF;
+    --color-surface-elevated: #F8FAFC;
+    --reimb-heading: #111827;
+    --reimb-quiet: #6B7280;
+    --reimb-table-text: #4B5563;
+    --reimb-divider: #F3F4F6;
+    --reimb-tabs: #EDF1F4;
+    --reimb-chip-on: #F3F4F6;
+    background: #F8FAFC;
+}
+
+.panel {
+    border: 1px solid var(--color-border);
+    border-radius: 12px;
+    background: var(--color-surface);
+    box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
+}
+
+:global(html:not(.dark)) :global(main):has(.ui) {
+    background-color: #F8FAFC;
+}
+
+/* Some role dashboards add their own content gutters. Let the claims view supply them. */
+:global(main):has(> .ui),
+:global(main) :has(> .ui) {
+    padding: 0;
+    max-width: none;
+}
+
+@media (min-width: 40rem) {
+    .ui {
+        padding-inline: 24px;
+    }
+}
+
+@media (min-width: 64rem) {
+    .ui {
+        padding-inline: 32px;
+    }
+}

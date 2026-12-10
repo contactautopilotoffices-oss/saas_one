@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import { resolveCaller, isCallerError, forbidden, isOrgAdmin, isInternalOrgMember, internalOrgIds } from '@/backend/lib/auth/callerAccess';
 import { isHrAdmin, hrAdminOfProfile } from '@/backend/lib/auth/hrAccess';
 import { allRows } from '@/backend/lib/candidates/paged-rows';
+import { isSamePersonName } from '@/backend/lib/hr/linkedAccountName';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
@@ -124,7 +125,9 @@ export async function GET(request: Request) {
             if (p.user?.is_master_admin) {
                 role = 'master_admin';
             }
-            
+            // The role the account really holds in the app, before any designation-based guess below.
+            const actualAppRole = role;
+
             // If linked user role is staff or unassigned, derive actual role from HR flags or designation
             if (p.user_id && (!role || role === 'staff')) {
                 const desigLower = (p.designation || '').toLowerCase();
@@ -145,6 +148,7 @@ export async function GET(request: Request) {
                 photo_url: appPhoto,
                 email: p.email || appEmail,
                 app_role: role || (p.user_id ? 'app_user' : null),
+                actual_app_role: p.user_id ? actualAppRole : null,
                 app_email: appEmail,
                 app_phone: appPhone,
                 is_app_linked: Boolean(p.user_id)
@@ -174,7 +178,8 @@ export async function GET(request: Request) {
                 email: u.email,
                 full_name: u.full_name,
                 phone: u.phone,
-                app_role: userRoleMap.get(u.id) || null
+                app_role: userRoleMap.get(u.id) || null,
+                actual_app_role: userRoleMap.get(u.id) || null
             }));
 
         const { data: dbDepts } = await supabaseAdmin
@@ -410,9 +415,16 @@ export async function PATCH(request: Request) {
 
         if (updateErr) throw updateErr;
 
-        // If employee profile is linked to an app user, keep users table in sync
+        // If employee profile is linked to an app user, keep users table in sync —
+        // but only when that account looks like the same person, so a wrongly linked
+        // profile cannot rename someone else's app account.
         const linkedUserId = profile.user_id;
-        if (linkedUserId) {
+        const linkedAccountName = updated?.user?.full_name ?? null;
+        const oldProfileName = `${profile.first_name || ''} ${profile.last_name || ''}`.trim();
+        const newProfileName = `${updated?.first_name || ''} ${updated?.last_name || ''}`.trim();
+        if (linkedUserId && !isSamePersonName(linkedAccountName, oldProfileName, newProfileName)) {
+            console.warn(`Employee ${updated?.employee_code}: linked app account "${linkedAccountName}" does not match profile "${oldProfileName}" — not syncing name/phone to it`);
+        } else if (linkedUserId) {
             const userUpdates: any = {};
             if (first_name !== undefined || last_name !== undefined) {
                 const fn = first_name !== undefined ? first_name.trim() : (profile.first_name || '');
