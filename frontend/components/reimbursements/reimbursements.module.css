@@ -1,6 +1,7 @@
 .ui {
-    --font-display: var(--font-reimb), system-ui, sans-serif;
-    --font-body: var(--font-reimb), system-ui, sans-serif;
+    --font-reimb: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    --font-display: var(--font-reimb);
+    --font-body: var(--font-reimb);
     --reimb-heading: var(--color-text-primary);
     --reimb-quiet: var(--color-text-secondary);
     --reimb-table-text: var(--color-text-secondary);

@@ -52,8 +52,12 @@ export async function resolvePettyCashAccessForUser(user: { id: string; email?: 
     const isAdmin = master || canManageRouting;
     const isOrganizationSuperAdmin = Boolean(om.data?.some(m => m.organization_id === organizationId && m.role === 'org_super_admin'));
 
+    // Owner 2026-12-11: an org-level internal member (Tech, IT, Design, HR, BD, Procurement, Accounts…) works for the
+    // whole organization, so they may raise requests for any of its properties. Mirrors pc_eligible_properties
+    // (supabase/migrations/20261211000001_petty_cash_org_member_properties.sql). Read access is unchanged.
+    const isOrgMember = Boolean(om.data?.some(m => m.organization_id === organizationId && isInternalPettyCashRole(m.role)));
     let propertyIds: string[];
-    if (isAdmin) {
+    if (isAdmin || isOrgMember) {
         const { data: allProps } = await supabaseAdmin
             .from('properties')
             .select('id')

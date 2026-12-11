@@ -44,8 +44,9 @@ const DEFAULT_RULES: Record<string, Rule> = {
     reimbursement_claim_approved: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
     reimbursement_claim_rejected: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
     reimbursement_claim_paid: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
-    reimbursement_claim_evidence_requested: { channels: { email: true, push: true, whatsapp: false }, notify_approver: false, notify_requester: true },
-    reimbursement_claim_evidence_provided: { channels: { email: true, push: true, whatsapp: false }, notify_approver: true, notify_requester: false },
+    // Owner 2026-12-11: WhatsApp on, through the existing reimb_action_update_v1 campaign (see evidenceDetails).
+    reimbursement_claim_evidence_requested: { channels: { email: true, push: true, whatsapp: true }, notify_approver: false, notify_requester: true },
+    reimbursement_claim_evidence_provided: { channels: { email: true, push: true, whatsapp: true }, notify_approver: true, notify_requester: false },
 };
 
 const inr = (amount?: string) => `₹${Number(amount || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
@@ -123,6 +124,61 @@ async function loadRule(organizationId: string, feature: string, propertyId?: st
     return override ? { ...rule, ...override, channels: { ...rule.channels, ...override.channels } } : rule;
 }
 
+type EvidenceRequest = { expense_index: number; note?: string | null; requested_at?: string; response?: { uploaded_at?: string } | null };
+
+/**
+ * The {{item}}, {{status}} and {{remarks}} values for the document-request WhatsApp, which reuses the
+ * reimb_action_update_v1 campaign. Expense names and the approver's note are private, so the outbox payload
+ * never carries them (tests/reimbursements/expense-evidence.test.mjs); they are read from the claim at send time.
+ * Only the latest batch counts: the newest open requests, or the newest uploads.
+ */
+export async function evidenceDetails(feature: string, p: ReimbursementPayload): Promise<Partial<ReimbVariables>> {
+    const requested = feature === 'reimbursement_claim_evidence_requested';
+    if (!requested && feature !== 'reimbursement_claim_evidence_provided') return {};
+    const status = requested ? 'Documents requested' : 'Documents uploaded';
+    const { data, error } = await supabaseAdmin.from('reimbursement_monthly_claims')
+        .select('expenses, expense_evidence_requests').eq('id', p.claim_id).eq('organization_id', p.organization_id).maybeSingle();
+    if (error) throw error;
+    const expenses = (data?.expenses ?? []) as Array<{ title?: string | null }>;
+    const all = (data?.expense_evidence_requests ?? []) as EvidenceRequest[];
+    const stamp = (row: EvidenceRequest) => (requested ? row.requested_at : row.response?.uploaded_at) ?? '';
+    const pool = all.filter(row => requested ? !row.response : row.response);
+    const latest = pool.reduce((max, row) => stamp(row) > max ? stamp(row) : max, '');
+    const batch = pool.filter(row => stamp(row) === latest);
+    if (batch.length === 0) return { status };
+    const titles = batch.map(row => expenses[row.expense_index]?.title?.trim() || `Expense #${row.expense_index + 1}`);
+    const notes = [...new Set(batch.map(row => row.note?.trim()).filter((note): note is string => Boolean(note)))];
+    const clip = (text: string, max: number) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+    return {
+        item: clip(titles.join(', '), 200),
+        status,
+        remarks: requested ? clip(notes.join('; ') || 'Please upload a bill or supporting document', 300) : 'Ready for your review',
+    };
+}
+
+/**
+ * Who pays a fully approved claim, so they hear about it (owner 2026-12-11): the payers named in the claim's approval
+ * flow, else every active Accounts member of the organization, the same people app/api/reimbursements/monthly/route.ts
+ * canPay lets mark it paid. Read at send time from the claim; the outbox payload stays unchanged. Never the employee.
+ */
+export async function payerIdsFor(feature: string, p: ReimbursementPayload): Promise<string[]> {
+    if (feature !== 'reimbursement_claim_approved' || !p.claim_id) return [];
+    const { data: claim, error } = await supabaseAdmin.from('reimbursement_monthly_claims')
+        .select('payer_ids').eq('id', p.claim_id).eq('organization_id', p.organization_id).maybeSingle();
+    if (error) throw error;
+    let ids = ((claim?.payer_ids ?? []) as string[]).filter(Boolean);
+    if (ids.length === 0) {
+        const [org, property] = await Promise.all([
+            supabaseAdmin.from('organization_memberships').select('user_id').eq('organization_id', p.organization_id).eq('role', 'accounts').eq('is_active', true),
+            supabaseAdmin.from('property_memberships').select('user_id').eq('organization_id', p.organization_id).eq('role', 'accounts').eq('is_active', true),
+        ]);
+        if (org.error) throw org.error;
+        if (property.error) throw property.error;
+        ids = [...(org.data ?? []), ...(property.data ?? [])].map(row => row.user_id as string);
+    }
+    return [...new Set(ids)].filter(id => id && id !== p.requester_id);
+}
+
 export const ReimbursementNotificationService = {
     async dispatch(event: { id?: string; event_type: string; payload: ReimbursementPayload }) {
         const feature = REIMBURSEMENT_FEATURES[event.event_type];
@@ -133,6 +189,7 @@ export const ReimbursementNotificationService = {
 
         // Push + in-app
         const rule = await loadRule(p.organization_id, feature, p.property_id);
+        const payers = await payerIdsFor(feature, p);
         if (rule && rule.enabled !== false && rule.channels?.push === true) {
             const { NotificationService } = await import('@/backend/services/NotificationService');
             const ids = new Set(await NotificationService.resolveMatrixRecipientIds({
@@ -140,6 +197,7 @@ export const ReimbursementNotificationService = {
             }));
             if (rule.notify_requester) ids.add(p.requester_id);
             if (rule.notify_approver) approverIdsOf(p).forEach(id => ids.add(id));
+            payers.forEach(id => ids.add(id));
             for (const userId of ids) {
                 await NotificationService.send({
                     userId, organizationId: p.organization_id, propertyId: p.property_id ?? undefined, type: event.event_type,
@@ -151,7 +209,7 @@ export const ReimbursementNotificationService = {
 
         // Email (EmailRecipientResolver applies the same rule's email channel, roles, users and ticks)
         const { data: people } = await supabaseAdmin.from('users').select('id, email')
-            .in('id', [p.requester_id, ...approverIdsOf(p)]);
+            .in('id', [p.requester_id, ...approverIdsOf(p), ...payers]);
         const emailOf = (id?: string | null) => people?.find(person => person.id === id)?.email || null;
         const approverEmails = approverIdsOf(p).map(emailOf).filter((email): email is string => Boolean(email));
         const emails = await EmailRecipientResolver.resolveRecipients({
@@ -160,7 +218,10 @@ export const ReimbursementNotificationService = {
             featureKey: feature,
             contextualRecipients: { requesterEmail: emailOf(p.requester_id), approverEmail: approverEmails[0] ?? null, approverEmails },
         });
-        if (!emails.enabled || !emails.emails.length) return;
+        if (!emails.enabled) return;
+        // Payers get the approved email whatever the employee / approver ticks say.
+        for (const email of payers.map(emailOf)) if (email && !emails.emails.some(known => known.toLowerCase() === email.toLowerCase())) emails.emails.push(email);
+        if (!emails.emails.length) return;
         const [{ data: settings }, { data: named }] = await Promise.all([
             supabaseAdmin.from('organization_settings').select('email_templates').eq('organization_id', p.organization_id).maybeSingle(),
             supabaseAdmin.from('users').select('email, full_name').in('email', emails.emails),

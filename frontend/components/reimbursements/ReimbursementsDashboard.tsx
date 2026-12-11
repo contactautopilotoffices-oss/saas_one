@@ -1,7 +1,6 @@
 'use client';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
-import { Inter } from 'next/font/google';
 import { CheckCircle2, ChevronDown, XCircle, Banknote, Trash2, ExternalLink } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { Button } from '@/frontend/components/ui/button';
@@ -10,7 +9,8 @@ import { cn } from '@/backend/lib/utils';
 import MonthlyReimbursements, { StatusBadge } from './MonthlyReimbursements';
 import styles from './reimbursements.module.css';
 
-const inter = Inter({ subsets: ['latin'], weight: ['400', '500', '600', '700', '800'], variable: '--font-reimb', display: 'swap' });
+// Owner 2026-12-11: no Google font download here; it broke `next build` (next/font error). The font stack lives in
+// reimbursements.module.css.
 
 interface ReimbursementRow {
     id: string;
@@ -35,7 +35,7 @@ export default function ReimbursementsDashboard({ organizationId }: { organizati
     const { membership } = useAuth();
     const orgId = organizationId || (typeof params?.orgId === 'string' ? params.orgId : '') || membership?.org_id || '';
     return (
-        <div className={cn(inter.variable, styles.ui, 'min-w-0 space-y-5')}>
+        <div className={cn(styles.ui,'min-w-0 space-y-5')}>
             <MonthlyReimbursements key={orgId} orgId={orgId} />
             {orgId && <EarlierClaims key={orgId} orgId={orgId} />}
         </div>
