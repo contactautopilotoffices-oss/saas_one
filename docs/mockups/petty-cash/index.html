@@ -1,0 +1,937 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Petty Cash — UI mockups (all views)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* Same tokens as frontend/components/reimbursements/reimbursements.module.css */
+:root{
+  --font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+  --primary:#2F6F73;--primary-light:#4C8B8F;--primary-dark:#1F4F52;--primary-soft:rgba(47,111,115,.08);
+  --text:#0F172A;--heading:#111827;--text2:#64748B;--quiet:#6B7280;--table:#4B5563;
+  --border:#E2E8F0;--divider:#F3F4F6;--surface:#FFFFFF;--elev:#F8FAFC;--tabs:#EDF1F4;--chip-on:#F3F4F6;
+  --badge:#B45309;--radius:12px;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:var(--font);color:var(--text);background:#E9EEF2;font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font-family:inherit;font-size:inherit;cursor:pointer}
+input,select,textarea{font-family:inherit;font-size:14px}
+.tnum{font-variant-numeric:tabular-nums}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+
+/* ---------- Mockup navigator (not part of the product) ---------- */
+.nav{position:fixed;inset:0 auto 0 0;width:272px;background:#0F172A;color:#CBD5E1;overflow-y:auto;padding:20px 14px 40px}
+.nav h1{color:#fff;font-size:15px;margin:0 6px 2px;font-weight:700}
+.nav p.sub{font-size:12px;margin:0 6px 16px;color:#94A3B8}
+.nav .grp{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748B;margin:18px 6px 6px}
+.nav a{display:flex;gap:8px;align-items:baseline;padding:7px 8px;border-radius:8px;color:#CBD5E1;text-decoration:none;font-size:13px}
+.nav a:hover{background:#1E293B;color:#fff}
+.nav a.on{background:var(--primary);color:#fff;font-weight:600}
+.nav a .n{font-size:11px;color:#64748B;min-width:22px}.nav a.on .n{color:#CDE5E6}
+.stage{margin-left:272px;padding:28px 32px 60px}
+.note{max-width:1180px;margin:0 auto 14px;background:#fff;border:1px solid var(--border);border-left:4px solid var(--primary);border-radius:10px;padding:12px 16px;font-size:13px;color:#334155}
+.note b{color:var(--heading)}
+.note .role{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;background:var(--primary-soft);color:var(--primary);border-radius:999px;padding:2px 9px;margin-right:6px}
+.frame{max-width:1180px;margin:0 auto;border-radius:14px;overflow:hidden;box-shadow:0 10px 30px rgba(15,23,42,.12);border:1px solid #D7DEE5;background:#F8FAFC}
+.bar{height:34px;background:#fff;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:6px;padding:0 12px}
+.bar i{width:10px;height:10px;border-radius:50%;background:#E2E8F0;display:block}
+.bar span{margin-left:12px;font-size:12px;color:#94A3B8}
+.screen{display:none}.screen.on{display:block}
+.app{display:grid;grid-template-columns:200px 1fr;min-height:760px}
+.side{background:#fff;border-right:1px solid var(--border);padding:16px 10px}
+.side .logo{font-weight:800;color:var(--heading);padding:4px 10px 14px;font-size:15px}
+.side a{display:block;padding:8px 10px;border-radius:8px;color:#475569;font-size:13px;font-weight:500;text-decoration:none}
+.side a.on{background:var(--primary-soft);color:var(--primary);font-weight:700}
+.ui{padding:24px 32px 40px}
+
+/* ---------- Product components (mirrors reimbursements) ---------- */
+.head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin-bottom:20px}
+.h1{font-size:24px;font-weight:600;letter-spacing:-.02em;color:var(--heading);margin:0}
+.h2x{font-size:24px;font-weight:800;letter-spacing:-.01em;color:var(--text);margin:0}
+.lead{margin:4px 0 0;color:var(--text2);font-size:14px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid transparent;border-radius:10px;padding:0 14px;height:36px;font-weight:600;font-size:13px;background:var(--elev);color:var(--text);border-color:var(--border)}
+.btn.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
+.btn.big{height:44px;padding:0 18px;font-weight:700;font-size:14px}
+.btn.ok{background:#059669;border-color:#059669;color:#fff}
+.btn.warn{background:#fff;color:#B45309;border-color:#FCD34D}
+.btn.bad{background:#fff;color:#BE123C;border-color:#FDA4AF}
+.btn.ghost{background:transparent;border-color:transparent;color:var(--primary)}
+.btn.sm{height:30px;padding:0 10px;font-size:12px;border-radius:8px}
+.tabs{display:inline-flex;flex-wrap:wrap;gap:4px;background:var(--tabs);border-radius:12px;padding:4px;margin-bottom:20px}
+.tab{border:0;background:transparent;border-radius:9px;padding:9px 16px;font-weight:600;color:var(--text2);display:inline-flex;align-items:center;gap:6px}
+.tab.on{background:#fff;color:var(--primary);font-weight:700;box-shadow:0 1px 2px rgba(15,23,42,.08)}
+.count{display:inline-flex;height:20px;min-width:20px;align-items:center;justify-content:center;border-radius:10px;background:var(--badge);color:#fff;font-size:11px;font-weight:700;padding:0 6px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-bottom:20px}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.panel{border:1px solid var(--border);border-radius:var(--radius);background:#fff;box-shadow:0 1px 2px rgb(16 24 40 / 4%)}
+.tile{padding:16px 20px}
+.tile .l{font-size:12px;font-weight:500;color:var(--text2);margin:0}
+.tile .v{font-size:26px;line-height:1.2;font-weight:700;margin:6px 0 0;color:var(--text)}
+.tile .s{font-size:12px;color:var(--quiet);margin:6px 0 0}
+.tile.hero{background:var(--primary);border-color:var(--primary)}
+.tile.hero .l,.tile.hero .s{color:#CDE5E6}.tile.hero .v{color:#fff}
+.phead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px;border-bottom:1px solid var(--divider)}
+.phead h2{font-size:16px;font-weight:600;margin:0;color:var(--text)}
+.phead h2 .c{color:var(--text2);font-weight:500}
+.pfoot{border-top:1px solid var(--divider);padding:12px 20px;font-size:12px;color:var(--text2);margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.chip{border:0;min-height:34px;border-radius:999px;padding:0 12px;font-size:13px;font-weight:500;color:var(--quiet);background:transparent}
+.chip.on{background:var(--chip-on);color:var(--heading);font-weight:600}
+table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-size:14px}
+thead{background:var(--elev)}
+th{padding:12px 16px;font-size:12px;font-weight:500;color:var(--table)}
+td,tbody th{padding:14px 16px;border-top:1px solid var(--divider);vertical-align:middle}
+tbody th{font-weight:400}
+tbody tr:hover{background:#FBFCFD}
+tr.act{background:rgba(255,251,235,.55)}
+th:first-child,td:first-child{padding-left:20px}th:last-child,td:last-child{padding-right:20px}
+.r{text-align:right}
+.b{font-weight:600;color:var(--text)}.bb{font-weight:700;color:var(--text)}
+.mut{color:var(--text2)}.xs{font-size:12px}.xxs{font-size:11px}
+.open{font-weight:700;color:var(--primary);font-size:13px;background:none;border:0}
+.st{display:inline-flex;white-space:nowrap;border-radius:999px;border:1px solid;padding:3px 10px;font-size:12px;font-weight:600}
+.st.draft{background:#F1F5F9;color:#334155;border-color:#E2E8F0}
+.st.wait{background:#FEF3C7;color:#92400E;border-color:#FDE68A}
+.st.appr{background:#E0F2FE;color:#075985;border-color:#BAE6FD}
+.st.cash{background:#EDE9FE;color:#5B21B6;border-color:#DDD6FE}
+.st.done{background:#D1FAE5;color:#065F46;border-color:#A7F3D0}
+.st.bad{background:#FFE4E6;color:#9F1239;border-color:#FECDD3}
+.st.sback{background:#FFEDD5;color:#9A3412;border-color:#FED7AA}
+.av{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--primary-soft);color:var(--primary);font-weight:700;font-size:13px;flex-shrink:0}
+.who{display:flex;align-items:center;gap:10px}
+.bad-t{color:#BE123C}.amb-t{color:#B45309;font-weight:600}.ok-t{color:#047857}
+.banner{display:flex;gap:12px;align-items:flex-start;border:1px solid;border-radius:12px;padding:14px 20px;font-size:14px;margin-bottom:20px}
+.banner.wait{border-color:#FCD34D;background:#FFFBEB;color:#78350F}
+.banner.appr{border-color:#7DD3FC;background:#F0F9FF;color:#0C4A6E}
+.banner.cash{border-color:#C4B5FD;background:#F5F3FF;color:#4C1D95}
+.banner.done{border-color:#6EE7B7;background:#ECFDF5;color:#064E3B}
+.banner.bad{border-color:#FDA4AF;background:#FFF1F2;color:#881337}
+.banner .ic{font-size:18px;line-height:1}
+.back{display:inline-flex;align-items:center;gap:6px;color:var(--primary);font-weight:600;font-size:14px;margin-bottom:12px;background:none;border:0;padding:0}
+.split{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;align-items:start}
+.sec-h{font-size:16px;font-weight:700;color:var(--text);margin:0 0 12px}
+.cat{display:inline-block;border-radius:999px;background:var(--elev);padding:2px 8px;font-size:12px;color:var(--text2);border:1px solid var(--divider)}
+.bill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;border:1px solid var(--border);background:var(--elev);padding:2px 10px;font-size:12px;color:var(--primary);font-weight:500}
+.bill.none{color:#B45309;background:#FFFBEB;border-color:#FDE68A}
+.upl{display:inline-flex;align-items:center;gap:6px;height:30px;border:1px dashed #CBD5E1;border-radius:8px;padding:0 10px;font-size:12px;color:var(--text2);font-weight:500}
+/* Approval progress (ClaimProgress) */
+.steps{list-style:none;margin:0;padding:0;position:relative}
+.steps li{position:relative;padding:0 0 18px 34px}
+.steps li:before{content:"";position:absolute;left:11px;top:24px;bottom:0;width:2px;background:var(--border)}
+.steps li:last-child:before{display:none}.steps li:last-child{padding-bottom:0}
+.dot{position:absolute;left:0;top:0;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:700;border:2px solid var(--border);background:#fff;color:var(--text2)}
+.dot.d{background:#059669;border-color:#059669;color:#fff}
+.dot.c{border-color:#F59E0B;color:#B45309;background:#FFFBEB}
+.steps .t{font-weight:700;color:var(--text);font-size:14px}
+.steps .m{font-size:12px;color:var(--text2);margin-top:2px}
+.steps .m b{color:var(--text);font-weight:600}
+/* Forms */
+.field{display:grid;gap:6px}
+.field label{font-size:13px;font-weight:600;color:var(--text)}
+.field .hint{font-size:12px;color:var(--text2)}
+.inp{height:40px;border:1px solid var(--border);border-radius:8px;padding:0 12px;background:#fff;color:var(--text);width:100%}
+.inp.sm{height:32px;font-size:13px}
+textarea.inp{height:auto;padding:10px 12px}
+.inp.money{padding-left:24px}
+.mwrap{position:relative}.mwrap:before{content:"₹";position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text2);font-size:13px}
+.form{padding:20px;display:grid;gap:16px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px}
+.route{border:2px solid var(--primary);padding:20px}
+.route h3{font-size:18px;font-weight:800;margin:0;color:var(--text)}
+.stepcard{border:1px solid var(--border);border-radius:10px;padding:16px;display:grid;gap:6px}
+.stepcard .k{font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--primary)}
+.stepcard .n{font-size:15px;font-weight:700;color:var(--text)}
+.stepcard .p{font-size:13px;color:var(--text2)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:8px 16px;font-size:13px;margin:0}
+.kv dt{color:var(--text2)}.kv dd{margin:0;color:var(--text);font-weight:500;text-align:right}
+.meter{height:8px;border-radius:999px;background:var(--divider);overflow:hidden;display:flex}
+.meter i{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--text2);margin-top:10px}
+.legend span:before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:var(--c)}
+.bulk{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 20px;background:var(--primary-soft);border-bottom:1px solid #D5E6E7;font-size:13px}
+.bulk b{color:var(--primary-dark)}
+.cb{width:16px;height:16px;accent-color:var(--primary)}
+.bar-h{height:8px;border-radius:999px;background:var(--divider);overflow:hidden;width:120px;display:inline-block;vertical-align:middle;margin-right:8px}
+.bar-h i{display:block;height:100%;background:var(--primary)}
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 24px;text-align:center}
+.empty .ic{width:44px;height:44px;border-radius:50%;background:var(--elev);display:grid;place-items:center;font-size:20px}
+.callout{border:1px dashed rgba(47,111,115,.4);background:rgba(47,111,115,.05);border-radius:10px;padding:12px 14px;font-size:13px}
+/* Mobile */
+.phones{display:flex;gap:36px;justify-content:center;padding:32px 0;flex-wrap:wrap}
+.phone{width:375px;border-radius:36px;border:10px solid #0F172A;background:#F8FAFC;overflow:hidden;box-shadow:0 20px 40px rgba(15,23,42,.2)}
+.phone .sb{height:30px;background:#fff;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font-size:12px;font-weight:600}
+.phone .pc{padding:16px;min-height:700px}
+.phone .tabs{display:flex;overflow-x:auto}
+.mcard{background:#fff;border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:10px}
+.mrow{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.fab{position:sticky;bottom:12px;width:100%;height:48px;border-radius:12px;background:var(--primary);color:#fff;border:0;font-weight:700;font-size:15px;margin-top:8px}
+.caption{text-align:center;color:var(--text2);font-size:12px;margin-top:10px}
+</style>
+</head>
+<body>
+
+<nav class="nav" aria-label="Mockup screens">
+  <h1>Petty Cash — UI mockups</h1>
+  <p class="sub">Same look as Reimbursements. Pick a screen; each one says who sees it.</p>
+
+  <div class="grp">Employee / requester</div>
+  <a href="#r1"><span class="n">R1</span>My wallet &amp; requests</a>
+  <a href="#r2"><span class="n">R2</span>New cash request</a>
+  <a href="#r3"><span class="n">R3</span>Request — in progress</a>
+  <a href="#r4"><span class="n">R4</span>Log spends &amp; bills</a>
+  <a href="#r5"><span class="n">R5</span>Return unused cash &amp; close</a>
+  <a href="#r6"><span class="n">R6</span>My expenses</a>
+  <a href="#r7"><span class="n">R7</span>Sent back — fix &amp; resend</a>
+
+  <div class="grp">Allocator (property owner)</div>
+  <a href="#a1"><span class="n">A1</span>To allocate — queue</a>
+  <a href="#a2"><span class="n">A2</span>Allocate a request</a>
+
+  <div class="grp">Approver (manager)</div>
+  <a href="#p1"><span class="n">P1</span>To approve — queue</a>
+  <a href="#p2"><span class="n">P2</span>Approve a request</a>
+  <a href="#p3"><span class="n">P3</span>Review spends I approved</a>
+
+  <div class="grp">Accounts</div>
+  <a href="#f1"><span class="n">F1</span>To pay — bulk payout</a>
+  <a href="#f2"><span class="n">F2</span>Reconciliation — queue</a>
+  <a href="#f3"><span class="n">F3</span>Check bills &amp; close</a>
+
+  <div class="grp">Org admin</div>
+  <a href="#o1"><span class="n">O1</span>Overview</a>
+  <a href="#o2"><span class="n">O2</span>All requests</a>
+  <a href="#o3"><span class="n">O3</span>Property routing</a>
+  <a href="#o4"><span class="n">O4</span>Bill reading (AI) usage</a>
+
+  <div class="grp">Phone</div>
+  <a href="#m1"><span class="n">M1</span>Requester on phone</a>
+  <a href="#m2"><span class="n">M2</span>Approver on phone</a>
+
+  <div class="grp">Reference</div>
+  <a href="#x1"><span class="n">X1</span>Status words &amp; colours</a>
+</nav>
+
+<main class="stage">
+
+<!-- =============================== R1 =============================== -->
+<section class="screen" id="r1">
+  <div class="note"><span class="role">Employee</span><b>R1 · My wallet &amp; requests.</b> Landing page for anyone who asks for petty cash. Top: how much cash they hold right now. Below: every request, with a plain sentence saying where it is. Replaces the current “My Wallet &amp; Requests” tab.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a>Tickets</a><a>Procurement</a><a class="on">Petty cash</a><a>Reimbursements</a><a>Tasks</a></aside>
+    <div class="ui">
+      <div class="head">
+        <div><h1 class="h1">Petty cash</h1><p class="lead">Cash you hold for site expenses, and where each request is right now.</p></div>
+        <button class="btn primary big">＋ Ask for cash</button>
+      </div>
+      <div class="tabs" role="tablist"><button class="tab on">My wallet</button><button class="tab">My expenses</button></div>
+
+      <div class="grid4">
+        <div class="panel tile hero"><p class="l">Cash in hand</p><p class="v tnum">₹6,850</p><p class="s">Spend this, then log the bills</p></div>
+        <div class="panel tile"><p class="l">Received this month</p><p class="v tnum">₹15,000</p><p class="s">2 payouts from Accounts</p></div>
+        <div class="panel tile"><p class="l">Spent &amp; logged</p><p class="v tnum">₹8,150</p><p class="s">14 expenses · 2 without bill</p></div>
+        <div class="panel tile"><p class="l">Needs your action</p><p class="v tnum">2</p><p class="s">1 request sent back · 1 to settle</p></div>
+      </div>
+
+      <div class="panel">
+        <div class="phead"><h2>All my requests</h2>
+          <div class="chips"><button class="chip on">All</button><button class="chip">In progress</button><button class="chip">To settle</button><button class="chip">Closed</button><button class="chip">Rejected</button></div>
+        </div>
+        <table>
+          <thead><tr><th style="width:20%">Request</th><th style="width:16%">Property</th><th class="r" style="width:12%">Amount</th><th style="width:15%">Status</th><th>Where it is now</th><th></th></tr></thead>
+          <tbody>
+            <tr class="act"><th scope="row"><div class="b">Plumbing parts — B wing</div><div class="mono xs mut">PC-2612-0042</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹4,000</td><td><span class="st sback">Sent back</span></td><td><div>Priya asked you to add the vendor quote</div><div class="xs bad-t">Fix and resend</div></td><td class="r"><button class="open">Fix</button></td></tr>
+            <tr><th scope="row"><div class="b">Monthly housekeeping float</div><div class="mono xs mut">PC-2612-0039</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹10,000</td><td><span class="st wait">Waiting for approval</span></td><td><div>With Priya Nair (manager)</div><div class="xs mut">Allocated ₹10,000 by Suresh · waiting 2 days</div></td><td class="r"><button class="open">Open</button></td></tr>
+            <tr class="act"><th scope="row"><div class="b">Diesel for DG set</div><div class="mono xs mut">PC-2612-0031</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹5,000</td><td><span class="st cash">Cash received</span></td><td><div>₹1,850 left to log or return</div><div class="xs amb-t">Log your spends to close it</div></td><td class="r"><button class="open">Log spends</button></td></tr>
+            <tr><th scope="row"><div class="b">Pantry supplies</div><div class="mono xs mut">PC-2612-0027</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹3,000</td><td><span class="st appr">Approved</span></td><td><div>Waiting for Accounts to pay</div><div class="xs mut">Anita Desai or Ravi Kumar</div></td><td class="r"><button class="open">Open</button></td></tr>
+            <tr><th scope="row"><div class="b">Electrical spares</div><div class="mono xs mut">PC-2611-0118</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹7,500</td><td><span class="st wait">Bills in review</span></td><td><div>Accounts is checking 9 bills</div><div class="xs mut">Submitted 3 Dec</div></td><td class="r"><button class="open">Open</button></td></tr>
+            <tr><th scope="row"><div class="b">Courier &amp; printing</div><div class="mono xs mut">PC-2611-0102</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹2,000</td><td><span class="st done">Closed</span></td><td><div>All spends accepted</div><div class="xs mut">Closed 28 Nov by Anita Desai</div></td><td class="r"><button class="open">Open</button></td></tr>
+            <tr><th scope="row"><div class="b">Team lunch</div><div class="mono xs mut">PC-2611-0097</div></th><td class="mut">Andheri Tower</td><td class="r b tnum">₹4,500</td><td><span class="st bad">Rejected</span></td><td><div>Rejected by Priya Nair</div><div class="xs bad-t">Not a site expense — use reimbursements</div></td><td class="r"><button class="open">Open</button></td></tr>
+          </tbody>
+        </table>
+        <p class="pfoot">Open a request to see its money trail, bills and who has it now. Rows in yellow need something from you.</p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== R2 =============================== -->
+<section class="screen" id="r2">
+  <div class="note"><span class="role">Employee</span><b>R2 · New cash request.</b> One short form, then a teal box that shows <i>before sending</i> exactly who will allocate, approve and pay — same idea as “Who will approve this claim” in Reimbursements.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / new</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a>Tickets</a><a>Procurement</a><a class="on">Petty cash</a><a>Reimbursements</a></aside>
+    <div class="ui">
+      <button class="back">‹ My wallet</button>
+      <div class="head" style="align-items:flex-end">
+        <div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Ask for cash</h2><span class="st draft" style="padding:4px 12px;font-size:13px">Draft</span></div><p class="lead">Tell us what the cash is for. You’ll log the actual bills after you spend it.</p></div>
+        <div class="r"><p class="xs mut b" style="margin:0">You hold now</p><p class="tnum" style="font-size:28px;font-weight:800;margin:0">₹6,850</p></div>
+      </div>
+
+      <div class="panel" style="margin-bottom:20px">
+        <div class="form">
+          <div class="row2">
+            <div class="field"><label>Property</label><select class="inp"><option>Andheri Tower</option></select></div>
+            <div class="field"><label>Amount needed</label><div class="mwrap"><input class="inp money tnum" value="4,000"></div><span class="hint">Above ₹5,000 a vendor quote is required.</span></div>
+          </div>
+          <div class="field"><label>What is it for?</label><input class="inp" value="Plumbing parts for B wing washroom leak"><span class="hint">One line your approver will understand.</span></div>
+          <div class="row3">
+            <div class="field"><label>Category</label><select class="inp"><option>Repairs &amp; Maintenance</option></select></div>
+            <div class="field"><label>Department</label><select class="inp"><option>Operations</option></select></div>
+            <div class="field"><label>Needed by</label><input class="inp" type="date" value="2026-12-14"></div>
+          </div>
+          <div class="row2">
+            <div class="field"><label>Who will receive the cash?</label><input class="inp" value="Me (Rahul Mehta)"><span class="hint">Change this if a site staff member will collect it.</span></div>
+            <div class="field"><label>Quote or photo <span class="mut" style="font-weight:400">(optional)</span></label><span class="upl" style="height:40px">⬆ Upload quote — PDF or photo, up to 4 MB</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel route">
+        <h3>Who will handle this request</h3>
+        <p class="lead" style="margin-bottom:16px">Set by your admin for Andheri Tower. You’ll get a WhatsApp and app message at every step.</p>
+        <div class="grid3" style="margin-bottom:16px">
+          <div class="stepcard"><span class="k">STEP 1 · ALLOCATE</span><span class="n">Suresh Patil</span><span class="p">Property head — confirms the amount from the property budget.</span></div>
+          <div class="stepcard"><span class="k">STEP 2 · APPROVE</span><span class="n">Priya Nair</span><span class="p">Operations manager — approves the spend.</span></div>
+          <div class="stepcard"><span class="k">STEP 3 · PAY</span><span class="n">Accounts</span><span class="p">Anita Desai or Ravi Kumar — gives cash or transfers by UPI.</span></div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px">
+          <span class="xs mut">After you get the cash: log each spend with its bill, return what’s left, and Accounts closes it.</span>
+          <div style="display:flex;gap:8px"><button class="btn">Save draft</button><button class="btn primary big">➤ Send ₹4,000 request</button></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== R3 =============================== -->
+<section class="screen" id="r3">
+  <div class="note"><span class="role">Employee</span><b>R3 · Request — in progress.</b> One banner says where it is and what happens next. Right column: the step-by-step progress (same as “Approval progress” in Reimbursements). Left: the money trail.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2612-0039</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a>Tickets</a><a class="on">Petty cash</a><a>Reimbursements</a></aside>
+    <div class="ui">
+      <button class="back">‹ My wallet</button>
+      <div class="head" style="align-items:flex-end">
+        <div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Monthly housekeeping float</h2><span class="st wait" style="padding:4px 12px;font-size:13px">Waiting for approval</span></div>
+          <p class="lead"><span class="mono">PC-2612-0039</span> · Andheri Tower · Housekeeping · asked 8 Dec</p></div>
+        <div class="r"><p class="xs mut b" style="margin:0">Asked for</p><p class="tnum" style="font-size:30px;font-weight:800;margin:0">₹10,000</p></div>
+      </div>
+      <div class="banner wait"><span class="ic">⏱</span><div><b>Waiting for Priya Nair</b> (operations manager), step 2 of 3. After that it goes to Accounts for payment. You can withdraw it, but you can’t edit it while it’s in review.</div></div>
+
+      <div class="split">
+        <div style="display:grid;gap:20px">
+          <div class="panel">
+            <div class="phead"><h2>Money trail</h2></div>
+            <table><thead><tr><th>Step</th><th>By</th><th>Date</th><th class="r">Amount</th></tr></thead>
+              <tbody>
+                <tr><td class="b">Asked</td><td>Rahul Mehta (you)</td><td class="mut">8 Dec</td><td class="r tnum b">₹10,000</td></tr>
+                <tr><td class="b">Allocated</td><td>Suresh Patil</td><td class="mut">9 Dec</td><td class="r tnum b">₹10,000</td></tr>
+                <tr><td class="mut">Approved</td><td class="mut">—</td><td class="mut">—</td><td class="r mut">—</td></tr>
+                <tr><td class="mut">Paid to you</td><td class="mut">—</td><td class="mut">—</td><td class="r mut">—</td></tr>
+              </tbody></table>
+          </div>
+          <div class="panel">
+            <div class="phead"><h2>Details</h2></div>
+            <div style="padding:16px 20px"><dl class="kv" style="grid-template-columns:180px 1fr"><dt>What it’s for</dt><dd style="text-align:left">Floor cleaning liquid, garbage bags, mops for December</dd><dt>Cash goes to</dt><dd style="text-align:left">Ramesh (housekeeping supervisor)</dd><dt>Needed by</dt><dd style="text-align:left">12 Dec 2026</dd><dt>Attachments</dt><dd style="text-align:left"><span class="bill">📎 hk-quote-dec.pdf</span></dd></dl></div>
+          </div>
+          <div style="display:flex;gap:8px"><button class="btn bad">Withdraw request</button></div>
+        </div>
+        <aside class="panel" style="padding:20px">
+          <h3 class="sec-h" style="margin-bottom:16px">Progress</h3>
+          <ol class="steps">
+            <li><span class="dot d">✓</span><div class="t">Asked</div><div class="m">You · 8 Dec, 10:42</div></li>
+            <li><span class="dot d">✓</span><div class="t">Allocated · ₹10,000</div><div class="m"><b>Suresh Patil</b> · 9 Dec, 09:15</div><div class="m">“OK from Dec housekeeping budget”</div></li>
+            <li><span class="dot c">3</span><div class="t">Approve</div><div class="m">Waiting for <b>Priya Nair</b> · 2 days</div></li>
+            <li><span class="dot">4</span><div class="t">Pay</div><div class="m">Accounts</div></li>
+            <li><span class="dot">5</span><div class="t">Log spends &amp; return balance</div><div class="m">You</div></li>
+            <li><span class="dot">6</span><div class="t">Closed</div><div class="m">Accounts checks bills</div></li>
+          </ol>
+        </aside>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== R4 =============================== -->
+<section class="screen" id="r4">
+  <div class="note"><span class="role">Employee</span><b>R4 · Log spends &amp; bills.</b> After the cash arrives. Same editable table as a reimbursement claim: date, what, category, amount, bill. “Paste from Excel” and photo-to-row (AI bill reading) both fill rows. Running balance at the bottom.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2612-0031 / spends</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a>Tickets</a><a class="on">Petty cash</a><a>Reimbursements</a></aside>
+    <div class="ui">
+      <button class="back">‹ My wallet</button>
+      <div class="head" style="align-items:flex-end">
+        <div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Diesel for DG set</h2><span class="st cash" style="padding:4px 12px;font-size:13px">Cash received</span><span class="st wait">Unsaved edits</span></div>
+          <p class="lead"><span class="mono">PC-2612-0031</span> · Andheri Tower · paid by Anita Desai on 5 Dec (UPI · UTR 4471 2290 1182)</p></div>
+        <div class="r"><p class="xs mut b" style="margin:0">Left to log or return</p><p class="tnum" style="font-size:30px;font-weight:800;margin:0;color:#5B21B6">₹1,850</p></div>
+      </div>
+
+      <div class="grid4" style="grid-template-columns:repeat(3,1fr)">
+        <div class="panel tile"><p class="l">Cash received</p><p class="v tnum">₹5,000</p><p class="s">5 Dec · UPI</p></div>
+        <div class="panel tile"><p class="l">Logged so far</p><p class="v tnum">₹3,150</p><p class="s">4 expenses · 1 without bill</p></div>
+        <div class="panel tile"><p class="l">Still with you</p><p class="v tnum">₹1,850</p><p class="s">Log more spends or return it</p></div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn primary sm">＋ Add expense</button><button class="btn sm">📷 Read a bill photo</button><button class="btn sm">📋 Paste from Excel</button><button class="btn sm">⧉ Copy for Excel</button></div>
+        <span class="xs mut">📎 Bills: PDF or photo, up to 4 MB each. Bills over ₹500 are required.</span>
+      </div>
+      <div class="panel" style="overflow:hidden">
+        <table>
+          <thead><tr><th style="width:130px">Date</th><th>Expense</th><th style="width:170px">Category</th><th class="r" style="width:120px">Amount</th><th style="width:110px">Paid by</th><th style="width:200px">Bill</th><th style="width:40px"></th></tr></thead>
+          <tbody>
+            <tr><td class="mut">5 Dec</td><td class="b">Diesel 30 L — Indian Oil, Andheri E</td><td><span class="cat">Fuel</span></td><td class="r b tnum">₹2,700</td><td class="mut">UPI</td><td><span class="bill">📎 io-bill-0512.jpg</span></td><td></td></tr>
+            <tr><td class="mut">5 Dec</td><td class="b">Jerry can</td><td><span class="cat">Repairs &amp; Maintenance</span></td><td class="r b tnum">₹250</td><td class="mut">Cash</td><td><span class="bill none">No bill · “roadside shop”</span></td><td></td></tr>
+            <tr><td class="mut">6 Dec</td><td class="b">Auto to petrol pump &amp; back</td><td><span class="cat">Travel</span></td><td class="r b tnum">₹120</td><td class="mut">Cash</td><td><span class="bill">📎 chat-proof.png</span></td><td></td></tr>
+            <tr><td class="mut">6 Dec</td><td class="b">Funnel and cloth</td><td><span class="cat">Miscellaneous</span></td><td class="r b tnum">₹80</td><td class="mut">Cash</td><td><span class="bill">📎 receipt.pdf</span></td><td></td></tr>
+            <tr style="background:#FBFDFD"><td><input class="inp sm" type="date" value="2026-12-09"></td><td><input class="inp sm" placeholder="e.g. Engine oil 1 L"></td><td><select class="inp sm"><option>Fuel</option></select></td><td><div class="mwrap"><input class="inp sm money r tnum" placeholder="0.00"></div></td><td><select class="inp sm"><option>Cash</option></select></td><td><span class="upl">⬆ Upload bill</span></td><td class="mut">🗑</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="r mut" style="margin:10px 0 20px">4 expenses · <span class="tnum" style="font-size:17px;font-weight:700;color:var(--text)">₹3,150</span> of ₹5,000</p>
+
+      <div class="panel route" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+        <div><h3>Done spending?</h3><p class="lead">Send your spends to Accounts. If ₹1,850 is still with you, you’ll be asked how you returned it.</p></div>
+        <div style="display:flex;gap:8px"><button class="btn">Save</button><button class="btn primary big">Send spends for checking</button></div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== R5 =============================== -->
+<section class="screen" id="r5">
+  <div class="note"><span class="role">Employee</span><b>R5 · Return unused cash &amp; close.</b> A small dialog over R4. Three clear choices — return it, keep it for the next request (carry forward), or it’s already spent and you’ll add bills. No accounting words.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2612-0031 / settle</span></div>
+  <div class="app" style="position:relative">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui" style="filter:blur(1.5px);opacity:.5"><h2 class="h2x">Diesel for DG set</h2><div class="grid4" style="margin-top:20px"><div class="panel tile" style="height:90px"></div><div class="panel tile"></div><div class="panel tile"></div><div class="panel tile"></div></div><div class="panel" style="height:300px"></div></div>
+    <div style="position:absolute;inset:0;background:rgba(15,23,42,.25);display:grid;place-items:center">
+      <div class="panel" style="width:560px;box-shadow:0 20px 50px rgba(15,23,42,.25)">
+        <div class="phead"><h2>Send spends for checking</h2><span class="mut">✕</span></div>
+        <div class="form">
+          <dl class="kv"><dt>Cash received</dt><dd class="tnum">₹5,000</dd><dt>You logged</dt><dd class="tnum">₹3,150</dd><dt style="font-weight:700;color:var(--text)">Still with you</dt><dd class="tnum" style="font-weight:800;color:#5B21B6">₹1,850</dd></dl>
+          <div class="field"><label>What happens to the ₹1,850?</label>
+            <label class="panel" style="padding:12px 14px;display:flex;gap:10px;border-color:var(--primary);background:var(--primary-soft)"><input type="radio" checked class="cb"><span><b>I returned it to Accounts</b><br><span class="xs mut">Give the UPI reference or say you handed over cash.</span></span></label>
+            <label class="panel" style="padding:12px 14px;display:flex;gap:10px"><input type="radio" class="cb"><span><b>Keep it for my next request</b><br><span class="xs mut">It stays in your wallet; your next request will be reduced by this amount.</span></span></label>
+          </div>
+          <div class="row2"><div class="field"><label>How</label><select class="inp"><option>UPI</option><option>Cash to Accounts</option></select></div><div class="field"><label>UPI reference</label><input class="inp" placeholder="12-digit UTR"></div></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn">Cancel</button><button class="btn primary big">Send for checking</button></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== R6 =============================== -->
+<section class="screen" id="r6">
+  <div class="note"><span class="role">Employee</span><b>R6 · My expenses.</b> Every spend across all requests, one list, filterable by month — useful for “what did I spend in November?”. Shows Accounts’ verdict on each bill.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / expenses</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a><a>Reimbursements</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Every spend you logged, and whether Accounts accepted the bill.</p></div><button class="btn primary big">＋ Ask for cash</button></div>
+      <div class="tabs"><button class="tab">My wallet</button><button class="tab on">My expenses</button></div>
+      <div class="panel">
+        <div class="phead"><h2>November 2026 <span class="c">· 12 expenses · ₹9,340</span></h2>
+          <div style="display:flex;gap:8px;align-items:center"><div class="chips"><button class="chip on">All</button><button class="chip">Accepted</button><button class="chip">In review</button><button class="chip">Rejected</button></div><button class="btn sm">‹</button><span class="b">Nov 2026</span><button class="btn sm">›</button><button class="btn sm">⬇ Excel</button></div>
+        </div>
+        <table><thead><tr><th>Date</th><th>Expense</th><th>Request</th><th>Category</th><th class="r">Amount</th><th>Bill</th><th>Check</th></tr></thead><tbody>
+          <tr><td class="mut">28 Nov</td><td class="b">MCB 32A × 2</td><td class="mono xs mut">PC-2611-0118</td><td><span class="cat">Repairs &amp; Maintenance</span></td><td class="r b tnum">₹1,640</td><td><span class="bill">📎 mcb.pdf</span></td><td><span class="st wait">In review</span></td></tr>
+          <tr><td class="mut">27 Nov</td><td class="b">Wire 2.5 sq mm, 90 m</td><td class="mono xs mut">PC-2611-0118</td><td><span class="cat">Repairs &amp; Maintenance</span></td><td class="r b tnum">₹3,100</td><td><span class="bill">📎 wire.jpg</span></td><td><span class="st wait">In review</span></td></tr>
+          <tr><td class="mut">22 Nov</td><td class="b">Courier to Pune office</td><td class="mono xs mut">PC-2611-0102</td><td><span class="cat">Courier</span></td><td class="r b tnum">₹340</td><td><span class="bill">📎 dtdc.png</span></td><td><span class="st done">Accepted</span></td></tr>
+          <tr><td class="mut">21 Nov</td><td class="b">Lamination 40 sheets</td><td class="mono xs mut">PC-2611-0102</td><td><span class="cat">Printing &amp; Stationery</span></td><td class="r b tnum">₹600</td><td><span class="bill">📎 print.pdf</span></td><td><span class="st done">Accepted</span></td></tr>
+          <tr><td class="mut">20 Nov</td><td class="b">Tea for vendor meeting</td><td class="mono xs mut">PC-2611-0102</td><td><span class="cat">Food &amp; Beverages</span></td><td class="r b tnum">₹160</td><td><span class="bill none">No bill</span></td><td><span class="st bad">Rejected</span><div class="xxs bad-t" style="margin-top:3px">Not allowed from petty cash</div></td></tr>
+        </tbody></table>
+        <p class="pfoot">Rejected spends are deducted from your next payout. Click a row to see the bill and Accounts’ note.</p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== R7 =============================== -->
+<section class="screen" id="r7">
+  <div class="note"><span class="role">Employee</span><b>R7 · Sent back — fix &amp; resend.</b> The reviewer’s note is the first thing you read, in their words. The form is unlocked; one button resends it to the same person.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2612-0042</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <button class="back">‹ My wallet</button>
+      <div class="head" style="align-items:flex-end"><div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Plumbing parts — B wing</h2><span class="st sback" style="padding:4px 12px;font-size:13px">Sent back</span></div><p class="lead"><span class="mono">PC-2612-0042</span> · Andheri Tower</p></div><div class="r"><p class="xs mut b" style="margin:0">Asked for</p><p class="tnum" style="font-size:30px;font-weight:800;margin:0">₹4,000</p></div></div>
+      <div class="banner bad" style="border-color:#FDBA74;background:#FFF7ED;color:#7C2D12"><span class="ic">↩</span><div><b>Priya Nair sent this back on 10 Dec.</b> “Please attach the plumber’s quote and split parts vs labour.” Fix it below and resend — it goes straight back to Priya.</div></div>
+      <div class="panel" style="margin-bottom:20px"><div class="form">
+        <div class="row2"><div class="field"><label>Amount needed</label><div class="mwrap"><input class="inp money tnum" value="4,000"></div></div><div class="field"><label>Category</label><select class="inp"><option>Repairs &amp; Maintenance</option></select></div></div>
+        <div class="field"><label>What is it for?</label><textarea class="inp" rows="2">Plumbing parts ₹2,800 (CPVC pipes, elbows, valve) + plumber labour ₹1,200 for B wing washroom leak</textarea></div>
+        <div class="field"><label>Quote</label><div style="display:flex;gap:8px"><span class="bill">📎 plumber-quote.jpg</span><span class="upl">⬆ Add another</span></div></div>
+      </div></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn bad">Withdraw</button><button class="btn primary big">Resend to Priya Nair</button></div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== A1 =============================== -->
+<section class="screen" id="a1">
+  <div class="note"><span class="role">Allocator</span><b>A1 · To allocate.</b> Property head sees requests for their properties. Each row shows the requester’s cash in hand — so you know before allocating whether they still hold money. Tick several to allocate in bulk.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=allocate</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a><a>Reimbursements</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Requests for your properties waiting for you to confirm the amount.</p></div><button class="btn primary big">＋ Ask for cash</button></div>
+      <div class="tabs"><button class="tab">My wallet</button><button class="tab">My expenses</button><button class="tab on">To allocate <span class="count">4</span></button><button class="tab">Requests I handled</button></div>
+      <div class="panel" style="overflow:hidden">
+        <div class="phead"><h2>Waiting on you <span class="c">· 4</span></h2><div class="chips"><button class="chip on">Waiting on me</button><button class="chip">All my properties</button></div></div>
+        <div class="bulk"><input type="checkbox" class="cb" checked> <b>2 selected · ₹7,500</b><span class="mut">Remark for all:</span><input class="inp sm" style="width:260px" placeholder="Optional, e.g. OK from Dec budget"><button class="btn ok sm">✓ Allocate 2</button><button class="btn ghost sm">Clear</button></div>
+        <table><thead><tr><th style="width:36px"></th><th>Employee</th><th>Request</th><th class="r">Asked</th><th>Their cash in hand</th><th>Waiting</th><th class="r">Allocate</th><th></th></tr></thead><tbody>
+          <tr class="act"><td><input type="checkbox" class="cb" checked></td><th scope="row"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Plumbing parts — B wing</div><div class="mono xs mut">PC-2612-0042</div></td><td class="r b tnum">₹4,000</td><td><span class="tnum b">₹6,850</span><div class="xs amb-t">1 request not yet settled</div></td><td class="amb-t">3 days</td><td style="width:130px"><div class="mwrap"><input class="inp sm money r tnum" value="4,000"></div></td><td class="r"><button class="open">Review</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb" checked></td><th scope="row"><div class="who"><span class="av">KJ</span><div><div class="bb">Kavita Joshi</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Stationery for front desk</div><div class="mono xs mut">PC-2612-0045</div></td><td class="r b tnum">₹4,500</td><td><span class="tnum b">₹0</span><div class="xs ok-t">All settled</div></td><td class="mut">Today</td><td><div class="mwrap"><input class="inp sm money r tnum" value="3,500"></div></td><td class="r"><button class="open">Review</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">AS</span><div><div class="bb">Amit Singh</div><div class="xs mut">Baner Hub</div></div></div></th><td><div class="b">Pest control — monthly</div><div class="mono xs mut">PC-2612-0046</div></td><td class="r b tnum">₹8,000</td><td><span class="tnum b">₹1,200</span><div class="xs ok-t">All settled</div></td><td class="mut">1 day</td><td><div class="mwrap"><input class="inp sm money r tnum" value="8,000"></div></td><td class="r"><button class="open">Review</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">NK</span><div><div class="bb">Neha Kulkarni</div><div class="xs mut">Baner Hub</div></div></div></th><td><div class="b">Generator servicing</div><div class="mono xs mut">PC-2612-0047</div></td><td class="r b tnum">₹12,000</td><td><span class="tnum b">₹0</span><div class="xs ok-t">All settled</div></td><td class="mut">Today</td><td><div class="mwrap"><input class="inp sm money r tnum" value="12,000"></div></td><td class="r"><button class="open">Review</button></td></tr>
+        </tbody></table>
+        <p class="pfoot">You can allocate less than asked. Allocating sends it to the approver for that property automatically. Use Review to send back or reject.</p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== A2 =============================== -->
+<section class="screen" id="a2">
+  <div class="note"><span class="role">Allocator</span><b>A2 · Allocate a request.</b> Full request on the left; a sticky decision card on the right with the amount and three actions. Requester’s wallet and recent history help decide.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2612-0042 / allocate</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <button class="back">‹ To allocate</button>
+      <div class="head" style="align-items:flex-end"><div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Rahul Mehta · Plumbing parts — B wing</h2><span class="st wait" style="padding:4px 12px;font-size:13px">Waiting for you</span></div><p class="lead"><span class="mono">PC-2612-0042</span> · Andheri Tower · Repairs &amp; Maintenance · asked 8 Dec</p></div><div class="r"><p class="xs mut b" style="margin:0">Asked for</p><p class="tnum" style="font-size:30px;font-weight:800;margin:0">₹4,000</p></div></div>
+      <div class="split">
+        <div style="display:grid;gap:20px">
+          <div class="panel"><div class="phead"><h2>Request</h2></div><div style="padding:16px 20px"><dl class="kv" style="grid-template-columns:180px 1fr"><dt>What it’s for</dt><dd style="text-align:left">Plumbing parts ₹2,800 + plumber labour ₹1,200 for B wing washroom leak</dd><dt>Cash goes to</dt><dd style="text-align:left">Rahul Mehta</dd><dt>Needed by</dt><dd style="text-align:left">14 Dec 2026</dd><dt>Quote</dt><dd style="text-align:left"><span class="bill">📎 plumber-quote.jpg</span></dd><dt>Linked ticket</dt><dd style="text-align:left"><a class="open" style="padding:0">#T-88213 Washroom leak, B wing 3F</a></dd></dl></div></div>
+          <div class="panel"><div class="phead"><h2>Rahul’s petty cash</h2><span class="xs mut">Last 90 days</span></div>
+            <div class="grid4" style="padding:16px 20px 0;margin:0;grid-template-columns:repeat(4,1fr)"><div><p class="xs mut" style="margin:0">Cash in hand</p><p class="tnum bb" style="font-size:20px;margin:4px 0 0">₹6,850</p></div><div><p class="xs mut" style="margin:0">Received</p><p class="tnum bb" style="font-size:20px;margin:4px 0 0">₹42,000</p></div><div><p class="xs mut" style="margin:0">Bills rejected</p><p class="tnum bb" style="font-size:20px;margin:4px 0 0">2</p></div><div><p class="xs mut" style="margin:0">Avg. days to settle</p><p class="tnum bb" style="font-size:20px;margin:4px 0 0">6</p></div></div>
+            <table style="margin-top:12px"><tbody>
+              <tr><td class="b">Diesel for DG set</td><td class="mono xs mut">PC-2612-0031</td><td class="r tnum">₹5,000</td><td><span class="st cash">Cash received</span></td></tr>
+              <tr><td class="b">Electrical spares</td><td class="mono xs mut">PC-2611-0118</td><td class="r tnum">₹7,500</td><td><span class="st wait">Bills in review</span></td></tr>
+              <tr><td class="b">Courier &amp; printing</td><td class="mono xs mut">PC-2611-0102</td><td class="r tnum">₹2,000</td><td><span class="st done">Closed</span></td></tr>
+            </tbody></table></div>
+        </div>
+        <aside class="panel" style="padding:20px;position:sticky;top:20px;border:2px solid var(--primary)">
+          <h3 class="sec-h">Your decision</h3>
+          <div class="field" style="margin-bottom:12px"><label>Amount to allocate</label><div class="mwrap"><input class="inp money tnum" value="4,000"></div><span class="hint">Andheri Tower Dec budget left: ₹38,500</span></div>
+          <div class="field" style="margin-bottom:16px"><label>Note <span class="mut" style="font-weight:400">(optional)</span></label><textarea class="inp" rows="2" placeholder="Shown to Rahul and the approver"></textarea></div>
+          <button class="btn ok big" style="width:100%;justify-content:center;margin-bottom:8px">✓ Allocate ₹4,000</button>
+          <div style="display:flex;gap:8px"><button class="btn warn" style="flex:1;justify-content:center">↩ Send back</button><button class="btn bad" style="flex:1;justify-content:center">✕ Reject</button></div>
+          <p class="xs mut" style="margin:12px 0 0">Next: goes to <b style="color:var(--text)">Priya Nair</b> for approval.</p>
+        </aside>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== P1 =============================== -->
+<section class="screen" id="p1">
+  <div class="note"><span class="role">Approver</span><b>P1 · To approve.</b> Same table style as “To approve” in Reimbursements: person, request, amount, who allocated, how long it’s been waiting. Bulk approve for routine floats.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=approve</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a><a>Reimbursements</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Requests that reach you after the property head allocated them.</p></div><button class="btn primary big">＋ Ask for cash</button></div>
+      <div class="tabs"><button class="tab">My wallet</button><button class="tab">My expenses</button><button class="tab on">To approve <span class="count">3</span></button><button class="tab">Requests I handled</button></div>
+      <div class="panel" style="overflow:hidden">
+        <div class="phead"><h2>Waiting on you <span class="c">· 3 · ₹21,500</span></h2><div class="chips"><button class="chip on">Waiting on me</button><button class="chip">All</button></div></div>
+        <div class="bulk"><input type="checkbox" class="cb"> <span class="mut">Select requests to approve together</span></div>
+        <table><thead><tr><th style="width:36px"></th><th>Employee</th><th>Request</th><th class="r">Allocated</th><th>Allocated by</th><th>Waiting</th><th></th></tr></thead><tbody>
+          <tr class="act"><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Monthly housekeeping float</div><div class="mono xs mut">PC-2612-0039 · Housekeeping</div></td><td class="r b tnum">₹10,000</td><td><div>Suresh Patil</div><div class="xs mut">“OK from Dec budget”</div></td><td class="amb-t">2 days</td><td class="r"><button class="open">Review</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">AS</span><div><div class="bb">Amit Singh</div><div class="xs mut">Baner Hub</div></div></div></th><td><div class="b">Pest control — monthly</div><div class="mono xs mut">PC-2612-0046 · Housekeeping</div></td><td class="r b tnum">₹8,000</td><td><div>Meera Iyer</div><div class="xs mut">Asked ₹8,000</div></td><td class="mut">Today</td><td class="r"><button class="open">Review</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">KJ</span><div><div class="bb">Kavita Joshi</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Stationery for front desk</div><div class="mono xs mut">PC-2612-0045 · Printing &amp; Stationery</div></td><td class="r b tnum">₹3,500</td><td><div>Suresh Patil</div><div class="xs amb-t">Reduced from ₹4,500</div></td><td class="mut">Today</td><td class="r"><button class="open">Review</button></td></tr>
+        </tbody></table>
+        <p class="pfoot">Open a request to see its quote and the employee’s cash in hand, then approve, send back or reject. Approving sends it to Accounts for payment.</p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== P2 =============================== -->
+<section class="screen" id="p2">
+  <div class="note"><span class="role">Approver</span><b>P2 · Approve a request.</b> Same layout as A2 so allocators and approvers learn one screen. Shows the allocator’s note and what the approver is agreeing to.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2612-0039 / approve</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <button class="back">‹ To approve</button>
+      <div class="head" style="align-items:flex-end"><div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Rahul Mehta · Monthly housekeeping float</h2><span class="st wait" style="padding:4px 12px;font-size:13px">Waiting for you</span></div><p class="lead"><span class="mono">PC-2612-0039</span> · Andheri Tower · Housekeeping</p></div><div class="r"><p class="xs mut b" style="margin:0">Allocated</p><p class="tnum" style="font-size:30px;font-weight:800;margin:0">₹10,000</p></div></div>
+      <div class="banner appr"><span class="ic">ℹ</span><div><b>Suresh Patil allocated ₹10,000</b> on 9 Dec — “OK from Dec housekeeping budget”. Rahul still holds ₹6,850 from an earlier request.</div></div>
+      <div class="split">
+        <div style="display:grid;gap:20px">
+          <div class="panel"><div class="phead"><h2>Request</h2></div><div style="padding:16px 20px"><dl class="kv" style="grid-template-columns:180px 1fr"><dt>What it’s for</dt><dd style="text-align:left">Floor cleaning liquid, garbage bags, mops for December</dd><dt>Cash goes to</dt><dd style="text-align:left">Ramesh (housekeeping supervisor)</dd><dt>Needed by</dt><dd style="text-align:left">12 Dec 2026</dd><dt>Quote</dt><dd style="text-align:left"><span class="bill">📎 hk-quote-dec.pdf</span></dd></dl></div></div>
+          <div class="panel"><div class="phead"><h2>Same request last 3 months</h2></div><table><thead><tr><th>Month</th><th class="r">Asked</th><th class="r">Spent</th><th class="r">Returned</th></tr></thead><tbody><tr><td>Nov 2026</td><td class="r tnum">₹10,000</td><td class="r tnum">₹9,420</td><td class="r tnum">₹580</td></tr><tr><td>Oct 2026</td><td class="r tnum">₹10,000</td><td class="r tnum">₹10,000</td><td class="r tnum">₹0</td></tr><tr><td>Sep 2026</td><td class="r tnum">₹8,000</td><td class="r tnum">₹7,960</td><td class="r tnum">₹40</td></tr></tbody></table></div>
+        </div>
+        <aside class="panel" style="padding:20px;border:2px solid var(--primary)">
+          <h3 class="sec-h">Your decision</h3>
+          <div class="field" style="margin-bottom:12px"><label>Approve amount</label><div class="mwrap"><input class="inp money tnum" value="10,000"></div><span class="hint">Can’t be more than allocated.</span></div>
+          <div class="field" style="margin-bottom:16px"><label>Note <span class="mut" style="font-weight:400">(needed to send back or reject)</span></label><textarea class="inp" rows="2"></textarea></div>
+          <button class="btn ok big" style="width:100%;justify-content:center;margin-bottom:8px">✓ Approve ₹10,000</button>
+          <div style="display:flex;gap:8px"><button class="btn warn" style="flex:1;justify-content:center">↩ Send back</button><button class="btn bad" style="flex:1;justify-content:center">✕ Reject</button></div>
+          <ol class="steps" style="margin-top:20px">
+            <li><span class="dot d">✓</span><div class="t">Asked</div><div class="m">Rahul · 8 Dec</div></li>
+            <li><span class="dot d">✓</span><div class="t">Allocated</div><div class="m">Suresh · 9 Dec</div></li>
+            <li><span class="dot c">3</span><div class="t">Approve</div><div class="m"><b>You</b></div></li>
+            <li><span class="dot">4</span><div class="t">Pay</div><div class="m">Accounts</div></li>
+          </ol>
+        </aside>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== P3 =============================== -->
+<section class="screen" id="p3">
+  <div class="note"><span class="role">Allocator / Approver</span><b>P3 · Requests I handled.</b> Replaces “Assigned Requests &amp; Spends”. Follow money you approved all the way to closing — including how much is still unaccounted.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=handled</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Everything you allocated or approved, and whether the cash has been accounted for.</p></div></div>
+      <div class="tabs"><button class="tab">My wallet</button><button class="tab">My expenses</button><button class="tab">To approve <span class="count">3</span></button><button class="tab on">Requests I handled</button></div>
+      <div class="grid4" style="grid-template-columns:repeat(3,1fr)">
+        <div class="panel tile"><p class="l">Approved this month</p><p class="v tnum">₹64,500</p><p class="s">11 requests</p></div>
+        <div class="panel tile"><p class="l">Still with employees</p><p class="v tnum">₹18,350</p><p class="s">5 requests not settled</p></div>
+        <div class="panel tile"><p class="l">Settled over 15 days late</p><p class="v tnum">2</p><p class="s">Rahul Mehta, Amit Singh</p></div>
+      </div>
+      <div class="panel"><div class="phead"><h2>Requests I handled <span class="c">· 11</span></h2><div class="chips"><button class="chip on">All</button><button class="chip">Not settled</button><button class="chip">Closed</button></div></div>
+        <table><thead><tr><th>Employee</th><th>Request</th><th class="r">Paid</th><th style="width:200px">Accounted for</th><th>Status</th><th></th></tr></thead><tbody>
+          <tr><th scope="row"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Diesel for DG set</div><div class="mono xs mut">PC-2612-0031</div></td><td class="r b tnum">₹5,000</td><td><span class="bar-h"><i style="width:63%"></i></span><span class="xs tnum">₹3,150</span></td><td><span class="st cash">Cash received</span></td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><th scope="row"><div class="who"><span class="av">AS</span><div><div class="bb">Amit Singh</div><div class="xs mut">Baner Hub</div></div></div></th><td><div class="b">Lift lobby repainting</div><div class="mono xs mut">PC-2611-0110</div></td><td class="r b tnum">₹9,000</td><td><span class="bar-h"><i style="width:20%"></i></span><span class="xs tnum">₹1,800</span><div class="xxs bad-t">21 days since paid</div></td><td><span class="st cash">Cash received</span></td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><th scope="row"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Electrical spares</div><div class="mono xs mut">PC-2611-0118</div></td><td class="r b tnum">₹7,500</td><td><span class="bar-h"><i style="width:100%"></i></span><span class="xs tnum">₹7,500</span></td><td><span class="st wait">Bills in review</span></td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><th scope="row"><div class="who"><span class="av">KJ</span><div><div class="bb">Kavita Joshi</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Courier &amp; printing</div><div class="mono xs mut">PC-2611-0102</div></td><td class="r b tnum">₹2,000</td><td><span class="bar-h"><i style="width:100%;background:#059669"></i></span><span class="xs tnum">₹2,000</span></td><td><span class="st done">Closed</span></td><td class="r"><button class="open">Open</button></td></tr>
+        </tbody></table></div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== F1 =============================== -->
+<section class="screen" id="f1">
+  <div class="note"><span class="role">Accounts</span><b>F1 · To pay.</b> Approved requests ready for payout. Choose cash or UPI once at the top; type each UTR on its row. Total of the selection is always visible.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=pay</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a><a>Reimbursements</a><a>Accounts</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Approved requests waiting for money to go out.</p></div><button class="btn">⬇ Export payout sheet</button></div>
+      <div class="tabs"><button class="tab">My wallet</button><button class="tab on">To pay <span class="count">5</span></button><button class="tab">Reconciliation <span class="count">3</span></button><button class="tab">All requests</button></div>
+      <div class="grid4">
+        <div class="panel tile"><p class="l">To pay now</p><p class="v tnum">₹31,500</p><p class="s">5 approved requests</p></div>
+        <div class="panel tile"><p class="l">Paid this month</p><p class="v tnum">₹1,42,000</p><p class="s">23 payouts</p></div>
+        <div class="panel tile"><p class="l">With employees</p><p class="v tnum">₹48,600</p><p class="s">Paid but not settled</p></div>
+        <div class="panel tile"><p class="l">Oldest waiting</p><p class="v tnum">3 days</p><p class="s">PC-2612-0027 · Pantry</p></div>
+      </div>
+      <div class="panel" style="overflow:hidden">
+        <div class="phead"><h2>Ready to pay <span class="c">· 5</span></h2><div class="chips"><button class="chip on">All properties</button><button class="chip">Andheri Tower</button><button class="chip">Baner Hub</button></div></div>
+        <div class="bulk"><input type="checkbox" class="cb" checked> <b>3 selected · ₹21,000</b><span class="mut">Paid by</span><select class="inp sm" style="width:110px"><option>UPI</option></select><span class="mut">on</span><input class="inp sm" type="date" value="2026-12-11" style="width:150px"><button class="btn primary sm">₹ Mark 3 paid</button></div>
+        <table><thead><tr><th style="width:36px"></th><th>Pay to</th><th>Request</th><th class="r">Approved</th><th>Approved by</th><th style="width:190px">UTR / reference</th><th></th></tr></thead><tbody>
+          <tr class="act"><td><input type="checkbox" class="cb" checked></td><th scope="row"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">UPI rahul@okhdfc</div></div></div></th><td><div class="b">Pantry supplies</div><div class="mono xs mut">PC-2612-0027 · Andheri Tower</div></td><td class="r b tnum">₹3,000</td><td class="mut">Priya Nair · 8 Dec</td><td><input class="inp sm mono" value="4471 2290 3381"></td><td class="r"><button class="open">Open</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb" checked></td><th scope="row"><div class="who"><span class="av">RH</span><div><div class="bb">Ramesh (HK supervisor)</div><div class="xs mut">for Rahul Mehta · UPI ramesh@ybl</div></div></div></th><td><div class="b">Monthly housekeeping float</div><div class="mono xs mut">PC-2612-0039 · Andheri Tower</div></td><td class="r b tnum">₹10,000</td><td class="mut">Priya Nair · today</td><td><input class="inp sm mono" placeholder="Required for UPI" style="border-color:#FCA5A5"></td><td class="r"><button class="open">Open</button></td></tr>
+          <tr class="act"><td><input type="checkbox" class="cb" checked></td><th scope="row"><div class="who"><span class="av">AS</span><div><div class="bb">Amit Singh</div><div class="xs mut">UPI amit.s@okaxis</div></div></div></th><td><div class="b">Pest control — monthly</div><div class="mono xs mut">PC-2612-0046 · Baner Hub</div></td><td class="r b tnum">₹8,000</td><td class="mut">Priya Nair · today</td><td><input class="inp sm mono" placeholder="Required for UPI"></td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">KJ</span><div><div class="bb">Kavita Joshi</div><div class="xs mut">Cash</div></div></div></th><td><div class="b">Stationery for front desk</div><div class="mono xs mut">PC-2612-0045 · Andheri Tower</div></td><td class="r b tnum">₹3,500</td><td class="mut">Priya Nair · today</td><td class="mut xs">Not needed for cash</td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><td><input type="checkbox" class="cb"></td><th scope="row"><div class="who"><span class="av">NK</span><div><div class="bb">Neha Kulkarni</div><div class="xs mut">UPI neha.k@okicici</div></div></div></th><td><div class="b">Generator servicing</div><div class="mono xs mut">PC-2612-0047 · Baner Hub</div></td><td class="r b tnum">₹7,000</td><td class="mut">Vikram Shah · today</td><td><input class="inp sm mono" placeholder="Required for UPI"></td><td class="r"><button class="open">Open</button></td></tr>
+        </tbody></table>
+        <p class="pfoot">The same UTR can’t be used twice. You can’t pay a request you raised, allocated or approved. The employee gets a WhatsApp as soon as you mark it paid.</p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== F2 =============================== -->
+<section class="screen" id="f2">
+  <div class="note"><span class="role">Accounts</span><b>F2 · Reconciliation queue.</b> Requests where the employee has sent their spends. The “Gap” column says, in rupees, what isn’t backed by an accepted bill or a return.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=reconcile</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a><a>Accounts</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Check bills against the cash paid out, then close each request.</p></div></div>
+      <div class="tabs"><button class="tab">My wallet</button><button class="tab">To pay <span class="count">5</span></button><button class="tab on">Reconciliation <span class="count">3</span></button><button class="tab">All requests</button></div>
+      <div class="panel">
+        <div class="phead"><h2>Waiting for your check <span class="c">· 3</span></h2><div class="chips"><button class="chip on">Bills sent</button><button class="chip">Not settled &gt; 15 days</button><button class="chip">Closed</button></div></div>
+        <table><thead><tr><th>Employee</th><th>Request</th><th class="r">Paid</th><th class="r">Bills</th><th class="r">Returned</th><th class="r">Gap</th><th>Bills to check</th><th></th></tr></thead><tbody>
+          <tr class="act"><th scope="row"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Electrical spares</div><div class="mono xs mut">PC-2611-0118 · sent 3 Dec</div></td><td class="r tnum">₹7,500</td><td class="r tnum">₹7,500</td><td class="r tnum">₹0</td><td class="r tnum ok-t b">₹0</td><td>9 bills · <span class="xs mut">all attached</span></td><td class="r"><button class="open">Check</button></td></tr>
+          <tr class="act"><th scope="row"><div class="who"><span class="av">KJ</span><div><div class="bb">Kavita Joshi</div><div class="xs mut">Andheri Tower</div></div></div></th><td><div class="b">Visitor badges</div><div class="mono xs mut">PC-2611-0121 · sent 5 Dec</div></td><td class="r tnum">₹4,000</td><td class="r tnum">₹3,420</td><td class="r tnum">₹580</td><td class="r tnum ok-t b">₹0</td><td>3 bills · <span class="xs mut">returned by UPI</span></td><td class="r"><button class="open">Check</button></td></tr>
+          <tr class="act"><th scope="row"><div class="who"><span class="av">AS</span><div><div class="bb">Amit Singh</div><div class="xs mut">Baner Hub</div></div></div></th><td><div class="b">Garden maintenance</div><div class="mono xs mut">PC-2611-0108 · sent 7 Dec</div></td><td class="r tnum">₹6,000</td><td class="r tnum">₹5,300</td><td class="r tnum">₹0</td><td class="r tnum bad-t b">₹700</td><td>6 bills · <span class="xs amb-t">2 without bill</span></td><td class="r"><button class="open">Check</button></td></tr>
+        </tbody></table>
+        <p class="pfoot">Gap = paid − accepted bills − returned. A request can close only when the gap is ₹0 or you write it off with a note.</p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== F3 =============================== -->
+<section class="screen" id="f3">
+  <div class="note"><span class="role">Accounts</span><b>F3 · Check bills &amp; close.</b> Each spend with its bill and an Accept / Reject on the row. The bill opens in a side preview with AI-read amount and date next to what was typed, mismatches highlighted.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash / PC-2611-0108 / reconcile</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <button class="back">‹ Reconciliation</button>
+      <div class="head" style="align-items:flex-end"><div><div style="display:flex;gap:10px;align-items:center"><h2 class="h2x">Amit Singh · Garden maintenance</h2><span class="st wait" style="padding:4px 12px;font-size:13px">Bills in review</span></div><p class="lead"><span class="mono">PC-2611-0108</span> · Baner Hub · paid ₹6,000 on 22 Nov</p></div><div class="r"><p class="xs mut b" style="margin:0">Gap</p><p class="tnum" style="font-size:30px;font-weight:800;margin:0;color:#BE123C">₹700</p></div></div>
+      <div class="panel" style="padding:16px 20px;margin-bottom:20px">
+        <div class="meter"><i style="width:68%;background:#059669"></i><i style="width:20%;background:#F59E0B"></i><i style="width:12%;background:#E11D48"></i></div>
+        <div class="legend"><span style="--c:#059669">Accepted ₹4,100</span><span style="--c:#F59E0B">To check ₹1,200</span><span style="--c:#E11D48">Gap ₹700</span><span style="--c:#CBD5E1">Returned ₹0</span></div>
+      </div>
+      <div class="split" style="grid-template-columns:minmax(0,1fr) 300px">
+        <div class="panel" style="overflow:hidden"><table><thead><tr><th>Date</th><th>Expense</th><th class="r">Amount</th><th>Bill</th><th class="r">Check</th></tr></thead><tbody>
+          <tr><td class="mut">23 Nov</td><td class="b">Manure 50 kg<div class="xs mut">Fertilisers · Green Leaf Nursery</div></td><td class="r b tnum">₹1,500</td><td><span class="bill">📎 nursery.jpg</span></td><td class="r"><span class="st done">Accepted</span></td></tr>
+          <tr><td class="mut">24 Nov</td><td class="b">Gardener — 4 days<div class="xs mut">Labour</div></td><td class="r b tnum">₹2,600</td><td><span class="bill">📎 voucher.pdf</span></td><td class="r"><span class="st done">Accepted</span></td></tr>
+          <tr style="background:#F0F9FF"><td class="mut">26 Nov</td><td class="b">Saplings × 12<div class="xs mut">Plants · Green Leaf Nursery</div></td><td class="r b tnum">₹1,200</td><td><span class="bill">📎 saplings.jpg</span></td><td class="r" style="white-space:nowrap"><button class="btn ok sm">✓</button> <button class="btn bad sm">✕</button></td></tr>
+          <tr class="act"><td class="mut">27 Nov</td><td class="b">Hose pipe repair<div class="xs mut">Repairs</div></td><td class="r b tnum">₹450</td><td><span class="bill none">No bill · “local repair”</span></td><td class="r" style="white-space:nowrap"><button class="btn ok sm">✓</button> <button class="btn bad sm">✕</button></td></tr>
+          <tr class="act"><td class="mut">28 Nov</td><td class="b">Tea for gardeners<div class="xs mut">Food &amp; Beverages</div></td><td class="r b tnum">₹250</td><td><span class="bill none">No bill</span></td><td class="r" style="white-space:nowrap"><button class="btn ok sm">✓</button> <button class="btn bad sm">✕</button></td></tr>
+        </tbody></table></div>
+        <aside class="panel" style="padding:16px">
+          <h3 class="sec-h" style="font-size:14px">Bill preview · Saplings × 12</h3>
+          <div style="height:190px;border-radius:8px;background:repeating-linear-gradient(45deg,#F1F5F9,#F1F5F9 8px,#E2E8F0 8px,#E2E8F0 16px);display:grid;place-items:center;color:#94A3B8;font-size:12px;margin-bottom:12px">bill image</div>
+          <dl class="kv"><dt>Typed amount</dt><dd class="tnum">₹1,200</dd><dt>AI read amount</dt><dd class="tnum" style="color:#BE123C">₹1,020</dd><dt>Bill date</dt><dd>26 Nov 2026</dd><dt>Vendor</dt><dd>Green Leaf Nursery</dd></dl>
+          <div class="callout" style="margin-top:12px">Amounts differ by ₹180. Accept part, or reject and ask Amit.</div>
+        </aside>
+      </div>
+      <div class="panel route" style="margin-top:20px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap">
+        <div><h3>Close this request</h3><p class="lead">Gap of ₹700 left. Ask Amit to return it, deduct it from his next payout, or write it off with a note.</p></div>
+        <div style="display:flex;gap:8px"><button class="btn warn">Ask to return ₹700</button><button class="btn">Deduct from next payout</button><button class="btn primary big" disabled style="opacity:.5">Close request</button></div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== O1 =============================== -->
+<section class="screen" id="o1">
+  <div class="note"><span class="role">Org admin</span><b>O1 · Overview.</b> One page answering “where is our petty cash?” — out with people, waiting in the pipeline, spent by category, and which properties are slow to settle. Replaces the current Overview tab.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=overview</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a><a>Reimbursements</a><a>Settings</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Organisation-wide view across all properties.</p></div><div style="display:flex;gap:8px"><button class="btn sm">‹</button><span class="b" style="align-self:center">December 2026</span><button class="btn sm">›</button><button class="btn sm">⬇ Excel</button></div></div>
+      <div class="tabs"><button class="tab on">Overview</button><button class="tab">My wallet</button><button class="tab">All requests</button><button class="tab">Property routing</button><button class="tab">Bill reading usage</button></div>
+      <div class="grid4">
+        <div class="panel tile"><p class="l">Paid out this month</p><p class="v tnum">₹1,42,000</p><p class="s">23 payouts · 4 properties</p></div>
+        <div class="panel tile"><p class="l">Still with employees</p><p class="v tnum">₹48,600</p><p class="s">9 people · oldest 21 days</p></div>
+        <div class="panel tile"><p class="l">In the pipeline</p><p class="v tnum">₹81,500</p><p class="s">4 to allocate · 3 to approve · 5 to pay</p></div>
+        <div class="panel tile"><p class="l">Spent without bill</p><p class="v tnum">₹3,860</p><p class="s">2.7% of spends · 11 items</p></div>
+      </div>
+      <div class="grid2" style="margin-bottom:20px">
+        <div class="panel"><div class="phead"><h2>Where requests are stuck</h2></div><div style="padding:16px 20px;display:grid;gap:12px">
+          <div style="display:grid;grid-template-columns:130px 1fr 80px;align-items:center;gap:10px"><span class="xs b">To allocate</span><span class="meter"><i style="width:40%;background:#F59E0B"></i></span><span class="xs r tnum">4 · ₹28,500</span></div>
+          <div style="display:grid;grid-template-columns:130px 1fr 80px;align-items:center;gap:10px"><span class="xs b">To approve</span><span class="meter"><i style="width:30%;background:#F59E0B"></i></span><span class="xs r tnum">3 · ₹21,500</span></div>
+          <div style="display:grid;grid-template-columns:130px 1fr 80px;align-items:center;gap:10px"><span class="xs b">To pay</span><span class="meter"><i style="width:50%;background:#0EA5E9"></i></span><span class="xs r tnum">5 · ₹31,500</span></div>
+          <div style="display:grid;grid-template-columns:130px 1fr 80px;align-items:center;gap:10px"><span class="xs b">With employee</span><span class="meter"><i style="width:90%;background:#7C3AED"></i></span><span class="xs r tnum">9 · ₹48,600</span></div>
+          <div style="display:grid;grid-template-columns:130px 1fr 80px;align-items:center;gap:10px"><span class="xs b">Bills in review</span><span class="meter"><i style="width:30%;background:#F59E0B"></i></span><span class="xs r tnum">3 · ₹17,500</span></div>
+        </div></div>
+        <div class="panel"><div class="phead"><h2>Spent by category</h2><span class="xs mut">₹1,08,400 logged</span></div><div style="padding:16px 20px;display:grid;gap:12px">
+          <div style="display:grid;grid-template-columns:170px 1fr 70px;gap:10px;align-items:center"><span class="xs b">Repairs &amp; Maintenance</span><span class="meter"><i style="width:82%;background:var(--primary)"></i></span><span class="xs r tnum">₹34,200</span></div>
+          <div style="display:grid;grid-template-columns:170px 1fr 70px;gap:10px;align-items:center"><span class="xs b">Housekeeping</span><span class="meter"><i style="width:66%;background:var(--primary)"></i></span><span class="xs r tnum">₹27,600</span></div>
+          <div style="display:grid;grid-template-columns:170px 1fr 70px;gap:10px;align-items:center"><span class="xs b">Fuel</span><span class="meter"><i style="width:40%;background:var(--primary)"></i></span><span class="xs r tnum">₹16,800</span></div>
+          <div style="display:grid;grid-template-columns:170px 1fr 70px;gap:10px;align-items:center"><span class="xs b">Printing &amp; Stationery</span><span class="meter"><i style="width:22%;background:var(--primary)"></i></span><span class="xs r tnum">₹9,300</span></div>
+          <div style="display:grid;grid-template-columns:170px 1fr 70px;gap:10px;align-items:center"><span class="xs b">Other</span><span class="meter"><i style="width:48%;background:#94A3B8"></i></span><span class="xs r tnum">₹20,500</span></div>
+        </div></div>
+      </div>
+      <div class="panel"><div class="phead"><h2>By property</h2><div class="chips"><button class="chip on">This month</button><button class="chip">Quarter</button><button class="chip">Year</button></div></div>
+        <table><thead><tr><th>Property</th><th class="r">Paid out</th><th class="r">Spent with bill</th><th class="r">No bill</th><th class="r">With employees</th><th>Avg. days to settle</th><th></th></tr></thead><tbody>
+          <tr><th scope="row" class="b">Andheri Tower</th><td class="r tnum">₹62,000</td><td class="r tnum">₹48,900</td><td class="r tnum">₹1,240</td><td class="r tnum">₹18,350</td><td>6 days</td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><th scope="row" class="b">Baner Hub</th><td class="r tnum">₹41,000</td><td class="r tnum">₹29,100</td><td class="r tnum bad-t b">₹2,100</td><td class="r tnum">₹16,800</td><td class="amb-t">14 days</td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><th scope="row" class="b">Whitefield Park</th><td class="r tnum">₹27,000</td><td class="r tnum">₹22,400</td><td class="r tnum">₹320</td><td class="r tnum">₹9,450</td><td>5 days</td><td class="r"><button class="open">Open</button></td></tr>
+          <tr><th scope="row" class="b">Hitech City Plaza</th><td class="r tnum">₹12,000</td><td class="r tnum">₹4,140</td><td class="r tnum">₹200</td><td class="r tnum">₹4,000</td><td>4 days</td><td class="r"><button class="open">Open</button></td></tr>
+        </tbody></table></div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== O2 =============================== -->
+<section class="screen" id="o2">
+  <div class="note"><span class="role">Org admin / Accounts</span><b>O2 · All requests.</b> Searchable register of every request. Filters by property, status and month; same status words everywhere.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=all</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Every request in your organisation.</p></div><button class="btn">⬇ Export to Excel</button></div>
+      <div class="tabs"><button class="tab">Overview</button><button class="tab">My wallet</button><button class="tab on">All requests</button><button class="tab">Property routing</button><button class="tab">Bill reading usage</button></div>
+      <div class="panel">
+        <div class="phead" style="gap:10px"><input class="inp sm" style="width:280px" placeholder="🔍  Search number, person, purpose…"><div style="display:flex;gap:8px"><select class="inp sm" style="width:170px"><option>All properties</option></select><select class="inp sm" style="width:150px"><option>December 2026</option></select></div>
+          <div class="chips"><button class="chip on">All · 48</button><button class="chip">In progress · 12</button><button class="chip">With employee · 9</button><button class="chip">Closed · 24</button><button class="chip">Rejected · 3</button></div></div>
+        <table><thead><tr><th>Request</th><th>Employee</th><th>Property</th><th class="r">Amount</th><th>Status</th><th>Where it is now</th><th>Asked</th></tr></thead><tbody>
+          <tr><th scope="row"><div class="b">Generator servicing</div><div class="mono xs mut">PC-2612-0047</div></th><td>Neha Kulkarni</td><td class="mut">Baner Hub</td><td class="r b tnum">₹7,000</td><td><span class="st appr">Approved</span></td><td class="xs">With Accounts to pay</td><td class="mut xs">Today</td></tr>
+          <tr><th scope="row"><div class="b">Pest control — monthly</div><div class="mono xs mut">PC-2612-0046</div></th><td>Amit Singh</td><td class="mut">Baner Hub</td><td class="r b tnum">₹8,000</td><td><span class="st wait">Waiting for approval</span></td><td class="xs">With Priya Nair · today</td><td class="mut xs">10 Dec</td></tr>
+          <tr><th scope="row"><div class="b">Plumbing parts — B wing</div><div class="mono xs mut">PC-2612-0042</div></th><td>Rahul Mehta</td><td class="mut">Andheri Tower</td><td class="r b tnum">₹4,000</td><td><span class="st sback">Sent back</span></td><td class="xs">With Rahul to fix</td><td class="mut xs">8 Dec</td></tr>
+          <tr><th scope="row"><div class="b">Monthly housekeeping float</div><div class="mono xs mut">PC-2612-0039</div></th><td>Rahul Mehta</td><td class="mut">Andheri Tower</td><td class="r b tnum">₹10,000</td><td><span class="st wait">Waiting for approval</span></td><td class="xs amb-t">With Priya Nair · 2 days</td><td class="mut xs">8 Dec</td></tr>
+          <tr><th scope="row"><div class="b">Diesel for DG set</div><div class="mono xs mut">PC-2612-0031</div></th><td>Rahul Mehta</td><td class="mut">Andheri Tower</td><td class="r b tnum">₹5,000</td><td><span class="st cash">Cash received</span></td><td class="xs">₹1,850 not yet logged</td><td class="mut xs">4 Dec</td></tr>
+          <tr><th scope="row"><div class="b">Garden maintenance</div><div class="mono xs mut">PC-2611-0108</div></th><td>Amit Singh</td><td class="mut">Baner Hub</td><td class="r b tnum">₹6,000</td><td><span class="st wait">Bills in review</span></td><td class="xs">With Accounts · gap ₹700</td><td class="mut xs">20 Nov</td></tr>
+          <tr><th scope="row"><div class="b">Courier &amp; printing</div><div class="mono xs mut">PC-2611-0102</div></th><td>Kavita Joshi</td><td class="mut">Andheri Tower</td><td class="r b tnum">₹2,000</td><td><span class="st done">Closed</span></td><td class="xs mut">Closed 28 Nov</td><td class="mut xs">18 Nov</td></tr>
+        </tbody></table>
+        <p class="pfoot" style="display:flex;justify-content:space-between"><span>Showing 1–7 of 48</span><span><button class="btn sm">‹ Prev</button> <button class="btn sm">Next ›</button></span></p>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== O3 =============================== -->
+<section class="screen" id="o3">
+  <div class="note"><span class="role">Org admin</span><b>O3 · Property routing.</b> Same “step cards” as Reimbursements’ Approval setup: per property, who allocates and who approves. Also the property rules (bill required above ₹X, max per request).</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=routing</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">Decide who allocates and approves cash, property by property.</p></div></div>
+      <div class="tabs"><button class="tab">Overview</button><button class="tab">My wallet</button><button class="tab">All requests</button><button class="tab on">Property routing</button><button class="tab">Bill reading usage</button></div>
+      <div class="split" style="grid-template-columns:260px minmax(0,1fr)">
+        <div class="panel" style="overflow:hidden"><div class="phead"><h2>Properties</h2></div>
+          <div style="padding:8px">
+            <a class="side" style="display:block;padding:0;border:0"><span style="display:flex;justify-content:space-between;padding:10px 12px;border-radius:8px;background:var(--primary-soft);color:var(--primary);font-weight:700">Andheri Tower <span>✓</span></span></a>
+            <span style="display:flex;justify-content:space-between;padding:10px 12px;font-weight:500">Baner Hub <span class="ok-t">✓</span></span>
+            <span style="display:flex;justify-content:space-between;padding:10px 12px;font-weight:500">Whitefield Park <span class="ok-t">✓</span></span>
+            <span style="display:flex;justify-content:space-between;padding:10px 12px;font-weight:500">Hitech City Plaza <span class="amb-t xs">Not set</span></span>
+          </div></div>
+        <div style="display:grid;gap:20px">
+          <div class="panel route">
+            <h3>Andheri Tower</h3><p class="lead" style="margin-bottom:16px">Every petty cash request at this property follows these steps.</p>
+            <div class="grid3">
+              <div class="stepcard"><span class="k">STEP 1 · ALLOCATE</span><select class="inp sm"><option>Suresh Patil — Property head</option></select><span class="p">Confirms the amount from the property budget. Can reduce it.</span></div>
+              <div class="stepcard"><span class="k">STEP 2 · APPROVE</span><select class="inp sm"><option>Priya Nair — Ops manager</option></select><span class="p">Final yes/no on the spend.</span></div>
+              <div class="stepcard" style="background:var(--elev)"><span class="k">STEP 3 · PAY</span><span class="n">Accounts team</span><span class="p">Anyone with the Accounts role. Fixed — not changed here.</span></div>
+            </div>
+          </div>
+          <div class="panel"><div class="phead"><h2>Rules for this property</h2></div><div class="form">
+            <div class="row3">
+              <div class="field"><label>Bill required above</label><div class="mwrap"><input class="inp money tnum" value="500"></div><span class="hint">Below this, a chat screenshot or note is enough.</span></div>
+              <div class="field"><label>Max per request</label><div class="mwrap"><input class="inp money tnum" value="25,000"></div><span class="hint">Bigger spends go through Procurement.</span></div>
+              <div class="field"><label>Settle within</label><input class="inp tnum" value="15 days"><span class="hint">Reminder on WhatsApp after this.</span></div>
+            </div>
+            <label style="display:flex;gap:10px;align-items:center;font-size:13px"><input type="checkbox" class="cb" checked> Block a new request while the employee has an unsettled one older than 15 days</label>
+            <div style="display:flex;justify-content:flex-end;gap:8px"><button class="btn">Cancel</button><button class="btn primary">Save Andheri Tower</button></div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== O4 =============================== -->
+<section class="screen" id="o4">
+  <div class="note"><span class="role">Org admin</span><b>O4 · Bill reading (AI) usage.</b> Replaces “Vision AI Usage” with plain words: how many bills were read, how often people had to correct the amount, and what it cost.</div>
+  <div class="frame"><div class="bar"><i></i><i></i><i></i><span>app / petty-cash?tab=bill-reading</span></div>
+  <div class="app">
+    <aside class="side"><div class="logo">Autopilot</div><a class="on">Petty cash</a></aside>
+    <div class="ui">
+      <div class="head"><div><h1 class="h1">Petty cash</h1><p class="lead">How the automatic bill reader is doing.</p></div></div>
+      <div class="tabs"><button class="tab">Overview</button><button class="tab">My wallet</button><button class="tab">All requests</button><button class="tab">Property routing</button><button class="tab on">Bill reading usage</button></div>
+      <div class="grid4">
+        <div class="panel tile"><p class="l">Bills read this month</p><p class="v tnum">312</p><p class="s">by 27 people</p></div>
+        <div class="panel tile"><p class="l">Read correctly</p><p class="v tnum">91%</p><p class="s">Amount not changed by the person</p></div>
+        <div class="panel tile"><p class="l">Amount differs from bill</p><p class="v tnum">14</p><p class="s">Flagged to Accounts</p></div>
+        <div class="panel tile"><p class="l">Cost this month</p><p class="v tnum">₹186</p><p class="s">≈ ₹0.60 per bill</p></div>
+      </div>
+      <div class="panel"><div class="phead"><h2>Recent bills read</h2><div class="chips"><button class="chip on">All</button><button class="chip">Corrected</button><button class="chip">Could not read</button></div></div>
+        <table><thead><tr><th>When</th><th>Person</th><th>Bill</th><th class="r">AI read</th><th class="r">Saved as</th><th>Result</th></tr></thead><tbody>
+          <tr><td class="mut xs">Today 11:02</td><td>Rahul Mehta</td><td><span class="bill">📎 io-bill-0512.jpg</span></td><td class="r tnum">₹2,700</td><td class="r tnum">₹2,700</td><td><span class="st done">Correct</span></td></tr>
+          <tr><td class="mut xs">Today 10:40</td><td>Amit Singh</td><td><span class="bill">📎 saplings.jpg</span></td><td class="r tnum">₹1,020</td><td class="r tnum b">₹1,200</td><td><span class="st sback">Changed by person</span></td></tr>
+          <tr><td class="mut xs">Yesterday</td><td>Kavita Joshi</td><td><span class="bill">📎 IMG_2231.jpg</span></td><td class="r mut">—</td><td class="r tnum">₹340</td><td><span class="st draft">Couldn’t read</span></td></tr>
+        </tbody></table></div>
+    </div>
+  </div></div>
+</section>
+
+<!-- =============================== M1 =============================== -->
+<section class="screen" id="m1">
+  <div class="note"><span class="role">Employee · phone</span><b>M1 · Requester on phone.</b> Most site staff use a phone. Wallet first, then requests as cards. “Add spend” opens the camera — snap the bill and the amount fills itself.</div>
+  <div class="phones">
+    <div><div class="phone"><div class="sb"><span>9:41</span><span>●●● 5G ▮</span></div><div class="pc">
+      <h1 class="h1" style="font-size:22px">Petty cash</h1><p class="lead" style="font-size:13px;margin-bottom:14px">Cash you hold and your requests.</p>
+      <div class="panel tile hero" style="margin-bottom:12px"><p class="l">Cash in hand</p><p class="v tnum">₹6,850</p><p class="s">Received ₹15,000 · Logged ₹8,150</p></div>
+      <div class="tabs" style="width:100%"><button class="tab on" style="flex:1">My wallet</button><button class="tab" style="flex:1">Expenses</button></div>
+      <div class="chips" style="margin-bottom:10px"><button class="chip on">All</button><button class="chip">In progress</button><button class="chip">To settle</button></div>
+      <div class="mcard" style="border-color:#FDBA74;background:#FFF7ED"><div class="mrow"><div><div class="b">Plumbing parts — B wing</div><div class="mono xxs mut">PC-2612-0042</div></div><div class="b tnum">₹4,000</div></div><div class="mrow" style="margin-top:8px;align-items:center"><span class="st sback">Sent back</span><span class="xs bad-t b">Fix &amp; resend ›</span></div></div>
+      <div class="mcard"><div class="mrow"><div><div class="b">Diesel for DG set</div><div class="mono xxs mut">PC-2612-0031</div></div><div class="b tnum">₹5,000</div></div><div class="meter" style="margin:10px 0 6px"><i style="width:63%;background:#7C3AED"></i></div><div class="mrow" style="align-items:center"><span class="st cash">Cash received</span><span class="xs amb-t">₹1,850 to log ›</span></div></div>
+      <div class="mcard"><div class="mrow"><div><div class="b">Monthly housekeeping</div><div class="mono xxs mut">PC-2612-0039</div></div><div class="b tnum">₹10,000</div></div><div class="mrow" style="margin-top:8px;align-items:center"><span class="st wait">Waiting for approval</span><span class="xs mut">Priya · 2 days</span></div></div>
+      <div class="mcard"><div class="mrow"><div><div class="b">Pantry supplies</div><div class="mono xxs mut">PC-2612-0027</div></div><div class="b tnum">₹3,000</div></div><div class="mrow" style="margin-top:8px;align-items:center"><span class="st appr">Approved</span><span class="xs mut">Accounts to pay</span></div></div>
+      <button class="fab">＋ Ask for cash</button>
+    </div></div><p class="caption">Wallet &amp; requests</p></div>
+
+    <div><div class="phone"><div class="sb"><span>9:42</span><span>●●● 5G ▮</span></div><div class="pc">
+      <button class="back">‹ Diesel for DG set</button>
+      <h2 class="h2x" style="font-size:20px">Add a spend</h2><p class="lead" style="font-size:13px;margin-bottom:14px">₹1,850 left to log on this request.</p>
+      <div style="height:170px;border-radius:12px;background:repeating-linear-gradient(45deg,#F1F5F9,#F1F5F9 8px,#E2E8F0 8px,#E2E8F0 16px);display:grid;place-items:center;color:#64748B;font-size:13px;margin-bottom:8px;border:1px solid var(--border)">📷 bill photo</div>
+      <div class="callout" style="margin-bottom:14px">✓ Read from the bill — check and save.</div>
+      <div style="display:grid;gap:12px">
+        <div class="field"><label>Amount</label><div class="mwrap"><input class="inp money tnum" value="640"></div></div>
+        <div class="field"><label>What</label><input class="inp" value="Engine oil 1 L — Servo"></div>
+        <div class="row2" style="gap:10px"><div class="field"><label>Date</label><input class="inp" value="9 Dec"></div><div class="field"><label>Paid by</label><select class="inp"><option>Cash</option></select></div></div>
+        <div class="field"><label>Category</label><select class="inp"><option>Fuel</option></select></div>
+      </div>
+      <button class="fab" style="margin-top:18px">Save spend</button>
+      <p class="caption" style="margin-top:8px">No bill? <span class="open" style="font-size:12px">Add without bill</span></p>
+    </div></div><p class="caption">Snap a bill</p></div>
+  </div>
+</section>
+
+<!-- =============================== M2 =============================== -->
+<section class="screen" id="m2">
+  <div class="note"><span class="role">Allocator / Approver · phone</span><b>M2 · Approver on phone.</b> Opened from the WhatsApp link. Everything needed to decide fits one screen; the decision buttons stay at the bottom.</div>
+  <div class="phones">
+    <div><div class="phone"><div class="sb"><span>9:41</span><span>●●● 5G ▮</span></div><div class="pc">
+      <h1 class="h1" style="font-size:22px">To approve</h1><p class="lead" style="font-size:13px;margin-bottom:14px">3 requests · ₹21,500</p>
+      <div class="mcard" style="background:#FFFBEB;border-color:#FDE68A"><div class="mrow"><div class="who"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower</div></div></div><div class="b tnum">₹10,000</div></div><div class="xs" style="margin-top:8px">Monthly housekeeping float</div><div class="mrow" style="margin-top:6px"><span class="xs mut">Allocated by Suresh</span><span class="xs amb-t">2 days</span></div></div>
+      <div class="mcard" style="background:#FFFBEB;border-color:#FDE68A"><div class="mrow"><div class="who"><span class="av">AS</span><div><div class="bb">Amit Singh</div><div class="xs mut">Baner Hub</div></div></div><div class="b tnum">₹8,000</div></div><div class="xs" style="margin-top:8px">Pest control — monthly</div><div class="mrow" style="margin-top:6px"><span class="xs mut">Allocated by Meera</span><span class="xs mut">Today</span></div></div>
+      <div class="mcard" style="background:#FFFBEB;border-color:#FDE68A"><div class="mrow"><div class="who"><span class="av">KJ</span><div><div class="bb">Kavita Joshi</div><div class="xs mut">Andheri Tower</div></div></div><div class="b tnum">₹3,500</div></div><div class="xs" style="margin-top:8px">Stationery for front desk</div><div class="mrow" style="margin-top:6px"><span class="xs amb-t">Reduced from ₹4,500</span><span class="xs mut">Today</span></div></div>
+    </div></div><p class="caption">Queue</p></div>
+
+    <div><div class="phone"><div class="sb"><span>9:42</span><span>●●● 5G ▮</span></div><div class="pc" style="display:flex;flex-direction:column">
+      <button class="back">‹ To approve</button>
+      <div class="who" style="margin-bottom:6px"><span class="av">RM</span><div><div class="bb">Rahul Mehta</div><div class="xs mut">Andheri Tower · PC-2612-0039</div></div></div>
+      <p class="tnum" style="font-size:32px;font-weight:800;margin:6px 0 2px">₹10,000</p><p class="lead" style="font-size:13px;margin:0 0 12px">Monthly housekeeping float</p>
+      <div class="banner appr" style="padding:10px 12px;font-size:13px;margin-bottom:12px"><div>Suresh allocated ₹10,000 — “OK from Dec budget”. Rahul holds ₹6,850 now.</div></div>
+      <div class="mcard"><dl class="kv"><dt>Cash goes to</dt><dd>Ramesh (HK)</dd><dt>Needed by</dt><dd>12 Dec</dd><dt>Quote</dt><dd><span class="bill">📎 quote.pdf</span></dd><dt>Last month</dt><dd>₹9,420 spent</dd></dl></div>
+      <div class="field" style="margin-bottom:12px"><label>Note</label><input class="inp" placeholder="Optional"></div>
+      <div style="margin-top:auto;display:grid;gap:8px">
+        <button class="btn ok big" style="justify-content:center;width:100%">✓ Approve ₹10,000</button>
+        <div style="display:flex;gap:8px"><button class="btn warn" style="flex:1;justify-content:center">↩ Send back</button><button class="btn bad" style="flex:1;justify-content:center">✕ Reject</button></div>
+      </div>
+    </div></div><p class="caption">Decide</p></div>
+  </div>
+</section>
+
+<!-- =============================== X1 =============================== -->
+<section class="screen" id="x1">
+  <div class="note"><span class="role">Reference</span><b>X1 · Status words &amp; colours.</b> Database statuses mapped to the words people will see. Colours reuse the Reimbursements chips; one new purple for “cash with the employee”, which reimbursements doesn’t have.</div>
+  <div class="frame"><div class="ui" style="background:#fff">
+    <table><thead><tr><th>Shown as</th><th>Database status</th><th>Means</th><th>Who acts next</th></tr></thead><tbody>
+      <tr><td><span class="st draft">Draft</span></td><td class="mono xs">draft</td><td>Saved, not sent</td><td>Employee</td></tr>
+      <tr><td><span class="st wait">Waiting for allocation</span></td><td class="mono xs">submitted</td><td>Sent, property head to confirm amount</td><td>Allocator</td></tr>
+      <tr><td><span class="st wait">Waiting for approval</span></td><td class="mono xs">pending_approval</td><td>Amount confirmed, manager to approve</td><td>Approver</td></tr>
+      <tr><td><span class="st sback">Sent back</span></td><td class="mono xs">sent_back</td><td>Reviewer wants a change</td><td>Employee</td></tr>
+      <tr><td><span class="st appr">Approved</span></td><td class="mono xs">approved</td><td>Ready to pay</td><td>Accounts</td></tr>
+      <tr><td><span class="st cash">Cash received</span></td><td class="mono xs">paid</td><td>Employee holds the cash; spend &amp; log bills</td><td>Employee</td></tr>
+      <tr><td><span class="st wait">Bills in review</span></td><td class="mono xs">settlement_submitted</td><td>Spends sent; Accounts checks bills</td><td>Accounts</td></tr>
+      <tr><td><span class="st done">Closed</span></td><td class="mono xs">closed</td><td>Every rupee accounted for</td><td>—</td></tr>
+      <tr><td><span class="st bad">Rejected</span></td><td class="mono xs">rejected</td><td>Stopped by a reviewer</td><td>—</td></tr>
+      <tr><td><span class="st draft">Withdrawn</span></td><td class="mono xs">cancelled</td><td>Employee took it back</td><td>—</td></tr>
+    </tbody></table>
+    <h3 class="sec-h" style="margin-top:28px">Building blocks reused from Reimbursements</h3>
+    <ul class="mut" style="margin:0;padding-left:18px;line-height:1.9">
+      <li>Inter font; page title 24px semibold; section titles 16px; numbers tabular.</li>
+      <li>Teal <span class="mono">#2F6F73</span> primary, light page <span class="mono">#F8FAFC</span>, white cards with 12px corners and 1px <span class="mono">#E2E8F0</span> border.</li>
+      <li>Pill tab bar on <span class="mono">#EDF1F4</span> with amber count badge; filter chips inside each card header.</li>
+      <li>Four summary tiles (label · big number · one-line note).</li>
+      <li>Tables with a “Where it is now” sentence column and a bold teal Open / Review / Pay link.</li>
+      <li>Detail page: back link, big title + status chip, amount top-right, one-line status banner, progress steps on the right.</li>
+      <li>Teal-bordered box for the one main action (“Who will handle this”, “Your decision”, “Close this request”).</li>
+    </ul>
+  </div></div>
+</section>
+
+</main>
+
+<script>
+  const links=[...document.querySelectorAll('.nav a')];
+  function show(){const id=(location.hash||'#r1').slice(1);document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('on',s.id===id));links.forEach(a=>a.classList.toggle('on',a.getAttribute('href')==='#'+id));window.scrollTo(0,0);}
+  window.addEventListener('hashchange',show);show();
+  document.querySelectorAll('.chips').forEach(g=>g.addEventListener('click',e=>{if(e.target.classList.contains('chip')){g.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));e.target.classList.add('on');}}));
+  document.addEventListener('keydown',e=>{const i=links.findIndex(a=>a.classList.contains('on'));if(e.key==='ArrowDown'||e.key==='j'){e.preventDefault();location.hash=links[Math.min(i+1,links.length-1)].getAttribute('href');}if(e.key==='ArrowUp'||e.key==='k'){e.preventDefault();location.hash=links[Math.max(i-1,0)].getAttribute('href');}});
+</script>
+</body>
+</html>
