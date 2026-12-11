@@ -16,15 +16,20 @@ interface NewTaskModalProps {
     userName?: string;
 }
 
-export default function NewTaskModal({
-    isOpen,
+// Hooks must run in the same order on every render, so the closed check lives in
+// this wrapper and the form state lives in NewTaskModalContent, which mounts fresh
+// each time the modal opens.
+export default function NewTaskModal(props: NewTaskModalProps) {
+    if (!props.isOpen) return null;
+    return <NewTaskModalContent {...props} />;
+}
+
+function NewTaskModalContent({
     onClose,
     onAddTask,
     userEmail = 'procurement@autopilotoffices.com',
     userName = 'Procurement Team'
 }: NewTaskModalProps) {
-    if (!isOpen) return null;
-
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
     const [propertyId, setPropertyId] = useState('prop-ss-plaza');

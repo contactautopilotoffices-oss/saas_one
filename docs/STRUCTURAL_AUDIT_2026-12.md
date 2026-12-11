@@ -102,7 +102,11 @@ and the shared Supabase helpers are used by most of the code. The failures come 
 
 ## 5. Recommended order (small, safe steps)
 
-1. Fix the 2 test type errors and the 3 hook-order bugs (small diffs).
+1. ~~Fix the 2 test type errors and the 3 hook-order bugs.~~ **Done on this branch.** Each modal is now a
+   small wrapper that returns `null` when closed and renders an inner component holding the hooks. The ticket
+   page redirects in a `useEffect`. The test passes `{}` / `{ error }`, matching `assessmentNote`'s signature.
+   Checked: `tsc` clean, the pratiksha test passes 5/5, no `rules-of-hooks` errors left in the 3 files,
+   `next build` passes.
 2. Add a CI workflow on PRs: `tsc --noEmit`, `eslint` (with `public/**` ignored), `next build`.
 3. Split the 5 largest files whenever they're next touched. Start with `tickets/[ticketId]/page.tsx`:
    extract the comments, timeline, SLA and materials panels plus a `useTicket(ticketId)` hook.

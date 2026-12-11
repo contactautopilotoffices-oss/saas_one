@@ -46,7 +46,7 @@ test('keeps vendor and materials owners visible and ignores cleared material req
     ]);
     assert.match(outcome.reason, /vendor requested.*Shreedhar SP.*Responsible: Vidya Pawar.*Door closer.*Requested by Anil Jena.*Responsible: Material buyer/);
     assert.match(outcome.followUp, /vendor owner for visit ETA.*material owner for delivery ETA/);
-    const note = assessmentNote(outcome, { reason: outcome.reason, question: outcome.followUp, sourceIds: [] });
+    const note = assessmentNote(outcome, {});
     assert.deepEqual(note.evidence, [{ source: 'ticket:ticket' }, { source: 'material_request:1' }]);
 });
 
@@ -57,8 +57,7 @@ test('assessment note names the recorded blocker once and cites ticket evidence'
         assigned_procurement_user_id: 'vendor-owner',
         ticket_comments: [{ id: 'comment-1', comment: 'Painting work required', created_at: '2026-11-28T08:30:00Z', is_internal: false }],
     }, names, now);
-    const result = assessmentNote(outcome, { reason: outcome.reason, question: outcome.followUp,
-        sourceIds: [], error: 'Model unavailable' });
+    const result = assessmentNote(outcome, { error: 'Model unavailable' });
     assert.match(result.body, /pending vendor.*tagged or updated by Shreedhar SP.*Responsible: Vidya Pawar.*Painting vendor needed/);
     assert.match(result.body, /Ask Vidya Pawar whether the vendor is confirmed/);
     assert.match(result.body, /Latest ticket comment: Painting work required/);

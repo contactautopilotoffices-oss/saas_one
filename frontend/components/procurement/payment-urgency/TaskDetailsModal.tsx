@@ -18,15 +18,20 @@ interface TaskDetailsModalProps {
     onUpdateTask: (updatedTask: TaskLineItem) => void;
 }
 
-export default function TaskDetailsModal({
-    isOpen,
+// Hooks must run in the same order on every render, so the closed / no-task check
+// lives in this wrapper. TaskDetailsModalContent is keyed by task id so its local
+// state starts from the selected task each time.
+export default function TaskDetailsModal(props: TaskDetailsModalProps) {
+    if (!props.isOpen || !props.task) return null;
+    return <TaskDetailsModalContent key={props.task.id} {...props} task={props.task} />;
+}
+
+function TaskDetailsModalContent({
     onClose,
     task,
     isSuperAdmin,
     onUpdateTask
-}: TaskDetailsModalProps) {
-    if (!isOpen || !task) return null;
-
+}: Omit<TaskDetailsModalProps, 'task'> & { task: TaskLineItem }) {
     const [currentTier, setCurrentTier] = useState<UrgencyTier>(task.urgency_tier);
     const [currentStatus, setCurrentStatus] = useState<TaskStatus>(task.status);
     const [paymentStatus, setPaymentStatus] = useState(task.payment_status);

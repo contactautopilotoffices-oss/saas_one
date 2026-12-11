@@ -157,14 +157,25 @@ const UUID_REGEX =
 export default function TicketDetailPage() {
   const { ticketId } = useParams();
   const router = useRouter();
+  const isInvalidId = typeof ticketId === "string" && !UUID_REGEX.test(ticketId);
+
+  // Guard: if ticketId is not a valid UUID (e.g. /tickets/requests), redirect away.
+  // The redirect runs in an effect (not during render), and the page's own hooks live
+  // in TicketDetailContent so their order never changes between renders.
+  useEffect(() => {
+    if (isInvalidId) router.replace("/");
+  }, [isInvalidId, router]);
+
+  if (isInvalidId) return null;
+  return <TicketDetailContent />;
+}
+
+function TicketDetailContent() {
+  const { ticketId } = useParams();
+  const router = useRouter();
   const searchParams = useSearchParams();
   const from = searchParams.get("from");
 
-  // Guard: if ticketId is not a valid UUID (e.g. /tickets/requests), redirect away
-  if (typeof ticketId === "string" && !UUID_REGEX.test(ticketId)) {
-    router.replace("/");
-    return null;
-  }
   const { theme } = useTheme();
   const supabase = createClient();
 
