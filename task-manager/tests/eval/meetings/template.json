@@ -1,0 +1,47 @@
+{
+  "title": "Weekly Ops Review",
+  "meetingDate": "2026-12-11",
+  "people": [
+    { "key": "P1", "userId": "user-uuid-1", "name": "Priya Shah", "department": "Operations", "present": true },
+    { "key": "P2", "userId": "user-uuid-2", "name": "Ramesh Kumar", "department": "Procurement", "present": true },
+    { "key": "X1", "userId": null, "name": "External Vendor", "department": null, "present": true }
+  ],
+  "lines": [
+    { "speaker": "Priya Shah", "start": 0, "end": 5, "text": "Let's start the weekly ops review." },
+    { "speaker": "Ramesh Kumar", "start": 5, "end": 15, "text": "I'll get three quotes for the new AC units by Friday." },
+    { "speaker": "Priya Shah", "start": 15, "end": 20, "text": "Good. Also, we need to finalize the vendor for the painting contract by tomorrow." },
+    { "speaker": "External Vendor", "start": 20, "end": 30, "text": "I can send the updated proposal by end of day." }
+  ],
+  "expected": {
+    "tasks": [
+      {
+        "title": "Get three quotes for new AC units",
+        "ownerName": "Ramesh Kumar",
+        "ownerUserId": "user-uuid-2",
+        "dueDate": "2026-12-13",
+        "quote": "I'll get three quotes for the new AC units by Friday."
+      },
+      {
+        "title": "Finalize vendor for painting contract",
+        "ownerName": "Priya Shah",
+        "ownerUserId": "user-uuid-1",
+        "dueDate": "2026-12-12",
+        "quote": "we need to finalize the vendor for the painting contract by tomorrow"
+      },
+      {
+        "title": "Send updated proposal",
+        "ownerName": "External Vendor",
+        "dueDate": "2026-12-11",
+        "quote": "I can send the updated proposal by end of day"
+      }
+    ],
+    "summary": "The team reviewed operations priorities. Ramesh will get three quotes for AC units by Friday. Priya will finalize the painting vendor by tomorrow. The external vendor will send an updated proposal today.",
+    "decisions": [
+      "Proceed with three quotes for AC units",
+      "Finalize painting vendor by tomorrow"
+    ],
+    "openQuestions": [
+      "Budget approval for AC units"
+    ]
+  }
+}

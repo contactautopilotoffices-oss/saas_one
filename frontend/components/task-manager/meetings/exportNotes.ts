@@ -50,6 +50,7 @@ function wordSection({ meeting: m, tasks, includeTranscript }: ExportInput): str
     return `<h1>${esc(m.title)}</h1>
 <p class="muted">${esc(niceDate(m.meetingDate))}${m.durationSeconds ? ` · ${clock(m.durationSeconds)} long` : ''}</p>
 <p><b>Present:</b> ${esc(people(m))}</p>
+${m.agenda ? `<h2>Agenda</h2><p>${esc(m.agenda).replace(/\r?\n/g, '<br>')}</p>` : ''}
 ${s ? `<h2>Summary</h2><p>${esc(s.summary)}</p>
 <h2>Decisions</h2>${list(s.decisions)}
 <h2>Open questions</h2>${list(s.openQuestions)}
@@ -120,6 +121,7 @@ export async function exportManyPdf(items: ExportInput[]) {
         text(m.title, { size: 18, bold: true, gap: 2 });
         text(`${niceDate(m.meetingDate)}${m.durationSeconds ? `  -  ${clock(m.durationSeconds)} long` : ''}`, { gray: true });
         text(`Present: ${people(m)}`);
+        if (m.agenda) { heading('Agenda'); text(m.agenda); }
 
         const s = m.summary;
         if (s) {

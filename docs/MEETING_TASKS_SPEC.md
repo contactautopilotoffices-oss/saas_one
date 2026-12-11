@@ -16,7 +16,8 @@ person's Task Manager list "from Autopilot", with the usual bell + WhatsApp aler
 Owner decisions (2026-10-28/29): one phone only · meetings up to ~1 h, 3–10 people · attendees = anyone in the Task
 Manager (all departments) **plus names typed by hand** · keep the transcript, **never the audio** · tasks are sent **from
 Autopilot** and do **not** go through the Task Manager's assignment rules (no reporting chain, no department switches, no
-accept/decline) · a person presses Send (per task, or "Send all ready") · RAG / search across meetings **later** ·
+accept/decline) · a person presses Send (per task, or "Send all ready") · Ask Meetings searches accessible transcripts in
+the current dashboard space and answers with transcript citations ·
 Sarvam (`SARVAM_API_KEY`) for speech, Claude Sonnet 5.5 for the notes.
 
 ## 2. Design
@@ -30,14 +31,16 @@ Sarvam (`SARVAM_API_KEY`) for speech, Claude Sonnet 5.5 for the notes.
 | Speech → text | **Sarvam batch** (`saaras:v4`, mode `translit` = Roman script, language auto, diarization on, `num_speakers` = people present, names present as `keyterms`). Asynchronous: create → upload → start, then status on later polls. If Sarvam cannot start, fails, or takes > 40 min → **Groq Whisper** (`whisper-large-v3`, then `-turbo`; key `GROQ_VOICE_API_KEY`), no speaker labels. |
 | Audio deleted | Immediately after the transcript is saved. A failed meeting keeps its audio up to 24 h so "Try again" can work, then it is deleted (sweep runs when the list is opened and from the cron). Recordings left unfinished for **12 h** (owner 2026-11-13; was 6 h) are **processed anyway if audio arrived** (`capture.autoFinished`), or marked failed if none did. |
 | Notes + tasks | ONE call (no retrieval — an hour of talk fits in context): Claude Sonnet 5.5, backup `gpt-oss-120b` on Groq. See §5 for the prompt. |
+| Agenda | Optional plain-text outline at meeting creation (up to 4,000 characters). It is saved with the meeting and may organise note topics only where the transcript supports them; it is never evidence for decisions or tasks. Shown in review and included in note exports. |
 | Checks on the AI reply | Owner must be an id from the PEOPLE list given to the model, else "choose someone" (a raw user id from the model is ignored). Typed names keep the name but cannot be sent to. Dates/times must be real. The quoted sentence is checked word for word against the transcript; a miss is shown on the card. Max 80 tasks. A cut-off or malformed reply moves to the backup model. |
 | Send | Per task: claim the row `draft → sending` (so a task is never sent twice), `createTaskAssignment` with **no `assigned_by`**, description `"<note>\nFrom Autopilot — meeting "<title>" on <date>"`, `setTaskDue` if a due date was set, row → `sent` + `task_id`. Then ONE bell + ONE WhatsApp alert per person through the existing `sendTaskAssigned` (its kill switches / sandbox / Pretend Mode still apply), "Assigned by: Autopilot (meeting "…")". Audit row `meeting_task_sent` names the Tech user who pressed Send. |
 | Finish check | Owner 2026-11-13: `finish` compares the heartbeat (`capture.segments[n].recorded`) with the pieces in storage (`task-manager/meetings/capture.ts`). Pieces missing, or a recording without its first piece (the file header) → **409 `PIECES_MISSING`** with `details {missing, missingSeconds, brokenSegments}`. The screens first let the phone finish uploading (Finish is held while pieces are on the phone) and only offer "Finish anyway" (`force: true`) when the phone has nothing left; what was missing is kept in `capture.finishedWith` and shown on the ready meeting. Before migration `20261113000001` there is no heartbeat and no check. |
 | People | Owner 2026-11-13: `update_attendees` changes who is present at any time (same right as rename: anyone who can open the meeting); shared `PeoplePicker` in NewMeeting, the recorder ("+ Add person" while recording) and the review screen. On a ready meeting, `rewrite_notes` runs the extract step again from the kept transcript (AI drafts replaced, sent and hand-added tasks stay). |
 | Bulk download | Owner 2026-11-13: "Select" on the list → `POST /meetings { action: 'bulk', ids }` (≤ 50 ready, visible meetings in the space; never advances processing) → ONE combined PDF (jsPDF, contents page + one meeting per section) or Word (.doc) file made on the phone (`exportNotes.ts`). No ZIP (would need a new library; phones block several downloads). |
+| Ask your meetings | The list opens a separate chat view with all accessible or creator-only scope, plus a one-meeting entry from each ready row. `POST /meetings/ask` searches only ready, non-interview transcripts in the current space; confidential meetings are restricted to their creator. Matching transcript lines are passed to the configurable `meeting_ask` model, which must cite returned source IDs. The server validates every citation; opening one shows the stored quote and timestamp, with a link to the full review transcript at that time. Follow-up context contains only the user's prior questions. |
 | Errors | People see plain sentences (`MeetingError`, with `code` and optional `details`); nothing internal is returned. Missing tables → "not set up yet" (503) until the migration is run. |
 
-Files: `supabase/migrations/20261029100001_meeting_notes.sql` (tables `meeting_notes`, `meeting_note_tasks` — `meetings` is the Ira meeting room) + `20261029100002_meeting_notes_cleanup.sql` + `20261113000001_meeting_notes_capture.sql` (the `capture` column) · `task-manager/meetings/{MeetingTranscriber,MeetingExtractor,MeetingService,capture,visibility}.ts` ·
+Files: `supabase/migrations/20261029100001_meeting_notes.sql` (tables `meeting_notes`, `meeting_note_tasks` — `meetings` is the Ira meeting room) + `20261029100002_meeting_notes_cleanup.sql` + `20261113000001_meeting_notes_capture.sql` (the `capture` column) + `20261211000002_meeting_notes_agenda.sql` (the optional agenda) · `task-manager/meetings/{MeetingTranscriber,MeetingExtractor,MeetingService,capture,visibility}.ts` ·
 `app/api/task-manager/meetings/route.ts`, `…/[id]/route.ts`, `app/api/task-manager/_shared/meetingFail.ts`, `app/api/cron/meeting-assistant/route.ts` ·
 `frontend/components/task-manager/meetings/{MeetingsTab,NewMeeting,MeetingRecorder,MeetingReview,PeoplePicker,AttendeesEditor,PendingUploads,api,pieceStore,uploader,exportNotes}.tsx|ts` ·
 `frontend/components/dashboard/TechDashboard.tsx` (one tab added) · `task-manager/tests/test_meetings.ts`.
@@ -50,6 +53,7 @@ Files: `supabase/migrations/20261029100001_meeting_notes.sql` (tables `meeting_n
 4. An "Autopilot" task has no human sender, so in the Task Manager it behaves like the person's own task (they can edit/delete it; nobody gets a "done" notice).
 5. Sarvam's diarization is beta; speaker labels are voices, not names. Since 2026-11-03, LiveVoice ID can put names on them from voices people set up (department switch, OFF by default): see [LIVEVOICE_ID_PLAN.md](LIVEVOICE_ID_PLAN.md).
 6. Sarvam and Anthropic (and Groq on fallback) process the meeting text/audio.
+7. Ask Meetings currently uses lexical matching and scans accessible ready transcripts in the current space on each question. It is not semantic/embedding search; move retrieval to indexed transcript chunks if latency or meeting volume warrants it. Answer quality has not been measured on labelled real-meeting questions.
 
 ---
 
@@ -122,6 +126,8 @@ form no longer asks which kind. Both kinds stay in the one list, marked with a v
 **Find tasks (owner 2026-11-19):** both forms have "Find tasks in this meeting", ticked by default. Unticked, the notes are
 written exactly the same way (same AI call, same prompt) but the tasks it found are not kept (`llm.findTasks: false`,
 set at creation and kept by the notes step); the meeting page says tasks were not pulled out, and "Add task" still works.
+
+**Mobile review and list:** task cards start collapsed on phones, with a safe-area-aware sticky "Send all ready" action. Swipe left sends, swipe right asks before removing a draft, and a long press expands a card for editing; the existing buttons remain available for keyboard and assistive-technology users. Quote badges show verification state and open/highlight the matching transcript line. Long transcripts render a measured virtual window, with a "Show full transcript" option for assistive-technology browsing. The meetings list refreshes on pull, loads older rows as the user scrolls, and filters loaded rows by title, status, and date inside the current dashboard space. Draft tasks are checked against selected owners' open assignments; a matching title produces a warning only and never blocks sending.
 
 ---
 
