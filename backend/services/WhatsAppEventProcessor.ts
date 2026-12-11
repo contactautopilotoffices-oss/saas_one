@@ -1,5 +1,5 @@
 import { usesBulkApprovalSummary, siteVendorQuotation } from '@/backend/lib/procurement/requisition-approval.mjs';
-import { approverIdsOf, REIMBURSEMENT_FEATURES, reimbursementText, reimbursementVariables, type ReimbursementPayload } from '@/backend/services/ReimbursementNotificationService';
+import { approverIdsOf, evidenceDetails, payerIdsFor, REIMBURSEMENT_FEATURES, reimbursementText, reimbursementVariables, type ReimbursementPayload } from '@/backend/services/ReimbursementNotificationService';
 import { REIMB_WHATSAPP_TEMPLATES } from '@/frontend/lib/notifications/reimbursementTemplates';
 import { requisitionNotes, batchWhatsAppOptions, reapprovalWhatsAppOptions } from '@/backend/lib/procurement/requisition-approval.mjs';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
@@ -34,6 +34,7 @@ interface DispatchOptions {
         approverId?: string | null;
         approverIds?: string[];
         extraUserIds?: string[];
+        alwaysUserIds?: string[];
     };
     excludeUserIds?: string[];
     excludePhones?: string[];
@@ -314,9 +315,11 @@ export const WhatsAppEventProcessor = {
             // Queue once per outbox event. The template link still uses the claim ID.
             entityId: eventId ?? payload.claim_id,
             durableBatch: Boolean(eventId),
-            paramValues: { ...reimbursementVariables(feature, payload, 'Team') },
+            // Document requests and uploads fill item/status/remarks from the claim (owner 2026-12-11).
+            paramValues: { ...reimbursementVariables(feature, payload, 'Team'), ...await evidenceDetails(feature, payload) },
             summaryMessage: text.message,
-            contextualUserIds: { requesterId: payload.requester_id, approverId: payload.manager_id ?? null, approverIds: approverIdsOf(payload) },
+            // Approved claims also go to whoever pays them: the flow's payers, else Accounts (owner 2026-12-11).
+            contextualUserIds: { requesterId: payload.requester_id, approverId: payload.manager_id ?? null, approverIds: approverIdsOf(payload), alwaysUserIds: await payerIdsFor(feature, payload) },
         });
     },
 
@@ -341,7 +344,8 @@ export const WhatsAppEventProcessor = {
                 requesterId: contextualUserIds.requesterId,
                 approverId: contextualUserIds.approverId,
                 approverIds: contextualUserIds.approverIds,
-                extraUserIds: contextualUserIds.extraUserIds
+                extraUserIds: contextualUserIds.extraUserIds,
+                alwaysUserIds: contextualUserIds.alwaysUserIds
             } : undefined
         });
 

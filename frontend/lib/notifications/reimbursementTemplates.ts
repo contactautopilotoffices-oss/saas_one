@@ -33,8 +33,10 @@ export const REIMB_WHATSAPP_TEMPLATES: Record<string, { campaign_name: string; p
     reimbursement_claim_approved: ACTION_UPDATE,
     reimbursement_claim_rejected: ACTION_UPDATE,
     reimbursement_claim_paid: { campaign_name: 'reimb_paid_v1', params: ['user_name', 'claim_ref', 'total_amount', 'paid_date', 'utr', 'claim_path'] },
-    reimbursement_claim_evidence_requested: { campaign_name: '', params: ['user_name', 'claim_ref', 'expense_count', 'claim_path'] },
-    reimbursement_claim_evidence_provided: { campaign_name: '', params: ['user_name', 'claim_ref', 'expense_count', 'claim_path'] },
+    // Owner 2026-12-11: no template of their own; reimb_action_update_v1 reads "item … marked as Documents requested /
+    // Documents uploaded", with the approver's note as the remark (backend/services/ReimbursementNotificationService.ts evidenceDetails).
+    reimbursement_claim_evidence_requested: ACTION_UPDATE,
+    reimbursement_claim_evidence_provided: ACTION_UPDATE,
 };
 
 export const REIMB_EMAIL_VARIABLES = [

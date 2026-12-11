@@ -84,7 +84,7 @@ export default function DashboardSidebar({
         rawRole && (
             rawRole.includes('tenant') ||
             rawRole.includes('vendor') ||
-            ['tenant', 'super_tenant', 'tenant_admin', 'vendor', 'maintenance_vendor', 'food_vendor', 'pantry_vendor', 'cafeteria_vendor', 'external_vendor'].includes(rawRole)
+            ['tenant', 'super_tenant', 'tenant_admin', 'client', 'resident', 'vendor', 'maintenance_vendor', 'food_vendor', 'pantry_vendor', 'cafeteria_vendor', 'external_vendor'].includes(rawRole)
         )
     );
     const isHrRole = HR_SIDEBAR_ROLES.includes(userRole);
