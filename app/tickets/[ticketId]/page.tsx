@@ -870,70 +870,31 @@ export default function TicketDetailPage() {
 
   const fetchResolvers = async (propId: string) => {
     try {
-      // 1. Fetch active property memberships for this property
-      const { data, error } = await supabase
-        .from("property_memberships")
-        .select(
-          `
-            user_id,
-            role,
-            user:users!user_id(id, full_name, email)
-          `,
-        )
-        .eq("property_id", propId)
-        .eq("is_active", true);
-
-      if (error) {
-        console.error("Error fetching resolvers:", error);
+      // Read the list through the server: a direct browser query on property_memberships is limited by
+      // row-level security to the viewer's own row, which left the Reassign list empty for most staff.
+      // The endpoint returns the property's and its organisation's active members — the same people
+      // /api/tickets/reassign accepts as a new assignee.
+      const res = await fetch(`/api/tickets/mention-users?propertyId=${encodeURIComponent(propId)}`);
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        console.error("Error fetching resolvers:", body?.error || res.status);
+        setResolvers([]);
+        return;
       }
 
-      let members: any[] = data || [];
-
-      // 2. If any user joins returned null, fetch directly from users table
-      const missingUserIds = members.filter((m) => !m.user).map((m) => m.user_id);
-      if (missingUserIds.length > 0) {
-        const { data: usersData } = await supabase
-          .from("users")
-          .select("id, full_name, email")
-          .in("id", missingUserIds);
-
-        const userMap = new Map((usersData || []).map((u) => [u.id, u]));
-        members = members.map((m) => ({
-          ...m,
-          user: m.user || userMap.get(m.user_id) || { id: m.user_id, full_name: "Staff Member" },
-        }));
-      }
-
-      // 3. Exclude non-resolver roles like clients / tenants
+      // Exclude non-resolver roles like clients / tenants
       const clientRoles = ["tenant", "client", "super_tenant", "guest"];
       const unique: any[] = [];
-      const seen = new Set();
+      const seen = new Set<string>();
 
-      for (const r of members) {
-        const role = (r.role || "").toLowerCase();
-        if (r.user && !seen.has(r.user_id) && !clientRoles.includes(role)) {
-          seen.add(r.user_id);
-          unique.push(r);
-        }
+      for (const u of (body.users || []) as { id: string; full_name: string; role: string; email?: string }[]) {
+        const role = (u.role || "").toLowerCase();
+        if (!u.id || seen.has(u.id) || clientRoles.includes(role)) continue;
+        seen.add(u.id);
+        unique.push({ user_id: u.id, role: u.role, user: { id: u.id, full_name: u.full_name, email: u.email } });
       }
 
-      // 4. Fallback: If no staff found by role exclusion, include all property members except tenants
-      if (unique.length === 0 && members.length > 0) {
-        for (const r of members) {
-          if (r.user && !seen.has(r.user_id) && r.role !== "tenant" && r.role !== "client") {
-            seen.add(r.user_id);
-            unique.push(r);
-          }
-        }
-      }
-
-      // 5. Sort alphabetically by full_name
-      unique.sort((a: any, b: any) => {
-        const nameA = a.user?.full_name || a.user?.email || "";
-        const nameB = b.user?.full_name || b.user?.email || "";
-        return nameA.localeCompare(nameB);
-      });
-
+      // Already sorted by full_name on the server
       setResolvers(unique);
     } catch (err) {
       console.error("Error in fetchResolvers:", err);
