@@ -19,7 +19,7 @@ below still describe the code **as audited**.
 
 | Finding | Status | Change |
 |---|---|---|
-| R-01 ticket link / refresh redirects home | **Fixed** | `TicketDetailPage` resolves a ticket number to its id (`resolveTicketIdByNumber`) and passes the id to `TicketDetailContent` as a prop; words without digits (e.g. `/tickets/requests`) still redirect home |
+| R-01 ticket link / refresh redirects home | **Fixed** | `TicketDetailPage` resolves a ticket number to its id (`resolveTicketIdByNumber`) and passes the id to `TicketDetailContent` as a prop. A reload in the same tab uses the id remembered when the URL was rewritten. Otherwise the lookup accepts only a **single** match, because `tickets.ticket_number` is not unique; it also checks `legacy_ticket_number`. Ambiguous or unknown numbers go home, signed-out users go to `/login`, and words without digits (e.g. `/tickets/requests`) still go home |
 | R-02 no error boundaries | **Fixed** | `app/global-error.tsx` plus `error.tsx` in `(dashboard)`, `org/[orgId]`, `property/[propertyId]`, `tickets/[ticketId]`, sharing `ui/RouteErrorFallback.tsx`; crashes reported through new `reportUiError` in `lib/errorTracking.tsx` |
 | R-03 stale filters after "ticket created" | **Fixed** | `TicketsView` listener calls the latest fetchers through `latestFetchersRef` |
 | R-05 cache context re-renders all consumers | **Fixed** | `DataCacheContext` keeps the cache in a ref; `getCachedData` no longer changes identity; context value memoized |

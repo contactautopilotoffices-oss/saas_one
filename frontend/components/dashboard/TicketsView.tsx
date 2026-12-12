@@ -824,8 +824,11 @@ const TicketsView: React.FC<TicketsViewProps> = ({ propertyId, organizationId, c
 
     // The listener below is registered once, so it reads the latest fetchers through a ref. Calling fetchTickets
     // directly would use the version from the first render, which closes over the initial filters.
+    // The ref is updated after each commit (not during render, which React may discard).
     const latestFetchersRef = useRef({ fetchTickets, fetchFilterOptions });
-    latestFetchersRef.current = { fetchTickets, fetchFilterOptions };
+    useEffect(() => {
+        latestFetchersRef.current = { fetchTickets, fetchFilterOptions };
+    });
 
     // Listen for globally raised tickets to instantly display without page reload
     useEffect(() => {

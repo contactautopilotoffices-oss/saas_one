@@ -257,8 +257,13 @@ export function setupApiInterceptor() {
 
 import React from 'react';
 
+const reportedUiErrors = new WeakSet<Error>();
+
 /** Reports a render crash caught by a route-level error.tsx, with the same payload as ErrorBoundary below. */
 export function reportUiError(error: Error, componentName: string) {
+  // Report each error once, even when an effect runs twice (React Strict Mode in development).
+  if (reportedUiErrors.has(error)) return;
+  reportedUiErrors.add(error);
   captureError({
     category: 'ui_error',
     severity: 'critical',

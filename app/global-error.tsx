@@ -1,5 +1,6 @@
 'use client';
 
+import './globals.css';
 import RouteErrorFallback from '@/frontend/components/ui/RouteErrorFallback';
 
 // Catches crashes in the root layout itself (providers, notification system). It replaces the root layout,

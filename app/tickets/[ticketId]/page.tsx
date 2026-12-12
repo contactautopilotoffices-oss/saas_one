@@ -158,16 +158,48 @@ const UUID_REGEX =
 // /tickets/requests do not, so they still go straight to the home page.
 const TICKET_NUMBER_REGEX = /^(?=.*\d)[A-Za-z0-9-]{1,64}$/;
 
-// Finds a ticket's id from its number, using the same matching rules as the ticket query below.
-async function resolveTicketIdByNumber(ticketNumber: string): Promise<string | null> {
+// The page swaps the ticket id in the address bar for the ticket number. It remembers which id that number
+// stood for in this tab, so a reload opens the exact same ticket even if another ticket shares the number.
+const ticketNumberStorageKey = (ticketNumber: string) => `ticket-number-id:${ticketNumber.toLowerCase()}`;
+
+function rememberTicketNumber(ticketNumber: string, id: string) {
+  try {
+    sessionStorage.setItem(ticketNumberStorageKey(ticketNumber), id);
+  } catch {
+    // storage unavailable: a reload falls back to the lookup below
+  }
+}
+
+type TicketNumberLookup =
+  | { status: "found"; id: string }
+  | { status: "not-found" }
+  | { status: "signed-out" };
+
+// Finds a ticket's id from its number. Ticket numbers are not unique in the database (they are built from org
+// and property initials), so a number that matches more than one visible ticket is treated as not found rather
+// than guessing, which could open the wrong ticket.
+async function resolveTicketIdByNumber(ticketNumber: string): Promise<TicketNumberLookup> {
+  try {
+    const remembered = sessionStorage.getItem(ticketNumberStorageKey(ticketNumber));
+    if (remembered && UUID_REGEX.test(remembered)) return { status: "found", id: remembered };
+  } catch {
+    // storage unavailable: use the lookup
+  }
+
+  const supabase = createClient();
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return { status: "signed-out" };
+
+  // Same matching rules as the ticket query below, plus numbers from before property-wise renumbering
+  // (kept in legacy_ticket_number), so old shared links keep working.
   const cleanNum = ticketNumber.replace(/^TKT-?/i, "");
-  const { data, error } = await createClient()
+  const { data, error } = await supabase
     .from("tickets")
     .select("id")
-    .or(`ticket_number.ilike.${ticketNumber},ticket_number.eq.${ticketNumber},ticket_number.eq.${cleanNum},ticket_number.eq.TKT-${cleanNum}`)
-    .limit(1);
-  if (error) return null;
-  return data?.[0]?.id ?? null;
+    .or(`ticket_number.ilike.${ticketNumber},ticket_number.eq.${ticketNumber},ticket_number.eq.${cleanNum},ticket_number.eq.TKT-${cleanNum},legacy_ticket_number.eq.${ticketNumber}`)
+    .limit(2);
+  if (error || !data || data.length !== 1) return { status: "not-found" };
+  return { status: "found", id: data[0].id };
 }
 
 export default function TicketDetailPage() {
@@ -191,10 +223,10 @@ export default function TicketDetailPage() {
       return;
     }
     let cancelled = false;
-    resolveTicketIdByNumber(rawId).then((id) => {
+    resolveTicketIdByNumber(rawId).then((result) => {
       if (cancelled) return;
-      if (id) setResolved({ ticketNumber: rawId, id });
-      else router.replace("/");
+      if (result.status === "found") setResolved({ ticketNumber: rawId, id: result.id });
+      else router.replace(result.status === "signed-out" ? "/login" : "/");
     });
     return () => {
       cancelled = true;
@@ -491,6 +523,7 @@ function TicketDetailContent({ ticketId }: { ticketId: string }) {
       // Obfuscate raw UUID in browser address bar by replacing with clean ticket number
       if (isUuid && t.ticket_number && typeof window !== 'undefined') {
         const cleanUrl = `/tickets/${t.ticket_number}${window.location.search}`;
+        rememberTicketNumber(t.ticket_number, t.id);
         window.history.replaceState(null, '', cleanUrl);
       }
 
