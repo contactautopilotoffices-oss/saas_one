@@ -382,46 +382,30 @@ export default function ConsolidatedOverview({
 
     return (
         <div className="space-y-6 min-w-0">
-            {/* Header & Governance Banner */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 rounded-3xl bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-950 text-white shadow-xl">
+            {/* Header & Governance Banner (light panel, as in the mockup) */}
+            <div className="pc-panel flex flex-col md:flex-row md:items-center justify-between gap-4 px-5 py-4">
                 <div>
-                    <div className="flex items-center gap-2">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
-                            Portfolio Governance & Treasury
-                        </span>
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        <span className="text-xs text-slate-300 font-medium">{filtered.length} Live Requests</span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+                        <span>Portfolio Governance & Treasury</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="inline-flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />{filtered.length} Live Requests</span>
                     </div>
-                    <h2 className="text-2xl font-black text-white tracking-tight mt-1.5">
+                    <h2 className="!text-[17px] mt-1">
                         Petty Cash Overview
                     </h2>
-                    <p className="text-xs text-slate-300 mt-1 max-w-2xl">
+                    <p className="text-sm text-text-secondary mt-1 max-w-2xl">
                         Monitor pre-approval pipeline, track active cash float, review proof settlements, and prevent aged blockages across properties.
                     </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                    <div className="px-4 py-3 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 flex items-center gap-3">
-                        <Wallet className="w-5 h-5 text-emerald-400 shrink-0" />
-                        <div>
-                            <div className="text-[10px] font-black uppercase tracking-wider text-slate-300">
-                                Disbursed Float
-                            </div>
-                            <div className="text-lg font-black text-white tabular-nums">
-                                {inr(totals.paid)}
-                            </div>
-                        </div>
+                    <div className="pc-panel pc-tile !py-3 min-w-40">
+                        <p className="pc-tile-l flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5" />Disbursed Float</p>
+                        <p className="pc-tile-v !text-[22px]">{inr(totals.paid)}</p>
                     </div>
-                    <div className="px-4 py-3 rounded-2xl bg-white/10 backdrop-blur-md border border-white/10 flex items-center gap-3">
-                        <TrendingUp className="w-5 h-5 text-indigo-400 shrink-0" />
-                        <div>
-                            <div className="text-[10px] font-black uppercase tracking-wider text-slate-300">
-                                Spent Utilization
-                            </div>
-                            <div className="text-lg font-black text-emerald-400 tabular-nums">
-                                {totals.spentPct}%
-                            </div>
-                        </div>
+                    <div className="pc-panel pc-tile pc-tile-hero !py-3 min-w-40">
+                        <p className="pc-tile-l flex items-center gap-1.5"><TrendingUp className="w-3.5 h-3.5" />Spent Utilization</p>
+                        <p className="pc-tile-v !text-[22px]">{totals.spentPct}%</p>
                     </div>
                 </div>
             </div>
@@ -670,12 +654,12 @@ export default function ConsolidatedOverview({
                     <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex shadow-inner">
                         <div
                             style={{ width: `${totals.spentPct}%` }}
-                            className="h-full bg-emerald-500 transition-all duration-500"
+                            className="h-full bg-[#2F6F73] dark:bg-emerald-500 transition-all duration-500"
                             title={`Spent: ${inr(totals.spent)} (${totals.spentPct}%)`}
                         />
                         <div
                             style={{ width: `${totals.balancePct}%` }}
-                            className="h-full bg-sky-500 transition-all duration-500"
+                            className="h-full bg-[#A7C8CA] dark:bg-sky-500 transition-all duration-500"
                             title={`Remaining Balance: ${inr(totals.balance)} (${totals.balancePct}%)`}
                         />
                         <div
@@ -686,11 +670,11 @@ export default function ConsolidatedOverview({
                     </div>
                     <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
                         <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#2F6F73] dark:bg-emerald-500" />
                             <span>Verified Spent: <strong className="text-slate-900 dark:text-white">{inr(totals.spent)}</strong> ({totals.spentPct}%)</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-sky-500" />
+                            <span className="w-2.5 h-2.5 rounded-full bg-[#A7C8CA] dark:bg-sky-500" />
                             <span>Float in Hand: <strong className="text-slate-900 dark:text-white">{inr(totals.balance)}</strong> ({totals.balancePct}%)</span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1195,8 +1179,8 @@ export default function ConsolidatedOverview({
                                             <span>{spentRatio}% spent</span>
                                         </div>
                                         <div className="h-2.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 </div>
@@ -1274,8 +1258,8 @@ export default function ConsolidatedOverview({
 
                                         {/* Mini Progress Bar */}
                                         <div className="mt-2.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 );
@@ -1380,8 +1364,8 @@ export default function ConsolidatedOverview({
                                             <span>{spentRatio}% spent</span>
                                         </div>
                                         <div className="h-2.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 </div>
@@ -1458,8 +1442,8 @@ export default function ConsolidatedOverview({
 
                                         {/* Mini Progress Bar */}
                                         <div className="mt-2.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 );

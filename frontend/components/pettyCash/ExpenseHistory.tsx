@@ -67,52 +67,29 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
     return (
         <div className="space-y-4">
             {/* KPI Cards for Spends by Mode */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">Total Spent</span>
-                    <div className="text-2xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">
-                        {inr(stats.total)}
-                    </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                        Across visible records
-                    </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="pc-panel pc-tile">
+                    <p className="pc-tile-l">Operation Spends</p>
+                    <p className="pc-tile-v">{inr(stats.operation)}</p>
+                    <p className="pc-tile-s">Maintenance, travel & assets</p>
                 </div>
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                    <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">Operation Spends</span>
-                        <Building2 size={15} className="text-indigo-500" />
-                    </div>
-                    <div className="text-2xl font-black text-indigo-950 dark:text-indigo-200 mt-1 tabular-nums">
-                        {inr(stats.operation)}
-                    </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                        Maintenance, travel & assets
-                    </span>
+                <div className="pc-panel pc-tile">
+                    <p className="pc-tile-l">Client Spends</p>
+                    <p className="pc-tile-v">{inr(stats.client)}</p>
+                    <p className="pc-tile-s">Client hospitality & meetings</p>
                 </div>
-                <div className="p-4 rounded-2xl bg-white dark:bg-[#161b22] border border-slate-200/80 dark:border-[#30363d] shadow-sm">
-                    <div className="flex items-center justify-between">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-amber-500">Client Spends</span>
-                        <Users size={15} className="text-amber-500" />
-                    </div>
-                    <div className="text-2xl font-black text-amber-950 dark:text-amber-200 mt-1 tabular-nums">
-                        {inr(stats.client)}
-                    </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                        Client hospitality & meetings
-                    </span>
+                <div className="pc-panel pc-tile pc-tile-hero">
+                    <p className="pc-tile-l">Total Spent</p>
+                    <p className="pc-tile-v">{inr(stats.total)}</p>
+                    <p className="pc-tile-s">Across visible records</p>
                 </div>
             </div>
 
             <div className="pc-panel rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm overflow-hidden">
-                <div className="pc-panel-heading p-5 border-b border-slate-100 dark:border-[#30363d] flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                        <div className="pc-icon-tile w-10 h-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
-                            <ReceiptText size={18} />
-                        </div>
-                        <div>
-                            <h2 className="font-bold text-base text-slate-900 dark:text-white">My Expenses</h2>
-                            <p className="text-xs text-text-secondary mt-0.5">Dated spending for each request, classified by spend mode.</p>
-                        </div>
+                <div className="pc-list-head">
+                    <div>
+                        <h2 className="!text-[17px] text-slate-900 dark:text-white">My Expenses</h2>
+                        <p className="text-xs text-text-secondary mt-0.5">Dated spending for each request, classified by spend mode.</p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -138,37 +115,28 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
                             )}
                         </div>
                         {/* Spend Mode Filter Pills */}
-                        <div className="flex items-center p-1 bg-slate-100 dark:bg-[#21262d] rounded-xl text-xs font-bold">
+                        <div className="pc-tabs">
                             <button
                                 type="button"
                                 onClick={() => { setModeFilter('all'); setPage(1); }}
-                                className={`px-2.5 py-1 rounded-lg transition-all ${
-                                    modeFilter === 'all'
-                                        ? 'bg-white dark:bg-[#30363d] text-slate-900 dark:text-white shadow-xs'
-                                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-                                }`}
+                                aria-pressed={modeFilter === 'all'}
+                                className="pc-tab !py-1 !px-3 !text-[13px]"
                             >
                                 All Modes
                             </button>
                             <button
                                 type="button"
                                 onClick={() => { setModeFilter('Operation'); setPage(1); }}
-                                className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
-                                    modeFilter === 'Operation'
-                                        ? 'bg-white dark:bg-[#30363d] text-indigo-600 dark:text-indigo-400 shadow-xs'
-                                        : 'text-slate-600 dark:text-slate-400 hover:text-indigo-600'
-                                }`}
+                                aria-pressed={modeFilter === 'Operation'}
+                                className="pc-tab !py-1 !px-3 !text-[13px]"
                             >
                                 <Building2 size={12} /> Operation
                             </button>
                             <button
                                 type="button"
                                 onClick={() => { setModeFilter('Client'); setPage(1); }}
-                                className={`px-2.5 py-1 rounded-lg flex items-center gap-1 transition-all ${
-                                    modeFilter === 'Client'
-                                        ? 'bg-white dark:bg-[#30363d] text-amber-600 dark:text-amber-400 shadow-xs'
-                                        : 'text-slate-600 dark:text-slate-400 hover:text-amber-600'
-                                }`}
+                                aria-pressed={modeFilter === 'Client'}
+                                className="pc-tab !py-1 !px-3 !text-[13px]"
                             >
                                 <Users size={12} /> Client
                             </button>

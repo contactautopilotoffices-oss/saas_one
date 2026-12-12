@@ -98,7 +98,7 @@ export default function ExpenseForm({
 
     return (
         <form
-            className="space-y-3.5 border border-slate-200 dark:border-[#30363d] rounded-2xl p-5 bg-white dark:bg-[#161b22] shadow-sm"
+            className="space-y-3.5"
             onSubmit={async event => {
                 event.preventDefault();
                 setBusy(true);
@@ -207,26 +207,20 @@ export default function ExpenseForm({
                         <span className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                             Spend Mode / Type <span className="text-rose-500">*</span>
                         </span>
-                        <div className="grid grid-cols-2 gap-2.5">
+                        <div className="pc-tabs">
                             <button
                                 type="button"
                                 onClick={() => setSpendMode('Operation')}
-                                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-black transition-all ${
-                                    spendMode === 'Operation'
-                                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-md shadow-indigo-500/25'
-                                        : 'bg-slate-50 dark:bg-[#21262d] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#30363d] hover:bg-slate-100 dark:hover:bg-[#282e33]'
-                                }`}
+                                aria-pressed={spendMode === 'Operation'}
+                                className="pc-tab !py-1.5 !px-3.5 !text-[13px]"
                             >
                                 <Building2 size={15} /> Operational Spend
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setSpendMode('Client')}
-                                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-black transition-all ${
-                                    spendMode === 'Client'
-                                        ? 'bg-amber-600 text-white border-amber-600 shadow-md shadow-amber-500/25'
-                                        : 'bg-slate-50 dark:bg-[#21262d] text-slate-700 dark:text-slate-300 border-slate-200 dark:border-[#30363d] hover:bg-slate-100 dark:hover:bg-[#282e33]'
-                                }`}
+                                aria-pressed={spendMode === 'Client'}
+                                className="pc-tab !py-1.5 !px-3.5 !text-[13px]"
                             >
                                 <Users size={15} /> Client Spend
                             </button>
