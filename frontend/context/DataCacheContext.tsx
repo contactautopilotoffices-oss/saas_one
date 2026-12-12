@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from './AuthContext';
 import { clearSessionCaches } from '@/frontend/lib/dashboard/sessionCaches';
 import { setWidgetDataOwner, clearSavedWidgetData } from '@/frontend/lib/dashboard/useWidgetData';
@@ -54,7 +54,11 @@ const writeToStorage = (key: string, data: any, ttl?: number) => {
 
 export function DataCacheProvider({ children }: { children: React.ReactNode }) {
     const { user, isLoading: isAuthLoading } = useAuth();
-    const [cache, setCache] = useState<Record<string, CacheEntry>>({});
+    // The in-memory cache lives in a ref, not in state. Writing to it must not re-render every consumer: with state,
+    // each setCachedData call gave getCachedData (and the context value) a new identity, so all consumers re-rendered
+    // and any effect depending on getCachedData re-ran (e.g. the diesel dashboard re-subscribed its realtime channel).
+    // Consumers read the cache when they fetch or initialise; none renders from it reactively.
+    const cacheRef = useRef<Record<string, CacheEntry>>({});
 
     // Helper to get user-specific key
     const getUserKey = useCallback((key: string) => {
@@ -63,19 +67,18 @@ export function DataCacheProvider({ children }: { children: React.ReactNode }) {
     }, [user?.id]);
 
     const getCachedData = useCallback((key: string) => {
-        const userSpecificKey = getUserKey(key);
         const userKey = getUserKey(key);
-        const entry = cache[userKey] || readFromStorage(userKey);
+        const entry = cacheRef.current[userKey] || readFromStorage(userKey);
         if (!entry) return null;
         const ttl = entry.ttl || CACHE_TTL;
         if (Date.now() - entry.timestamp > ttl) return null;
         return entry.data;
-    }, [cache, getUserKey]);
+    }, [getUserKey]);
 
     const setCachedData = useCallback((key: string, data: any, ttl?: number) => {
         const userKey = getUserKey(key);
         const entry: CacheEntry = { data, timestamp: Date.now(), ttl };
-        setCache(prev => ({ ...prev, [userKey]: entry }));
+        cacheRef.current = { ...cacheRef.current, [userKey]: entry };
         if (isPersistentKey(key)) {
             writeToStorage(userKey, data, ttl);
         }
@@ -84,15 +87,13 @@ export function DataCacheProvider({ children }: { children: React.ReactNode }) {
     const invalidateCache = useCallback((keyOrPrefix?: string) => {
         if (keyOrPrefix) {
             const userSpecificKey = getUserKey(keyOrPrefix);
-            setCache(prev => {
-                const next: Record<string, CacheEntry> = {};
-                for (const [k, v] of Object.entries(prev)) {
-                    if (k !== userSpecificKey && !k.includes(keyOrPrefix)) {
-                        next[k] = v;
-                    }
+            const next: Record<string, CacheEntry> = {};
+            for (const [k, v] of Object.entries(cacheRef.current)) {
+                if (k !== userSpecificKey && !k.includes(keyOrPrefix)) {
+                    next[k] = v;
                 }
-                return next;
-            });
+            }
+            cacheRef.current = next;
             try {
                 Object.keys(localStorage)
                     .filter(k => k.startsWith('cache:') && (k === `cache:${userSpecificKey}` || k.includes(keyOrPrefix)))
@@ -101,7 +102,7 @@ export function DataCacheProvider({ children }: { children: React.ReactNode }) {
                     });
             } catch {}
         } else {
-            setCache({});
+            cacheRef.current = {};
             // Clear all cache: keys from localStorage (all users/guests) for absolute safety on logout
             try {
                 Object.keys(localStorage)
@@ -140,8 +141,13 @@ export function DataCacheProvider({ children }: { children: React.ReactNode }) {
         }
     }, [user, invalidateCache]);
 
+    const value = useMemo(
+        () => ({ getCachedData, setCachedData, invalidateCache }),
+        [getCachedData, setCachedData, invalidateCache],
+    );
+
     return (
-        <DataCacheContext.Provider value={{ getCachedData, setCachedData, invalidateCache }}>
+        <DataCacheContext.Provider value={value}>
             {children}
         </DataCacheContext.Provider>
     );

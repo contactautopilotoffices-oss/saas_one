@@ -20,8 +20,9 @@ test('ticket UI views grant ops_super_admin parity with org_super_admin', async 
     const ticketsView = await read('frontend/components/dashboard/TicketsView.tsx');
     assert.match(ticketsView, /'org_super_admin',\s*'ops_super_admin',\s*'org_admin',\s*'master_admin',\s*'owner',\s*'tech'/);
 
-    const ticketDetail = await read('frontend/components/tickets/TicketDetail.tsx');
-    assert.match(ticketDetail, /\['org_super_admin',\s*'ops_super_admin'\]/);
+    // The live ticket detail page (the old, unused frontend/components/tickets/TicketDetail.tsx was removed).
+    const ticketDetail = await read('app/tickets/[ticketId]/page.tsx');
+    assert.match(ticketDetail, /role === "org_super_admin" \|\|\s*userProfile\?\.role === "ops_super_admin"/);
 
     const flowMap = await read('frontend/components/ops/TicketFlowMap.tsx');
     assert.match(flowMap, /'org_admin',\s*'org_super_admin',\s*'ops_super_admin',\s*'owner',\s*'tech'/);

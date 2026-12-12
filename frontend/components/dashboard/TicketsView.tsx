@@ -609,7 +609,7 @@ const TicketsView: React.FC<TicketsViewProps> = ({ propertyId, organizationId, c
             // shallow: true is implicit in Next.js 13+ App Router for the same page
             router.replace(newUrl, { scroll: false });
         }
-    }, [selectedStatuses, categoryFilter, searchQuery, sortBy, dateFrom, dateTo, raisedByFilter, resolvedByFilter, assignedToFilter, searchParams, initialStatusFilter, pathname, router]);
+    }, [selectedStatuses, categoryFilter, searchQuery, sortBy, dateFrom, dateTo, raisedByFilter, resolvedByFilter, assignedToFilter, floorFilter, searchParams, initialStatusFilter, pathname, router]);
 
     useEffect(() => {
         // If initialStatusFilter prop changes (e.g. user toggles tabs outside), reset it
@@ -822,6 +822,11 @@ const TicketsView: React.FC<TicketsViewProps> = ({ propertyId, organizationId, c
         return () => cancelAnimationFrame(raf);
     }, [filtersOpen]);
 
+    // The listener below is registered once, so it reads the latest fetchers through a ref. Calling fetchTickets
+    // directly would use the version from the first render, which closes over the initial filters.
+    const latestFetchersRef = useRef({ fetchTickets, fetchFilterOptions });
+    latestFetchersRef.current = { fetchTickets, fetchFilterOptions };
+
     // Listen for globally raised tickets to instantly display without page reload
     useEffect(() => {
         const handleCreated = (e: any) => {
@@ -839,8 +844,8 @@ const TicketsView: React.FC<TicketsViewProps> = ({ propertyId, organizationId, c
                 }
             }
             invalidateCache('tickets-');
-            fetchTickets(0);
-            fetchFilterOptions();
+            latestFetchersRef.current.fetchTickets(0);
+            latestFetchersRef.current.fetchFilterOptions();
         };
 
         window.addEventListener('ticket-created', handleCreated);

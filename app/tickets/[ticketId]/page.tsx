@@ -154,24 +154,63 @@ interface Comment {
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// Ticket numbers (e.g. AP-SSP-0001, or legacy TKT-123) always contain a digit; plain words such as
+// /tickets/requests do not, so they still go straight to the home page.
+const TICKET_NUMBER_REGEX = /^(?=.*\d)[A-Za-z0-9-]{1,64}$/;
+
+// Finds a ticket's id from its number, using the same matching rules as the ticket query below.
+async function resolveTicketIdByNumber(ticketNumber: string): Promise<string | null> {
+  const cleanNum = ticketNumber.replace(/^TKT-?/i, "");
+  const { data, error } = await createClient()
+    .from("tickets")
+    .select("id")
+    .or(`ticket_number.ilike.${ticketNumber},ticket_number.eq.${ticketNumber},ticket_number.eq.${cleanNum},ticket_number.eq.TKT-${cleanNum}`)
+    .limit(1);
+  if (error) return null;
+  return data?.[0]?.id ?? null;
+}
+
 export default function TicketDetailPage() {
   const { ticketId } = useParams();
   const router = useRouter();
-  const isInvalidId = typeof ticketId === "string" && !UUID_REGEX.test(ticketId);
+  const rawId = (Array.isArray(ticketId) ? ticketId[0] : ticketId) ?? "";
+  const isUuid = UUID_REGEX.test(rawId);
+  const isTicketNumber = !isUuid && TICKET_NUMBER_REGEX.test(rawId);
 
-  // Guard: if ticketId is not a valid UUID (e.g. /tickets/requests), redirect away.
-  // The redirect runs in an effect (not during render), and the page's own hooks live
-  // in TicketDetailContent so their order never changes between renders.
+  // After loading, the page shows the ticket number in the address bar, so a reload or a shared link arrives
+  // with /tickets/<ticket number>. Resolve that number to the ticket's id instead of redirecting home.
+  const [resolved, setResolved] = useState<{ ticketNumber: string; id: string } | null>(null);
+  const resolvedId = isUuid ? rawId : resolved?.ticketNumber === rawId ? resolved.id : null;
+
+  // Redirects and lookups run in an effect (not during render), and the page's own hooks live in
+  // TicketDetailContent so their order never changes between renders.
   useEffect(() => {
-    if (isInvalidId) router.replace("/");
-  }, [isInvalidId, router]);
+    if (isUuid || resolved?.ticketNumber === rawId) return;
+    if (!isTicketNumber) {
+      router.replace("/");
+      return;
+    }
+    let cancelled = false;
+    resolveTicketIdByNumber(rawId).then((id) => {
+      if (cancelled) return;
+      if (id) setResolved({ ticketNumber: rawId, id });
+      else router.replace("/");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rawId, isUuid, isTicketNumber, resolved, router]);
 
-  if (isInvalidId) return null;
-  return <TicketDetailContent />;
+  if (resolvedId) return <TicketDetailContent ticketId={resolvedId} />;
+  if (!isTicketNumber) return null;
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-slate-900"></div>
+    </div>
+  );
 }
 
-function TicketDetailContent() {
-  const { ticketId } = useParams();
+function TicketDetailContent({ ticketId }: { ticketId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const from = searchParams.get("from");

@@ -94,13 +94,20 @@ const StockItemList: React.FC<StockItemListProps> = ({ propertyId, onRefresh, pr
         if (!confirm('Are you sure you want to delete this item?')) return;
 
         try {
-            const { error } = await supabase.from('stock_items').delete().eq('id', itemId);
-            if (error) throw error;
+            // Same API route as bulk delete, so one path enforces the stock-list rules
+            // (property ownership, requisition-list lock) for every delete.
+            const res = await fetch(`/api/properties/${propertyId}/stock/items`, {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ itemIds: [itemId] }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || 'Error deleting item');
 
             setItems(items.filter(i => i.id !== itemId));
             setToast({ message: 'Item deleted', type: 'success' });
         } catch (err) {
-            setToast({ message: 'Error deleting item', type: 'error' });
+            setToast({ message: err instanceof Error ? err.message : 'Error deleting item', type: 'error' });
         }
     };
 

@@ -257,6 +257,20 @@ export function setupApiInterceptor() {
 
 import React from 'react';
 
+/** Reports a render crash caught by a route-level error.tsx, with the same payload as ErrorBoundary below. */
+export function reportUiError(error: Error, componentName: string) {
+  captureError({
+    category: 'ui_error',
+    severity: 'critical',
+    source: 'frontend',
+    error_message: error.message,
+    stack_trace: error.stack,
+    component_name: componentName,
+    occurred_at: new Date().toISOString(),
+    ...(window as Window & { __errorContext?: ErrorContext }).__errorContext,
+  });
+}
+
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
