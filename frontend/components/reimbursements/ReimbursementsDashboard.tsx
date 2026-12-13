@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { CheckCircle2, ChevronDown, XCircle, Banknote, Trash2, ExternalLink } from 'lucide-react';
@@ -170,7 +171,7 @@ function EarlierClaims({ orgId }: { orgId: string }) {
                         </thead>
                         <tbody className="divide-y divide-[var(--reimb-divider)]">
                             {loading ? (
-                                <tr><td colSpan={7} className="p-8 text-center text-text-secondary">Loading reimbursements…</td></tr>
+                                <SkeletonTableRows rows={5} columns={7} label="Loading reimbursements…" />
                             ) : rows.length === 0 ? (
                                 <tr><td colSpan={7} className="p-8 text-center text-text-secondary">No reimbursement claims yet.</td></tr>
                             ) : rows.map(r => (
