@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CheckSquare, ChevronRight, Download, FileText, Loader2, Lock, Mic, Pencil, RefreshCw, SlidersHorizontal, Sparkles, Square, Users, Video, X } from 'lucide-react';
 import AskMeetings from './AskMeetings';
@@ -311,7 +310,7 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
             )}
 
             {meetings === null ? (
-                <SkeletonList rows={5} columns={3} label="Loading meetings…" />
+                <p className="flex items-center gap-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
             ) : meetings.length === 0 && !error ? (
                 <div className="rounded-3xl border border-dashed border-zinc-300 p-10 text-center dark:border-zinc-700">
                     <Mic className="mx-auto h-8 w-8 text-zinc-300" />

@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonList, SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CalendarClock, CheckCircle2, Download, FileText, Info, Loader2, RefreshCw } from 'lucide-react';
 import { todayIST } from '@/frontend/components/procurement/tasks/types';
@@ -413,7 +412,7 @@ function ScheduleCard({ orgId, onProvisioned }: { orgId: string; onProvisioned: 
                     <button type="button" onClick={() => void load()} className="text-xs font-bold text-indigo-600 hover:underline dark:text-indigo-400">Try again</button>
                 </div>
             )}
-            {!state && !loadError && <SkeletonList rows={4} columns={3} label="Loading…" />}
+            {!state && !loadError && <div className="flex items-center gap-x-2 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>}
             {off && <CalmNote>Scheduling switches on after the database update is run. You can still generate and download reports above.</CalmNote>}
 
             {draft && (
@@ -551,7 +550,7 @@ export default function TaskManagerReportTab({ orgId }: { orgId: string }) {
     const refreshSaved = useCallback(() => setVersion(v => v + 1), []);
 
     if (!orgId) {
-        return <SkeletonPage className="p-6" tiles={0} label="Loading…" />;
+        return <div className="flex items-center gap-x-2 px-6 py-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
     }
     return (
         <div className="space-y-4">

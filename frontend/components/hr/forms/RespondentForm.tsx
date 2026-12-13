@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import Image from 'next/image';
@@ -146,7 +145,7 @@ export function PublicFormPage({ token }: { token: string }) {
   return <main className="min-h-screen bg-background p-4 text-text-primary sm:p-8">
     <div className="mx-auto max-w-2xl space-y-5">
       <Image src="/autopilot-logo-new.png" alt="Autopilot" width={500} height={135} unoptimized className="h-auto w-28 dark:invert" />
-      {error ? <p role="alert">{error}</p> : !form ? <SkeletonList rows={5} columns={1} label="Loading form…" /> :
+      {error ? <p role="alert">{error}</p> : !form ? <p role="status">Loading form…</p> :
         <RespondentForm form={form} onSubmit={async answers => {
           receipt.current ||= crypto.randomUUID();
           return formRequest<Submitted>(endpoint, { id: receipt.current, version: form.version, answers });

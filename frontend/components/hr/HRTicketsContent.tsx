@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -2257,7 +2256,10 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
 
                     {/* Content Section: Table */}
                     {loading && tickets.length === 0 ? (
-                        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden"><SkeletonList rows={8} columns={5} label="Loading tickets…" /></div>
+                        <div className="p-12 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
+                            <div className="w-8 h-8 border-3 border-[#587e85] border-t-transparent rounded-full animate-spin mx-auto" />
+                            <p className="text-xs font-bold text-slate-500 mt-3">Loading tickets data...</p>
+                        </div>
                     ) : (
                         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xs overflow-hidden">
                             {/* Desktop Table View */}

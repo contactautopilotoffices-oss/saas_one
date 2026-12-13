@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Plus, Check, Edit3, Shield, Clock, Trash2, X, AlertTriangle, GitFork, Table as TableIcon, Search, ChevronDown, User } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -648,7 +647,7 @@ export default function HRAdminConfigPanel({ orgId }: HRAdminConfigPanelProps = 
     };
 
     if (loading) {
-        return <SkeletonPage className="p-6" tiles={0} columns={2} label="Loading configuration…" />;
+        return <div className="p-8 text-center text-slate-400 text-xs">Loading configuration...</div>;
     }
 
     return (

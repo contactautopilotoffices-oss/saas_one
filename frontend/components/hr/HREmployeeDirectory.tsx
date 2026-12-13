@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, UserCheck, Edit2, Edit3, UserCog, Check, AlertCircle, RefreshCw, UserPlus, Eye, ShieldCheck, AlertTriangle, Info, X, Trash2, ChevronDown } from 'lucide-react';
@@ -817,7 +816,9 @@ export default function HREmployeeDirectory({ orgId, organizationId, onRefresh, 
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
                             {loading && employees.length === 0 ? (
-                                <SkeletonTableRows rows={6} columns={6} label="Loading directory…" />
+                                <tr>
+                                    <td colSpan={6} className="p-8 text-center text-slate-400">Loading directory...</td>
+                                </tr>
                             ) : filteredEmployees.length === 0 ? (
                                 <tr>
                                     <td colSpan={6} className="p-8 text-center text-slate-400">No employees found matching status filter ({statusFilter}).</td>

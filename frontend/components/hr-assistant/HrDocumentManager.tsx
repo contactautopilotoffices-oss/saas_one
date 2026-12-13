@@ -1,6 +1,5 @@
 'use client';
 
-import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
     AlertCircle,
@@ -508,7 +507,10 @@ export function HrDocumentManager({ orgId }: { orgId: string }) {
             </AnimatePresence>
 
             {policies === null ? (
-                <SkeletonList rows={4} columns={3} label="Loading policies…" />
+                <div className="flex items-center justify-center gap-2 py-10 text-sm text-text-secondary">
+                    <Loader2 className="size-4 animate-spin" aria-hidden />
+                    Loading policies...
+                </div>
             ) : policies.length === 0 ? (
                 <p className="rounded-2xl border border-border bg-surface py-10 text-center text-sm text-text-secondary">
                     No policies yet. Upload your HR policy to get started.
