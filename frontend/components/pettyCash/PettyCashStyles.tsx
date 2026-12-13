@@ -680,5 +680,23 @@ html:not(.dark) .petty-cash-workflow .tracking-widest, html:not(.dark) .petty-ca
 html:not(.dark) .petty-cash-workflow .text-\\[9px\\], html:not(.dark) .petty-cash-workflow .text-\\[10px\\], html:not(.dark) .petty-cash-workflow .text-\\[11px\\] { font-size: 12px; }
 html:not(.dark) .petty-cash-workflow .shadow-md, html:not(.dark) .petty-cash-workflow .shadow-lg, html:not(.dark) .petty-cash-workflow .shadow-xl { box-shadow: 0 1px 2px rgb(16 24 40 / 6%); }
 html:not(.dark) .petty-cash-workflow.shadow-2xl { box-shadow: 0 20px 40px rgb(15 23 42 / 18%); }
+
+/* Brand teal instead of green (light mode only): greens in petty cash now use the app teal #2F6F73. */
+html:not(.dark) .petty-cash-workflow .text-emerald-500, html:not(.dark) .petty-cash-workflow .text-emerald-600, html:not(.dark) .petty-cash-workflow .text-emerald-700 { color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .text-emerald-800, html:not(.dark) .petty-cash-workflow .text-emerald-900, html:not(.dark) .petty-cash-workflow .text-\\[\\#064E3B\\] { color: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .hover\\:text-emerald-700:hover { color: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .bg-emerald-500, html:not(.dark) .petty-cash-workflow .bg-emerald-600 { background-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .hover\\:bg-emerald-700:hover { background-color: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .bg-emerald-50, html:not(.dark) .petty-cash-workflow .bg-emerald-50\\/60, html:not(.dark) .petty-cash-workflow .bg-emerald-50\\/80, html:not(.dark) .petty-cash-workflow .bg-\\[\\#ECFDF5\\] { background-color: #EEF5F5; }
+html:not(.dark) .petty-cash-workflow .bg-emerald-500\\/10, html:not(.dark) .petty-cash-workflow .bg-emerald-500\\/15 { background-color: rgba(47, 111, 115, 0.1); }
+html:not(.dark) .petty-cash-workflow .hover\\:bg-emerald-500\\/10:hover { background-color: rgba(47, 111, 115, 0.1); }
+html:not(.dark) .petty-cash-workflow .border-emerald-100, html:not(.dark) .petty-cash-workflow .border-emerald-200, html:not(.dark) .petty-cash-workflow .border-emerald-500\\/20, html:not(.dark) .petty-cash-workflow .border-emerald-500\\/40, html:not(.dark) .petty-cash-workflow .border-\\[\\#6EE7B7\\] { border-color: #C9DEDF; }
+html:not(.dark) .petty-cash-workflow .border-emerald-600 { border-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .ring-emerald-500 { --tw-ring-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .pc-sm-btn { background: #2F6F73; border-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .pc-sm-btn:hover:not(:disabled) { background: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .pc-steps li[data-state=done] .pc-dot { background: #2F6F73; border-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .pc-success, html:not(.dark) .pc-success { background: #EEF5F5; border-color: #C9DEDF; color: #1F4F52; }
+html:not(.dark) .pc-status[data-status=closed], html:not(.dark) .pc-status[data-status=settled], html:not(.dark) .pc-status[data-status=accepted] { background: #E3EFEF; color: #1F4F52; border-color: #C9DEDF; }
 `}</style>;
 }

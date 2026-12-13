@@ -1,10 +1,10 @@
 'use client';
 
+import { SkeletonList, SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/frontend/components/ui/button';
 import {
     Inbox,
-    Loader2,
     Coins,
     CheckCircle2,
     Wallet,
@@ -401,11 +401,11 @@ export default function ConsolidatedOverview({
                 <div className="flex flex-wrap items-center gap-3">
                     <div className="pc-panel pc-tile !py-3 min-w-40">
                         <p className="pc-tile-l flex items-center gap-1.5"><Wallet className="w-3.5 h-3.5" />Disbursed Float</p>
-                        <p className="pc-tile-v !text-[22px]">{inr(totals.paid)}</p>
+                        <p className="pc-tile-v !text-[22px]">{loading ? '…' : inr(totals.paid)}</p>
                     </div>
                     <div className="pc-panel pc-tile pc-tile-hero !py-3 min-w-40">
                         <p className="pc-tile-l flex items-center gap-1.5"><TrendingUp className="w-3.5 h-3.5" />Spent Utilization</p>
-                        <p className="pc-tile-v !text-[22px]">{totals.spentPct}%</p>
+                        <p className="pc-tile-v !text-[22px]">{loading ? '…' : `${totals.spentPct}%`}</p>
                     </div>
                 </div>
             </div>
@@ -423,12 +423,14 @@ export default function ConsolidatedOverview({
             )}
 
             {loading && (
-                <div role="status" className="p-4 rounded-2xl bg-slate-50 dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] flex items-center gap-3 text-sm font-medium text-slate-600 dark:text-slate-300">
-                    <Loader2 size={18} className="animate-spin text-primary" />
-                    <span>Loading petty cash overview records…</span>
+                <div className="space-y-6">
+                    <SkeletonTiles />
+                    <div className="pc-panel overflow-hidden"><SkeletonList rows={5} columns={6} label="Loading petty cash overview records…" /></div>
                 </div>
             )}
 
+            {/* While loading, the skeleton above stands in for the sections below. */}
+            <div className={loading ? 'hidden' : 'space-y-6'}>
             {/* Interactive Workflow Pipeline Navigator */}
             <div className="space-y-2">
                 <div className="flex items-center justify-between px-1">
@@ -1608,6 +1610,7 @@ export default function ConsolidatedOverview({
                         </div>
                     )}
                 </div>
+            </div>
             </div>
         </div>
     );

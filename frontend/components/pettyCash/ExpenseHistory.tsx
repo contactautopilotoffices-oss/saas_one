@@ -1,6 +1,7 @@
 'use client';
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useState, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Loader2, ReceiptText, Building2, Users, Download, FileSpreadsheet, Pencil, Search, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ReceiptText, Building2, Users, Download, FileSpreadsheet, Pencil, Search, X } from 'lucide-react';
 import { Button } from '@/frontend/components/ui/button';
 import ExpenseTable from './ExpenseTable';
 import { pcFetch, pcJson, type Expense } from './workflowTypes';
@@ -174,10 +175,7 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
                         <Button variant="solid" size="sm" onClick={() => setRetry(value => value + 1)}>Retry</Button>
                     </div>
                 ) : loading ? (
-                    <p role="status" className="pc-empty p-12 text-center text-sm text-text-secondary">
-                        <Loader2 size={24} className="animate-spin mx-auto mb-2 text-primary" />
-                        Loading expenses…
-                    </p>
+                    <SkeletonList rows={6} columns={7} label="Loading expenses…" />
                 ) : !filteredRows.length ? (
                     <div className="pc-empty p-12 text-center">
                         <ReceiptText size={28} className="mx-auto text-slate-400 mb-2" />

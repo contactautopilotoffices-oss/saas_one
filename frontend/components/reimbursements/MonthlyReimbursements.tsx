@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList, SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { AlertCircle, Banknote, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clipboard, Clock, Copy, Inbox, Paperclip, Plus, Send, Trash2, Upload as UploadIcon, X, XCircle } from 'lucide-react';
@@ -445,9 +446,9 @@ export default function MonthlyReimbursements({ orgId }: { orgId: string }) {
             tab === value ? 'bg-surface font-bold text-primary shadow-[0_1px_2px_rgba(15,23,42,0.08)]' : 'font-semibold text-text-secondary hover:text-text-primary')}>{text}
         {Boolean(badge) && <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-[10px] bg-[#B45309] px-1.5 text-[11px] font-bold text-white">{badge}</span>}</button>;
 
-    const loading = <div role="status" className={cn(styles.panel, 'p-6 text-sm text-text-secondary')}>
-        {orgId ? <span className="flex items-center gap-2"><span className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" /> Loading claims…</span> : 'Select an organization to see claims.'}
-    </div>;
+    const loading = orgId
+        ? <div className="space-y-5"><SkeletonTiles /><div className={cn(styles.panel, 'overflow-hidden')}><SkeletonList rows={5} columns={6} label="Loading claims…" /></div></div>
+        : <div role="status" className={cn(styles.panel, 'p-6 text-sm text-text-secondary')}>Select an organization to see claims.</div>;
 
     let body: ReactNode;
     if (tab === 'setup') body = <ReimbursementApprovalSetup orgId={orgId} />;

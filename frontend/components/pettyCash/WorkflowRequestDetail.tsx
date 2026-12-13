@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonList, SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import { useCallback, useEffect, useState, useMemo } from 'react';
 import { inr, PC_STATUS_META, PC_PAYMENT_MODES, PC_CATEGORIES } from '@/frontend/lib/pettyCash/roles';
 import { Button } from '@/frontend/components/ui/button';
@@ -308,9 +309,12 @@ export default function WorkflowRequestDetail({
 
             {!detail ? (
                 !error && (
-                    <div role="status" className="p-12 text-center text-sm text-slate-500 flex flex-col items-center justify-center gap-3 bg-white dark:bg-[#161b22] rounded-3xl border border-slate-100 dark:border-[#30363d] shadow-sm">
-                        <Clock className="animate-spin text-primary" size={28} />
-                        <span className="font-semibold text-slate-700 dark:text-slate-300">Loading request lifecycle…</span>
+                    <div className="space-y-6">
+                        <SkeletonTiles count={5} className="lg:grid-cols-5" />
+                        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] items-start">
+                            <div className="pc-panel overflow-hidden"><SkeletonList rows={4} columns={2} label="Loading request lifecycle…" /></div>
+                            <div className="pc-panel overflow-hidden"><SkeletonList rows={5} columns={1} label="Loading stages…" /></div>
+                        </div>
                     </div>
                 )
             ) : (

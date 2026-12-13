@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useState, useMemo } from 'react';
 import {
     Sparkles,
@@ -11,8 +12,7 @@ import {
     ShieldCheck,
     CheckCircle2,
     Clock,
-    ArrowUpRight,
-    Loader2
+    ArrowUpRight
 } from 'lucide-react';
 import { inr } from '@/frontend/lib/pettyCash/roles';
 import { pcFetch } from './workflowTypes';
@@ -187,10 +187,7 @@ export default function VisionUsageAudit({
                 </div>
 
                 {loading ? (
-                    <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500">
-                        <Loader2 size={18} className="animate-spin text-primary" />
-                        Loading usage breakdown per request…
-                    </div>
+                    <SkeletonList rows={5} columns={6} label="Loading usage breakdown per request…" />
                 ) : filteredRequests.length === 0 ? (
                     <div className="py-12 text-center text-slate-400 space-y-1">
                         <Sparkles size={24} className="mx-auto opacity-40" />

@@ -1,7 +1,8 @@
 'use client';
+import { SkeletonList, SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { CheckCircle2, FilePlus2, Inbox, Loader2, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { CheckCircle2, FilePlus2, Inbox, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import PettyCashStyles from './PettyCashStyles';
 import { inr, PC_PAYMENT_MODES, PC_STATUS_META } from '@/frontend/lib/pettyCash/roles';
@@ -14,6 +15,9 @@ import ConsolidatedOverview from './ConsolidatedOverview';
 import VisionUsageAudit from './VisionUsageAudit';
 import { pcFetch, pcJson, pettyCashDate, pettyCashToday, type Context, type PettyCashRequest } from './workflowTypes';
 const DONE: Record<string, string> = { allocate: 'allocated', approve: 'approved', pay: 'marked paid', send_back: 'sent back', reject: 'rejected' };
+// Tabs whose queue can hold more than one status; the others are fixed to a single stage.
+const STATUS_FILTER_TABS = ['mine', 'all', 'assigned', 'reconciliation'];
+
 export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: string | null } = {}) {
     const params = useParams<{ orgId?: string }>();
     const { membership } = useAuth();
@@ -32,6 +36,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const [searchQuery, setSearchQuery] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [monthFilter, setMonthFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState('all');
     const monthOptions = useMemo(() => {
         const out: { value: string; label: string }[] = [];
         const d = new Date();
@@ -52,7 +57,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const [loading,setLoading]=useState(true);const [contextLoading,setContextLoading]=useState(true);const [contextError,setContextError]=useState('');const [requestError,setRequestError]=useState('');const [requestsOrg,setRequestsOrg]=useState('');
     const contextSequence=useRef(0);const requestSequence=useRef(0);const lastMutationAt=useRef(0);
     const loadContext=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++contextSequence.current;if(!silent)setContextLoading(true);setContextError('');try{const data=await pcFetch<Context>(`/api/petty-cash/context?org_id=${orgId}`,{signal});if(!signal?.aborted&&sequence===contextSequence.current)setContext(data);}catch(reason){if(!signal?.aborted&&sequence===contextSequence.current&&!silent){setContext(undefined);setContextError(reason instanceof Error?reason.message:'Could not load wallet and permissions');}}finally{if(!signal?.aborted&&sequence===contextSequence.current&&!silent)setContextLoading(false);}},[orgId]);
-    const loadRequests=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}if(!silent)setLoading(true);try{const searchParam=debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:'';const monthParam=monthFilter!=='all'?`&month=${encodeURIComponent(monthFilter)}`:'';const data=await pcFetch<{requests:PettyCashRequest[];pagination:{total_pages:number}}>(`/api/petty-cash?org_id=${orgId}&tab=${tab}&page=${page}${searchParam}${monthParam}`,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current&&!silent){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current&&!silent)setLoading(false);}},[orgId,tab,page,debouncedSearch,monthFilter,Boolean(context)]);
+    const loadRequests=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}if(!silent)setLoading(true);try{const searchParam=debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:'';const monthParam=monthFilter!=='all'?`&month=${encodeURIComponent(monthFilter)}`:'';const statusParam=statusFilter!=='all'&&STATUS_FILTER_TABS.includes(tab)?`&status=${encodeURIComponent(statusFilter)}`:'';const data=await pcFetch<{requests:PettyCashRequest[];pagination:{total_pages:number}}>(`/api/petty-cash?org_id=${orgId}&tab=${tab}&page=${page}${searchParam}${monthParam}${statusParam}`,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current&&!silent){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current&&!silent)setLoading(false);}},[orgId,tab,page,debouncedSearch,monthFilter,statusFilter,Boolean(context)]);
     useEffect(()=>{const controller=new AbortController();setContext(undefined);setError('');setRequests([]);setRequestsOrg('');setSelected([]);setTab(null);setPage(1);void loadContext(controller.signal);return()=>{controller.abort();contextSequence.current++;};},[loadContext]);
     useEffect(()=>{const controller=new AbortController();void loadRequests(controller.signal);return()=>{controller.abort();requestSequence.current++;};},[loadRequests]);
     const refresh=useCallback(async(silent = false)=>{setError('');if(silent)lastMutationAt.current=Date.now();await Promise.all([loadContext(undefined,silent),loadRequests(undefined,silent)]);if(!silent)setRevision(n=>n+1);},[loadContext,loadRequests]);
@@ -145,7 +150,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                         <button type="button" className="pc-hbtn pc-hbtn-primary" disabled={!context?.wallet.can_request || !context.properties.length} onClick={() => setShowNew(true)}><Plus size={16} />Request Petty Cash</button>
                     </div>
                 </div>
-        {visibleError && <p role="alert" className="pc-alert">{visibleError}</p>}{!context && !visibleError && <p role="status" className="flex items-center gap-2 text-sm text-text-secondary p-4"><Loader2 size={18} className="animate-spin text-primary" />Loading petty cash…</p>}
+        {visibleError && <p role="alert" className="pc-alert">{visibleError}</p>}{!context && !visibleError && <div className="space-y-6"><SkeletonTiles /><div className="pc-panel overflow-hidden"><SkeletonList rows={6} columns={7} label="Loading petty cash…" /></div></div>}
         {!contextError && (context || requestsOrg===orgId) && <>
             {context?.counts_error && tab!=='overview' && <p role="status" className="pc-notice">{context.counts_error}</p>}
             <nav aria-label="Petty cash views" className="pc-tabs">
@@ -187,7 +192,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                 {message && <p role="status" className="pc-success"><CheckCircle2 size={18} />{message}</p>}
                 <section className="pc-panel overflow-hidden" aria-busy={loading}>
                     <div className="pc-list-head">
-                        <h2>{tab === 'mine' ? 'My requests' : tabs.find(t => t.key === tab)?.label || 'Requests'}<span className="font-normal text-text-secondary"> · {visibleRequests.length}{(searchQuery || monthFilter !== 'all') ? ' matching filter' : ''}</span></h2>
+                        <h2>{tab === 'mine' ? 'My requests' : tabs.find(t => t.key === tab)?.label || 'Requests'}<span className="font-normal text-text-secondary"> · {visibleRequests.length}{(searchQuery || monthFilter !== 'all' || (statusFilter !== 'all' && STATUS_FILTER_TABS.includes(tab))) ? ' matching filter' : ''}</span></h2>
                         <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
                             <div className="relative flex-1 min-w-[220px] sm:min-w-[320px] max-w-[400px]">
                                 <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
@@ -221,10 +226,23 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                     <option key={m.value} value={m.value}>{m.label}</option>
                                 ))}
                             </select>
-                            {monthFilter !== 'all' && (
+                            {STATUS_FILTER_TABS.includes(tab) && (
+                                <select
+                                    aria-label="Filter by status"
+                                    value={statusFilter}
+                                    onChange={e => { setStatusFilter(e.target.value); setPage(1); }}
+                                    className="pc-input !mt-0 !min-h-9 !py-1.5 !w-auto min-w-[170px] !text-sm cursor-pointer"
+                                >
+                                    <option value="all">All Statuses</option>
+                                    {(tab === 'reconciliation' ? ['paid', 'settlement_submitted'] : Object.keys(PC_STATUS_META)).map(s => (
+                                        <option key={s} value={s}>{PC_STATUS_META[s]?.label || s}</option>
+                                    ))}
+                                </select>
+                            )}
+                            {(monthFilter !== 'all' || (statusFilter !== 'all' && STATUS_FILTER_TABS.includes(tab))) && (
                                 <button
                                     type="button"
-                                    onClick={() => { setMonthFilter('all'); setPage(1); }}
+                                    onClick={() => { setMonthFilter('all'); setStatusFilter('all'); setPage(1); }}
                                     className="pc-tlink pc-bad"
                                 >
                                     Clear
@@ -371,7 +389,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                         </tbody>
                     </table>
                     </div>
-                    {loading ? <p role="status" className="pc-empty"><Loader2 size={24} className="animate-spin text-primary" />Loading requests…</p> : !visibleRequests.length && <div className="pc-empty"><Inbox size={32} className="text-slate-400" /><h3>{searchQuery ? 'No matching requests' : 'No requests in this queue'}</h3><p>{searchQuery ? 'Try clearing or changing your search query.' : tab === 'mine' ? 'Your petty cash requests will appear here. Create a request to get started.' : 'Requests will appear here when they reach this stage.'}</p></div>}
+                    {loading ? <SkeletonList rows={6} columns={7} label="Loading requests…" /> : !visibleRequests.length && <div className="pc-empty"><Inbox size={32} className="text-slate-400" /><h3>{searchQuery ? 'No matching requests' : 'No requests in this queue'}</h3><p>{searchQuery ? 'Try clearing or changing your search query.' : tab === 'mine' ? 'Your petty cash requests will appear here. Create a request to get started.' : 'Requests will appear here when they reach this stage.'}</p></div>}
                     <div className="pc-pager">
                         {isBulk && <p className="w-full sm:w-auto sm:flex-1 text-xs text-text-secondary">{tab === 'allocations' ? 'Allocation amounts can be edited in each row.' : tab === 'disbursements' ? 'Payment proof is optional; add a reference (UTR) in each row for non-cash payments. You cannot pay a request you allocated or approved.' : 'Approves the allocated amount; to change it, send the request back.'} Each row also has its own buttons.</p>}
                         <button type="button" disabled={loading || page <= 1} onClick={() => { setPage(p => p - 1); setSelected([]); }}>‹ Previous</button>
