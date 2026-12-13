@@ -74,6 +74,9 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
     const [editing, setEditing] = useState(false);
     const [busy, setBusy] = useState(false);
     const [remark, setRemark] = useState('');
+    const [destination, setDestination] = useState('');
+    const choices = view.nextStages ?? [];
+    const next = choices.length === 1 ? choices[0] : choices.find(s => s.key === destination);
     const writable = !readOnly && view.open && !!view.screeningStage && view.stage === view.screeningStage;
     const update = (id: string, patch: Partial<ChecklistItem>) => setItems(all => all.map(i => i.id === id ? {...i, ...patch} : i));
     const move = async (stage: string) => api('/api/candidates/positions/' + view.positionId + '/members/' + view.memberId,
@@ -90,7 +93,7 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
         const saved = await api('/api/candidates/screening', {json: {orgId, applicationId, positionId: view.positionId,
             action: 'save_checklist', items, version: view.version, complete}});
         if (!saved.ok) { setBusy(false); notify(saved.error, 'error'); return; }
-        const moved = complete && view.nextStage ? await move(view.nextStage.key) : null;
+        const moved = complete && next ? await move(next.key) : null;
         setBusy(false);
         notify(moved && !moved.ok ? 'Checklist saved. ' + moved.error : 'Screening saved.', moved && !moved.ok ? 'error' : 'success');
         onSaved(moved?.ok === true);
@@ -111,15 +114,19 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
                 value={item.answer} maxLength={4000} onChange={e => update(item.id, {answer: e.target.value})} /> :
                 item.answer && <p className="whitespace-pre-wrap text-sm">{item.answer}</p>}
         </div>)}
-        {!readOnly && view.open && ((view.stage === 'sourced' && view.startNeedsRemark) || (writable && view.nextStage?.needsRemark)) &&
+        {writable && choices.length > 1 && <label className="grid gap-1 text-sm">After screening
+            <select className={INPUT} value={destination} onChange={e => setDestination(e.target.value)}>
+                <option value="">Choose next stage</option>{choices.map(s => <option key={s.key} value={s.key}>{s.name}</option>)}
+            </select></label>}
+        {!readOnly && view.open && ((view.stage === 'sourced' && view.startNeedsRemark) || (writable && next?.needsRemark)) &&
             <label className="block text-sm">Stage change remark<input className={INPUT} value={remark} maxLength={4000}
                 onChange={e => setRemark(e.target.value)} /></label>}
         {writable && <div className="flex flex-wrap gap-2">
             {editing && <button type="button" className={BTN_GHOST} disabled={items.length >= 100}
                 onClick={() => setItems(all => [...all, {id: crypto.randomUUID(), label: '', asked: false, answer: ''}])}><Plus className="size-4" />Add question</button>}
             <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim())} onClick={() => void save(false)}>Save checklist</button>
-            <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim()) || (view.nextStage?.needsRemark && !remark.trim())}
-                onClick={() => void save(true)}>{view.nextStage ? 'Complete call and move to ' + view.nextStage.name : 'Complete call'}</button>
+            <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim()) || (choices.length > 1 && !next) || (next?.needsRemark && !remark.trim())}
+                onClick={() => void save(true)}>{next ? 'Complete call and move to ' + next.name : 'Complete call'}</button>
         </div>}
         {!readOnly && view.open && view.stage === 'sourced' && view.screeningStage &&
             <button type="button" className={BTN_SECONDARY} disabled={view.startNeedsRemark && !remark.trim()} onClick={() => void start()}>Start screening</button>}

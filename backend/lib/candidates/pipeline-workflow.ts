@@ -10,6 +10,8 @@ const status = z.object({ key: z.string().regex(STAGE_KEY), name, kind: z.enum([
 const activity = z.object({ id: z.uuid(), name: name.max(60), type: z.enum(activityKinds) });
 export const workflowSchema = z.array(z.object({
   id: z.string().regex(STAGE_KEY), name, statuses: z.array(status).min(1).max(100),
+  cell: z.object({ x: z.number().int().min(0).max(100), y: z.number().int().min(0).max(40) }).optional(),
+  next: z.array(z.string().regex(STAGE_KEY)).max(80).optional(),
   rule: z.enum(['any','all']), activities: z.array(activity).max(32),
 })).min(1).max(80);
 export type Workflow = z.infer<typeof workflowSchema>;
@@ -32,15 +34,38 @@ export function stepFor(steps: Workflow, key: string) { return steps.find(g=>g.s
 export function eligibleDestination(step: Step, key: string) {
   return (!fixedStep(step) || key==='sourced') && step.statuses.some(s=>s.key===key && s.kind!=='selected' && s.kind!=='rejected');
 }
+export function canConnect(steps: Workflow, from: Step, to: Step) {
+  if (from.id === to.id || from.id === 'out' || to.id === 'out' || to === steps[0]) return false;
+  if (fixedStep(from) && from !== steps[0]) return false;
+  return !fixedStep(to) || to === steps.slice(1).find(fixedStep);
+}
+
+export function initialRoutes(steps: Workflow, from: Step) {
+  const following = steps[steps.indexOf(from) + 1];
+  const ids = following && following.id !== 'out' ? [following.id] : [];
+  if (from.statuses.some(s => ['screening','screening_pending'].includes(s.key))) {
+    const assignment = stepFor(steps, 'l2_pending');
+    if (assignment && !ids.includes(assignment.id)) ids.push(assignment.id);
+  }
+  return ids;
+}
+
+export function stageCell(steps: Workflow, index: number) {
+  const stacked = steps.findIndex((s,i) => i > 0 && s.id === 'l2_pending' && steps[i-1].id === 'l1_pending');
+  return steps[index].cell ?? {x: index - Number(stacked >= 0 && index >= stacked), y: index === stacked ? 1 : 0};
+}
+
 function duplicates(values: string[]) { return new Set(values.map(s=>s.toLowerCase())).size!==values.length; }
 export function workflowIssue(steps: Workflow, orgStages: StageDef[]): string | null {
   const originals=defaultWorkflow(orgStages);
   const keys=steps.flatMap(s=>s.statuses.map(x=>x.key));
   if(duplicates(keys)||duplicates(steps.map(s=>s.id))||duplicates(steps.map(s=>s.name))||duplicates(steps.flatMap(s=>s.activities.map(a=>a.id)))) return 'Each stage, status key and activity ID must be unique.';
+  if (duplicates(steps.filter(s=>s.cell).map(s=>s.cell!.x+','+s.cell!.y))) return 'Place each stage in its own space on the board.';
   const fixed=originals.filter(fixedStep);
   if(steps.filter(fixedStep).map(s=>s.id).join()!==fixed.map(s=>s.id).join() || steps[0].id!==originals[0]?.id) return 'Keep the starting stage and built-in workflow stages in their original order.';
   const salary=steps.findIndex(s=>s.statuses.some(x=>x.key==='salary_pending'));
   for(const [i,s] of steps.entries()){
+    if (s.next && (duplicates(s.next) || s.next.some(id => !steps.some(to => to.id === id && canConnect(steps, s, to))))) return 'Choose a valid destination for each connection.';
     const old=originals.find(x=>x.id===s.id);
     if(!old && !/^wf_[a-f0-9]{32}$/.test(s.id))return 'Choose an existing stage or create a custom stage.';
     if(fixedStep(s) && (!old || s.name!==old.name || s.statuses.length!==old.statuses.length || s.statuses.some((t,j)=>t.key!==old.statuses[j].key || t.name!==old.statuses[j].name || t.kind!==old.statuses[j].kind)))return 'The built-in workflow statuses are managed by recruitment.';
@@ -56,12 +81,26 @@ export function workflowIssue(steps: Workflow, orgStages: StageDef[]): string | 
       if(built && built.kind!==t.kind)return 'Keep the outcome type of existing organization statuses.';
     }
   }
+  if (steps.some(s => s.next !== undefined)) {
+    const seen = new Set<string>();
+    const pending = [steps[0]];
+    while (pending.length) {
+      const current = pending.pop()!;
+      if (seen.has(current.id)) continue;
+      seen.add(current.id);
+      const next = current.next ?? initialRoutes(steps,current);
+      pending.push(...steps.filter(s => next.includes(s.id) && !seen.has(s.id)));
+    }
+    const missing = steps.find(s => s.id !== 'out' && !seen.has(s.id));
+    if (missing) return 'Connect '+missing.name+' to a route from '+steps[0].name+'.';
+  }
   return null;
 }
 export function workflowStages(steps: Workflow, org: StageDef[]): StageDef[] {
   return steps.flatMap(g=>g.statuses.map(s=>{
     const base=org.find(x=>x.key===s.key);
-    return {key:s.key,name:s.name,column:g.id==='out'?null:g.name,kind:s.kind==='out'||s.kind==='rejected'?s.kind:'progress',
+    const routes = g.next?.flatMap(id => steps.find(t => t.id === id)?.statuses.filter(t => t.kind !== 'out' && t.kind !== 'rejected').map(t => t.key) ?? []);
+    return {key:s.key,name:s.name,routeKeys:routes,groupId:g.id,column:g.id==='out'?null:g.name,kind:s.kind==='out'||s.kind==='rejected'?s.kind:'progress',
       tone:base?.tone??(s.kind==='selected'?'green':s.kind==='rejected'?'red':s.kind==='active'?'amber':'grey'),
       whatsapp:base?.whatsapp??false,message:base?.message??null,needsRemark:base?.needsRemark??false,hidden:base?.hidden??false} satisfies StageDef;
   }));

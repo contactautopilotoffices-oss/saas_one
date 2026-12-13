@@ -5,7 +5,7 @@ import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, pointerWithin, re
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable';
 import { useReducedMotion } from 'framer-motion';
 import { ChevronDown, ChevronRight, ClipboardCheck, Download, FileText, ListChecks, MoreHorizontal, PanelRightOpen, Calculator, Search, Send, UserPlus, X } from 'lucide-react';
-import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { boardColumns, CANDIDATE_APPROVAL_STAGES, canManuallyMoveStage, connectedMove, findStage, reasonNeeded, sideStages, stageGroups, unlistedStage, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { DEFAULT_OUTREACH, stageNotification, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import { recordOrigin, type CandidateRecord, type Position, type PositionMember, type Stage, type StageNotification } from '@/backend/lib/candidates/types';
 import ModalPortal from '@/frontend/components/ui/ModalPortal';
@@ -18,7 +18,7 @@ import { OutreachDialog } from './OutreachPanel';
 import type { PipelineContext } from './PipelineContext';
 import { PersonalCalculator } from './PersonalCalculator';
 import { ActivityReview, WorkflowControls, useWorkflowBoard } from './PipelineWorkflows';
-import { ruleSummary, stepFor, workflowInterviewRounds, workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
+import { ruleSummary, stageCell, stepFor, workflowInterviewRounds, workflowStages } from '@/backend/lib/candidates/pipeline-workflow';
 import PositionForm, { type PositionSeed } from './PositionForm';
 import RecordForm from './RecordForm';
 import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
@@ -219,10 +219,10 @@ const pipelineCollision: CollisionDetection = args => {
     return hits.length ? hits : rectIntersection(args);
 };
 
-function PipelineDropZone({ stage, side = false, children }: { stage: StageDef; side?: boolean; children: React.ReactNode }) {
-    const { setNodeRef, isOver } = useDroppable({ id: stage.key, disabled: stage.hidden || stage.unlisted, data: { stage } });
+function PipelineDropZone({ stage, side = false, allowed, children }: { allowed?: boolean; stage: StageDef; side?: boolean; children: React.ReactNode }) {
+    const { setNodeRef, isOver } = useDroppable({ id: stage.key, disabled: allowed === false || stage.hidden || stage.unlisted, data: { stage } });
     const Element = side ? 'section' : 'div';
-    return <Element ref={setNodeRef} role={side ? undefined : 'group'} aria-label={stage.name}
+    return <Element style={allowed === true ? {outline:'2px solid var(--primary)'} : undefined} ref={setNodeRef} role={side ? undefined : 'group'} aria-label={stage.name}
         className={side ? `rounded-xl border border-dashed border-border bg-surface px-3 py-2.5 transition-shadow ${isOver ? 'ring-2 ring-inset ring-primary' : ''}`
             : `rounded-lg border-[1.5px] border-dashed px-1.5 py-1.5 transition-colors ${isOver ? 'border-primary bg-primary/[.06]' : 'border-transparent'}`}>
         {children}
@@ -366,6 +366,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const move = async (member: PositionMember, stageKey: Stage, remark: string | null = null) => {
         const stage = findStage(stageList?.stages ?? [], stageKey);
         if (!stage || stage.hidden || stageKey === member.stage || !position || busy) return;
+        if (!connectedMove(stageList?.stages ?? [], member.stage, stageKey)) { notify('Choose a connected stage.', 'info'); return; }
         if (!canManuallyMoveStage(member.stage, stageKey)) {
             notify(STAGE_MOVE_HINTS[stageKey] ?? `Complete the previous step before moving to ${stage.name}.`, 'info');
             setMemberAttempt(n => n + 1);
@@ -573,13 +574,15 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                             }}>
                             {/* Owner 2026-11-19: one column per round, scrolling sideways; each status is an area to drop on */}
                             <div className="-mx-1 overflow-x-auto px-1 pb-2" aria-label="Pipeline board (scrolls sideways)">
-                                <div className="flex min-w-min items-start gap-x-3">
+                                <div className={applied?.steps.some(s => s.cell) ? "grid min-w-min items-start gap-3" : "flex min-w-min items-start gap-x-3"}>
                                     {columns.map(column => {
+                                        const index = applied?.steps.findIndex(s => s.name === column.name) ?? -1;
+                                        const cell = applied && index >= 0 && applied.steps.some(s => s.cell) ? stageCell(applied.steps,index) : null;
                                         const active = column.stages.filter(st => st.kind !== 'rejected').reduce((n, st) => n + inStage(st.key).length, 0);
                                         const rejected = column.stages.filter(st => st.kind === 'rejected').reduce((n, st) => n + inStage(st.key).length, 0);
                                         const tone = (column.stages.find(st => st.kind !== 'rejected') ?? column.stages[0])?.tone ?? 'grey';
                                         return (
-                                            <section key={column.name} aria-label={column.name} className={`${WELL} flex w-[280px] shrink-0 flex-col gap-y-2.5 rounded-2xl px-2.5 py-2.5 ring-1 ring-inset ring-border-subtle`}>
+                                            <section key={column.name} style={cell ? {gridColumn: cell.x+1, gridRow: cell.y+1} : undefined} aria-label={column.name} className={`${WELL} flex w-[280px] shrink-0 flex-col gap-y-2.5 rounded-2xl px-2.5 py-2.5 ring-1 ring-inset ring-border-subtle`}>
                                                 {/* Owner 2026-11-25, to the reference board: the round as a pill in its own colour (its first stage's), the count beside it. */}
                                                 <header className="flex items-center gap-x-2 px-1 pb-0.5 pt-1">
                                                     <span title={column.name} className={`inline-flex h-7 min-w-0 items-center gap-x-1.5 rounded-full pl-2 pr-3 font-display text-sm font-semibold ${TONE_CHIP[tone]}`}>
@@ -595,7 +598,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                     const open = !folds || !!expanded[st.key];
                                                     const shown = folds || expanded[`more:${st.key}`] ? items : items.slice(0, ZONE_SHOWN);
                                                     return (
-                                                        <PipelineDropZone key={st.key} stage={st}>
+                                                        <PipelineDropZone key={st.key} stage={st} allowed={dragging && stageOf(dragging).routeKeys ? connectedMove(listed,dragging.stage,st.key) && canManuallyMoveStage(dragging.stage,st.key) : undefined}>
                                                             {folds ? (
                                                                 <button type="button" onClick={() => items.length && setExpanded(e => ({ ...e, [st.key]: !e[st.key] }))} disabled={!items.length} aria-expanded={open}
                                                                     className="flex w-full items-center gap-x-2 rounded-md px-1 py-0.5 text-left disabled:cursor-default">
@@ -681,7 +684,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                                                 <td className="max-w-[260px] truncate px-3 py-2 text-text-secondary">{r ? [r.currentDesignation, r.currentOrganization, r.location].filter(Boolean).join(' · ') : ''}</td>
                                                 <td className="px-3 py-2">
                                                     <select aria-label={`Stage of ${r?.fullName ?? 'candidate'}`} value={m.stage} disabled={busy} onChange={e => void move(m, e.target.value)} className="h-8 max-w-[240px] cursor-pointer rounded-lg border border-border bg-surface px-1.5 text-sm font-semibold text-text-primary outline-none focus:border-primary disabled:opacity-60">
-                                                        <StageOptions groups={groups.map(g => ({ ...g, stages: g.stages.filter(s => s.key === m.stage || canManuallyMoveStage(m.stage, s.key)) })).filter(g => g.stages.length)} current={stageOf(m)} />
+                                                        <StageOptions groups={groups.map(g => ({ ...g, stages: g.stages.filter(s => s.key === m.stage || (connectedMove(listed,m.stage,s.key) && canManuallyMoveStage(m.stage, s.key))) })).filter(g => g.stages.length)} current={stageOf(m)} />
                                                     </select>
                                                 </td>
                                                 <td className="px-3 py-2">{m.score ? <ScoreTag score={m.score} /> : <span className="text-text-tertiary">—</span>}</td>

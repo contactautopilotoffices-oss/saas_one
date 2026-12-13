@@ -522,6 +522,23 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       await screen.getByRole('alert').getByText('Test pipeline failure').waitFor();
       await screen.getByRole('button',{name:'Retry pipeline'}).click();
      }
+     await screen.getByRole('button',{name:'Configure',exact:true}).click();
+     const editor=page.getByRole('dialog',{name:'Configure pipeline'});
+     await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).click();
+     const grip=editor.getByRole('button',{name:'Move Interview (arrow keys)',exact:true});
+     await grip.focus();
+     await grip.press('ArrowDown');
+     const sourcePort=editor.getByRole('button',{name:'Connect from Screening',exact:true});
+     const destination=editor.locator('[data-workflow-node="interview"]');
+     await sourcePort.click();
+     await destination.getByRole('button',{name:/^Interview/}).click();
+     await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).waitFor();
+     if(width===1440){
+      await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).click();
+      await sourcePort.dragTo(destination);
+      await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).waitFor();
+     }
+     await editor.getByRole('button',{name:'Cancel',exact:true}).click();
      assert.equal(await screen.getByRole('button',{name:'Add candidates'}).count(),0);
      await screen.getByRole('button',{name:'Search the database for this JD'}).waitFor();
      await screen.getByRole('button',{name:'CTC calculator'}).click();

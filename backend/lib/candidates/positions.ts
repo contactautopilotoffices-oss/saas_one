@@ -25,6 +25,7 @@ import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
 import { screeningNoteMissing } from "./screening-review";
+import { connectedMove } from "./stage-list";
 import { positionFunnels, positionStageList } from "./pipeline-workflow-store";
 import { loadRecruitmentConfig } from "./requisitions";
 import { workingDaysBetween } from "./workdays";
@@ -514,6 +515,7 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
   const stage = target.key;
   const remark = cleanRemark(remarkInput);
   const before = await getMember(client, orgId, positionId, memberId);
+  if (!connectedMove(stages, before.stage as string, stage)) throw new CandidateActionError(409, "Choose a connected stage in this position workflow.");
   if (expectedStage !== undefined && before.stage !== expectedStage) throw new CandidateActionError(409, "The candidate's stage changed. Refresh before reviewing.");
   if (target.hidden && before.stage !== stage) throw new CandidateActionError(400, `"${target.name}" is hidden in Configurations, so nobody can be moved there.`);
   if (target.needsRemark && !remark && before.stage !== stage) throw new CandidateActionError(400, `Say what "${target.name}" means for this candidate: a remark is required.`);

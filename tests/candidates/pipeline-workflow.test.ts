@@ -15,6 +15,7 @@ it('applies a reusable position workflow, records reviewed results, preserves re
   try{
     await db.exec('do $$ begin create role service_role; exception when duplicate_object then null; end $$;');
     await db.exec(readFileSync('supabase/migrations/20261210000001_recruitment_pipeline_workflows.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261213000003_position_stage_connections.sql','utf8'));
     await db.query('insert into organizations(id) values($1)',[org]);
     await db.query('insert into auth.users(id) values($1)',[by]);
     await db.query("insert into users(id,full_name) values($1,'HR') on conflict(id) do nothing",[by]);
@@ -57,5 +58,20 @@ it('applies a reusable position workflow, records reviewed results, preserves re
     assert.equal((await listMembers(client,org,a.id))[0].stage,'l2_pending');
     await assert.rejects(apply(a.id,null,v1.id),/changed/);
     await apply(a.id,null,v3.id);assert.equal((await workflowBoard(client,org,a.id)).applied,null);
+    const branches = steps.map(s => s.id === 'screening_pending' ? {...s,next:['l1_pending','l2_pending'],cell:{x:1,y:0}} :
+      s.id === 'l1_pending' ? {...s,activities:[{id:randomUUID(),name:'L1 review',type:'Review' as const}]} : s);
+    const branched = await save(v3.id,branches);
+    const sibling = await save(v1.id,branches);
+    assert.ok(sibling.revision > branched.revision);
+    assert.equal((await workflowBoard(client,org,b.id)).applied?.id,v1.id);
+    await apply(a.id,branched.id,null);
+    await move('screening_pending');
+    await assert.rejects(move('final_select'),/connected stage/);
+    await assert.rejects(db.query('update candidate_position_members set stage=$1 where id=$2',['final_select',m.id]),/connected stage/);
+    await move('l1_pending');
+    await move('screening_pending');
+    await move('l2_pending');
+    assert.deepEqual(stepFor((await workflowBoard(client,org,a.id)).applied!.steps,'screening_pending')?.cell,{x:1,y:0});
+
   } finally{await db.close()}
 });

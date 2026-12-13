@@ -64,7 +64,15 @@ export async function changeWorkflow(client:SupabaseClient,org:string,pos:string
       const prior=base?.steps.find(s=>s.id===step.id)?.activities.find(t=>t.id===a.id);
       return prior?.name===a.name && prior.type===a.type ? a : {...a,id:randomUUID()};
     })}));
-    const {data,error}=await client.from(table).insert({organization_id:org,name:base?.name??action.name,steps,created_by:by,...(base?{family:base.family,revision:base.revision+1}:{})}).select(columns).single();
+    // Two positions can still be using different revisions of the same family.
+    let revision = 1;
+    if (base) {
+      const latest = await client.from(table).select('revision').eq('organization_id', org)
+        .eq('family', base.family).order('revision', {ascending:false}).limit(1).single();
+      if (latest.error) fail(latest.error);
+      revision = latest.data.revision + 1;
+    }
+    const {data,error}=await client.from(table).insert({organization_id:org,name:base?.name??action.name,steps,created_by:by,...(base?{family:base.family,revision}:{})}).select(columns).single();
     if(error)fail(error);
     return {template:data as Template};
   }

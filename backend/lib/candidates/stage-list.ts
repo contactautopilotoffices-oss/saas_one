@@ -44,6 +44,8 @@ export type Stage = string;
 export const STAGE_KEY = /^[a-z0-9_]{1,40}$/;
 
 export interface StageDef {
+  routeKeys?: string[];
+  groupId?: string;
   key: Stage;
   name: string;
   /** The board column (round) it sits under; null for an out-of-the-flow stage. */
@@ -204,6 +206,7 @@ export function reasonNeeded(stages: readonly StageDef[], from: Stage, to: Stage
   const target = findStage(stages, to);
   if (!target) return null;
   if (target.kind === "rejected" || target.kind === "out") return "reject";
+  if (findStage(stages, from)?.routeKeys?.includes(to)) return null;
   const a = columnIndexOf(stages, from);
   const b = columnIndexOf(stages, to);
   return a >= 0 && b >= 0 && b < a ? "back" : null;
@@ -213,6 +216,28 @@ export function reasonNeeded(stages: readonly StageDef[], from: Stage, to: Stage
 export const withReason = (reason: string, note: string) => (note.trim() ? `${reason} — ${note.trim()}` : reason);
 
 /** "Next round": the first stage of the next column. */
+export function connectedMove(stages: readonly StageDef[], from: string, to: string) {
+  const source = findStage(stages, from), target = findStage(stages, to);
+  return !source?.routeKeys || !target || source.kind !== 'progress' || target.kind === 'out' ||
+    source.groupId === target.groupId || (target.kind !== 'rejected' && source.routeKeys.includes(to));
+}
+
+export function nextChoices(stages: readonly StageDef[], key: string) {
+  const source = findStage(stages, key);
+  const explicit = source?.routeKeys;
+  const linear = nextRoundStage(stages, key);
+  const candidates = explicit ? explicit.map(id => findStage(stages, id)) : [linear,
+    ...(['screening_pending','screening'].includes(key) ? [findStage(stages,'l2_pending')] : [])];
+  const columns = new Set<string>();
+  return candidates.filter((s): s is StageDef => {
+    if (!s || s.hidden || s.kind !== 'progress' || !canManuallyMoveStage(key, s.key)) return false;
+    const column = s.groupId ?? s.column ?? s.key;
+    if (columns.has(column)) return false;
+    columns.add(column);
+    return true;
+  });
+}
+
 export function nextRoundStage(stages: readonly StageDef[], key: Stage): StageDef | null {
   const columns = boardColumns(stages);
   const at = columnIndexOf(stages, key);

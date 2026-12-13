@@ -43,7 +43,7 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                     review = { ...saved, at: '2026-11-29T09:00:00Z', byName: 'Recruiter', memberId: 'member' };
                     return route.fulfill({ json: { result: { status: 'reviewed' } } });
                 }
-                return route.fulfill({ json: { questions: [{id: 'city', label: 'City'}], views: [{ memberId: 'member', stage, open: true, screeningStage: 'screening_pending', nextStage: {key: 'l1_pending', name: 'Hiring Manager'}, checklist: items, version, positionId: 'position', positionTitle: 'Engineer', review,
+                return route.fulfill({ json: { questions: [{id: 'city', label: 'City'}], views: [{ memberId: 'member', stage, open: true, screeningStage: 'screening_pending', nextStages: [{key: 'l1_pending', name: 'Hiring Manager'},{key:'l2_pending',name:'Assignment'}], checklist: items, version, positionId: 'position', positionTitle: 'Engineer', review,
                     screening: { id: 'screening', status: 'answered', answers: {}, answeredAt: '2026-11-29T08:00:00Z' } }] } });
             });
             await page.goto(`http://127.0.0.1:${server.address().port}`);
@@ -67,9 +67,10 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.getByRole('button', {name: 'Add question'}).click();
             await page.getByLabel('Question text').last().fill('Availability');
             await page.getByRole('button', {name: 'Delete Availability'}).click();
-            await page.getByRole('button', {name: 'Complete call and move to Hiring Manager'}).click();
+            await page.getByLabel('After screening').selectOption(width === 390 ? 'l2_pending' : 'l1_pending');
+            await page.getByRole('button', {name: /Complete call and move to/}).click();
             await page.getByText('Mumbai', {exact: true}).waitFor();
-            assert.equal(stage, 'l1_pending');
+            assert.equal(stage, width === 390 ? 'l2_pending' : 'l1_pending');
             assert.deepEqual(items, [{id:'city', label:'City', asked:true, answer:'Mumbai'}]);
             await page.close();
         }

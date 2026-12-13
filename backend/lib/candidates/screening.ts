@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { positionStageList } from "./pipeline-workflow-store";
-import { canManuallyMoveStage, nextRoundStage } from "./stage-list";
+import { connectedMove, nextChoices } from "./stage-list";
 import { candidateFlowMessage } from "./flow-message";
 import { defaultFlowDeps,type FlowDeps } from "./hiring";
 /**
@@ -197,7 +197,7 @@ export async function organisationsWithScreenings(client: SupabaseClient): Promi
 export type ScreeningStatus = "sending" | "sent" | "failed" | "answered" | "no_response";
 export interface ChecklistItem { id: string; label: string; asked: boolean; answer: string }
 export interface ScreeningView {
-  memberId: string; checklist: ChecklistItem[] | null; version: number; completedAt: string | null; screeningStage: string | null; startNeedsRemark: boolean; nextStage: {key:string; name:string; needsRemark: boolean} | null; open: boolean;
+  memberId: string; checklist: ChecklistItem[] | null; version: number; completedAt: string | null; screeningStage: string | null; startNeedsRemark: boolean; nextStages: {key:string; name:string; needsRemark: boolean}[]; open: boolean;
   review?: ScreeningReview | null;
   positionId: string; positionTitle: string; location: string | null; stage: string | null; jd: string | null;
   /** Owner 2026-11-25: the questions for this position (its own after the standard ones, when it has any). */
@@ -229,12 +229,12 @@ export async function screeningViews(client: SupabaseClient, orgId: string, cand
     const m = ms.find(member => member.position_id === p.id)!;
     const { stages } = await positionStageList(client, orgId, p.id);
     const screeningStage = [settings.screening.stageKey, "screening_pending", "screening"].find(key => stages.some(stage => stage.key === key && !stage.hidden && stage.kind === "progress")) ?? null;
-    const next = screeningStage ? nextRoundStage(stages, screeningStage) : null;
+    const choices = screeningStage ? nextChoices(stages, screeningStage) : [];
     return {
       positionId: p.id, positionTitle: p.title, location: p.location, stage: m.stage, memberId: m.id,
       checklist: m.screening_checklist, version: m.screening_version, completedAt: iso(m.screening_completed_at),
-      open: p.status === "open", screeningStage, startNeedsRemark: !!stages.find(s => s.key === screeningStage)?.needsRemark,
-      nextStage: next?.kind === "progress" && screeningStage && canManuallyMoveStage(screeningStage, next.key) ? {key: next.key, name: next.name, needsRemark: next.needsRemark} : null,
+      open: p.status === "open", screeningStage: screeningStage && m.stage === "sourced" && !connectedMove(stages, m.stage, screeningStage) ? null : screeningStage, startNeedsRemark: !!stages.find(s => s.key === screeningStage)?.needsRemark,
+      nextStages: choices.map(s => ({key: s.key, name: s.column ?? s.name, needsRemark: s.needsRemark})),
       review: reviews.get(m.id) ?? null,
       jd: [p.summary, p.jd_text].filter((x): x is string => Boolean(x && x.trim())).join("\n\n").slice(0, 20_000) || null,
       // Owner 2026-11-25: this position's questions (its own after the standard ones, when it has any).
