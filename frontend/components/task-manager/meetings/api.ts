@@ -29,7 +29,7 @@ export interface VoiceSummary { state: 'pending' | 'done' | 'skipped'; reason: s
 export interface ExternalContact { name: string; phone?: string | null; email?: string | null }
 
 export interface MeetingDetail {
-    id: string; title: string; meetingDate: string; status: MeetingStatus; error: string | null; confidential: boolean;
+    id: string; title: string; agenda: string | null; meetingDate: string; status: MeetingStatus; error: string | null; confidential: boolean;
     durationSeconds: number | null; mine: boolean; createdAt: string;
     attendees: Array<{ id: string; name: string }>; extraNames: string[];
     transcript: TranscriptLine[];
@@ -59,6 +59,8 @@ export interface MeetingTask {
     sentAs: string | null;
     /** LiveVoice ID: who asked for it, when voices were recognised */
     askedByUserId?: string | null; askedByName?: string | null;
+    /** A same-title task is already open for at least one selected owner; check before sending. */
+    possibleDuplicate?: boolean;
 }
 
 /** Owner 2026-10-29: who the tasks are sent from */
@@ -93,8 +95,9 @@ export async function call<T = Record<string, unknown>>(url: string, body?: Reco
 
 /** Owner 2026-10-29: which dashboard the Meeting Assistant is in — each has its own meetings */
 export type MeetingSpace = 'tech' | 'hr' | 'admin' | 'procurement' | 'design' | 'operations';
-export const meetingsUrl = (space: MeetingSpace) => `/api/task-manager/meetings?space=${space}`;
+export const meetingsUrl = (space: MeetingSpace, cursor?: string | null) => `/api/task-manager/meetings?space=${space}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
 export const meetingUrl = (id: string, space: MeetingSpace) => `/api/task-manager/meetings/${encodeURIComponent(id)}?space=${space}`;
+export const meetingsAskUrl = (space: MeetingSpace) => `/api/task-manager/meetings/ask?space=${space}`;
 
 export function clock(seconds: number | null | undefined): string {
     const s = Math.max(0, Math.floor(seconds ?? 0));

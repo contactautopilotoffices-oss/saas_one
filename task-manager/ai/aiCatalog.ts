@@ -47,7 +47,9 @@ export type AiJob =
     // Owner 2026-11-30: ECHO, the Recruitment assistant (backend/lib/candidates/assistant.ts): picking the tool, then interview questions
     | 'candidate_assistant_route' | 'candidate_assistant_answer'
     // 2026-12-01: ABM tracker writing help (app/api/crm/abm/assist/route.ts): the campaign brief and icebreaker suggestions
-    | 'abm_assist';
+    | 'abm_assist'
+    // Owner 2026-12-11: Meeting Assistant extraction (summary + tasks from transcript)
+    | 'meeting_extract' | 'meeting_ask';
 
 export type Capability = 'chat' | 'vision' | 'speech';
 export type Provider = 'anthropic' | 'engy' | 'groq' | 'gemini' | 'groq_speech' | 'openai' | 'sarvam';
@@ -209,6 +211,9 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'coaching_feedback', label: 'Call coaching feedback', hint: 'Scores a recorded sales call and writes the coaching notes', group: 'CRM', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
     // 2026-12-01: only when a CRM admin presses "Write it for me" or "Suggest icebreakers" on the ABM tracker. A person reads and picks; nothing is sent by this job.
     { key: 'abm_assist', label: 'ABM writing help', hint: 'Turns an ABM campaign prompt into an ICP (company size, seniority, industries, location, exclusions), drafts the brief and suggests icebreakers. A person edits the result and another approves it; this job sends nothing', group: 'CRM', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-haiku-5-5'], single: true },
+    // Owner 2026-12-11: Meeting Assistant extraction (summary + tasks from transcript)
+    { key: 'meeting_extract', label: 'Meeting notes + tasks', hint: 'Reads the full meeting transcript and writes the summary, notes, decisions, open questions and draft tasks. One call per meeting; a person reviews and sends each task', group: 'Other', needs: 'chat', providers: ['anthropic', 'groq'], defaults: ['anthropic:claude-sonnet-5-5', 'groq:openai/gpt-oss-120b'] },
+    { key: 'meeting_ask', label: 'Ask your meetings', hint: 'Answers a question from accessible meeting transcript excerpts and returns the cited transcript locations', group: 'Other', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-sonnet-5-5'], single: true },
     { key: 'mailbox_digest', label: 'Purchase mailbox digest', hint: 'Sorts purchase mailbox threads for the daily digest (only when the digest\'s AI step is switched on)', group: 'Procurement', needs: 'chat', providers: ['openai'], defaults: ['openai:gpt-5.6-terra'], single: true, defaultEnv: 'MAILBOX_DIGEST_MODEL', defaultPrefix: 'openai:' },
     { key: 'satej_fast', label: 'Satej: quick steps', hint: 'Procurement assistant: the short, frequent steps (reading replies, small decisions)', group: 'Procurement', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'SATEJ_MODEL_FAST' },
     // `defaults` is empty on purpose: with nothing saved these two use the shared model (COUNCIL_MODEL), which is only known at run time.

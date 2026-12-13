@@ -27,6 +27,7 @@ export default function NewMeeting({ space, people, kind, onStarted, onOnlineCre
 }) {
     const today = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
     const [title, setTitle] = useState(`Meeting – ${today}`);
+    const [agenda, setAgenda] = useState('');
     const [selected, setSelected] = useState<Set<string>>(new Set());
     const [extra, setExtra] = useState<string[]>([]);
     const [extraContacts, setExtraContacts] = useState<ExternalContact[]>([]);
@@ -50,7 +51,7 @@ export default function NewMeeting({ space, people, kind, onStarted, onOnlineCre
         if (busy) return;
         setError(null);
         setBusy(file ? 'upload' : 'record');
-        const r = await call<{ id: string }>(meetingsUrl(space), { title, attendeeIds: [...selected], extraNames: extra, confidential, findTasks });
+        const r = await call<{ id: string }>(meetingsUrl(space), { title, agenda: agenda.trim() || undefined, attendeeIds: [...selected], extraNames: extra, confidential, findTasks });
         setBusy(null);
         if (!r.ok) { setError(r.error); return; }
         onStarted(r.id, title.trim(), file);
@@ -67,7 +68,7 @@ export default function NewMeeting({ space, people, kind, onStarted, onOnlineCre
             scheduledFor = t.toISOString();
         }
         setBusy('online');
-        const r = await call<{ id: string }>(meetingsUrl(space), { title, attendeeIds: [...selected], extraNames: extra, extraContacts, confidential, kind: 'online', scheduledFor, findTasks });
+        const r = await call<{ id: string }>(meetingsUrl(space), { title, agenda: agenda.trim() || undefined, attendeeIds: [...selected], extraNames: extra, extraContacts, confidential, kind: 'online', scheduledFor, findTasks });
         setBusy(null);
         if (!r.ok) { setError(r.error); return; }
         onOnlineCreated(r.id);
@@ -90,6 +91,14 @@ export default function NewMeeting({ space, people, kind, onStarted, onOnlineCre
                 <span className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Meeting name</span>
                 <input value={title} onChange={e => setTitle(e.target.value)} maxLength={150}
                     className="mt-1.5 w-full rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </label>
+
+            <label className="block">
+                <span className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Agenda <span className="font-semibold normal-case tracking-normal">(optional)</span></span>
+                <textarea value={agenda} onChange={e => setAgenda(e.target.value)} maxLength={4000} rows={3}
+                    placeholder="Add discussion topics, one per line"
+                    className="mt-1.5 w-full resize-y rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+                <span className="mt-1 block text-xs text-zinc-500">If provided, it helps organize the notes. You can leave this blank.</span>
             </label>
 
             {kind === 'online' && (

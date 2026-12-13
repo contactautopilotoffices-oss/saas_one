@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { Check, CheckSquare, ChevronRight, Download, FileText, Loader2, Lock, Mic, Pencil, Square, Users, Video, X } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, CheckSquare, ChevronRight, Download, FileText, Loader2, Lock, Mic, Pencil, RefreshCw, SlidersHorizontal, Sparkles, Square, Users, Video, X } from 'lucide-react';
+import AskMeetings from './AskMeetings';
 import MeetingRecorder from './MeetingRecorder';
 import MeetingReview from './MeetingReview';
 import NewMeeting from './NewMeeting';
@@ -23,7 +24,8 @@ type View =
     | { kind: 'list' }
     | { kind: 'new'; meeting: 'room' | 'online' }
     | { kind: 'record'; id: string; title: string; file: File | null }
-    | { kind: 'review'; id: string };
+    | { kind: 'review'; id: string; initialTimestamp?: number }
+    | { kind: 'ask'; meeting: { id: string; title: string } | null; prompt?: string };
 
 const STATUS_STYLE: Record<string, string> = {
     // Owner 2026-11-18: online meetings before and during the call
@@ -31,7 +33,11 @@ const STATUS_STYLE: Record<string, string> = {
     live: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
     recording: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
     ready: 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300',
-    failed: 'bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300',
+    uploaded: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+    transcribing: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+    identifying: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+    extracting: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
+    failed: 'border border-red-300 bg-white text-red-700 dark:border-red-800 dark:bg-zinc-900 dark:text-red-300',
 };
 /** The server takes at most this many meetings per bulk download */
 const BULK_MAX = 50;
@@ -49,6 +55,44 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
     const [withTranscript, setWithTranscript] = useState(false);
     const [exporting, setExporting] = useState<'pdf' | 'word' | null>(null);
     const [flash, setFlash] = useState<string | null>(null);
+    const [nextCursor, setNextCursor] = useState<string | null>(null);
+    const [hasMore, setHasMore] = useState(false);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
+    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [search, setSearch] = useState('');
+    const [statusFilter, setStatusFilter] = useState('');
+    const [fromDate, setFromDate] = useState('');
+    const [toDate, setToDate] = useState('');
+    const loadMoreRef = useRef<HTMLDivElement>(null);
+    const requesting = useRef(false);
+    const requestGeneration = useRef(0);
+    const touchStartY = useRef<number | null>(null);
+
+    const cancelPageRequests = useCallback(() => {
+        requestGeneration.current++;
+        requesting.current = false;
+    }, []);
+
+    const loadPage = useCallback(async (cursor?: string | null, append = false) => {
+        if (requesting.current || (append && !cursor)) return;
+        requesting.current = true;
+        const requestId = ++requestGeneration.current;
+        if (append) setLoadingMore(true); else setRefreshing(true);
+        const r = await call<{ meetings: MeetingListItem[]; people?: MeetingPerson[]; hasMore: boolean; nextCursor: string | null }>(meetingsUrl(space, cursor));
+        if (requestId !== requestGeneration.current) return;
+        requesting.current = false;
+        setLoadingMore(false);
+        setRefreshing(false);
+        if (!r.ok) { setError(r.error); setMeetings(m => m ?? []); return; }
+        setError(null);
+        setMeetings(current => append
+            ? [...(current ?? []), ...r.meetings.filter(item => !(current ?? []).some(existing => existing.id === item.id))]
+            : r.meetings);
+        if (r.people) setPeople(r.people);
+        setNextCursor(r.nextCursor);
+        setHasMore(r.hasMore);
+    }, [space]);
 
     /** Same "rename" action as inside a meeting; the list is updated in place on success */
     const saveName = async () => {
@@ -65,19 +109,35 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
     // (Re)load whenever the list is shown again, e.g. after coming back from a meeting
     useEffect(() => {
         if (view.kind !== 'list') return;
-        let live = true;
-        void call<{ meetings: MeetingListItem[]; people: MeetingPerson[] }>(meetingsUrl(space)).then(r => {
-            if (!live) return;
-            if (!r.ok) { setError(r.error); setMeetings(m => m ?? []); return; }
-            setError(null);
-            setMeetings(r.meetings);
-            setPeople(r.people);
-        });
-        return () => { live = false; };
-    }, [view.kind, space]);
+        setMeetings(null);
+        setNextCursor(null);
+        setHasMore(false);
+        setLoadingMore(false);
+        requesting.current = false;
+        void loadPage();
+        return cancelPageRequests;
+    }, [view.kind, space, loadPage, cancelPageRequests]);
 
     const ready = useMemo(() => (meetings ?? []).filter(m => m.status === 'ready'), [meetings]);
+    const filteredMeetings = useMemo(() => (meetings ?? []).filter(m => {
+        const normalizedSearch = search.trim().toLocaleLowerCase();
+        const meetingDate = m.status === 'scheduled' && m.scheduledFor ? m.scheduledFor.slice(0, 10) : m.meetingDate;
+        return (!normalizedSearch || m.title.toLocaleLowerCase().includes(normalizedSearch))
+            && (!statusFilter || m.status === statusFilter)
+            && (!fromDate || meetingDate >= fromDate)
+            && (!toDate || meetingDate <= toDate);
+    }), [meetings, search, statusFilter, fromDate, toDate]);
+    const activeFilters = Number(!!search.trim()) + Number(!!statusFilter) + Number(!!fromDate || !!toDate);
     const togglePick = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else if (n.size < BULK_MAX) n.add(id); return n; });
+
+    useEffect(() => {
+        if (!hasMore || !nextCursor || !loadMoreRef.current) return;
+        const observer = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) void loadPage(nextCursor, true);
+        }, { rootMargin: '240px' });
+        observer.observe(loadMoreRef.current);
+        return () => observer.disconnect();
+    }, [hasMore, nextCursor, loadPage]);
 
     /** Owner 2026-11-13: the ticked meetings' notes as one file. One call brings everything; the file is made on the phone. */
     const downloadPicked = async (kind: 'pdf' | 'word') => {
@@ -107,18 +167,37 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
         return <MeetingRecorder space={space} meetingId={view.id} title={view.title} file={view.file} people={people} onDone={() => setView({ kind: 'review', id: view.id })} onBack={() => setView({ kind: 'review', id: view.id })} onDiscarded={() => setView({ kind: 'list' })} />;
     }
     if (view.kind === 'review') {
-        return <MeetingReview space={space} meetingId={view.id} people={people} onBack={() => setView({ kind: 'list' })} onContinueRecording={(id, title) => setView({ kind: 'record', id, title, file: null })} />;
+        return <MeetingReview space={space} meetingId={view.id} people={people} initialTranscriptSecond={view.initialTimestamp} onBack={() => setView({ kind: 'list' })} onContinueRecording={(id, title) => setView({ kind: 'record', id, title, file: null })} />;
+    }
+    if (view.kind === 'ask') {
+        return <AskMeetings space={space} initialMeeting={view.meeting} initialPrompt={view.prompt} onBack={() => setView({ kind: 'list' })}
+            onOpenMeeting={(id, seconds) => setView({ kind: 'review', id, initialTimestamp: seconds })} />;
     }
 
     const selecting = picked !== null;
     return (
-        <div className="mx-auto max-w-4xl space-y-5">
+        <div className="mx-auto max-w-4xl space-y-5"
+            onTouchStart={e => { touchStartY.current = window.scrollY <= 0 ? e.touches[0]?.clientY ?? null : null; }}
+            onTouchEnd={e => {
+                const start = touchStartY.current;
+                touchStartY.current = null;
+                if (start !== null && window.scrollY <= 0 && (e.changedTouches[0]?.clientY ?? start) - start > 80) void loadPage();
+            }}>
             <div className="flex flex-wrap items-end justify-between gap-3">
                 <div>
                     <h2 className="text-xl font-black text-zinc-900 dark:text-zinc-100">Meeting Assistant</h2>
                     <p className="text-sm text-zinc-500">Record a meeting on this phone, or hold it online with a video link. You get the notes and a task list to send.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setFiltersOpen(true)} aria-expanded={filtersOpen}
+                        className="flex items-center gap-2 rounded-2xl border border-zinc-300 px-3 py-3 text-sm font-bold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                        <SlidersHorizontal className="h-4 w-4" /> Filter{activeFilters ? ` (${activeFilters})` : ''}
+                    </button>
+                    <button type="button" onClick={() => void loadPage()} disabled={refreshing}
+                        className="flex items-center gap-2 rounded-2xl border border-zinc-300 px-3 py-3 text-sm font-bold text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                        aria-label="Refresh meetings">
+                        <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} /> <span className="sr-only sm:not-sr-only">Refresh</span>
+                    </button>
                     {ready.length > 0 && (
                         <button type="button" onClick={() => { setPicked(selecting ? null : new Set()); setFlash(null); }}
                             className={`flex items-center gap-2 rounded-2xl border px-4 py-3 text-sm font-bold ${selecting
@@ -138,8 +217,65 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
                 </div>
             </div>
 
+            <section className="flex flex-col gap-4 rounded-3xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-900 dark:bg-indigo-950/25 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                <div className="flex min-w-0 items-start gap-3">
+                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm dark:bg-zinc-900 dark:text-indigo-300"><Sparkles className="h-5 w-5" /></div>
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-indigo-300">Meeting intelligence</p>
+                        <h3 className="mt-1 text-base font-black text-zinc-900 dark:text-zinc-100">Ask your meetings, not your memory.</h3>
+                        <p className="mt-1 max-w-xl text-xs leading-5 text-zinc-600 dark:text-zinc-400">Find decisions and discussions across meetings you can access, with links to the transcript evidence.</p>
+                        <div className="mt-3 flex flex-wrap gap-2">
+                            {['What decisions were made about the launch?', 'What action items are still open?'].map(prompt => (
+                                <button key={prompt} type="button" onClick={() => setView({ kind: 'ask', meeting: null, prompt })}
+                                    className="rounded-full border border-indigo-200 bg-white/80 px-3 py-1.5 text-[11px] font-bold text-indigo-800 hover:bg-white dark:border-indigo-800 dark:bg-zinc-900 dark:text-indigo-200 dark:hover:bg-zinc-800">
+                                    {prompt}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+                <button type="button" onClick={() => setView({ kind: 'ask', meeting: null })}
+                    className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white shadow-sm hover:bg-indigo-700">
+                    Ask your meetings <ChevronRight className="h-4 w-4" />
+                </button>
+            </section>
+
             {/* Owner 2026-11-13: audio a previous page left on this phone goes up from here */}
             <PendingUploads space={space} onOpen={id => setView({ kind: 'review', id })} />
+
+            {filtersOpen && (
+                <div className="fixed inset-0 z-50 flex items-end bg-black/40 sm:items-center sm:justify-center" onClick={() => setFiltersOpen(false)}>
+                    <section role="dialog" aria-modal="true" aria-labelledby="meeting-filters-title"
+                        onClick={e => e.stopPropagation()} onKeyDown={e => { if (e.key === 'Escape') setFiltersOpen(false); }}
+                        className="w-full space-y-4 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl dark:bg-zinc-900 sm:max-w-md sm:rounded-3xl">
+                        <div className="flex items-center justify-between">
+                            <h3 id="meeting-filters-title" className="text-lg font-black text-zinc-900 dark:text-zinc-100">Find meetings</h3>
+                            <button type="button" onClick={() => setFiltersOpen(false)} aria-label="Close filters" className="rounded-full p-2 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"><X className="h-5 w-5" /></button>
+                        </div>
+                        <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-300">
+                            Search loaded meetings
+                            <input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder="Meeting name" className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 outline-none focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+                        </label>
+                        <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-300">
+                            Status
+                            <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
+                                <option value="">All statuses</option>
+                                {Object.entries(STATUS_LABEL).filter(([status]) => status !== 'discarded').map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+                            </select>
+                        </label>
+                        <div className="grid grid-cols-2 gap-3">
+                            <label className="text-xs font-bold text-zinc-600 dark:text-zinc-300">From<input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" /></label>
+                            <label className="text-xs font-bold text-zinc-600 dark:text-zinc-300">To<input type="date" value={toDate} onChange={e => setToDate(e.target.value)} className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" /></label>
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                            <button type="button" onClick={() => { setSearch(''); setStatusFilter(''); setFromDate(''); setToDate(''); }}
+                                className="flex-1 rounded-xl border border-zinc-300 px-4 py-3 text-sm font-bold text-zinc-700 dark:border-zinc-700 dark:text-zinc-200">Clear</button>
+                            <button type="button" onClick={() => setFiltersOpen(false)} className="flex-1 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white">Show meetings</button>
+                        </div>
+                        <p className="text-[11px] text-zinc-500">Filters search the meetings loaded so far. Scroll down to load older meetings.</p>
+                    </section>
+                </div>
+            )}
 
             {error && <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{error}</p>}
             {flash && (
@@ -182,8 +318,10 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
                     <p className="text-xs text-zinc-500">Press &ldquo;New meeting&rdquo; when the next one starts.</p>
                 </div>
             ) : (
+                <>
+                {filteredMeetings.length === 0 && meetings.length > 0 && <p className="rounded-2xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">No loaded meetings match these filters.</p>}
                 <ul className="space-y-2">
-                    {meetings.map(m => renaming?.id === m.id ? (
+                    {filteredMeetings.map(m => renaming?.id === m.id ? (
                         // Owner 2026-10-30: rename straight from the list
                         <li key={m.id}>
                             <form onSubmit={e => { e.preventDefault(); void saveName(); }}
@@ -239,9 +377,20 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
                                 </div>
                                 {!selecting && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />}
                             </button>
+                            {!selecting && m.status === 'ready' && (
+                                <button type="button" onClick={() => setView({ kind: 'ask', meeting: { id: m.id, title: m.title } })}
+                                    aria-label={`Ask about ${m.title}`} title="Ask about this meeting"
+                                    className="flex w-10 shrink-0 items-center justify-center border-l border-zinc-100 text-indigo-500 hover:bg-indigo-50 dark:border-zinc-800 dark:hover:bg-indigo-950/40">
+                                    <Sparkles className="h-4 w-4" />
+                                </button>
+                            )}
                         </li>
                     ))}
                 </ul>
+                <div ref={loadMoreRef} aria-hidden="true" />
+                {loadingMore && <p className="flex items-center justify-center gap-2 py-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading older meetings…</p>}
+                {!hasMore && meetings.length > 0 && <p className="py-2 text-center text-xs text-zinc-400">You’re all caught up.</p>}
+                </>
             )}
         </div>
     );

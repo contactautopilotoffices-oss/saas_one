@@ -7,7 +7,8 @@ import type { TaskDue } from '../dueDates';
 import { personLabel, sendTaskAssigned } from '../taskAlerts';
 import { shortList, taskBell } from '../taskBell';
 import { todayIST, isUuid } from '../WorkspaceService';
-import { buildPeople, extractMeeting, isClockTime, isRealDate, type MeetingSummary } from './MeetingExtractor';
+import { buildPeople, extractMeeting, hasOpenTaskDuplicate, isClockTime, isRealDate, type MeetingSummary } from './MeetingExtractor';
+import { answerMeetingQuestion, rankMeetingEvidence, type MeetingAskRecord } from './MeetingAsk';
 import { SPACE_DEPARTMENT, canSee, type MeetingSpace } from './visibility';
 import { MEETING_NOTES_CAMPAIGN, notesParams, notesPreview } from './meetingNotesMessage';
 import { MEETING_LINK_CAMPAIGN, linkEmailHtml, linkEmailSubject, linkParams, linkPreview, meetingWhenLabel } from './meetingLinkMessage';
@@ -22,6 +23,7 @@ import { TaskAccessService } from '../TaskAccessService';
 import { health as voiceHealth, identify as voiceIdentify, voiceIdConfig, VOICEPRINT_DIM } from '../voice/VoiceIdClient';
 import { applyNames, segmentsFor, voiceLabels } from './MeetingSpeakers';
 import { mergeCapture, missingFromCapture, reportedSegments, type Capture } from './capture';
+import { isEmptyRecordingPart } from './recordingAudio';
 import { OnlineMeetingService } from './OnlineMeetingService';
 import { meetingLinkPath, normalizeExternalContacts, onlineSetupGaps, parseScheduledFor, roomNameFor, type ExternalContact, type MeetingKind, type OnlineState } from './online';
 
@@ -57,7 +59,7 @@ export type MeetingStatus = 'scheduled' | 'live' | 'recording' | 'uploaded' | 't
 export const PROCESSING: readonly MeetingStatus[] = ['uploaded', 'transcribing', 'identifying', 'extracting'];
 
 interface MeetingRow {
-    id: string; title: string; meeting_date: string; created_by: string; attendee_ids: string[]; extra_names: string[];
+    id: string; title: string; agenda?: string | null; meeting_date: string; created_by: string; attendee_ids: string[]; extra_names: string[];
     confidential: boolean; status: MeetingStatus; error: string | null; duration_seconds: number | null;
     stt: Record<string, unknown> | null; transcript: TranscriptLine[] | null; summary: MeetingSummary | null;
     llm: Record<string, unknown> | null; lease_until: string | null; attempts: number; created_at: string; updated_at: string;
@@ -193,22 +195,40 @@ export class MeetingService {
         if (!data || (data.workspace ?? 'tech') !== space) throw new MeetingError(404, 'This meeting does not exist.');
     }
 
-    static async list(userId: string, space: MeetingSpace) {
-        await this.sweep().catch(err => console.warn('[MeetingService] sweep failed:', err instanceof Error ? err.message : err));
+    static async list(userId: string, space: MeetingSpace, cursor?: string) {
+        if (cursor) {
+            const parts = cursor.split('|');
+            if (cursor.length > 100 || parts.length !== 2
+                || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(parts[0])
+                || !Number.isFinite(Date.parse(parts[0])) || !isUuid(parts[1])) {
+                throw new MeetingError(400, 'This meeting page is no longer available.');
+            }
+        }
+        if (!cursor) await this.sweep().catch(err => console.warn('[MeetingService] sweep failed:', err instanceof Error ? err.message : err));
+        const PAGE_SIZE = 30;
+        const [cursorDate, cursorId] = cursor ? cursor.split('|') : [null, null];
         const BASE = 'id, title, meeting_date, created_by, attendee_ids, extra_names, confidential, status, error, duration_seconds, created_at';
         const query = (cols: string, hideInterviews = true) => {
             let q = supabaseAdmin.from('meeting_notes').select(cols).eq('workspace', space);
             // Owner 2026-11-19: interviews made from Recruitment live there only ("hide it"; column from migration 20261119000002)
             if (hideInterviews) q = q.is('purpose', null);
-            return q.neq('status', 'discarded').or(`confidential.eq.false,created_by.eq.${userId}`)
-                .order('created_at', { ascending: false }).limit(60);
+            q = q.neq('status', 'discarded');
+            if (cursorDate && cursorId) {
+                const cursorCondition = `or(created_at.lt.${cursorDate},and(created_at.eq.${cursorDate},id.lt.${cursorId}))`;
+                q = q.or(`and(confidential.eq.false,${cursorCondition}),and(created_by.eq.${userId},${cursorCondition})`);
+            } else {
+                q = q.or(`confidential.eq.false,created_by.eq.${userId}`);
+            }
+            return q.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(PAGE_SIZE + 1);
         };
         // Owner 2026-11-18: online meetings carry their kind and planned time (columns from migration 20261118000001)
         let { data, error } = await query(`${BASE}, kind, scheduled_for`);
         if (error && isMissingSchema(error)) ({ data, error } = await query(`${BASE}, kind, scheduled_for`, false));
         if (error && isMissingSchema(error)) ({ data, error } = await query(BASE, false));
         if (error) dbFail(error, 'Could not load meetings');
-        const rows = (data ?? []) as unknown as Array<Pick<MeetingRow, 'id' | 'title' | 'meeting_date' | 'created_by' | 'attendee_ids' | 'extra_names' | 'confidential' | 'status' | 'error' | 'duration_seconds' | 'created_at' | 'kind' | 'scheduled_for'>>;
+        const allRows = (data ?? []) as unknown as Array<Pick<MeetingRow, 'id' | 'title' | 'meeting_date' | 'created_by' | 'attendee_ids' | 'extra_names' | 'confidential' | 'status' | 'error' | 'duration_seconds' | 'created_at' | 'kind' | 'scheduled_for'>>;
+        const hasMore = allRows.length > PAGE_SIZE;
+        const rows = allRows.slice(0, PAGE_SIZE);
         const ids = rows.map(r => r.id);
         const [tasksRes, namesRes] = await Promise.all([
             ids.length ? supabaseAdmin.from('meeting_note_tasks').select('meeting_id, status').in('meeting_id', ids).neq('status', 'deleted') : Promise.resolve({ data: [], error: null }),
@@ -222,13 +242,77 @@ export class MeetingService {
             counts.set(t.meeting_id, c);
         }
         const nameOf = new Map(((namesRes.data ?? []) as Array<{ id: string; full_name: string | null }>).map(u => [u.id, u.full_name || 'Someone']));
-        return rows.map(r => ({
-            id: r.id, title: r.title, meetingDate: r.meeting_date, status: r.status, error: r.error, confidential: r.confidential,
-            durationSeconds: r.duration_seconds, createdAt: r.created_at, createdByName: nameOf.get(r.created_by) || 'Someone', mine: r.created_by === userId,
-            peopleCount: (r.attendee_ids?.length ?? 0) + (r.extra_names?.length ?? 0),
-            tasks: counts.get(r.id) ?? { total: 0, sent: 0 },
-            kind: (r.kind ?? 'room') as MeetingKind, scheduledFor: r.scheduled_for ?? null,
-        }));
+        return {
+            meetings: rows.map(r => ({
+                id: r.id, title: r.title, meetingDate: r.meeting_date, status: r.status, error: r.error, confidential: r.confidential,
+                durationSeconds: r.duration_seconds, createdAt: r.created_at, createdByName: nameOf.get(r.created_by) || 'Someone', mine: r.created_by === userId,
+                peopleCount: (r.attendee_ids?.length ?? 0) + (r.extra_names?.length ?? 0),
+                tasks: counts.get(r.id) ?? { total: 0, sent: 0 },
+                kind: (r.kind ?? 'room') as MeetingKind, scheduledFor: r.scheduled_for ?? null,
+            })),
+            hasMore,
+            nextCursor: hasMore && rows.length ? `${rows[rows.length - 1].created_at}|${rows[rows.length - 1].id}` : null,
+        };
+    }
+
+    static async ask(userId: string, space: MeetingSpace, input: {
+        question?: unknown; scope?: unknown; meetingId?: unknown; history?: unknown;
+    }) {
+        const question = typeof input.question === 'string' ? input.question.trim() : '';
+        if (!question || question.length > 1500) throw new MeetingError(400, 'Enter a question up to 1,500 characters.');
+        const scope = input.scope ?? 'all';
+        if (scope !== 'all' && scope !== 'mine') throw new MeetingError(400, 'Choose a valid meeting search scope.');
+        const validHistory = (value: unknown): value is string[] => Array.isArray(value)
+            && value.length <= 4 && value.every(item => typeof item === 'string' && item.length <= 500);
+        if (input.history !== undefined && !validHistory(input.history)) {
+            throw new MeetingError(400, 'The conversation context is not valid.');
+        }
+        const history = input.history?.map(item => item.trim()).filter(Boolean) ?? [];
+        let meetingId: string | null = null;
+        if (input.meetingId !== undefined && input.meetingId !== null) {
+            if (typeof input.meetingId !== 'string' || !isUuid(input.meetingId)) throw new MeetingError(400, 'Choose a valid meeting.');
+            meetingId = input.meetingId;
+            const meeting = await this.visible(userId, meetingId);
+            if ((meeting.workspace ?? 'tech') !== space || meeting.status !== 'ready') {
+                throw new MeetingError(404, 'This meeting is not available to search.', 'NOT_FOUND');
+            }
+        }
+
+        const PAGE_SIZE = 50;
+        const select = 'id, title, meeting_date, created_by, transcript';
+        const query = (offset: number, includePurpose: boolean) => {
+            let q = supabaseAdmin.from('meeting_notes').select(includePurpose ? `${select}, purpose` : select)
+                .eq('workspace', space).eq('status', 'ready');
+            if (includePurpose) q = q.is('purpose', null);
+            if (meetingId) q = q.eq('id', meetingId);
+            else if (scope === 'mine') q = q.eq('created_by', userId);
+            else q = q.or(`confidential.eq.false,created_by.eq.${userId}`);
+            return q.order('created_at', { ascending: false }).order('id', { ascending: false })
+                .range(offset, offset + PAGE_SIZE - 1);
+        };
+        const meetings: MeetingAskRecord[] = [];
+        let offset = 0;
+        let includePurpose = true;
+        for (;;) {
+            let result = await query(offset, includePurpose);
+            if (result.error && includePurpose && isMissingSchema(result.error)) {
+                includePurpose = false;
+                result = await query(offset, false);
+            }
+            if (result.error) dbFail(result.error, 'Could not search meeting transcripts');
+            const rows = (result.data ?? []) as unknown as Array<{
+                id: string; title: string; meeting_date: string; transcript: TranscriptLine[] | null;
+            }>;
+            meetings.push(...rows.map(row => ({
+                id: row.id, title: row.title, meetingDate: row.meeting_date, transcript: row.transcript ?? [],
+            })));
+            if (rows.length < PAGE_SIZE) break;
+            offset += PAGE_SIZE;
+        }
+
+        // shortcut: scans all accessible ready transcripts per question, upgrade to indexed chunks when meeting volume makes this slow.
+        const evidence = rankMeetingEvidence([...history, question].join(' '), meetings);
+        return answerMeetingQuestion({ question, history, evidence });
     }
 
     static async get(userId: string, id: string) {
@@ -246,9 +330,24 @@ export class MeetingService {
         if (tasksRes.error) dbFail(tasksRes.error, 'Could not load the tasks');
         const taskRows = (tasksRes.data ?? []) as MeetingTaskRow[];
         const giverOf = await this.giversOf(taskRows);
+        const draftTasks = taskRows.filter(t => t.status === 'draft');
+        const ownerIds = [...new Set(draftTasks.flatMap(ownersOf))];
+        const openTasksForOwners: Array<{ employee_id: string; title: string }> = [];
+        for (let offset = 0; ownerIds.length; offset += 1000) {
+            const { data: openTasks, error } = await supabaseAdmin.from('task_assignments')
+                .select('employee_id, title').in('employee_id', ownerIds).neq('status', 'completed')
+                .order('assigned_date', { ascending: false }).order('id', { ascending: true }).range(offset, offset + 999);
+            if (error) dbFail(error, 'Could not check for existing tasks');
+            const rows = (openTasks ?? []) as Array<{ employee_id: string; title: string }>;
+            openTasksForOwners.push(...rows);
+            if (rows.length < 1000 || draftTasks.every(t => !ownersOf(t).length || hasOpenTaskDuplicate(t.title, ownersOf(t), openTasksForOwners))) break;
+        }
         return {
             meeting: this.shapeMeeting(m, userId, people),
-            tasks: taskRows.map(t => this.shapeTask(t, people, giverOf)),
+            tasks: taskRows.map(t => ({
+                ...this.shapeTask(t, people, giverOf),
+                possibleDuplicate: t.status === 'draft' && hasOpenTaskDuplicate(t.title, ownersOf(t), openTasksForOwners),
+            })),
             people,
             // For "Send as: me" — how the person pressing Send is shown to the people who get the tasks
             me: { name: me.name, department: me.department },
@@ -275,7 +374,7 @@ export class MeetingService {
         const nameOf = new Map(people.map(p => [p.id, p.name]));
         const capture = m.capture ?? null;
         return {
-            id: m.id, title: m.title, meetingDate: m.meeting_date, status: m.status, error: m.error, confidential: m.confidential,
+            id: m.id, title: m.title, agenda: m.agenda ?? null, meetingDate: m.meeting_date, status: m.status, error: m.error, confidential: m.confidential,
             durationSeconds: m.duration_seconds, mine: m.created_by === userId, createdAt: m.created_at,
             attendees: m.attendee_ids.map(a => ({ id: a, name: nameOf.get(a) || 'Former employee' })), extraNames: m.extra_names,
             transcript: m.transcript ?? [], summary: m.summary, provider: (m.stt?.provider as string | undefined) ?? null,
@@ -379,9 +478,16 @@ export class MeetingService {
      * Owner 2026-11-18: `kind` 'online' makes a video call with its own link instead of a phone recording; it may be
      * planned for later (`scheduledFor`, an ISO date-time). It starts as 'scheduled' and goes live when someone joins.
      */
-    static async create(userId: string, input: { title?: unknown; attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown; confidential?: unknown; kind?: unknown; scheduledFor?: unknown; findTasks?: unknown; purpose?: unknown }, space: MeetingSpace, interviewOrgId?: string) {
+    static async create(userId: string, input: { title?: unknown; agenda?: unknown; attendeeIds?: unknown; extraNames?: unknown; extraContacts?: unknown; confidential?: unknown; kind?: unknown; scheduledFor?: unknown; findTasks?: unknown; purpose?: unknown }, space: MeetingSpace, interviewOrgId?: string) {
         const title = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
         if (title.length < 1 || title.length > 150) throw new MeetingError(400, 'Give the meeting a name (up to 150 characters).');
+        let agenda: string | null = null;
+        if (input.agenda !== undefined && input.agenda !== null) {
+            if (typeof input.agenda !== 'string') throw new MeetingError(400, 'The agenda must be text.');
+            if (input.agenda.length > 4000) throw new MeetingError(400, 'Keep the agenda under 4,000 characters.');
+            agenda = input.agenda.trim();
+            if (!agenda) agenda = null;
+        }
         const online = input.kind === 'online';
         let scheduledFor: string | null = null;
         if (online) {
@@ -398,6 +504,7 @@ export class MeetingService {
         const row = {
             id, title, created_by: userId, attendee_ids: attendeeIds, extra_names: extraNames, confidential: input.confidential === true,
             meeting_date: meetingDate, status: online ? 'scheduled' : 'recording', workspace: space,
+            ...(agenda ? { agenda } : {}),
             // Owner 2026-11-19: "Find tasks in this meeting" (ticked by default); kept in `llm`, which the notes step keeps
             ...(input.findTasks === false ? { llm: { findTasks: false } } : {}),
             ...(online ? { kind: 'online', scheduled_for: scheduledFor, online: { room: roomNameFor(id), guestToken: linkSecret, ...(externalContacts.length ? { externalContacts } : {}) } satisfies OnlineState } : {}),
@@ -850,8 +957,7 @@ export class MeetingService {
     // ── audio ─────────────────────────────────────────────────────────────────
 
     /**
-     * The stored pieces of each continuous recording, in order. Recordings with no pieces are left out, so index i here is
-     * file i for the speech service (and for voice naming).
+     * All received chunks, including empty fragments, count towards upload completeness.
      */
     private static async audioPieces(id: string, onlySegment?: string): Promise<Array<{ seg: string; names: string[] }>> {
         const out: Array<{ seg: string; names: string[] }> = [];
@@ -865,8 +971,8 @@ export class MeetingService {
     }
 
     /** Every continuous recording as one file: its pieces joined in order (pieces of one recording form one valid file). */
-    private static async readAudio(id: string, onlySegment?: string): Promise<AudioFile[]> {
-        const files: AudioFile[] = [];
+    private static async readAudio(id: string, onlySegment?: string): Promise<Array<AudioFile & { segment: string }>> {
+        const files: Array<AudioFile & { segment: string }> = [];
         for (const { seg, names } of await this.audioPieces(id, onlySegment)) {
             const parts: Buffer[] = [];
             for (let i = 0; i < names.length; i += 10) {
@@ -878,7 +984,9 @@ export class MeetingService {
                 parts.push(...batch);
             }
             const ext = names[0].split('.').pop() || 'webm';
-            files.push({ name: `part${files.length + 1}.${ext}`, mimeType: MIME_FOR_EXT[ext] || 'audio/webm', bytes: Buffer.concat(parts) });
+            const bytes = Buffer.concat(parts);
+            if (isEmptyRecordingPart(bytes)) continue;
+            files.push({ segment: seg, name: `part${files.length + 1}.${ext}`, mimeType: MIME_FOR_EXT[ext] || 'audio/webm', bytes });
         }
         return files;
     }
@@ -1022,7 +1130,7 @@ export class MeetingService {
         if (!files.length) { await this.update(m.id, { status: 'failed', error: 'No audio was received for this meeting.' }); return; }
         const sarvam = await startSarvamJob({ files, names: await this.namesPresent(m) });
         if (sarvam.ok) {
-            await this.update(m.id, { status: 'transcribing', stt: { provider: 'sarvam', jobId: sarvam.jobId, files: sarvam.files, startedAt: new Date().toISOString() } });
+            await this.update(m.id, { status: 'transcribing', stt: { provider: 'sarvam', jobId: sarvam.jobId, files: sarvam.files, segments: files.map(f => f.segment), startedAt: new Date().toISOString() } });
             return;
         }
         console.warn(`[MeetingService] Sarvam could not start (${sarvam.reason}): ${sarvam.detail} — using Whisper`);
@@ -1170,7 +1278,9 @@ export class MeetingService {
         if (server.state !== 'online') { await waitOrSkip(`server_${server.state}`); return; }
 
         const offsets = Array.isArray((m.stt ?? {}).fileOffsets) ? ((m.stt ?? {}).fileOffsets as unknown[]).map(Number) : [0];
-        const pieces = await this.audioPieces(m.id);
+        const stored = await this.audioPieces(m.id);
+        const segments = m.stt?.segments;
+        const pieces = Array.isArray(segments) ? stored.filter(p => segments.includes(p.seg)) : stored;
         if (!pieces.length) { await skip('audio_gone'); return; }
         if (pieces.length !== offsets.length) { await skip('recordings_mismatch'); return; }
         const files: string[][] = [];
@@ -1204,7 +1314,7 @@ export class MeetingService {
         const namedSpeakers = lines.some(l => !!l.speakerUserId);
         let result;
         try {
-            result = await extractMeeting({ title: m.title, meetingDate: m.meeting_date, people, lines, namedSpeakers });
+            result = await extractMeeting({ title: m.title, agenda: m.agenda, meetingDate: m.meeting_date, people, lines, namedSpeakers });
         } catch (err) {
             console.error('[MeetingService] summary failed:', err instanceof Error ? err.message : err);
             await this.update(m.id, { status: 'failed', error: 'The AI could not write the notes. Press "Try again".' });
