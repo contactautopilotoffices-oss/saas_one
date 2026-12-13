@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
     Users, Search, Filter, UserPlus, Trash2, RefreshCw,
@@ -808,10 +809,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
                         <p className="text-slate-500 font-medium">Waiting for organization or property...</p>
                     </div>
                 ) : loadStatus === 'loading' ? (
-                    <div className="bg-white border border-slate-100 rounded-2xl p-12 text-center">
-                        <div className="w-10 h-10 border-4 border-slate-200 border-t-slate-600 rounded-full animate-spin mx-auto mb-4" />
-                        <p className="text-slate-500 font-medium">Loading users...</p>
-                    </div>
+                    <div className="bg-white border border-slate-100 rounded-2xl overflow-hidden"><SkeletonList rows={8} columns={5} label="Loading users…" /></div>
                 ) : loadStatus === 'error' ? (
                     <div role="alert" className="bg-white border border-rose-200 rounded-2xl p-12 text-center">
                         <p className="text-rose-700 font-bold">Unable to load users.</p>

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { useAppSession } from '@/frontend/hooks/useAppSession';
@@ -379,9 +380,7 @@ export default function SettingsView({ onUpdate }: SettingsViewProps) {
 
     if (isLoading) {
         return (
-            <div className="flex h-full items-center justify-center p-8">
-                <Loader2 className="w-8 h-8 animate-spin text-primary" />
-            </div>
+            <div className="p-6"><SkeletonPage tiles={0} columns={2} label="Loading settings…" /></div>
         );
     }
 

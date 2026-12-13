@@ -1,9 +1,9 @@
 'use client';
 
+import { SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import PropertyCard from '@/frontend/components/shared/PropertyCard';
-import Loader from '@/frontend/components/ui/Loader';
 import { Building2, LayoutGrid } from 'lucide-react';
 
 interface PropertySelectionViewProps {
@@ -43,9 +43,7 @@ const PropertySelectionView: React.FC<PropertySelectionViewProps> = ({ propertyI
 
     if (isLoading) {
         return (
-            <div className="h-[60vh] w-full flex items-center justify-center">
-                <Loader size="lg" />
-            </div>
+            <div className="w-full p-6" role="status" aria-label="Loading properties…"><SkeletonTiles count={6} className="lg:grid-cols-3" /></div>
         );
     }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList, SkeletonPage, SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import { resolveOrgDashboardTab, pushDashboardNavigation, type OrgDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
@@ -2657,7 +2658,7 @@ const RevenueTab = ({ properties, selectedPropertyId }: { properties: any[], sel
         document.body.removeChild(link);
     };
 
-    if (isLoading) return <div className="p-12 text-center text-slate-400 font-bold italic">Gathering intelligence...</div>;
+    if (isLoading) return <SkeletonPage className="p-6" label="Loading insights…" />;
 
     const totalRevenue = vendors.reduce((acc, v) => acc + (v.vendor_daily_revenue?.reduce((sum: number, r: any) => sum + r.revenue_amount, 0) || 0), 0);
     const totalCommission = vendors.reduce((acc, v) => {
@@ -2970,7 +2971,7 @@ const VisitorsTab = ({ properties, selectedPropertyId }: { properties: any[], se
                         </thead>
                         <tbody className="divide-y divide-slate-50">
                             {isLoading ? (
-                                <tr><td colSpan={5} className="p-8 text-center text-slate-400">Loading visitors...</td></tr>
+                                <SkeletonTableRows rows={5} columns={5} label="Loading visitors…" />
                             ) : filteredVisitors.length === 0 ? (
                                 <tr><td colSpan={5} className="p-8 text-center text-slate-400">No visitors found matching your criteria.</td></tr>
                             ) : (
@@ -3273,9 +3274,7 @@ const SuperTenantOrgTab = ({ orgId, properties }: { orgId: string; properties: S
             </div>
 
             {isLoading ? (
-                <div className="flex items-center justify-center py-16">
-                    <div className="w-8 h-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-                </div>
+                <SkeletonList rows={4} columns={4} label="Loading super tenants…" />
             ) : superTenants.length === 0 ? (
                 <div className="text-center py-20 border-2 border-dashed border-slate-200 rounded-2xl">
                     <Key className="w-10 h-10 mx-auto mb-3 text-slate-300" />

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import {
     Brain,
@@ -90,12 +91,7 @@ export default function AIInsightsDashboard({ isDark = true }: { isDark?: boolea
 
     if (loading) {
         return (
-            <div className="flex flex-col items-center justify-center min-h-[400px]">
-                <Brain className="w-12 h-12 text-primary animate-pulse mb-4" />
-                <p className={`text-xs font-bold ${isDark ? 'text-slate-500' : 'text-slate-400'} uppercase tracking-[0.2em]`}>
-                    Syncing AI Intelligence...
-                </p>
-            </div>
+            <SkeletonPage label="Loading AI insights…" />
         );
     }
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList, SkeletonPage, SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
@@ -994,9 +995,7 @@ const BDPipelineTab = ({ router }: { router: ReturnType<typeof useRouter> }) => 
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center py-24">
-                <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-            </div>
+            <SkeletonPage className="py-6" label="Loading dashboard…" />
         );
     }
 
@@ -2299,7 +2298,7 @@ const MasterVisitorsTab = () => {
                         </thead>
                         <tbody className="divide-y divide-slate-50">
                             {isLoading ? (
-                                <tr><td colSpan={5} className="p-8 text-center text-slate-400">Loading visitors...</td></tr>
+                                <SkeletonTableRows rows={5} columns={5} label="Loading visitors…" />
                             ) : filteredVisitors.length === 0 ? (
                                 <tr><td colSpan={5} className="p-8 text-center text-slate-400">No visitors found.</td></tr>
                             ) : (
@@ -2764,9 +2763,7 @@ const SuperTenantManagerTab = ({ users, organizations, showToast }: SuperTenantM
 
             {/* List */}
             {isLoading ? (
-                <div className="flex items-center justify-center py-16">
-                    <div className="w-8 h-8 border-2 border-violet-500 border-t-transparent rounded-full animate-spin" />
-                </div>
+                <SkeletonList rows={4} columns={4} label="Loading super tenants…" />
             ) : superTenants.length === 0 ? (
                 <div className="text-center py-20 border border-dashed border-border rounded-2xl">
                     <Key className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />

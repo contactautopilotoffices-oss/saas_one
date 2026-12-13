@@ -61,16 +61,28 @@ export function SkeletonTableRows({ rows = 5, columns, label = 'Loading…' }: {
 }
 
 /** Placeholder summary tiles (label, figure, note). */
-export function SkeletonTiles({ count = 4, className }: { count?: number; className?: string }) {
+export function SkeletonTiles({ count = 4, compact = false, className }: { count?: number; compact?: boolean; className?: string }) {
     return (
         <div className={cn('grid gap-4 grid-cols-2 lg:grid-cols-4', className)} aria-hidden="true">
             {Array.from({ length: count }, (_, i) => (
-                <div key={i} className="rounded-xl border border-slate-200 bg-white p-5 dark:border-white/10 dark:bg-transparent">
-                    <Skeleton className={cn('h-3 w-1/3', BAR)} />
-                    <Skeleton className={cn('mt-3 h-7 w-1/2', BAR)} />
-                    <Skeleton className={cn('mt-3 h-2.5 w-2/5', BAR)} />
+                <div key={i} className={cn('rounded-[12px] border border-slate-200 bg-white dark:border-white/10 dark:bg-transparent', compact ? 'p-3' : 'p-5')}>
+                    <Skeleton className={cn('h-3 w-2/5', BAR)} />
+                    <Skeleton className={cn(compact ? 'mt-2 h-5 w-3/5' : 'mt-3 h-7 w-1/2', BAR)} />
+                    {!compact && <Skeleton className={cn('mt-3 h-2.5 w-2/5', BAR)} />}
                 </div>
             ))}
+        </div>
+    );
+}
+
+/** Whole-page placeholder: summary tiles above a list panel. */
+export function SkeletonPage({ label = 'Loading…', tiles = 4, rows = 6, columns = 5, className }: { label?: string; tiles?: number; rows?: number; columns?: number; className?: string }) {
+    return (
+        <div className={cn('space-y-6', className)}>
+            {tiles > 0 && <SkeletonTiles count={tiles} />}
+            <div className="overflow-hidden rounded-[12px] border border-slate-200 bg-white dark:border-white/10 dark:bg-transparent">
+                <SkeletonList rows={rows} columns={columns} label={label} />
+            </div>
         </div>
     );
 }

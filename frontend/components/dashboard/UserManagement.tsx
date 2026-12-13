@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import {
     Users, Search, Filter, Plus, MoreVertical,
@@ -127,11 +128,7 @@ const UserManagement = ({ orgId }: { orgId: string }) => {
                     </thead>
                     <tbody className="divide-y divide-zinc-800/30">
                         {isLoading ? (
-                            <tr>
-                                <td colSpan={5} className="px-8 py-12 text-center text-zinc-500 italic">
-                                    Loading directory...
-                                </td>
-                            </tr>
+                            <SkeletonTableRows rows={6} columns={5} label="Loading directory…" />
                         ) : filteredUsers.length === 0 ? (
                             <tr>
                                 <td colSpan={5} className="px-8 py-12 text-center text-zinc-500 italic">

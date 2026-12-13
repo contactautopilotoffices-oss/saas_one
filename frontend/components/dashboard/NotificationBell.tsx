@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
     Bell, CheckCircle2, AlertCircle, Clock, Info, X, ShieldAlert,
@@ -799,10 +800,7 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
                         {/* Content Scroll Area */}
                         <div className="max-h-[60vh] sm:max-h-[460px] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800/80">
                             {isLoading ? (
-                                <div className="p-8 text-center flex flex-col items-center gap-2">
-                                    <RefreshCw className="w-5 h-5 text-slate-400 animate-spin" />
-                                    <p className="text-xs font-medium text-slate-400">Loading center updates...</p>
-                                </div>
+                                <SkeletonList rows={4} columns={1} label="Loading updates…" />
                             ) : activeTab === 'notifications' ? (
                                 /* SECTION 1: NOTIFICATIONS */
                                 notifications.length === 0 ? (

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     LayoutDashboard, Ticket as TicketIcon, Settings, Plus,
@@ -467,9 +468,7 @@ const SuperTenantDashboard = () => {
     };
 
     if (isLoadingProps) return (
-        <div className="min-h-screen bg-background flex items-center justify-center">
-            <Loader size="lg" />
-        </div>
+        <div className="min-h-screen bg-background p-6"><SkeletonPage label="Loading dashboard…" /></div>
     );
 
     // ── Overview Tab ─────────────────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
-import { X, Loader2, CheckCircle2, Settings } from 'lucide-react';
+import { X, CheckCircle2, Settings } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface FeatureFlag {
@@ -117,10 +118,7 @@ const PropertyFeaturesModal: React.FC<Props> = ({ propertyId, propertyName, onCl
                         </div>
 
                         {isLoading ? (
-                            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-3">
-                                <Loader2 className="w-8 h-8 animate-spin" />
-                                <p className="text-xs font-black uppercase tracking-widest">Accessing Registry...</p>
-                            </div>
+                            <SkeletonList rows={5} columns={2} label="Loading features…" />
                         ) : (
                             <div className="space-y-4">
                                 {activeFeatures.map(item => {

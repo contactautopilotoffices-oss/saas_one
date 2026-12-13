@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
@@ -508,12 +509,7 @@ const StaffDashboard = () => {
 
 
     if (isLoading) return (
-        <div className="min-h-screen flex items-center justify-center bg-background">
-            <div className="flex flex-col items-center gap-4">
-                <div className="w-12 h-12 border-4 border-muted border-t-brand-orange rounded-full animate-spin" />
-                <p className="text-muted-foreground font-medium">Loading staff dashboard...</p>
-            </div>
-        </div>
+        <div className="min-h-screen bg-background p-6"><SkeletonPage label="Loading staff dashboard…" /></div>
     );
 
     if (!property) return (

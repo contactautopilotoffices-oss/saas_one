@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import {
     ArrowLeft, Users, Building2, AlertCircle, TrendingUp,
@@ -320,11 +321,7 @@ const OrgPropertyDashboard: React.FC<Props> = ({ organization, onBack }) => {
                     </thead>
                     <tbody className="divide-y divide-slate-50">
                         {isLoading ? (
-                            <tr>
-                                <td colSpan={6} className="px-8 py-12 text-center text-slate-400">
-                                    Loading properties...
-                                </td>
-                            </tr>
+                            <SkeletonTableRows rows={5} columns={6} label="Loading properties…" />
                         ) : properties.length === 0 ? (
                             <tr>
                                 <td colSpan={6} className="px-8 py-12 text-center">

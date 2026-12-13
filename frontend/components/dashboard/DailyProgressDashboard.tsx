@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList, SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -292,9 +293,7 @@ export default function DailyProgressDashboard({ isDark = false }: DailyProgress
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center h-64">
-                <RefreshCcw className="w-8 h-8 text-primary animate-spin" />
-            </div>
+            <SkeletonPage label="Loading daily progress…" />
         );
     }
 
@@ -494,9 +493,7 @@ export default function DailyProgressDashboard({ isDark = false }: DailyProgress
 
                                 <div className="flex-1 overflow-y-auto p-5">
                                     {isLoading ? (
-                                        <div className="flex items-center justify-center py-12">
-                                            <RefreshCcw className="w-6 h-6 text-primary animate-spin" />
-                                        </div>
+                                        <SkeletonList rows={4} columns={4} label="Loading items…" />
                                     ) : items.length === 0 ? (
                                         <div className="text-center py-12">
                                             <AlertCircle className="w-10 h-10 text-slate-300 dark:text-slate-600 mx-auto mb-3" />

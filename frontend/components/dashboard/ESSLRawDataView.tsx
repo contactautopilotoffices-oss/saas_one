@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { Database, RefreshCcw, Search, Table, AlertCircle } from 'lucide-react';
 
@@ -208,14 +209,7 @@ export default function ESSLRawDataView() {
                     </thead>
                     <tbody className="divide-y divide-zinc-800/30">
                         {isLoading ? (
-                            <tr>
-                                <td colSpan={headers.length || 1} className="px-8 py-20 text-center">
-                                    <div className="flex flex-col items-center gap-3">
-                                        <RefreshCcw className="w-8 h-8 text-blue-500 animate-spin" />
-                                        <p className="text-zinc-500 font-medium italic text-sm">Fetching data from eSSL server...</p>
-                                    </div>
-                                </td>
-                            </tr>
+                            <SkeletonTableRows rows={8} columns={headers.length || 1} label="Fetching data from eSSL server…" />
                         ) : filteredData.length === 0 ? (
                             <tr>
                                 <td colSpan={headers.length || 1} className="px-8 py-20 text-center">

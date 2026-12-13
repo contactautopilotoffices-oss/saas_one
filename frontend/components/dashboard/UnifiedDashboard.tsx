@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import React, { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
@@ -121,11 +122,7 @@ function BDQuickStats({ orgId }: { orgId: string }) {
                 <div className="p-4 space-y-4">
                     {/* Source-wise tiles */}
                     {loading ? (
-                        <div className="flex items-center justify-center py-6">
-                            <TextShimmer duration={1.2} className="text-sm font-bold" baseColor="#94a3b8" gradientColor="#cbd5e1">
-                                Loading pipeline data…
-                            </TextShimmer>
-                        </div>
+                        <div role="status" aria-label="Loading pipeline data…"><SkeletonTiles count={3} compact className="grid-cols-3 lg:grid-cols-3 gap-2" /></div>
                     ) : (
                         <div className="grid grid-cols-3 gap-2">
                             {sources.slice(0, 3).map((src) => (

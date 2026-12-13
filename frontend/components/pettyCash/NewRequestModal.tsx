@@ -95,7 +95,7 @@ export default function NewRequestModal({
                 )}
                 {!properties.length && <p role="alert">An active property assignment is needed to request cash.</p>}
                 {property && (
-                    <div className="rounded-[10px] border border-[#D5E6E7] bg-[rgba(47,111,115,0.06)] dark:border-[#30363d] dark:bg-transparent px-4 py-3 grid gap-3 sm:grid-cols-2">
+                    <div className="rounded-[10px] border border-primary/25 bg-primary/5 dark:border-[#30363d] dark:bg-transparent px-4 py-3 grid gap-3 sm:grid-cols-2">
                         {actors.map(r => (
                             <p key={r.kind} className="text-sm">
                                 <span className="block text-xs text-text-secondary">{r.kind === 'allocator' ? 'Allocator' : 'Approver'}</span>

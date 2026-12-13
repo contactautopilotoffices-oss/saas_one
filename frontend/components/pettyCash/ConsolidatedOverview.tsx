@@ -656,12 +656,12 @@ export default function ConsolidatedOverview({
                     <div className="h-3 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex shadow-inner">
                         <div
                             style={{ width: `${totals.spentPct}%` }}
-                            className="h-full bg-[#2F6F73] dark:bg-emerald-500 transition-all duration-500"
+                            className="h-full bg-primary dark:bg-emerald-500 transition-all duration-500"
                             title={`Spent: ${inr(totals.spent)} (${totals.spentPct}%)`}
                         />
                         <div
                             style={{ width: `${totals.balancePct}%` }}
-                            className="h-full bg-[#A7C8CA] dark:bg-sky-500 transition-all duration-500"
+                            className="h-full bg-secondary-light dark:bg-sky-500 transition-all duration-500"
                             title={`Remaining Balance: ${inr(totals.balance)} (${totals.balancePct}%)`}
                         />
                         <div
@@ -672,11 +672,11 @@ export default function ConsolidatedOverview({
                     </div>
                     <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
                         <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#2F6F73] dark:bg-emerald-500" />
+                            <span className="w-2.5 h-2.5 rounded-full bg-primary dark:bg-emerald-500" />
                             <span>Verified Spent: <strong className="text-slate-900 dark:text-white">{inr(totals.spent)}</strong> ({totals.spentPct}%)</span>
                         </div>
                         <div className="flex items-center gap-1.5">
-                            <span className="w-2.5 h-2.5 rounded-full bg-[#A7C8CA] dark:bg-sky-500" />
+                            <span className="w-2.5 h-2.5 rounded-full bg-secondary-light dark:bg-sky-500" />
                             <span>Float in Hand: <strong className="text-slate-900 dark:text-white">{inr(totals.balance)}</strong> ({totals.balancePct}%)</span>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -1181,8 +1181,8 @@ export default function ConsolidatedOverview({
                                             <span>{spentRatio}% spent</span>
                                         </div>
                                         <div className="h-2.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-primary dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-secondary-light dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 </div>
@@ -1260,8 +1260,8 @@ export default function ConsolidatedOverview({
 
                                         {/* Mini Progress Bar */}
                                         <div className="mt-2.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-primary dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-secondary-light dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 );
@@ -1366,8 +1366,8 @@ export default function ConsolidatedOverview({
                                             <span>{spentRatio}% spent</span>
                                         </div>
                                         <div className="h-2.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-primary dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-secondary-light dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 </div>
@@ -1444,8 +1444,8 @@ export default function ConsolidatedOverview({
 
                                         {/* Mini Progress Bar */}
                                         <div className="mt-2.5 h-1.5 w-full bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden flex">
-                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-[#2F6F73] dark:bg-emerald-500" />
-                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-[#A7C8CA] dark:bg-sky-500" />
+                                            <div style={{ width: `${spentRatio}%` }} className="h-full bg-primary dark:bg-emerald-500" />
+                                            <div style={{ width: `${100 - spentRatio}%` }} className="h-full bg-secondary-light dark:bg-sky-500" />
                                         </div>
                                     </div>
                                 );

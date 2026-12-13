@@ -1,10 +1,12 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import {
     IndianRupee, LogOut, CheckCircle2, LayoutDashboard,
     FileDown, Clock, Store, Percent, Wallet, ChevronRight, X, History,
-    UserCircle, Settings, Mail, Phone, Building, Save, Loader2, Camera, Plus,
+    UserCircle, Settings, Mail, Phone, Building, Save, Loader2, Camera, Plus
+,
   MessageSquarePlus
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -368,12 +370,7 @@ const FoodVendorDashboard = () => {
     };
 
     if (isLoading) return (
-        <div className="min-h-screen flex items-center justify-center bg-white">
-            <div className="flex flex-col items-center gap-4">
-                <div className="w-12 h-12 border-4 border-slate-100 border-t-slate-900 rounded-full animate-spin" />
-                <p className="text-slate-500 font-bold">Initializing Portal...</p>
-            </div>
-        </div>
+        <div className="min-h-screen bg-white p-6"><SkeletonPage label="Loading portal…" /></div>
     );
 
     // DAILY ENTRY SCREEN (Step 1 from PRD)

@@ -19,7 +19,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import SignOutModal from '@/frontend/components/ui/SignOutModal';
 import NotificationBell from './NotificationBell';
 import Image from 'next/image';
-import Skeleton from '@/frontend/components/ui/Skeleton';
+import Skeleton, { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import { Toast } from '@/frontend/components/ui/Toast';
 import { useTheme } from '@/frontend/context/ThemeContext';
 import { Sun, Moon } from 'lucide-react';
@@ -2226,7 +2226,7 @@ const VendorRevenueTab = memo(function VendorRevenueTab({ propertyId }: { proper
 
     const isSingleDay = startDate === endDate;
 
-    if (isLoading) return <div className="p-12 text-center text-slate-400 font-bold">Loading Revenue Data...</div>;
+    if (isLoading) return <SkeletonPage className="p-6" label="Loading revenue data…" />;
 
     return (
         <div className="space-y-8">

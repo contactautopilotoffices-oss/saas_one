@@ -1,10 +1,11 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import {
     Users, Clock, Zap, Activity,
     TrendingUp, ArrowUpRight, Search,
-    Loader2, Filter, Download
+    Filter, Download
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 
@@ -62,10 +63,7 @@ const AnalyticsTab = () => {
 
     if (isLoading) {
         return (
-            <div className="h-96 flex flex-col items-center justify-center gap-4">
-                <Loader2 className="w-10 h-10 text-primary animate-spin" />
-                <p className="text-slate-400 font-bold animate-pulse">Analyzing Engagement Data...</p>
-            </div>
+            <SkeletonPage label="Loading engagement data…" />
         );
     }
 

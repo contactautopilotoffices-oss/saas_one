@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
 import HiringRequestsNavLink from '@/frontend/components/recruitment/HiringRequestsNavLink';
@@ -9,7 +10,8 @@ import {
     Settings, Search, Plus, Zap, AlertTriangle,
     History, ShieldCheck, Mail, LogOut, Command,
     ClipboardList, Package, Map, PieChart, ExternalLink, IndianRupee, Store, UsersRound, Activity,
-    Key, X,
+    Key, X
+,
   MessageSquarePlus
 } from 'lucide-react';
 import PropertyManagement from './PropertyManagement';
@@ -490,9 +492,7 @@ const VendorSummary = ({ orgId }: { orgId: string }) => {
 
     if (isLoading) {
         return (
-            <div className="flex items-center justify-center h-64">
-                <div className="w-8 h-8 border-2 border-zinc-800 border-t-blue-500 rounded-full animate-spin" />
-            </div>
+            <SkeletonPage label="Loading organization…" />
         );
     }
 
