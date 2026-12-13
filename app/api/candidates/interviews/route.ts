@@ -21,7 +21,7 @@ export const runtime = "nodejs";
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const params = url.searchParams;
-  const auth = await requireCandidateAccess(params.get("orgId"));
+  const auth = await requireCandidateAccess(params.get("orgId"), "hr");
   if (auth.error) return auth.error;
   try {
     if (params.get("slots") === "1") {

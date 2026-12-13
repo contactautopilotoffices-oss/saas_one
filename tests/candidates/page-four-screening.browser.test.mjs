@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { build } from 'esbuild';
 import { chromium } from 'playwright';
 
-test('recruiter can send the application before saving an optional screening note', { timeout: 60000 }, async () => {
+test('HR starts screening, edits the checklist and advances in place on desktop and mobile', { timeout: 60000 }, async () => {
     const bundle = await build({ stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
 import ScreeningPanel from './frontend/components/candidates/ScreeningPanel';
 import {UiProvider} from './frontend/components/candidates/ui';
@@ -25,13 +25,25 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             page.setDefaultTimeout(5000);
             let review = null;
             let saved;
+            let stage = 'sourced', items = null, version = 0;
+            await page.route('**/positions/position/members/member', route => {
+                const body = route.request().postDataJSON();
+                assert.equal(body.expectedStage, stage);
+                stage = body.stage;
+                return route.fulfill({json: {member: {stage}}});
+            });
             await page.route('**/api/candidates/screening**', route => {
                 if (route.request().method() === 'POST') {
                     saved = route.request().postDataJSON();
+                    if (saved.action === 'save_checklist') {
+                        assert.equal(saved.version, version++);
+                        items = saved.items;
+                        return route.fulfill({json: {version}});
+                    }
                     review = { ...saved, at: '2026-11-29T09:00:00Z', byName: 'Recruiter', memberId: 'member' };
                     return route.fulfill({ json: { result: { status: 'reviewed' } } });
                 }
-                return route.fulfill({ json: { questions: [], views: [{ positionId: 'position', positionTitle: 'Engineer', review,
+                return route.fulfill({ json: { questions: [{id: 'city', label: 'City'}], views: [{ memberId: 'member', stage, open: true, screeningStage: 'screening_pending', nextStage: {key: 'l1_pending', name: 'Hiring Manager'}, checklist: items, version, positionId: 'position', positionTitle: 'Engineer', review,
                     screening: { id: 'screening', status: 'answered', answers: {}, answeredAt: '2026-11-29T08:00:00Z' } }] } });
             });
             await page.goto(`http://127.0.0.1:${server.address().port}`);
@@ -48,6 +60,17 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             await page.getByText('Completed', { exact: true }).waitFor();
             assert.deepEqual(saved, { orgId: 'org', applicationId: 'application', positionId: 'position', action: 'complete_review', note: 'Reviewed answers and phone screening' });
             assert.equal(await page.getByLabel('Screening review note').inputValue(), saved.note);
+            await page.getByRole('button', {name: 'Start screening'}).click();
+            await page.getByLabel('Answer to City').fill('Mumbai');
+            await page.getByRole('checkbox', {name: 'City'}).check();
+            await page.getByRole('button', {name: 'Edit screening questions'}).click();
+            await page.getByRole('button', {name: 'Add question'}).click();
+            await page.getByLabel('Question text').last().fill('Availability');
+            await page.getByRole('button', {name: 'Delete Availability'}).click();
+            await page.getByRole('button', {name: 'Complete call and move to Hiring Manager'}).click();
+            await page.getByText('Mumbai', {exact: true}).waitFor();
+            assert.equal(stage, 'l1_pending');
+            assert.deepEqual(items, [{id:'city', label:'City', asked:true, answer:'Mumbai'}]);
             await page.close();
         }
     } finally {

@@ -60,14 +60,14 @@ export default function ScreeningQuestionsDialog({ orgId, positionId, positionTi
         const res = await api<{ own: ApplicationField[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions`, { method: 'PUT', json: { orgId, fields: own } });
         setSaving(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
-        notify(res.data.own.length ? `Saved: candidates for ${positionTitle} get these questions` : 'Saved: this position uses the standard questions', 'success');
+        notify(res.data.own.length ? `Saved screening checklist for ${positionTitle}` : 'Saved: this position uses the standard questions', 'success');
         setDirty(false);
         onClose();
     };
 
     return (
         <Dialog open onClose={onClose} title={`Screening questions: ${positionTitle}`} labelId={`screening-q-${positionId}`} size="xl"
-            description="The AI drafts questions from this position's job description. Edit, remove or add your own, then save. Candidates see nothing until you save."
+            description="The AI drafts questions from this position's job description. Save the questions HR should use on screening calls for this position."
             footer={<>
                 <span className={`mr-auto text-sm ${room < 0 ? 'text-error' : 'text-text-secondary'}`}>{data ? `${total} of ${data.max} questions` : ''}</span>
                 <button type="button" onClick={onClose} className={BTN_GHOST}>Cancel</button>

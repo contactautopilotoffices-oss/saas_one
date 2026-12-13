@@ -4,7 +4,6 @@ import { getCandidatesAdmin } from "@/backend/lib/candidates/access";
 import { runRequisitionReminders } from "@/backend/lib/candidates/requisition-notify";
 import { defaultFlowDeps, organisationsWithFlow, runInterviewJobs, runOfferJobs } from "@/backend/lib/candidates/hiring";
 import { organisationsWithWaiting } from "@/backend/lib/candidates/requisitions";
-import { organisationsWithScreenings, runScreeningJobs } from "@/backend/lib/candidates/screening";
 import { defaultCampaignSenders, organisationsWithOpenCampaigns, processOpenCampaigns } from "@/backend/lib/candidates/outreach-campaigns";
 
 export const runtime = "nodejs";
@@ -52,18 +51,6 @@ export async function GET(request: NextRequest) {
       console.error(`[candidates] hiring follow-ups failed for ${orgId}`, error);
     }
   }
-  let screeningChased = 0;
-  let screeningNoResponse = 0;
-  for (const orgId of await organisationsWithScreenings(admin)) {
-    if (Date.now() - started > 52_000) break;
-    try {
-      const s = await runScreeningJobs(admin, orgId);
-      screeningChased += s.chased;
-      screeningNoResponse += s.noResponse;
-    } catch (error) {
-      console.error(`[candidates] screening follow-ups failed for ${orgId}`, error);
-    }
-  }
   // Owner 2026-11-24: bulk and automatic outreach still queued get their next batches (automatic ones in working hours).
   let outreachSent = 0;
   for (const orgId of await organisationsWithOpenCampaigns(admin)) {
@@ -74,5 +61,5 @@ export async function GET(request: NextRequest) {
       console.error(`[candidates] outreach batches failed for ${orgId}`, error);
     }
   }
-  return NextResponse.json({ ok: true, ...totals, screeningChased, screeningNoResponse, outreachSent, ms: Date.now() - started });
+  return NextResponse.json({ ok: true, ...totals, screeningChased: 0, screeningNoResponse: 0, outreachSent, ms: Date.now() - started });
 }

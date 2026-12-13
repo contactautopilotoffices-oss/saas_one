@@ -1,3 +1,6 @@
+import { z } from "zod";
+import { positionStageList } from "./pipeline-workflow-store";
+import { canManuallyMoveStage, nextRoundStage } from "./stage-list";
 import { candidateFlowMessage } from "./flow-message";
 import { defaultFlowDeps,type FlowDeps } from "./hiring";
 /**
@@ -192,7 +195,9 @@ export async function organisationsWithScreenings(client: SupabaseClient): Promi
 // For HR: the screening screen -------------------------------------------------------------------------------------------
 
 export type ScreeningStatus = "sending" | "sent" | "failed" | "answered" | "no_response";
+export interface ChecklistItem { id: string; label: string; asked: boolean; answer: string }
 export interface ScreeningView {
+  memberId: string; checklist: ChecklistItem[] | null; version: number; completedAt: string | null; screeningStage: string | null; startNeedsRemark: boolean; nextStage: {key:string; name:string; needsRemark: boolean} | null; open: boolean;
   review?: ScreeningReview | null;
   positionId: string; positionTitle: string; location: string | null; stage: string | null; jd: string | null;
   /** Owner 2026-11-25: the questions for this position (its own after the standard ones, when it has any). */
@@ -207,28 +212,59 @@ export interface ScreeningView {
 export async function screeningViews(client: SupabaseClient, orgId: string, candidateId: unknown): Promise<{ questions: ApplicationField[]; views: ScreeningView[] }> {
   if (typeof candidateId !== "string" || !UUID.test(candidateId)) throw new CandidateActionError(404, "That candidate no longer exists.");
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
-  const { data: members, error: membersError } = await client.from("candidate_position_members").select("id, position_id, stage").eq("organization_id", orgId).eq("candidate_id", candidateId).is("deleted_at", null);
+  const { data: members, error: membersError } = await client.from("candidate_position_members").select("id, position_id, stage, screening_checklist, screening_version, screening_completed_at").eq("organization_id", orgId).eq("candidate_id", candidateId).is("deleted_at", null);
   if (membersError) throw new CandidateActionError(500, "Couldn't load the screening positions.");
-  const ms = (members ?? []) as { id: string; position_id: string; stage: string | null }[];
+  const ms = (members ?? []) as { id: string; position_id: string; stage: string | null; screening_checklist: ChecklistItem[] | null; screening_version: number; screening_completed_at: string | null }[];
   if (!ms.length) return { questions: screeningForm(settings).fields, views: [] };
   const [{ data: positions }, screenings, reviews] = await Promise.all([
-    client.from("candidate_positions").select("id, title, location, summary, jd_text, screening_fields").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id))
-      .then((r) => (r.error ? client.from("candidate_positions").select("id, title, location, summary, jd_text").eq("organization_id", orgId).in("id", ms.map((m) => m.position_id)) : r)),
+    client.from("candidate_positions").select("id, status, title, location, summary, jd_text, screening_fields").eq("organization_id", orgId).is("deleted_at", null).in("id", ms.map((m) => m.position_id))
+      .then((r) => (r.error ? client.from("candidate_positions").select("id, status, title, location, summary, jd_text").eq("organization_id", orgId).is("deleted_at", null).in("id", ms.map((m) => m.position_id)) : r)),
     client.from(SCREENINGS).select("id, position_id, status, error, sent_at, sent_by_name, answered_at, answers, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }),
     screeningReviews(client, orgId, undefined, candidateId),
   ]);
   const rows = (screenings.error ? [] : (screenings.data ?? [])) as { id: string; position_id: string; status: ScreeningStatus; error: string | null; sent_at: string | null; sent_by_name: string | null; answered_at: string | null; answers: Record<string, string | number | null> | null }[];
   const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : typeof v === "string" ? v : null);
-  const views = ((positions ?? []) as { id: string; title: string; location: string | null; summary: string | null; jd_text: string | null; screening_fields?: ApplicationField[] | null }[]).map((p) => {
+  const views = await Promise.all(((positions ?? []) as { id: string; status: string; title: string; location: string | null; summary: string | null; jd_text: string | null; screening_fields?: ApplicationField[] | null }[]).map(async (p) => {
     const s = rows.find((r) => r.position_id === p.id) ?? null;
+    const m = ms.find(member => member.position_id === p.id)!;
+    const { stages } = await positionStageList(client, orgId, p.id);
+    const screeningStage = [settings.screening.stageKey, "screening_pending", "screening"].find(key => stages.some(stage => stage.key === key && !stage.hidden && stage.kind === "progress")) ?? null;
+    const next = screeningStage ? nextRoundStage(stages, screeningStage) : null;
     return {
-      positionId: p.id, positionTitle: p.title, location: p.location, stage: ms.find((m) => m.position_id === p.id)?.stage ?? null,
-      review: reviews.get(ms.find(m => m.position_id === p.id)!.id) ?? null,
+      positionId: p.id, positionTitle: p.title, location: p.location, stage: m.stage, memberId: m.id,
+      checklist: m.screening_checklist, version: m.screening_version, completedAt: iso(m.screening_completed_at),
+      open: p.status === "open", screeningStage, startNeedsRemark: !!stages.find(s => s.key === screeningStage)?.needsRemark,
+      nextStage: next?.kind === "progress" && screeningStage && canManuallyMoveStage(screeningStage, next.key) ? {key: next.key, name: next.name, needsRemark: next.needsRemark} : null,
+      review: reviews.get(m.id) ?? null,
       jd: [p.summary, p.jd_text].filter((x): x is string => Boolean(x && x.trim())).join("\n\n").slice(0, 20_000) || null,
       // Owner 2026-11-25: this position's questions (its own after the standard ones, when it has any).
       questions: questionsFor(settings, Array.isArray(p.screening_fields) && p.screening_fields.length ? p.screening_fields : null),
       screening: s ? { id: s.id, status: s.status, error: s.error, sentAt: iso(s.sent_at), sentByName: s.sent_by_name, answeredAt: iso(s.answered_at), answers: s.answers } : null,
     };
-  });
+  }));
   return { questions: screeningForm(settings).fields, views };
+}
+
+const checklistInput = z.object({
+  items: z.array(z.object({id: z.string().min(1).max(100), label: z.string().trim().min(1).max(500),
+    asked: z.boolean(), answer: z.string().max(4000)})).max(100).refine(items => new Set(items.map(item => item.id)).size === items.length),
+  version: z.number().int().nonnegative(), complete: z.boolean(),
+});
+
+export async function saveChecklist(client: SupabaseClient, orgId: string, userId: string, candidateId: string, positionId: string, body: unknown) {
+  const input = checklistInput.safeParse(body);
+  if (!input.success) throw new CandidateActionError(400, "Check the screening questions and answers.");
+  const { views } = await screeningViews(client, orgId, candidateId);
+  const view = views.find(v => v.positionId === positionId);
+  if (!view?.open || !view.screeningStage || view.stage !== view.screeningStage)
+    throw new CandidateActionError(409, "Start screening on an open position first.");
+  const { items, version, complete } = input.data;
+  const { data, error } = await client.from("candidate_position_members")
+    .update({screening_checklist: items, screening_version: version + 1, updated_by: userId, updated_at: new Date().toISOString(),
+      ...(complete ? {screening_completed_at: view.completedAt ?? new Date().toISOString()} : {})})
+    .eq("organization_id", orgId).eq("id", view.memberId).eq("stage", view.stage)
+    .eq("screening_version", version).is("deleted_at", null).select("id").maybeSingle();
+  if (error) throw error;
+  if (!data) throw new CandidateActionError(409, "Another update was saved. Reopen Calls to load it.");
+  return {version: version + 1};
 }

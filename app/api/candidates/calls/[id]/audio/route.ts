@@ -11,7 +11,7 @@ type Params = { params: Promise<{ id: string }> };
 
 /** Play the recording: sends the player to a short-lived private link. Query: orgId. */
 export async function GET(request: Request, { params }: Params) {
-  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"));
+  const auth = await requireCandidateAccess(new URL(request.url).searchParams.get("orgId"), "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });

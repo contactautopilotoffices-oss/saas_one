@@ -13,7 +13,7 @@ export const maxDuration = 120;
 /** A candidate's calls, newest first (owner 2026-11-16). Query: orgId, candidateId. */
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  const auth = await requireCandidateAccess(params.get("orgId"));
+  const auth = await requireCandidateAccess(params.get("orgId"), "hr");
   if (auth.error) return auth.error;
   const candidateId = params.get("candidateId") ?? "";
   if (!UUID.test(candidateId)) return NextResponse.json({ error: "candidateId is required" }, { status: 400 });
@@ -34,7 +34,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, "hr");
   if (auth.error) return auth.error;
   const limited = rateLimited("calls", auth.user.id, CALL_RATE_LIMIT);
   if (limited) return limited;

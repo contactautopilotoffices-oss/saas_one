@@ -137,6 +137,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(REQUISITION_HOD_MIGRATION);
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(readFileSync(path.join("supabase", "migrations", "20261128000001_hiring_request_details.sql"), "utf8"));
   if (options.resumeFields !== false) await db.exec(readFileSync("supabase/migrations/20261201000004_recruitment_requisition_jd_skills.sql", "utf8"));
+  if (options.resumeFields !== false) await db.exec(readFileSync("supabase/migrations/20261213000002_candidate_screening_checklist.sql", "utf8"));
   if (options.resumeFields !== false) await db.exec(readFileSync("supabase/migrations/20261213000001_requisition_manager_route.sql", "utf8"));
   if (options.resumeFields !== false && options.requisitionFollowups !== false) await db.exec(OUTREACH_CAMPAIGNS_MIGRATION);
   if (options.resumeFields !== false && options.trackers !== false) await db.exec(TRACKERS_MIGRATION);

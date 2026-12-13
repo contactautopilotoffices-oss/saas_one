@@ -8,6 +8,9 @@ import {
     type BlacklistReason, type CandidateRecord, type Position, type PositionMember, type RecordStatus, type ResumeFile, type ResumeFilesResponse,
 } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
+import { Calculator } from 'lucide-react';
+import { PersonalCalculator } from './PersonalCalculator';
+import ScreeningPanel from './ScreeningPanel';
 import CallsTab from './CallsTab';
 import AssignmentsTab from './AssignmentsTab';
 import { ClearActivityButton, MessageLog, RemoveDataButton } from './PrivacyControls';
@@ -108,6 +111,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const [historyNonce, setHistoryNonce] = useState(0);
     const [focusRemark, setFocusRemark] = useState(0);
     // Owner 2026-11-16: the Calls tab (a recorded screening call, transcribed and read); the count beside the tab.
+    const [calculator, setCalculator] = useState(false);
     const [callsNonce, setCallsNonce] = useState(0);
 
     // Owner 2026-11-16: one inline form open at a time (Change status, Add to position, Blacklist, the resume picker).
@@ -333,7 +337,8 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         disabled={refreshed !== refreshNonce} aria-label="Refresh profile" title="Refresh profile" className={BTN_OUTLINE}>
                         <RefreshCw className={`h-4 w-4 ${refreshed !== refreshNonce ? 'animate-spin' : ''}`} aria-hidden />
                     </button>
-                    <button type="button" onClick={() => { closeForms(); onEdit(); }} className={BTN_OUTLINE} title="Edit details"><PencilLine className="h-4 w-4" />Edit</button>
+                    <button type="button" onClick={() => { closeForms(); onEdit(); }} className={BTN_OUTLINE} aria-label="Edit details" title="Edit details"><PencilLine className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => setCalculator(true)} className={BTN_OUTLINE} aria-label="CTC calculator" title="CTC calculator"><Calculator className="size-4" /></button>
                     {canSendApplication && (
                         <button type="button" onClick={() => openJobApplication()} className={BTN_OUTLINE}><Send className="h-4 w-4" aria-hidden />Send job application</button>
                     )}
@@ -341,6 +346,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     <OverflowMenu label="More actions">
                         {close => (
                             <>
+                                <button type="button" onClick={() => { close(); setCalculator(true); }} className={MENU_ITEM}>CTC calculator</button>
                                 <button type="button" onClick={() => { close(); addRemark(); }} className={MENU_ITEM}>Add remark</button>
                                 <button type="button" onClick={() => { close(); goTo('resume'); setPicking(true); }} className={MENU_ITEM}>Attach a resume</button>
                                 {canSendApplication && <button type="button" onClick={() => { close(); openJobApplication(); }} className={MENU_ITEM}>Send job application</button>}
@@ -393,7 +399,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         </DrawerHead>
     );
     return (
-        <Drawer open={open} onClose={onClose} closeOnEscape={!sendApplication} labelId="candidate-details-title" title={r.fullName} header={header}
+        <Drawer open={open} onClose={onClose} closeOnEscape={!sendApplication && !calculator} labelId="candidate-details-title" title={r.fullName} header={header}
             resize={{ storeKey: 'candidate-details-width', initial: 980, min: 520 }}
         >
             {/* Owner 2026-11-25 (reference layout): the section on the left, the person on the right; one column below ~770 px. */}
@@ -461,10 +467,12 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </section>
                 )}
 
+                {calculator && open && <PersonalCalculator orgId={orgId} onClose={() => setCalculator(false)} />}
                 {tab === 'overview' && (
                     <>
                         {open && <CandidateScorecards key={`scorecards:${r.candidateId}:${pipeline?.position.id ?? ''}`} orgId={orgId} candidateId={r.candidateId}
                             position={pipeline?.position} nonce={refreshNonce + historyNonce} />}
+                        {open && <ScreeningPanel readOnly orgId={orgId} record={r} currentPositionId={pipeline?.position.id} />}
                         {pipeline && <PositionFitCard record={r} position={pipeline.position} />}
                         {(hits.length > 0 || r.resumeSnippet) && (
                             <section className={`${CARD} px-4 py-3`} aria-label="Match">
@@ -493,7 +501,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </>
                 )}
 
-                {tab === 'activity' && open && <ActivityTimeline orgId={orgId} record={r} nonce={historyNonce} focusNonce={focusRemark} position={pipeline ? { id: pipeline.position.id, title: pipeline.position.title } : null} onAdded={() => setHistoryNonce(n => n + 1)} />}
+                {tab === 'activity' && open && <ActivityTimeline orgId={orgId} record={r} nonce={historyNonce} focusNonce={focusRemark} position={pipeline ? { id: pipeline.position.id, title: pipeline.position.title, stage: pipeline.stages?.find(s => s.key === pipeline.member.stage)?.name } : null} onAdded={() => setHistoryNonce(n => n + 1)} />}
                 {/* Owner 2026-11-24: the one message log */}
                 {tab === 'activity' && open && <MessageLog key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} />}
 
@@ -509,6 +517,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {tab === 'calls' && open && (
                     <CallsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r}
                         currentPositionId={pipeline?.position.id} onSendApplication={canSendApplication ? openJobApplication : undefined}
+                        onMoved={() => { setMembershipNonce(n => n + 1); if (boardPipeline) boardPipeline.onMoved(); else onChanged?.(); }}
                         onLogged={() => { setHistoryNonce(n => n + 1); setCallsNonce(n => n + 1); }}
                         onRecord={saved => replace(saved)} />
                 )}

@@ -342,6 +342,13 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
         (i.meeting && ((i.status ?? 'scheduled') === 'scheduled' && i.meeting.status === 'live' || ['uploaded', 'transcribing', 'identifying', 'extracting'].includes(i.meeting.status))) ||
         (i.analysis && ['uploaded', 'transcribing', 'analysing'].includes(i.analysis.status)),
     ) ?? false;
+    const awaitingAnalysis = list?.some(i => i.meeting?.status === 'ready' && !i.analysis);
+    useEffect(() => {
+        if (!awaitingAnalysis || opened) return;
+        const timer = window.setInterval(() => setReload(n => n + 1), 10_000);
+        const limit = window.setTimeout(() => window.clearInterval(timer), 120_000);
+        return () => { window.clearInterval(timer); window.clearTimeout(limit); };
+    }, [awaitingAnalysis, opened, record.candidateId]);
     useEffect(() => {
         if (!processing || opened) return;
         const timer = window.setInterval(() => setReload(n => n + 1), 10_000);
@@ -415,6 +422,8 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                                 <p className="mt-1 text-xs text-text-tertiary">Press it when the interview starts, with this laptop or phone in the room.</p>
                             </div>
                         )}
+                        {!analysis && i.meeting?.status === 'ready' && <button type="button" className={BTN_GHOST}
+                            onClick={() => setReload(n => n + 1)}>Check for AI analysis</button>}
                         {analysis?.status === 'failed' && (
                             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-error">
                                 <span>{analysis.error ?? 'Could not analyse the interview.'}</span>

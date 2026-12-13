@@ -17,18 +17,18 @@ type SalaryDraft = Omit<CtcInputs, 'state' | 'basicFloor' | 'vda' | DeductionKey
     otherDeductions: string;
 };
 
-export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | null): SalaryDraft {
+export function salaryDraft(details: Partial<ApprovalDetails>, packet?: ApprovalPacket | null): SalaryDraft {
     const saved = packet?.salaryDraft ?? packet?.compensation;
     const prior = packet?.breakup;
     const [, stateRow, skillRow, basicRow, vdaRow] = CTC_REVIEW_ROWS;
-    const state = saved?.inputs.state ?? CTC_STATES[prior?.[stateRow] ?? -1] ?? ctcStateFor(details.location);
+    const state = saved?.inputs.state ?? CTC_STATES[prior?.[stateRow] ?? -1] ?? ctcStateFor(details.location ?? '');
     const skill = saved?.skill ?? CTC_SKILLS[prior?.[skillRow] ?? -1] ?? '';
     const wage = state && skill ? CTC_WAGES[state][skill] : undefined;
     const old = saved?.scenario;
     const bonuses = saved?.inputs ?? details;
     return {
         pf: true, esi: 'auto', maharashtraExemption: false, statutoryBonus: false, mediclaim: 408,
-        payrollMonth: Number(details.joiningDate.slice(5, 7)) || Number(new Intl.DateTimeFormat('en', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())),
+        payrollMonth: Number(details.joiningDate?.slice(5, 7)) || Number(new Intl.DateTimeFormat('en', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())),
         ...saved?.inputs,
         gender: saved?.inputs.gender ?? (saved?.inputs.maharashtraExemption ? 'Female' : 'Other'),
         employeePfOverride: String(saved?.inputs.employeePfOverride ?? ''),
@@ -97,7 +97,7 @@ const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
 const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200';
 
 export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_CTC_FORM }: {
-    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: ApprovalDetails; fields?: CtcField[];
+    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: Partial<ApprovalDetails>; fields?: CtcField[];
 }) {
     const { state, skill, scenario } = draft;
     const inputId = useId();
@@ -239,11 +239,11 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                         <dd className={`font-semibold tabular-nums ${index === 0 || index === 3 ? 'text-base' : ''}`}>{value === undefined ? '—' : salaryMoney(value)}</dd>
                     </div>)}
                 </dl>
-                <p className="mt-1.5 border-t border-indigo-200/70 pt-1.5 text-xs text-text-secondary dark:border-indigo-400/25">
+                {!!approved.proposedCtc && <p className="mt-1.5 border-t border-indigo-200/70 pt-1.5 text-xs text-text-secondary dark:border-indigo-400/25">
                     Approved annual CTC <strong className="text-text-primary">{salaryMoney(Number(approved.proposedCtc))}</strong>
                     {Number(approved.joiningGrossMonthly) > 0 && <span className="mt-1 block">Monthly gross {salaryMoney(Number(approved.joiningGrossMonthly))}</span>}
                     {Number(approved.proposedSalary) > 0 && <span className="mt-1 block">Monthly in-hand {salaryMoney(Number(approved.proposedSalary))}</span>}
-                </p>
+                </p>}
                 {issue ? <p role="alert" className="mt-2 text-xs font-medium text-error">{issue}</p>
                     : !totals && <p className="mt-2 text-xs text-text-secondary">Enter the pay target, work state, and wage category to calculate compensation.</p>}
                 {warnings.length > 0 && <ul role="status" className="mt-1.5 space-y-0.5 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-xs text-amber-950 dark:bg-amber-400/15 dark:text-amber-200">

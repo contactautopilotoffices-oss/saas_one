@@ -515,11 +515,6 @@ function FormEditor({ value, targets, onChange }: { value: OutreachSettings['app
     );
 }
 
-/**
- * Screening and interviews (owner 2026-11-24): the screening questions sent on WhatsApp when someone moves to the
- * screening stage, the interview invite and reminder templates and guidelines, the company profile link, and the
- * rejection email. "Keep it configurable": all of it is HR's.
- */
 function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; value: OutreachSettings; targets: Record<ApplicationTarget, string>; onChange: (v: OutreachSettings) => void }) {
     const s = value.screening;
     const iv = value.interview;
@@ -540,20 +535,13 @@ function ScreeningEditor({ orgId, value, targets, onChange }: { orgId: string; v
             <section className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`} aria-label="Screening">
                 <div>
                     <h2 className={H}>Screening questions</h2>
-                    <p className="mt-0.5 text-sm text-text-secondary">When someone moves to the screening stage, they get a WhatsApp from the person who moved them, with their own link to these questions. Their answers fill their record and show on their Calls tab, beside the job description, for the screening call. No answer: a reminder at 24 h and 48 h, then &quot;No response&quot;.</p>
+                    <p className="mt-0.5 text-sm text-text-secondary">HR uses these questions on the candidate’s Calls tab. Saved checks and answers appear in Overview.</p>
                 </div>
-                <label className="inline-flex items-center gap-2 text-sm font-semibold text-text-primary"><input type="checkbox" checked={s.enabled} onChange={e => setS({ enabled: e.target.checked })} className={CHECK} />Send the screening questions on the move</label>
                 <div className="grid gap-3 sm:grid-cols-2">
-                    <label className="block"><span className={K_LABEL}>The stage that sends them</span>
+                    <label className="block"><span className={K_LABEL}>Phone screening stage</span>
                         <select value={s.stageKey} onChange={e => setS({ stageKey: e.target.value })} className={`${INPUT} mt-1`}>{stageOptions(s.stageKey).map(x => <option key={x.key} value={x.key}>{x.name}</option>)}</select>
                     </label>
-                    <label className="block"><span className={K_LABEL}>WhatsApp template</span>
-                        <select value={s.whatsappTemplateId} onChange={e => setS({ whatsappTemplateId: e.target.value })} className={`${INPUT} mt-1`}>{wa.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-                    </label>
                     <label className="block"><span className={K_LABEL}>Most questions per position (standard ones included)</span><input type="number" min={5} max={40} value={s.maxQuestions} onChange={e => setS({ maxQuestions: Math.max(5, Math.min(40, Number(e.target.value) || 25)) })} className={`${INPUT} mt-1`} /></label>
-                    <label className="block"><span className={K_LABEL}>No answer after (hours, excluding Sundays)</span><input type="number" min={24} max={336} value={s.noResponseAfterHours} onChange={e => setS({ noResponseAfterHours: Math.max(24, Math.min(336, Number(e.target.value) || 72)) })} className={`${INPUT} mt-1`} /></label>
-                    <p className="text-sm text-text-secondary">No response is flagged for HR review. The candidate stays in the current stage until a person decides.</p>
-                    <label className="block sm:col-span-2"><span className={K_LABEL}>Introduction on the questions page</span><input value={s.intro} onChange={e => setS({ intro: e.target.value })} maxLength={1000} className={`${INPUT} mt-1`} /></label>
                 </div>
                 <FieldsEditor fields={s.fields} targets={targets} onChange={fields => setS({ fields })} screening />
             </section>

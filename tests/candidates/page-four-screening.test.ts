@@ -4,7 +4,7 @@ import { it } from "node:test";
 import { createRecord, getRecord } from "../../backend/lib/candidates/records";
 import { addMembers, createPosition, listMembers, moveMember } from "../../backend/lib/candidates/positions";
 import { completeScreeningReview, screeningReviews } from "../../backend/lib/candidates/screening-review";
-import { screeningViews } from "../../backend/lib/candidates/screening";
+import { screeningViews, saveChecklist } from "../../backend/lib/candidates/screening";
 import { scheduleInterview, type InterviewDeps } from "../../backend/lib/candidates/interviews";
 import { runRecruitmentFollowups } from "../../backend/lib/candidates/recruitment-followups";
 import { recruitmentDashboard } from "../../backend/lib/candidates/recruitment-dashboard";
@@ -79,5 +79,15 @@ it("warns about missing screening notes without blocking progress and preserves 
     const [otherMember] = await listMembers(client, org, other.id);
     assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "l1_pending", null)).screeningNoteMissing, true);
     assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "screening_reject", "Not suitable", "l1_pending")).screeningNoteMissing, undefined);
+    const checklist = {version: 0, complete: true, items: [{id: "test", label: "Availability", asked: true, answer: "Monday"}]};
+    await assert.rejects(saveChecklist(client, org, user, record.candidateId, position.id, checklist), {status: 409});
+    await moveMember(client, org, by, other.id, otherMember.id, "screening_pending", "Resume");
+    await saveChecklist(client, org, user, record.candidateId, other.id, checklist);
+    await assert.rejects(saveChecklist(client, org, user, record.candidateId, other.id, checklist), {status: 409});
+    const views = (await screeningViews(client, org, record.candidateId)).views;
+    assert.deepEqual(views.find(v => v.positionId === other.id)?.checklist, checklist.items);
+    assert.equal(views.find(v => v.positionId === position.id)?.checklist, null);
+    assert.ok(views.find(v => v.positionId === other.id)?.completedAt);
+    assert.equal((await moveMember(client, org, by, other.id, otherMember.id, "l1_pending", null)).screeningNoteMissing, undefined);
   } finally { await db.close(); }
 });

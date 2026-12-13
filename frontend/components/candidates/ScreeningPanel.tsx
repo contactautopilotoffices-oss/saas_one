@@ -2,56 +2,38 @@
 
 import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
-import { ClipboardList, Send } from 'lucide-react';
-import type { ScreeningView } from '@/backend/lib/candidates/screening';
+import { ClipboardList, Pencil, Plus, Trash2, Send } from 'lucide-react';
+import type { ChecklistItem, ScreeningView } from '@/backend/lib/candidates/screening';
 import type { ApplicationField } from '@/backend/lib/candidates/outreach-settings';
 import type { CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { formatDate } from './format';
 import { BTN_GHOST, BTN_SECONDARY, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 
-/*
- * The screening screen (owner 2026-11-24, 23 Nov meeting: "on the HR screen the JD and questionnaire should be shown,
- * with a button to record the call"). For each position the candidate is in: the job description, HR's screening
- * questions, and the candidate's answers once they reply to the WhatsApp. The call itself: record it on your phone and
- * upload it just below (option A; a calling service that records on its own comes later).
- */
-
-const STATUS: Record<NonNullable<ScreeningView['screening']>['status'], { label: string; tone: 'info' | 'success' | 'warn' | 'neutral' }> = {
-    sending: { label: 'Sending', tone: 'info' }, sent: { label: 'Waiting for answers', tone: 'info' }, failed: { label: 'Not sent', tone: 'warn' },
-    answered: { label: 'Answered', tone: 'success' }, no_response: { label: 'No response', tone: 'neutral' },
-};
-
-export default function ScreeningPanel({ orgId, record, onChanged, currentPositionId, onSendApplication }: {
+export default function ScreeningPanel({ orgId, record, onChanged, currentPositionId, onSendApplication, onMoved, readOnly = false }: {
+    readOnly?: boolean; onMoved?: () => void;
     orgId: string; record: CandidateRecord; onChanged?: () => void; currentPositionId?: string;
     onSendApplication?: (positionId: string) => void;
 }) {
-    const { notify } = useUi();
+    const [error, setError] = useState('');
     const [data, setData] = useState<{ candidateId: string; questions: ApplicationField[]; views: ScreeningView[] } | null>(null);
     const [nonce, setNonce] = useState(0);
     const [positionId, setPositionId] = useState('');
-    const [busy, setBusy] = useState(false);
+
     const [showJd, setShowJd] = useState(false);
     useEffect(() => {
         const ctrl = new AbortController();
         void api<{ questions: ApplicationField[]; views: ScreeningView[] }>(`/api/candidates/screening${qs({ orgId, candidateId: record.candidateId })}`, { signal: ctrl.signal }).then(res => {
-            if (!ctrl.signal.aborted && res.ok) setData({ candidateId: record.candidateId, ...res.data });
+            if (ctrl.signal.aborted) return;
+            setError(res.ok ? '' : res.error);
+            if (res.ok) setData({ candidateId: record.candidateId, ...res.data });
         });
         return () => ctrl.abort();
     }, [orgId, record.candidateId, nonce]);
     const d = data?.candidateId === record.candidateId ? data : null;
+    if (error) return <p role="alert">{error} <button className={BTN_GHOST} onClick={() => setNonce(n => n + 1)}>Retry</button></p>;
     if (!d || !d.views.length) return null;
     const view = d.views.find(v => v.positionId === (positionId || currentPositionId)) ?? d.views[0];
-    const s = view.screening;
-    const send = async () => {
-        setBusy(true);
-        const res = await api<{ result: { status: string; note: string | null } }>('/api/candidates/screening', { json: { orgId, applicationId: record.id, positionId: view.positionId } });
-        setBusy(false);
-        if (!res.ok) { notify(res.error, 'error'); return; }
-        notify(res.data.result.status === 'sent' ? 'Screening questions sent on WhatsApp' : (res.data.result.note ?? 'Not sent'), res.data.result.status === 'sent' ? 'success' : 'info');
-        setNonce(n => n + 1);
-        onChanged?.();
-    };
     return (
         <section className={`${WELL} space-y-3 px-4 py-3`} aria-label="Screening">
             <div className="flex flex-wrap items-center gap-2">
@@ -62,37 +44,86 @@ export default function ScreeningPanel({ orgId, record, onChanged, currentPositi
                         {d.views.map(v => <option key={v.positionId} value={v.positionId}>{v.positionTitle}</option>)}
                     </select>
                 ) : <span className="text-sm text-text-secondary">{view.positionTitle}</span>}
-                {s && <Tag tone={STATUS[s.status].tone}>{STATUS[s.status].label}</Tag>}
-                {(!s || s.status === 'failed') && <button type="button" onClick={() => void send()} disabled={busy} className={`${BTN_SECONDARY} ml-auto h-8`}>{busy ? <Spinner /> : <Send className="h-3.5 w-3.5" />}Send the questions on WhatsApp</button>}
+                {(view.completedAt || view.review) && <Tag tone="success">Screening complete</Tag>}
             </div>
-            {s?.error && <p role="alert" className="text-xs text-warning">{s.error}</p>}
-            {s?.sentAt && <p className="text-xs text-text-tertiary">Sent {formatDate(s.sentAt)}{s.sentByName ? ` by ${s.sentByName}` : ''}{s.answeredAt ? ` · answered ${formatDate(s.answeredAt)}` : ''}</p>}
-
-            <div>
-                <p className={LABEL}>{s?.status === 'answered' ? 'Their answers' : 'Ask on the call'}</p>
-                <ol className="mt-1 space-y-1.5 text-sm">
-                    {(view.questions ?? d.questions).map((q, i) => {
-                        const a = s?.answers?.[q.id];
-                        return (
-                            <li key={q.id} className="flex gap-2">
-                                <span className="tabular-nums text-text-tertiary">{i + 1}.</span>
-                                <span className="min-w-0 flex-1"><span className="text-text-primary">{q.label}</span>{a !== undefined && a !== null && a !== '' && <span className="block font-semibold text-text-primary">{String(a)}</span>}</span>
-                            </li>
-                        );
-                    })}
-                </ol>
-            </div>
+            <Checklist key={JSON.stringify([view.memberId, view.stage, view.version])} view={view} fields={view.questions ?? d.questions}
+                readOnly={readOnly} orgId={orgId} applicationId={record.id} onSaved={moved => {
+                    setNonce(n => n + 1); onChanged?.(); if (moved) onMoved?.();
+                }} />
             {view.jd && (
                 <div>
                     <button type="button" onClick={() => setShowJd(v => !v)} className={`${BTN_GHOST} h-7 px-0 text-sm`}>{showJd ? 'Hide the job description' : 'Show the job description'}</button>
                     {showJd && <p className="mt-1 max-h-72 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed text-text-secondary">{view.jd}</p>}
                 </div>
             )}
-            <p className="text-xs text-text-secondary">Record the call on your phone (its call recorder), then upload it below: the transcript, sentiment and the facts heard come back here.</p>
-            <ScreeningReviewForm key={`${record.id}/${view.positionId}/${view.review?.at ?? ''}`} orgId={orgId} record={record} view={view}
-                onSendApplication={onSendApplication} onSaved={() => { setNonce(n => n + 1); onChanged?.(); }} />
+
+            {!readOnly && <ScreeningReviewForm key={`${record.id}/${view.positionId}/${view.review?.at ?? ''}`} orgId={orgId} record={record} view={view}
+                onSendApplication={onSendApplication} onSaved={() => { setNonce(n => n + 1); onChanged?.(); }} />}
         </section>
     );
+}
+
+function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
+    view: ScreeningView; fields: ApplicationField[]; readOnly: boolean; orgId: string; applicationId: string; onSaved: (moved: boolean) => void;
+}) {
+    const { notify } = useUi();
+    const [items, setItems] = useState<ChecklistItem[]>(() => view.checklist ?? fields.map(q => {
+        const answer = String(view.screening?.answers?.[q.id] ?? '');
+        return { id: q.id, label: q.label, answer, asked: Boolean(answer) };
+    }));
+    const [editing, setEditing] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [remark, setRemark] = useState('');
+    const writable = !readOnly && view.open && !!view.screeningStage && view.stage === view.screeningStage;
+    const update = (id: string, patch: Partial<ChecklistItem>) => setItems(all => all.map(i => i.id === id ? {...i, ...patch} : i));
+    const move = async (stage: string) => api('/api/candidates/positions/' + view.positionId + '/members/' + view.memberId,
+        {method: 'PATCH', json: {orgId, stage, expectedStage: view.stage, remark: remark.trim() || undefined}});
+    async function start() {
+        if (!view.screeningStage) return;
+        setBusy(true);
+        const result = await move(view.screeningStage);
+        setBusy(false);
+        if (result.ok) onSaved(true); else notify(result.error, 'error');
+    }
+    async function save(complete: boolean) {
+        setBusy(true);
+        const saved = await api('/api/candidates/screening', {json: {orgId, applicationId, positionId: view.positionId,
+            action: 'save_checklist', items, version: view.version, complete}});
+        if (!saved.ok) { setBusy(false); notify(saved.error, 'error'); return; }
+        const moved = complete && view.nextStage ? await move(view.nextStage.key) : null;
+        setBusy(false);
+        notify(moved && !moved.ok ? 'Checklist saved. ' + moved.error : 'Screening saved.', moved && !moved.ok ? 'error' : 'success');
+        onSaved(moved?.ok === true);
+    }
+    return <fieldset aria-label="Screening checklist" disabled={busy} className="space-y-2">
+        <div className="flex items-center gap-2"><span className={LABEL}>Screening questions</span>
+            {writable && <button type="button" className={BTN_GHOST} aria-label="Edit screening questions" aria-pressed={editing}
+                onClick={() => setEditing(!editing)}><Pencil className="size-4" /></button>}
+        </div>
+        {items.map(item => <div key={item.id} className="rounded-lg border border-border p-2">
+            <label className="flex items-center gap-2"><input type="checkbox" disabled={!writable} checked={item.asked}
+                onChange={e => update(item.id, {asked: e.target.checked})} />{item.label || 'New question'}</label>
+            {writable && editing && <div className="flex gap-2"><input className={INPUT} aria-label="Question text" value={item.label}
+                maxLength={500} onChange={e => update(item.id, {label: e.target.value})} />
+                <button type="button" className={BTN_GHOST} aria-label={'Delete ' + item.label}
+                    onClick={() => setItems(all => all.filter(i => i.id !== item.id))}><Trash2 className="size-4" /></button></div>}
+            {writable ? <textarea className={INPUT} rows={1} aria-label={'Answer to ' + item.label} placeholder="Optional answer"
+                value={item.answer} maxLength={4000} onChange={e => update(item.id, {answer: e.target.value})} /> :
+                item.answer && <p className="whitespace-pre-wrap text-sm">{item.answer}</p>}
+        </div>)}
+        {!readOnly && view.open && ((view.stage === 'sourced' && view.startNeedsRemark) || (writable && view.nextStage?.needsRemark)) &&
+            <label className="block text-sm">Stage change remark<input className={INPUT} value={remark} maxLength={4000}
+                onChange={e => setRemark(e.target.value)} /></label>}
+        {writable && <div className="flex flex-wrap gap-2">
+            {editing && <button type="button" className={BTN_GHOST} disabled={items.length >= 100}
+                onClick={() => setItems(all => [...all, {id: crypto.randomUUID(), label: '', asked: false, answer: ''}])}><Plus className="size-4" />Add question</button>}
+            <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim())} onClick={() => void save(false)}>Save checklist</button>
+            <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim()) || (view.nextStage?.needsRemark && !remark.trim())}
+                onClick={() => void save(true)}>{view.nextStage ? 'Complete call and move to ' + view.nextStage.name : 'Complete call'}</button>
+        </div>}
+        {!readOnly && view.open && view.stage === 'sourced' && view.screeningStage &&
+            <button type="button" className={BTN_SECONDARY} disabled={view.startNeedsRemark && !remark.trim()} onClick={() => void start()}>Start screening</button>}
+    </fieldset>;
 }
 
 function ScreeningReviewForm({ orgId, record, view, onSaved, onSendApplication }: {

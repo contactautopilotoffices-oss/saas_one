@@ -54,13 +54,13 @@ export function WorkflowControls({ctx,positionName,stages,data,error,members,dis
     if(!res.ok){setFeedback(res.error);refresh();return}
     setTarget(null);notify('Position workflow updated.','success');refresh();
   }
-  const selection=<label className="flex flex-wrap items-center gap-2 text-sm text-text-secondary">Workflow
+  const selection=<label className="grid gap-1 text-sm text-text-secondary">Workflow
     <select className={INPUT+' w-auto max-w-full'} aria-label="Position workflow" value={applied?.id??''} disabled={!!error||!data?.canEdit||disabled||!members||saving}
       onChange={e=>select(choices.find(t=>t.id===e.target.value)??null)}>
       <option value="">{data?'Organization default':error?'Workflow unavailable':'Loading workflow…'}</option>{choices.map(t=><option key={t.id} value={t.id}>{t.name} · v{t.revision}</option>)}
     </select></label>;
-  return <><div className="flex flex-wrap items-center gap-2">{selection}
-    <button className={BTN_SECONDARY} onClick={()=>setManage(true)} ><Settings2 className="size-4"/>Configure workflow</button></div>
+  return <><div className="flex flex-wrap items-end gap-2">{selection}
+    <button className={BTN_SECONDARY} onClick={()=>setManage(true)} ><Settings2 className="size-4"/>Configure</button></div>
     <Dialog open={manage} onClose={()=>setManage(false)} labelId="workflow-manage" title="Position workflows" description={positionName} size="md">
       {error?<p role="alert">{error} <button className={BTN_GHOST} onClick={refresh}>Retry</button></p>:!data?<p role="status">Loading workflows…</p>:<div className="space-y-3">
         {selection}<div className={WELL+' p-3'}><strong>{applied?.name??'Organization default'}</strong><p className="text-sm text-text-secondary">{(applied?.steps??baseline).filter(s=>s.id!=='out').map(s=>s.name).join(' → ')}</p></div>

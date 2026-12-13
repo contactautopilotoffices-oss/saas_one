@@ -543,7 +543,7 @@ export default function PositionsView({ orgId, dataVersion, onDataChanged, onSea
                                             </span>
                                         ) : <span className="truncate font-semibold text-text-primary">{p.recruiterName ?? <span className="font-normal text-text-tertiary">—</span>}</span>}
                                     </div>
-                                    <button type="button" onClick={()=>onPipeline(p,true)} aria-label={`${p.status==='open'?'Configure':'View'} workflow for ${p.title}`} className={`rounded text-[13px] font-semibold text-primary hover:underline ${FOCUS}`}>{p.status==='open'?'Configure workflow':'View workflow'}</button>
+                                    <button type="button" onClick={()=>onPipeline(p,true)} aria-label={`${p.status==='open'?'Configure':'View'} workflow for ${p.title}`} className={`rounded text-[13px] font-semibold text-primary hover:underline ${FOCUS}`}>{p.status==='open'?'Configure':'View workflow'}</button>
                                     <button type="button" onClick={() => onPipeline(p)} aria-label={`View the pipeline for ${p.title}`}
                                         className={`inline-flex shrink-0 items-center gap-x-0.5 rounded text-[13px] font-semibold text-primary hover:text-primary-dark hover:underline underline-offset-2 ${FOCUS}`}>
                                         View pipeline<ChevronRight className="h-4 w-4" aria-hidden />

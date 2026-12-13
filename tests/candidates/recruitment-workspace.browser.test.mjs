@@ -123,6 +123,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/resumes?')) body={files:[{id:'resume-1',fileName:'asha.pdf',fileSize:1024,candidateId:candidate.candidateId,
      candidateName:candidate.fullName,textStatus:'ready',sourceKind:'own',createdAt:'2026-11-30'}],total:1,page:1,pageSize:20};
     else if(url.includes('/enrichment?')) body={fields:{'Original: Candidate Name':'unverified@example.com'},conflicts:[],resumes:[]};
+    else if(url.includes('/pipeline-workflows?')) body={applied:null,templates:[],results:{},canEdit:true};
     else if(url.includes('/screening?')) body={questions:[],views:[{positionId:position.id,positionTitle:position.title,review:null,
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
@@ -403,7 +404,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      ];
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
-     await profile.getByText('Good candidate').waitFor();
+     await profile.getByText('Recruiter feedback', {exact:true}).waitFor();
      await profile.getByText('Job application',{exact:true}).waitFor();
      for(const unwanted of ['Imported salary notes','Information from all sources','Last contacted','Mumbai only','Job details']) {
       assert.equal(await profile.getByText(unwanted,{exact:true}).count(),0);
@@ -521,6 +522,12 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       await screen.getByRole('alert').getByText('Test pipeline failure').waitFor();
       await screen.getByRole('button',{name:'Retry pipeline'}).click();
      }
+     assert.equal(await screen.getByRole('button',{name:'Add candidates'}).count(),0);
+     await screen.getByRole('button',{name:'Search the database for this JD'}).waitFor();
+     await screen.getByRole('button',{name:'CTC calculator'}).click();
+     const calculator=page.getByRole('dialog',{name:'CTC calculator'});
+     await calculator.getByLabel('Target amount', {exact:false}).fill('750000');
+     await calculator.getByRole('button',{name:'Close'}).click();
      await screen.getByText('1 candidate needs a follow-up').click();
      if (width===1440) {
       await page.setViewportSize({width,height:1200});
@@ -575,6 +582,9 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).last().click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
+     await profile.getByRole('button',{name:'CTC calculator'}).click();
+     assert.equal(await calculator.getByLabel('Target amount',{exact:false}).inputValue(),'750000');
+     await calculator.getByRole('button',{name:'Close'}).click();
      await profile.getByText('Job application',{exact:true}).waitFor();
      const ratings=profile.getByRole('region',{name:'Interview feedback'});
      await ratings.getByText('Pending feedback',{exact:true}).waitFor();

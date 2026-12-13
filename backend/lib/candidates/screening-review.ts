@@ -18,6 +18,15 @@ export async function screeningReviews(client: SupabaseClient, orgId: string, po
   const reviews = new Map<string, ScreeningReview>();
   for (const row of rows) if (!reviews.has(row.meta.memberId)) reviews.set(row.meta.memberId,
     { ...row.meta, note: row.remark, at: row.created_at, byName: row.created_by_name });
+  const completed = await allRows<{id: string; screening_completed_at: string}>((from, to) => {
+    let query = client.from("candidate_position_members").select("id,screening_completed_at")
+      .eq("organization_id", orgId).is("deleted_at", null).not("screening_completed_at", "is", null);
+    if (positionId) query = query.eq("position_id", positionId);
+    if (candidateId) query = query.eq("candidate_id", candidateId);
+    return query.order("id").range(from, to);
+  });
+  for (const row of completed) if (!reviews.has(row.id)) reviews.set(row.id,
+    {memberId: row.id, note: "", at: row.screening_completed_at, byName: null});
   return reviews;
 }
 
