@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Download, Send, Loader2, RefreshCw, FileSpreadsheet, X, Plus, Trash2, CheckCircle2, Clock } from 'lucide-react';
 import type { CumulativeSummaryRow, CumulativeSummaryTotals } from '@/backend/lib/procurement/cumulativeSummary';
@@ -335,10 +336,7 @@ export default function CumulativeApprovalSheet({
             )}
 
             {loading ? (
-                <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Building cumulative summary...</span>
-                </div>
+                <SkeletonList rows={6} columns={6} label="Building cumulative summary…" />
             ) : rows.length === 0 ? (
                 <div className="p-10 text-center text-xs text-slate-500 dark:text-slate-400">
                     No monthly requisitions found for {MONTH_NAMES[month - 1]} {year}.

@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useRef, useState } from 'react';
 import { Copy, Download, RefreshCw, Send, Sparkles, Trash2 } from 'lucide-react';
 import type { Report } from '@/backend/lib/hr-forms/schema';
@@ -68,7 +69,7 @@ export default function FormReports({ endpoint, id, responses }: { endpoint: str
     </section>
     {error && <p role="alert" className="text-error">{error}</p>}
     {notice && <p role="status" className={muted}>{notice}</p>}
-    {!reports && !error && <p role="status" className={muted}>Loading reports…</p>}
+    {!reports && !error && <SkeletonList rows={4} columns={3} label="Loading reports…" />}
     {open && <div className="flex flex-wrap items-start gap-4">
       <article className={card + ' min-w-0 flex-[999_1_420px] space-y-4 p-6 sm:px-8'} aria-label="Report">
         <div className="flex flex-wrap items-start gap-2">

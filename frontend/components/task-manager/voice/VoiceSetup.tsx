@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Loader2, Mic, Play, RotateCcw, ShieldCheck, Square, Trash2 } from 'lucide-react';
 import VoiceServerStatus from './VoiceServerStatus';
@@ -193,7 +194,7 @@ export default function VoiceSetup() {
         }
     };
 
-    if (loading && !info) return <div className="flex items-center gap-2 p-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
+    if (loading && !info) return <SkeletonPage className="p-6" tiles={0} rows={4} columns={2} label="Loading…" />;
     if (error && !info) return <p className="rounded-xl bg-red-50 p-4 text-sm font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>;
     if (!info) return null;
 

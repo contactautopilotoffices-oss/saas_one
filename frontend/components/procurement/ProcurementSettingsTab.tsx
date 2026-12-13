@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { 
     User, Phone, Mail, Shield, Key, Save, CheckCircle2, 
@@ -156,10 +157,7 @@ export function ProcurementSettingsTab({ user, onUserUpdated }: ProcurementSetti
 
     if (isLoading) {
         return (
-            <div className="py-24 flex flex-col items-center justify-center text-slate-400">
-                <Loader2 className="w-8 h-8 animate-spin text-emerald-600 mb-3" />
-                <p className="text-sm font-semibold">Loading account settings...</p>
-            </div>
+            <SkeletonPage tiles={0} rows={6} columns={2} label="Loading account settings…" />
         );
     }
 

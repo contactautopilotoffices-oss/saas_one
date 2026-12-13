@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTiles } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
     X, Search, ShoppingCart, Plus, Minus, Trash2, 
@@ -738,14 +739,7 @@ export default function ProcurementCatalogModal({ isOpen, onClose, ticketId, pro
                                 {/* Items Grid */}
                                 <div className="flex-1 overflow-y-auto px-2 pb-24 lg:px-6 lg:pb-8 custom-scrollbar bg-slate-50/50">
                                     {isLoading ? (
-                                        <div className="h-full flex items-center justify-center">
-                                            <div className="flex flex-col items-center gap-3">
-                                                <div className="w-10 h-10 bg-white rounded-2xl shadow-sm flex items-center justify-center">
-                                                    <Loader2 className="w-5 h-5 text-primary animate-spin" />
-                                                </div>
-                                                <p className="text-[9px] font-black text-slate-400 uppercase tracking-[0.2em]">Loading Items...</p>
-                                            </div>
-                                        </div>
+                                        <div className="py-4" role="status" aria-label="Loading items…"><SkeletonTiles count={8} className="lg:grid-cols-4" /></div>
                                     ) : filteredItems.length === 0 ? (
                                         <div className="h-full flex flex-col items-center justify-center text-slate-400 space-y-6">
                                             <div className="w-20 h-20 rounded-[2.5rem] bg-white shadow-xl shadow-slate-200/50 flex items-center justify-center">

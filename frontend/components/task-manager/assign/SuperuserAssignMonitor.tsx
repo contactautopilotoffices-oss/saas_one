@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CheckCircle2, Loader2, Plus, RefreshCw, Search } from 'lucide-react';
@@ -251,7 +252,7 @@ export default function SuperuserAssignMonitor() {
     );
 
     if (loading) {
-        return <div className="flex items-center gap-2 p-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
+        return <SkeletonPage className="p-6" label="Loading…" />;
     }
 
     return (

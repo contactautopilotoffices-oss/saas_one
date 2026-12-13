@@ -1,8 +1,8 @@
 "use client";
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef } from 'react';
 import {
-    FlaskConical,
     Shield,
     CheckCircle2,
     AlertCircle,
@@ -1542,24 +1542,7 @@ export default function TaskManagerTestingDashboard({ orgId }: { orgId?: string 
 
     // Sleek Loading State matching Task Manager
     if (loading) {
-        return (
-            <div className="w-full min-h-[480px] flex flex-col items-center justify-center p-8 text-center space-y-4 tm-root max-w-[1600px] mx-auto" style={{ zoom: '0.85' }}>
-                <div className="relative flex items-center justify-center">
-                    <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200/60 flex items-center justify-center shadow-xl shadow-amber-500/10">
-                        <FlaskConical className="w-8 h-8 text-amber-600 animate-pulse" />
-                    </div>
-                    <div className="absolute -inset-2.5 border-2 border-amber-500/20 border-t-amber-600 rounded-3xl animate-spin" />
-                </div>
-                <div className="space-y-1">
-                    <h3 className="text-base font-bold text-slate-800">
-                        Loading Task Testing Hub...
-                    </h3>
-                    <p className="text-xs text-slate-400">
-                        Syncing live employee roles, whitelist config & automated cron schedule
-                    </p>
-                </div>
-            </div>
-        );
+        return <div className="tm-root max-w-[1600px] mx-auto p-6"><SkeletonPage label="Loading testing dashboard…" /></div>;
     }
 
     // ── Phase 1: Dynamic Department & Org-wide Computations ─────────────────

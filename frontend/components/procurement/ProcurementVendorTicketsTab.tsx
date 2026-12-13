@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { ShoppingBag, CheckCircle2, Clock, MapPin, User, Building, ExternalLink, Loader2, AlertCircle } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -161,10 +162,7 @@ export default function ProcurementVendorTicketsTab() {
 
             {/* Content List */}
             {isLoading ? (
-                <div className="flex flex-col items-center justify-center py-16 bg-white rounded-2xl border border-slate-200">
-                    <Loader2 className="w-8 h-8 text-slate-900 animate-spin mb-3" />
-                    <p className="text-sm font-bold text-slate-500">Loading vendor tickets...</p>
-                </div>
+                <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden"><SkeletonList rows={6} columns={5} label="Loading vendor tickets…" /></div>
             ) : filteredTickets.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-16 bg-white rounded-2xl border border-slate-200 text-center px-4">
                     <div className="w-14 h-14 bg-slate-100 rounded-2xl flex items-center justify-center mb-4">

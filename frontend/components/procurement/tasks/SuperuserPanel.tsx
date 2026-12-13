@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Bell, CalendarClock, Check, Clock, Loader2, Plus, Send, Trash2, X } from 'lucide-react';
 import { buildPingTemplatePreview } from '@/task-manager/pingMessage';
@@ -64,7 +65,7 @@ export default function SuperuserPanel({ onAddTask, onDeleteTask, onChanged }: {
     const chosen = useMemo(() => (panel?.tasks || []).filter(t => picked.has(t.id)), [panel, picked]);
     const preview = panel ? buildPingTemplatePreview({ fromLabel: from || panel.me.name, department: panel.department, tasks: chosen.map(t => t.title), note }, panel.recipient?.name || '') : '';
 
-    if (loading && !panel) return <div className="flex items-center gap-2 p-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
+    if (loading && !panel) return <SkeletonPage className="p-6" label="Loading…" />;
     if (error && !panel) return <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{error}</div>;
     if (!panel) return null;
     if (!panel.recipient) {

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useCallback } from 'react';
 import {
     Truck, Download, Send, Mail, MessageSquare, Loader2, RefreshCw,
@@ -251,9 +252,7 @@ export default function VendorDispatchPanel({ organizationId, onClose }: VendorD
             )}
 
             {loading ? (
-                <div className="p-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Loading approved vendor requisitions...
-                </div>
+                <SkeletonList rows={5} columns={4} label="Loading approved vendor requisitions…" />
             ) : (
                 <div className="p-4 space-y-5">
                     {unassigned.length > 0 && (

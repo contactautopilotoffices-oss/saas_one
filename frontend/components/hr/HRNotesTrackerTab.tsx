@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useMemo } from 'react';
 import {
     FileText, Search, Lock, MessageSquare, ArrowUpRight, Clock,
@@ -370,10 +371,7 @@ export default function HRNotesTrackerTab({
 
             {/* Ticket Boxes Feed */}
             {loading ? (
-                <div className="p-16 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
-                    <div className="w-8 h-8 border-3 border-[#587e85] border-t-transparent rounded-full animate-spin mx-auto" />
-                    <p className="text-xs font-bold text-slate-500 mt-3">Loading notes & remarks ledger...</p>
-                </div>
+                <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden"><SkeletonList rows={6} columns={4} label="Loading notes and remarks…" /></div>
             ) : groupedTickets.length === 0 ? (
                 <div className="p-16 text-center bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800">
                     <div className="w-12 h-12 rounded-2xl bg-[#587e85]/10 text-[#587e85] flex items-center justify-center mx-auto mb-3">

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     X, IndianRupee, Plus, Trash2, Save, Loader2, Search,
@@ -585,10 +586,7 @@ export default function PropertyBudgetManagerModal({
                     {/* Table Container */}
                     <div className="flex-1 overflow-y-auto">
                         {isLoading ? (
-                            <div className="py-24 text-center text-slate-500 dark:text-slate-400">
-                                <Loader2 className="w-10 h-10 animate-spin mx-auto mb-3 text-emerald-500" />
-                                <p className="text-sm font-semibold">Loading properties and budgets...</p>
-                            </div>
+                            <SkeletonList rows={6} columns={5} label="Loading properties and budgets…" />
                         ) : filteredBudgets.length === 0 ? (
                             <div className="py-24 text-center text-slate-500 dark:text-slate-400">
                                 <Building2 className="w-16 h-16 mx-auto mb-3 text-slate-300 dark:text-slate-600" />

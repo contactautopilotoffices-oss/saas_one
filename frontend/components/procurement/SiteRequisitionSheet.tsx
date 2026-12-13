@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { createClient } from '@/frontend/utils/supabase/client';
 import {
     FileSpreadsheet, Download, Save, Send, Plus, Trash2,
@@ -686,7 +687,7 @@ export default function SiteRequisitionSheet({
             </div>
 
             {((!isEditMode && draft.isLoadingDraft) || isLoadingItems) && <div role={catalogError ? 'alert' : 'status'} className="max-w-7xl mx-auto px-4 py-6 text-sm text-slate-700">
-                {catalogError || 'Loading items and saved draft…'}
+                {catalogError || <SkeletonList rows={6} columns={6} label="Loading items and saved draft…" className="rounded-[12px] border border-slate-200 bg-white" />}
                 {catalogError && <button type="button" onClick={() => setCatalogRetry(value => value + 1)} className="ml-3 font-bold underline">Retry</button>}
             </div>}
             <div className="max-w-7xl mx-auto px-4 py-6 space-y-6" hidden={(!isEditMode && draft.isLoadingDraft) || isLoadingItems}>
@@ -1017,10 +1018,7 @@ export default function SiteRequisitionSheet({
                                     <tr>
                                         <td colSpan={14} className="py-14 text-center">
                                             {isLoadingItems ? (
-                                                <span className="inline-flex items-center gap-2 text-slate-400 font-bold text-xs">
-                                                    <Loader2 className="w-4 h-4 animate-spin" />
-                                                    Loading the standard item list…
-                                                </span>
+                                                <SkeletonList rows={5} columns={6} label="Loading the standard item list…" className="text-left" />
                                             ) : !selectedPropertyId ? (
                                                 <p className="text-xs text-slate-400 font-bold">
                                                     Choose a property above to load the standard item list.

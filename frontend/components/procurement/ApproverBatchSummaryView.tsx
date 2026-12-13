@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
     FileSpreadsheet, Download, CheckCircle2, XCircle, ChevronDown, ChevronUp,
@@ -255,9 +256,7 @@ export default function ApproverBatchSummaryView({
 
                         {/* Inline Cumulative Sheet Table (no download needed) */}
                         {loadingBatchKey === batch.key && sheetRows.length === 0 ? (
-                            <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-500">
-                                <Loader2 className="w-4 h-4 animate-spin" /> Loading cumulative sheet...
-                            </div>
+                            <SkeletonList rows={5} columns={6} label="Loading cumulative sheet…" />
                         ) : sheetRows.length > 0 && (
                             <div className="overflow-x-auto">
                                 <table className="w-full text-xs border-collapse">

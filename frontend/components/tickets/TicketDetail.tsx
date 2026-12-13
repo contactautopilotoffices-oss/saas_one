@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import { useState, useEffect } from 'react';
 import {
     ArrowLeft, Clock, User, MapPin, Send, CheckCircle, CheckCircle2, Circle, Camera,
@@ -397,9 +398,7 @@ export default function TicketDetail({ ticketId, onBack, isAdmin = false }: Tick
 
     if (loading) {
         return (
-            <div className="min-h-screen bg-[#0d1117] flex items-center justify-center">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-cyan-500" />
-            </div>
+            <div className="dark min-h-screen bg-[#0d1117] p-6"><SkeletonPage tiles={3} label="Loading ticket…" /></div>
         );
     }
 

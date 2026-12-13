@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useState, useEffect, useRef } from 'react';
 import { Plus, Send, Star, User, ChevronRight, X, MessageSquare, Loader2, CheckCircle, Camera, Filter, Video, Play, Pause, Activity, AtSign, Search, Paperclip, AlertCircle } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -669,10 +670,7 @@ export default function TenantTicketingDashboard({
                                             {/* User List */}
                                             <div className={`overflow-y-auto max-h-[50vh] sm:max-h-48 divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-100'} custom-scrollbar overscroll-contain`}>
                                                 {isLoadingUsers ? (
-                                                    <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-500">
-                                                        <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                                                        <span>Loading team members...</span>
-                                                    </div>
+                                                    <SkeletonList rows={3} columns={1} label="Loading team members…" />
                                                 ) : filteredMentionUsers.length === 0 ? (
                                                     <div className="p-6 text-center text-xs text-slate-400">
                                                         {activeFilter ? (

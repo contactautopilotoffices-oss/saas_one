@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
     Clock, CheckCircle2, XCircle, ChevronRight, 
@@ -577,11 +578,7 @@ export default function ProcurementRequestList({
     const quotationTotal = quotItems.reduce((acc, item) => acc + ((item.quantity || 0) * ((item.unit_price || 0))), 0);
 
     if (isLoading) {
-        return (
-            <div className="flex items-center justify-center py-24">
-                <Loader2 className="w-8 h-8 text-primary animate-spin" />
-            </div>
-        );
+        return <SkeletonPage label="Loading requests…" />;
     }
 
     return (

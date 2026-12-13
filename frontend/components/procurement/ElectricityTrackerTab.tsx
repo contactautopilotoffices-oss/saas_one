@@ -1,7 +1,8 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Loader2, RefreshCw, ListChecks, Table2, TrendingDown, Scale, Inbox, ClipboardCheck, Flag, Wallet, FileDown, Timer } from 'lucide-react';
+import { AlertTriangle, RefreshCw, ListChecks, Table2, TrendingDown, Scale, Inbox, ClipboardCheck, Flag, Wallet, FileDown, Timer } from 'lucide-react';
 import ElectricityBillDeadlines from '@/frontend/components/electricity/ElectricityBillDeadlines';
 import ElectricityBillRegister from '@/frontend/components/electricity/ElectricityBillRegister';
 import ElectricityDiscountPerformance from '@/frontend/components/electricity/ElectricityDiscountPerformance';
@@ -88,9 +89,7 @@ export default function ElectricityTrackerTab({ orgId }: Props) {
 
     if (loading) {
         return (
-            <div className="flex items-center justify-center py-24 text-text-tertiary">
-                <Loader2 className="w-6 h-6 animate-spin" />
-            </div>
+            <SkeletonPage label="Loading electricity tracker…" />
         );
     }
 

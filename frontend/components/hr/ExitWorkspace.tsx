@@ -1,4 +1,5 @@
 'use client';
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { type Choice, ExitForm, formField as field, note, options, type Values } from './ExitForms';
@@ -160,7 +161,7 @@ export default function ExitWorkspace({ org, initialCase }: { org: string; initi
       {error && <p role='alert' className='rounded-lg border border-red-300 p-3'>{error}</p>}
       {msg && <p role='status'>{msg}</p>}
       {!queue
-        ? <p>Loading exits…</p>
+        ? <SkeletonPage label='Loading exits…' />
         : mode === 'settings'
         ? <ExitSettings {...queue} busy={busy} save={(p) => post(base + '&settings=1', p)} />
         : mode === 'resign'
@@ -236,7 +237,7 @@ export default function ExitWorkspace({ org, initialCase }: { org: string; initi
                 write(base + '&case=' + id + '&period=' + date, { method: 'PUT', body: file })}
             />
           )
-          : <p>Loading case…</p>
+          : <SkeletonPage tiles={0} columns={2} label='Loading case…' />
         : (
           <>
             <section className={card}>

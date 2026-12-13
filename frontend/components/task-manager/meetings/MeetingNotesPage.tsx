@@ -7,9 +7,9 @@
  * Meeting Assistant (an attendee from another team) is told the notes are with the organiser.
  */
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2 } from 'lucide-react';
 import MeetingReview from './MeetingReview';
 import { call, type MeetingSpace } from './api';
 
@@ -35,7 +35,7 @@ export default function MeetingNotesPage({ meetingId }: { meetingId: string }) {
     return (
         <main data-meeting-surface className="min-h-screen bg-zinc-50 px-4 py-6 text-zinc-900 sm:py-10 dark:bg-zinc-950 dark:text-zinc-100">
             {!info && !error && (
-                <p className="mx-auto flex max-w-4xl items-center gap-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading the meeting…</p>
+                <div className="mx-auto max-w-4xl"><SkeletonPage tiles={0} rows={6} columns={2} label="Loading the meeting…" /></div>
             )}
             {error && <p className="mx-auto max-w-4xl rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300">{error}</p>}
             {info && info.space && info.canSeeNotes !== false ? (

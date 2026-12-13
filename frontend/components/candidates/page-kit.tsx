@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 
@@ -175,7 +176,7 @@ export function EmptyBlock({ icon: Icon, title, children }: { icon: React.Compon
     );
 }
 
-/** A loading line. */
+/** A loading placeholder: skeleton rows, with the message kept for screen readers. */
 export function Loading({ children = 'Loading' }: { children?: React.ReactNode }) {
-    return <p className="flex items-center gap-x-2 py-6 text-sm text-text-tertiary" role="status"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-border border-t-primary" aria-hidden />{children}</p>;
+    return <SkeletonList rows={4} columns={3} label={typeof children === 'string' ? children : 'Loading…'} className="py-2" />;
 }

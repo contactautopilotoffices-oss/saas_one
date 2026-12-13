@@ -1,5 +1,6 @@
 "use client";
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import {
@@ -674,24 +675,7 @@ export default function TaskAssignmentDashboard({
 
     // Loading State: Display a sleek loading indicator until all data is loaded
     if (loading) {
-        return (
-            <div className="w-full min-h-[480px] flex flex-col items-center justify-center p-8 text-center space-y-4">
-                <div className="relative flex items-center justify-center">
-                    <div className="w-16 h-16 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200/60 dark:border-indigo-800/40 flex items-center justify-center shadow-xl shadow-indigo-500/10">
-                        <ClipboardList className="w-8 h-8 text-indigo-600 dark:text-indigo-400 animate-pulse" />
-                    </div>
-                    <div className="absolute -inset-2.5 border-2 border-indigo-500/20 border-t-indigo-600 rounded-3xl animate-spin" />
-                </div>
-                <div className="space-y-1">
-                    <h3 className="text-base font-bold text-zinc-800 dark:text-zinc-200">
-                        Loading Task Operations Hub...
-                    </h3>
-                    <p className="text-xs text-zinc-400 dark:text-zinc-500">
-                        Syncing real-time deliverables & operational progress
-                    </p>
-                </div>
-            </div>
-        );
+        return <div className="p-6"><SkeletonPage label="Loading tasks…" /></div>;
     }
 
     return (

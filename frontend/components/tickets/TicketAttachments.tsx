@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Paperclip, FileText, FileSpreadsheet, Image as ImageIcon, Trash2, Loader2, AlertCircle } from 'lucide-react';
 
@@ -172,9 +173,7 @@ export default function TicketAttachments({ ticketId, isDark = false }: { ticket
             </div>
 
             {loading ? (
-                <div className={`flex items-center gap-2 text-xs ${muted}`}>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading files…
-                </div>
+                <SkeletonList rows={2} columns={2} label="Loading files…" />
             ) : files.length === 0 ? (
                 <p className={`text-xs ${muted}`}>No files attached. PDF, Word, Excel or images, up to 10 MB each.</p>
             ) : (

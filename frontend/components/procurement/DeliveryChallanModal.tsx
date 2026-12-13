@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, Truck, Loader2, Upload, FileText, CheckCircle2, AlertCircle, ArrowLeft } from 'lucide-react';
 import imageCompression from 'browser-image-compression';
@@ -188,7 +189,7 @@ export default function DeliveryChallanModal({ requisitionId, title, onClose, on
 
                     <div className="flex-1 overflow-y-auto p-5 space-y-5">
                         {loading ? (
-                            <div className="flex justify-center py-16"><Loader2 className="animate-spin text-slate-300" /></div>
+                            <SkeletonList rows={5} columns={3} label="Loading delivery challan…" />
                         ) : loadError ? (
                             <div className="flex items-start gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">
                                 <AlertCircle size={16} className="mt-0.5 shrink-0" /> {loadError}

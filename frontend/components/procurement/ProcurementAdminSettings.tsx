@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { 
     Shield, Settings, Users, IndianRupee, Save, Loader2, 
@@ -238,9 +239,7 @@ export default function ProcurementAdminSettings({ organizationId, properties }:
             </div>
 
             {isLoading ? (
-                <div className="flex items-center justify-center py-24">
-                    <Loader2 className="w-8 h-8 text-primary animate-spin" />
-                </div>
+                <SkeletonPage tiles={0} rows={6} columns={2} label="Loading settings…" />
             ) : settings ? (
                 <>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Truck, Plus, Search, Mail, Phone, CheckCircle2, AlertCircle, Loader2, Edit2, X, Save } from 'lucide-react';
 
@@ -232,9 +233,7 @@ export default function RequisitionVendorsTab({ organizationId }: { organization
                 </div>
 
                 {loading ? (
-                    <div className="p-10 flex items-center justify-center text-xs text-slate-500 gap-2">
-                        <Loader2 className="w-4 h-4 animate-spin" /> Loading vendors...
-                    </div>
+                    <SkeletonList rows={6} columns={5} label="Loading vendors…" />
                 ) : filtered.length === 0 ? (
                     <div className="p-10 text-center text-xs text-slate-500">No vendors found. Click &quot;Onboard Vendor&quot; to add one.</div>
                 ) : (

@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Search, Loader2, Trash2, ImageIcon, AlertTriangle, ArchiveRestore,
@@ -1582,11 +1583,7 @@ export default function CatalogManagerTable({
                         </thead>
                         <tbody className="divide-y divide-slate-50">
                             {isLoading && (
-                                <tr><td colSpan={canManage ? 10 : 8} className="py-16 text-center">
-                                    <span className="inline-flex items-center gap-2 text-slate-400 font-bold text-xs">
-                                        <Loader2 className="w-4 h-4 animate-spin text-slate-500" /> Loading items…
-                                    </span>
-                                </td></tr>
+                                <SkeletonTableRows rows={8} columns={canManage ? 10 : 8} label="Loading items…" />
                             )}
 
                             {!isLoading && visible.length === 0 && (

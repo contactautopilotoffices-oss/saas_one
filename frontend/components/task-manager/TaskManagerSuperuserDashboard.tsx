@@ -1,8 +1,8 @@
 "use client";
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState } from 'react';
 import dynamic from 'next/dynamic';
-import { Loader2 } from 'lucide-react';
 import SuperuserAssignMonitor from './assign/SuperuserAssignMonitor';
 import DepartmentTasksTab from './DepartmentTasksTab';
 import { ConsoleNotifications, ConsoleTasksView, useConsoleTasks } from './ConsoleTasks';
@@ -20,7 +20,7 @@ const REPORT_TAB: TabDef = { id: 'report', label: 'Report', phoneLabel: 'Report'
 
 // Only org super admins open this tab, so everyone else does not download it.
 const TaskManagerReportTab = dynamic(() => import('./TaskManagerReportTab'), {
-    loading: () => <div className="flex items-center gap-2 p-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>,
+    loading: () => <SkeletonPage className="p-6" label="Loading…" />,
 });
 
 /**
@@ -39,7 +39,7 @@ export default function TaskManagerSuperuserDashboard({ orgId = '', underFixedHe
     const [tab, setTab] = useState<SubTab>('my');
 
     if (c.status === 'loading') {
-        return <div className="flex items-center gap-2 p-6 text-sm text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
+        return <SkeletonPage className="p-6" label="Loading…" />;
     }
     const outer = `space-y-4 ${underFixedHeader ? 'pt-3 md:pt-10 lg:pt-0' : ''}`;
     const tabRow = (tabs: ReadonlyArray<TabDef>, grid: string) => (

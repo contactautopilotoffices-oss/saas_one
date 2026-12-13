@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonPage } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
     CheckCircle2, 
@@ -543,10 +544,7 @@ export default function HRReconciliationDashboard({ orgId, organizationId, onRef
 
     if (loading) {
         return (
-            <div className="p-12 flex flex-col items-center justify-center space-y-3">
-                <Loader2 className="w-8 h-8 text-[#587e85] animate-spin" />
-                <p className="text-slate-400 text-xs">Loading identity reconciliation data...</p>
-            </div>
+            <SkeletonPage className="p-6" label="Loading identity reconciliation data…" />
         );
     }
 

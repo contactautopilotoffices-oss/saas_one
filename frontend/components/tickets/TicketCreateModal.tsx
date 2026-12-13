@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useState, useEffect, useRef } from 'react';
 import { X, Send, Loader2, CheckCircle, AlertCircle, Camera, Image as ImageIcon, Video, Play, Pause, AtSign, Search, Activity, Paperclip } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -574,10 +575,7 @@ export default function TicketCreateModal({
                                                 {/* User List */}
                                                 <div className="overflow-y-auto max-h-[50vh] sm:max-h-48 divide-y divide-slate-100 custom-scrollbar overscroll-contain">
                                                     {isLoadingUsers ? (
-                                                        <div className="p-6 flex items-center justify-center gap-2 text-xs text-slate-500">
-                                                            <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                                                            <span>Loading team members...</span>
-                                                        </div>
+                                                        <SkeletonList rows={3} columns={1} label="Loading team members…" />
                                                     ) : filteredMentionUsers.length === 0 ? (
                                                         <div className="p-6 text-center text-xs text-slate-400">
                                                             {activeFilter ? (

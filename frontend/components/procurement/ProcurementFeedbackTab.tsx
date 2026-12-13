@@ -1,5 +1,6 @@
 'use client';
 
+import { SkeletonTableRows } from '@/frontend/components/ui/Skeleton';
 import React, { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import {
@@ -342,12 +343,7 @@ export default function ProcurementFeedbackTab({
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium">
                             {isLoading ? (
-                                <tr>
-                                    <td colSpan={7} className="py-12 text-center text-slate-400">
-                                        <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-primary" />
-                                        Loading monthly feedback reports...
-                                    </td>
-                                </tr>
+                                <SkeletonTableRows rows={6} columns={7} label="Loading monthly feedback reports…" />
                             ) : filteredFeedbacks.length === 0 ? (
                                 <tr>
                                     <td colSpan={7} className="py-12 text-center text-slate-400">
