@@ -760,6 +760,29 @@ export default function WorkflowRequestDetail({
                         </form>
                     )}
 
+                    </div>
+                    {/* Stages */}
+                    <aside className="pc-panel p-5 lg:sticky lg:top-4" aria-label="Stages">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                            <h2 className="!text-[17px]">Stages</h2>
+                            <span className="text-xs text-text-secondary">
+                                {isSpecialStatus
+                                    ? PC_STATUS_META[status]?.label
+                                    : `Stage ${stages.findIndex(s => s.isActive || (!s.isDone && s.id !== 'settled')) + 1} of 5 · ${PC_STATUS_META[status]?.label || status}`}
+                            </span>
+                        </div>
+                        <ol className="pc-steps">
+                            {stages.map(stage => (
+                                <li key={stage.id} data-state={stage.isFailed ? 'failed' : stage.isDone ? 'done' : stage.isActive ? 'current' : 'todo'}>
+                                    <span className="pc-dot" aria-hidden="true">{stage.isFailed ? '✕' : stage.isDone ? '✓' : stage.isActive ? '•' : '·'}</span>
+                                    <div className="pc-step-t">{stage.title}{stage.isActive && <span className="pc-step-tag">Active</span>}</div>
+                                    <div className="pc-step-m">{stage.actorName}{stage.meta ? ` · ${stage.meta}` : ''}</div>
+                                </li>
+                            ))}
+                        </ol>
+                    </aside>
+                    </div>
+
                     {/* Expense Entry Form */}
                     {(expense || correction) && (
                         <div className="pc-panel p-5 space-y-3">
@@ -1127,28 +1150,6 @@ export default function WorkflowRequestDetail({
                             })}
                         </div>
                     </section>
-                    </div>
-                    {/* Stages */}
-                    <aside className="pc-panel p-5 lg:sticky lg:top-4" aria-label="Stages">
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                            <h2 className="!text-[17px]">Stages</h2>
-                            <span className="text-xs text-text-secondary">
-                                {isSpecialStatus
-                                    ? PC_STATUS_META[status]?.label
-                                    : `Stage ${stages.findIndex(s => s.isActive || (!s.isDone && s.id !== 'settled')) + 1} of 5 · ${PC_STATUS_META[status]?.label || status}`}
-                            </span>
-                        </div>
-                        <ol className="pc-steps">
-                            {stages.map(stage => (
-                                <li key={stage.id} data-state={stage.isFailed ? 'failed' : stage.isDone ? 'done' : stage.isActive ? 'current' : 'todo'}>
-                                    <span className="pc-dot" aria-hidden="true">{stage.isFailed ? '✕' : stage.isDone ? '✓' : stage.isActive ? '•' : '·'}</span>
-                                    <div className="pc-step-t">{stage.title}{stage.isActive && <span className="pc-step-tag">Active</span>}</div>
-                                    <div className="pc-step-m">{stage.actorName}{stage.meta ? ` · ${stage.meta}` : ''}</div>
-                                </li>
-                            ))}
-                        </ol>
-                    </aside>
-                    </div>
                 </div>
             )}
             {/* Edit Expense Category & Description Modal */}
