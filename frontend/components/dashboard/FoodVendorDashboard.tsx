@@ -5,8 +5,7 @@ import React, { useState, useEffect } from 'react';
 import {
     IndianRupee, LogOut, CheckCircle2, LayoutDashboard,
     FileDown, Clock, Store, Percent, Wallet, ChevronRight, X, History,
-    UserCircle, Settings, Mail, Phone, Building, Save, Loader2, Camera, Plus
-,
+    UserCircle, Settings, Mail, Phone, Building, Save, Loader2, Camera, Plus,
   MessageSquarePlus
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
