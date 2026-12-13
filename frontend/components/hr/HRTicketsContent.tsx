@@ -1537,7 +1537,7 @@ export function HRTicketsContent({ orgId }: { orgId: string }) {
                     </div>
 
                     {treeViewMode === 'chart' ? (
-                        <HROrgChartTree
+                        <HROrgChartTree orgId={resolvedOrgId}
                             employees={employeesList}
                             tickets={tickets}
                             onSelectEmployee={(emp) => setSelectedTreeNodeUser(emp)}

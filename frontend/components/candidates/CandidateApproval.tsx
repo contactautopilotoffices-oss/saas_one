@@ -290,18 +290,21 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                 setLetter(res.data.letter);
                 setJoiningDate(res.data.joiningDate);
             });
-        if (step === 'request') void api<Teams>(`${PATH}${qs({ orgId, view: 'teams' })}`, { signal })
+        if (step === 'request' && !p.routing) void api<Teams>(`${PATH}${qs({ orgId, view: 'teams' })}`, { signal })
             .then(res => { if (!signal.aborted) { if (res.ok) setTeams(res.data); else setTeamError(res.error); } });
         return () => controller.abort();
-    }, [orgId, p.memberId, step]);
+    }, [orgId, p.memberId, p.routing, step]);
 
     const calculation = step === 'calculate' ? salaryCalculation(salary) : null;
     const netHike = salaryHike(details.previousSalary, details.proposedSalary);
     const previousReviewerId = testReview?.revision?.reviewerId;
     const previousTeam = previousReviewerId && (['hr', 'tech'] as const).find(team => teams?.[team].some(person => person.id === previousReviewerId));
-    const recipient = reviewer ?? (testReview ? previousTeam ? `${previousTeam}:${previousReviewerId}` : '' : 'raiser');
+    let defaultRecipient = 'raiser';
+    if (p.routing) defaultRecipient = !p.routing.choose && p.routing.options[0] ? `route:${p.routing.options[0].id}` : '';
+    else if (testReview) defaultRecipient = previousTeam ? `${previousTeam}:${previousReviewerId}` : '';
+    const recipient = reviewer ?? defaultRecipient;
     const [group, reviewerId] = recipient.split(':');
-    const teamTest = step === 'request' && recipient !== 'raiser';
+    const teamTest = step === 'request' && (group === 'hr' || group === 'tech');
     const reviewReason = testReview?.review_reason ?? (packet?.state === 'changes' || packet?.state === 'rejected' ? packet.reviewReason : null);
     const heading = { request: 'Candidate approval details', calculate: 'Salary Discussion · CTC calculator',
         share: 'Schedule salary discussion', loi: 'LOI and salary annexure' }[step];
@@ -364,12 +367,17 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                         <p className="text-sm text-text-secondary sm:col-span-2 xl:col-span-3">First-year CTC <strong>{salaryMoney(Number(details.proposedCtc))}</strong> includes {salaryMoney(Number(details.performanceBonus || 0) + Number(details.joiningBonus || 0))} in bonuses.</p>
                     </div>
                     <label className="block text-sm"><span className={LABEL}>Send approval to</span><select className={INPUT} value={recipient} onChange={e => setReviewer(e.target.value)}>
-                        {testReview ? <option value="" disabled>Select a test reviewer</option> : <option value="raiser">Requisition raiser · {p.raiser ?? 'No requester recorded'}</option>}
-                        {teams && (['hr', 'tech'] as const).map(team => <optgroup key={team} label={team === 'hr' ? 'HR team (test)' : 'Tech team (test)'}>
+                        {p.routing ? <>
+                            <option value="" disabled>Select the candidate approver</option>
+                            {p.routing.options.map(o => <option key={o.id} value={`route:${o.id}`}>{o.role} · {o.name}</option>)}
+                        </> : testReview ? <option value="" disabled>Select a test reviewer</option> : <option value="raiser">Requisition raiser · {p.raiser ?? 'No requester recorded'}</option>}
+                        {!p.routing && teams && (['hr', 'tech'] as const).map(team => <optgroup key={team} label={team === 'hr' ? 'HR team (test)' : 'Tech team (test)'}>
                             {teams[team].map(person => <option key={person.id} value={`${team}:${person.id}`}>{person.name}</option>)}
                         </optgroup>)}
                     </select></label>
-                    {!teams && <p role="status" className="text-sm text-text-secondary">{teamError || 'Loading HR and Tech members…'}</p>}
+                    {p.routing?.missingHod && <p className="text-sm text-text-secondary">No active department HOD is configured.</p>}
+                    {p.routing?.options.length === 0 && <p role="status">Ask HR Configs to check the assigned reviewer.</p>}
+                    {!p.routing && !teams && <p role="status" className="text-sm text-text-secondary">{teamError || 'Loading HR and Tech members…'}</p>}
                     {teamTest && <p className="text-sm text-text-secondary">The selected reviewer receives a personal link. If they approve, the candidate moves to Approval Granted.</p>}
                 </>}
                 {step === 'calculate' && <SalaryCalculator draft={salary} onChange={setSalary} approved={details} fields={ctcFields} />}
@@ -415,7 +423,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                 <button type="button" className={BTN_GHOST} disabled={busy} onClick={onClose}>Cancel</button>
                 <button type="submit" className={BTN_PRIMARY} disabled={busy || step === 'calculate' && (!calculation || !!calculation.issue)
                     || (step === 'loi' || step === 'request') && !email && !whatsapp || step === 'loi' && !preview
-                    || step === 'request' && (!recipient || !teamTest && !p.raiser) || step === 'share' && (!packet?.salaryDraft || !payrollConfirmed)}>
+                    || step === 'request' && (!recipient || group === 'raiser' && !p.raiser) || step === 'share' && (!packet?.salaryDraft || !payrollConfirmed)}>
                     {busy ? 'Saving…' : step === 'request' ? teamTest ? 'Test approval' : 'Send approval request'
                         : step === 'calculate' ? 'Save salary draft' : step === 'share' ? upcomingMeetingAt ? 'Share salary annexure' : 'Schedule meeting' : 'Send LOI and annexure'}
                 </button>

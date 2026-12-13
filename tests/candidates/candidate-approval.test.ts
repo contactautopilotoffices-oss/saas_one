@@ -41,7 +41,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await db.query('insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)', [org, user.id, role]);
     }
     await db.exec('create table if not exists departments (id uuid primary key default gen_random_uuid(), code text, is_active boolean default true)');
-    await db.exec('create table if not exists employee_profiles (organization_id uuid, user_id uuid, department text, department_id uuid, is_active boolean default true)');
+    await db.exec('create table if not exists employee_profiles (organization_id uuid, user_id uuid, department text, department_id uuid, reporting_manager_id uuid, is_active boolean default true)');
     await db.query("insert into employee_profiles(organization_id,user_id,department) values ($1,$2,'Tech')", [org, tech2.id]);
     const client = pgliteSupabase(db);
     assert.deepEqual((await approvalTeams(client, org)).tech.map(person => person.id), [tech2.id, tech.id]);
@@ -90,6 +90,32 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await assert.rejects(moveMember(client, org, hr, position.id, member.id, 'approval_granted', null), /automatically/);
     const move = (target: string) => moveMember(client, org, hr, position.id, member.id, target, null);
     await move('pending_approval');
+    {
+      await db.query("update users set email='rushabh@worksquare.in' where id=$1", [tech.id]);
+      await db.query('insert into employee_profiles(organization_id,user_id,reporting_manager_id) values ($1,$2,$3)', [org, manager.id, tech.id]);
+      await db.query("update recruitment_requisitions set department='Operations' where position_id=$1", [position.id]);
+      const withoutHead = (await overview()).routing!;
+      assert.equal(withoutHead.missingHod, true);
+      assert.deepEqual(withoutHead.options.map(o => o.id), [tech.id]);
+      await db.query("update organization_settings set recruitment_config=jsonb_set(recruitment_config,'{departmentHeads}',$1::jsonb) where organization_id=$2", [JSON.stringify([{ department:'Operations', userId: manager.id }]), org]);
+      const choice = (await overview()).routing!;
+      assert.equal(choice.choose, true);
+      assert.deepEqual(choice.options.map(o => o.id), [manager.id, tech.id]);
+      await assert.rejects(approvalAction(client, org, hr, request, deps), /approval route/);
+      await assert.rejects(approvalAction(client, org, hr, { ...request, target:'route', reviewerId:tech2.id }, deps), /eligible reviewer/);
+      await approvalAction(client, org, hr, { ...request, target:'route', reviewerId:tech.id }, deps);
+      assert.equal(email.at(-1)?.to, 'rushabh@worksquare.in');
+      const route = { steps: [{ level: 'manager', id: tech.id, name: tech.name }], directorChoice: false, candidateHod: false,
+        businessApprover: { id: tech2.id, level: 'hod' } };
+      await db.query('update recruitment_requisitions set approval_route=$1 where position_id=$2', [JSON.stringify(route), position.id]);
+      const regular = (await overview()).routing!;
+      assert.equal(regular.choose, false);
+      assert.deepEqual(regular.options.map(o => o.id), [tech2.id]);
+      await db.query('update recruitment_requisitions set approval_route=null where position_id=$1', [position.id]);
+      await db.query("delete from recruitment_candidate_approvals where member_id=$1", [member.id]);
+      await db.query("delete from employee_profiles where user_id=$1", [manager.id]);
+      await db.query("update users set email='tech@example.test' where id=$1", [tech.id]);
+    }
     await assert.rejects(approvalAction(client, org, hr, { ...request, details: { ...details, reason: '' } }, deps), /Fill in Hiring reason/);
     await approvalAction(client, org, hr, { ...request, channels: { email: true, whatsapp: true } }, deps);
     assert.equal(email.at(-1)?.to, 'manager@example.test');

@@ -51,6 +51,14 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
         for (const width of [1440, 390]) {
             const page = await browser.newPage({ viewport: { width, height: 820 }, reducedMotion: 'reduce' });
             page.setDefaultTimeout(6000);
+            const routePreview = { steps: [
+                { level: 'manager', id: 'manager', name: 'Regional GM' },
+                { level: 'hr_head', id: 'hr', name: 'Anita' },
+                { level: 'director', id: 'director', name: 'Budget reviewer' },
+            ] };
+            const requisition = { id: 'request', requisitionNo: 'REQ-001', status: 'submitted', currentLevel: 'manager',
+                currentApproverName: 'Regional GM', raisedByName: 'Requester', roleTitle: 'Facility Executive', department: 'Operations',
+                positions: 1, ageDays: 0, budgetMinCtc: null, budgetMaxCtc: 600000, requiredSkills: [], approvalRoute: routePreview };
             let submitted;
             let requestReads=0;
             await page.route('**/api/**', route => {
@@ -60,10 +68,11 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
                 if (pathname.endsWith('/generate-jd')) return route.fulfill({ json: { jdText: 'Draft duties for the Facility Executive.' } });
                 if (route.request().method() === 'POST') {
                     submitted = route.request().postData();
-                    return route.fulfill({ json: { requisition: { id: 'request', requisitionNo: 'REQ-001', status: 'submitted', currentLevel: 'hr_head', roleTitle: 'Facility Executive', department: 'Operations', positions: 1, ageDays: 0, budgetMinCtc: null, budgetMaxCtc: 600000, requiredSkills: [] } } });
+                    return route.fulfill({ json: { requisition } });
                 }
+                if (pathname.endsWith('/requisitions/request')) return route.fulfill({ json: { requisition, approvals: [], access: { userId: 'tester' } } });
                 requestReads++;
-                return route.fulfill({ json: { requisitions: [], access: { configured: true, userId: 'tester', approverLevels: [], canRaise: true }, requesterDepartment: 'Operations', hierarchy: { departments: [{ department: 'Operations', designations: ['Facility Executive'] }, { department: 'Tech', designations: ['Developer'] }] } } });
+                return route.fulfill({ json: { requisitions: [], routePreview, access: { configured: true, userId: 'tester', approverLevels: [], canRaise: true }, requesterDepartment: 'Operations', hierarchy: { departments: [{ department: 'Operations', designations: ['Facility Executive'] }, { department: 'Tech', designations: ['Developer'] }] } } });
             });
             await page.goto(`http://127.0.0.1:${server.address().port}/hiring-requests`);
             await page.getByRole('heading', { name: 'Hiring requests', exact: true }).waitFor();
@@ -83,6 +92,7 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             assert.ok(await priorities.evaluate(el => el.scrollWidth <= el.clientWidth));
             await page.getByRole('button', { name: 'Raise a request' }).click();
             const form = page.getByRole('dialog', { name: 'Raise a hiring request' });
+            await form.getByRole('region', { name: 'Planned approval route' }).getByText(/Regional GM/).waitFor();
             assert.equal(await form.getByLabel(/^Department/).inputValue(), 'Operations');
             assert.equal(await form.getByLabel(/^Department/).getAttribute('readonly'), '');
             assert.deepEqual(await form.getByLabel('Role title').locator('option').evaluateAll(options => options.map(option => option.value)), ['', 'Facility Executive', '__other__']);
@@ -102,7 +112,10 @@ createRoot(document.getElementById('root')).render(<>{tracker ? <UiProvider valu
             await form.getByLabel('Job description PDF').setInputFiles({ name: 'training.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-fixture') });
             await form.getByRole('button', { name: 'Submit for approval' }).click();
             await form.waitFor({ state: 'hidden' });
-            await page.getByText('Facility Executive', { exact: true }).filter({ visible: true }).waitFor();
+            const progress = page.getByRole('region', { name: 'Approval progress' });
+            await progress.getByText('Regional GM', { exact: true }).waitFor();
+            assert.match(await progress.locator('[aria-current="step"]').innerText(), /Awaiting approval/);
+            assert.match(await progress.innerText(), /Only if required/);
             assert.match(submitted, /"minExperienceYears":0,"maxExperienceYears":1/);
             assert.match(submitted, /"requestedInPlan":false/);
             assert.match(submitted, /filename="training.pdf"/);

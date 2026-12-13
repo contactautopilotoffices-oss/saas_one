@@ -2,7 +2,8 @@ import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { defaultNotifyDeps, requisitionNotifier } from "@/backend/lib/candidates/requisition-notify";
-import { createRequisition, listRequisitions } from "@/backend/lib/candidates/requisitions";
+import { createRequisition, listRequisitions, resolveApprovalRoute } from "@/backend/lib/candidates/requisitions";
+import { CandidateActionError } from "@/backend/lib/candidates/records";
 import type { RequisitionListResponse } from "@/backend/lib/candidates/types";
 
 import { actorFor, errorResponse, rateLimited, requireOrgMember } from "../_lib/auth";
@@ -33,6 +34,14 @@ export async function GET(request: Request) {
       ...(hierarchy ? { hierarchy } : {}),
       requesterDepartment,
     };
+    if (access.canRaise) {
+      try {
+        body.routePreview = await resolveApprovalRoute(auth.admin, auth.orgId, auth.user.id, requesterDepartment ?? null, auth.access.config);
+      } catch (error) {
+        if (!(error instanceof CandidateActionError) || error.status !== 409) throw error;
+        body.routeIssue = error.message;
+      }
+    }
     return NextResponse.json(body);
   } catch (error) {
     return errorResponse(error, "Couldn't load the hiring requests");

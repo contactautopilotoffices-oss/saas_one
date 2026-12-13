@@ -73,6 +73,7 @@ const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").r
 
 /** What the one-time decision page shows (kept on the token, so the page needs no id to render). */
 export interface LinkSummary {
+  route?: { level: RequisitionLevel; name: string }[];
   headcountAutomatic?: boolean;
   requisitionNo: string | null; roleTitle: string; department: string | null; location: string | null; positions: number; requestType: string; replacingName: string | null;
   budgetMinCtc: number | null; budgetMaxCtc: number | null; minExperienceYears: number | null; qualification: string | null; targetJoiningDate: string | null; justification: string | null;
@@ -83,6 +84,7 @@ export interface LinkSummary {
   requiredSkills?: string[]; goodToHaveSkills?: string[]; jdText?: string | null;
 }
 export const linkSummary = (r: Requisition): LinkSummary => ({
+  route: r.approvalRoute?.steps.map(({ level, name }) => ({ level, name })),
   headcountAutomatic: !!r.headcountCheck,
   requisitionNo: r.requisitionNo, roleTitle: r.roleTitle, department: r.department, location: r.location, positions: r.positions, requestType: r.requestType, replacingName: r.replacingName,
   budgetMinCtc: r.budgetMinCtc, budgetMaxCtc: r.budgetMaxCtc, minExperienceYears: r.minExperienceYears, qualification: r.qualification, targetJoiningDate: r.targetJoiningDate,

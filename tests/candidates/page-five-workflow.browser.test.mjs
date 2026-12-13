@@ -374,6 +374,19 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
                 assert.equal(await page.getByRole('checkbox', { name: 'Mumbai, West' }).isChecked(), true);
                 assert.equal(await page.getByRole('checkbox', { name: 'Pune' }).isChecked(), true);
             }
+            Object.assign(approval, { stage: 'pending_approval', stageName: 'Pending Approval', packet: null, loi: null, offerLetter: null });
+            approval.routing = { choose: true, options: [{ id: 'hod', name: 'Meera', role: 'Department HOD' }, { id: 'director', name: 'Rushabh Shah', role: 'Director' }] };
+            await page.goto(`${base}/approval`);
+            await summary.getByRole('button', { name: 'Request approval', exact: true }).click();
+            const routed = page.getByRole('dialog', { name: 'Candidate approval details' });
+            assert.equal(await routed.getByLabel('Send approval to').inputValue(), '');
+            assert.equal(await routed.getByRole('button', { name: 'Send approval request' }).isEnabled(), false);
+            const role = width === 1440 ? 'Director · Rushabh Shah' : 'Department HOD · Meera';
+            await routed.getByLabel('Send approval to').selectOption({ label: role });
+            await routed.getByRole('button', { name: 'Send approval request' }).click();
+            await routed.waitFor({ state: 'detached' });
+            assert.equal(saved.target, 'route');
+            assert.equal(saved.reviewerId, width === 1440 ? 'director' : 'hod');
             await page.close();
         }
     } finally {

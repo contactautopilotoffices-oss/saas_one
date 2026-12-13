@@ -15,7 +15,8 @@ import { parsePhone } from './normalize';
 import { whatsappParams } from './outreach-settings';
 import { getPosition, listMemberships } from './positions';
 import { CandidateActionError } from './records';
-import { loadRecruitmentConfig } from './requisitions';
+import type { ApprovalRoute, RecruitmentConfig } from './types';
+import { headOfDepartment, loadRecruitmentConfig, offersDirectorChoice, reportingManagerId } from './requisitions';
 import { escapeReviewText as esc } from './review-page';
 import { stageName } from './stage-list';
 import { loadStages } from './stages';
@@ -75,7 +76,37 @@ function toPacket(row: PacketRow): ApprovalPacket {
     meetingUrl: row.meeting_url, meetingAt: row.salary_meeting_at, breakup: row.breakup, salaryResponse: row.salary_response, salaryReason: row.salary_reason, salaryRespondedAt: row.salary_responded_at };
 }
 
-const reqColumns = 'id, position_id, raised_by, raised_by_name, department, location, role_title, budget_min_ctc, budget_max_ctc, replacing_name, request_type, reporting_manager, target_joining_date, justification';
+async function candidateRouting(client: SupabaseClient, orgId: string, req: { id: string; raised_by: string | null; department: string | null; approval_route: ApprovalRoute | null }, config: RecruitmentConfig) {
+  const route = req.approval_route;
+  const managerId = route?.steps[0].id ?? (req.raised_by ? await reportingManagerId(client, orgId, req.raised_by) : null);
+  const directorChoice = route?.directorChoice ?? (managerId ? offersDirectorChoice((await people(client, [managerId]))[0]?.email) : false);
+  const hod = headOfDepartment(config, req.department);
+  let choices: { id: string; role: string }[];
+  if (directorChoice && managerId) {
+    choices = [...(hod && hod !== managerId ? [{ id: hod, role: 'Department HOD' }] : []), { id: managerId, role: 'Director' }];
+  } else if (route?.candidateHod) {
+    choices = hod ? [{ id: hod, role: 'Department HOD' }] : [];
+  } else if (route?.businessApprover) {
+    const { id, level } = route.businessApprover;
+    choices = [{ id, role: level === 'hod' ? 'Department HOD' : 'Reporting manager' }];
+  } else {
+    const last = checked(await client.from('recruitment_requisition_approvals').select('by_user,level')
+      .eq('organization_id', orgId).eq('requisition_id', req.id).eq('action', 'approved')
+      .in('level', ['manager','hod']).order('created_at', { ascending: false }).limit(1));
+    if (!route && !last?.[0]?.by_user) return undefined;
+    choices = last?.[0]?.by_user ? [{ id: last[0].by_user, role: last[0].level === 'hod' ? 'Department HOD' : 'Reporting manager' }] : [];
+  }
+  const ids = choices.map(c => c.id);
+  const active = ids.length ? checked(await client.from('organization_memberships').select('user_id').eq('organization_id', orgId).eq('is_active', true).in('user_id', ids)) : [];
+  const users = await people(client, (active ?? []).map(m => m.user_id));
+  const options = choices.flatMap(c => {
+    const person = users.find(user => user.id === c.id);
+    return person ? [{ ...c, name: person.name }] : [];
+  });
+  return { choose: directorChoice, options, missingHod: directorChoice && !options.some(o => o.id === hod) };
+}
+
+const reqColumns = 'id, approval_route, position_id, raised_by, raised_by_name, department, location, role_title, budget_min_ctc, budget_max_ctc, replacing_name, request_type, reporting_manager, target_joining_date, justification';
 export async function candidateApprovalOverview(client: SupabaseClient, orgId: string, candidateId: string): Promise<ApprovalPosition[]> {
   if (!canUseCandidate(await candidateConsent(client, orgId, candidateId))) return [];
   const memberships = await listMemberships(client, orgId, candidateId);
@@ -111,7 +142,7 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
       ? (await managerReviews(client, orgId, position.id)).find(r => r.meta.memberId === member.id && r.meta.reviewStage === 'final_select' && r.meta.decision === 'select') : null;
     const raiser = requisition?.raised_by_name || (requisition?.raised_by ? (await people(client, [requisition.raised_by]))[0]?.name : null);
     return { memberId: member.id, positionId: position.id, title: position.title, stage: member.stage, stageName: stageName(stages, member.stage),
-      raiser: raiser ?? null, packet: packet ? toPacket(packet) : null,
+      raiser: raiser ?? null, routing: requisition ? await candidateRouting(client, orgId, requisition, await loadRecruitmentConfig(client, orgId)) : undefined, packet: packet ? toPacket(packet) : null,
       testReviews: testRows.filter(review => review.member_id === member.id).map(({ id, reviewer_name, state, review_reason, reviewer_id, details }) => ({
         id, reviewer_name, state, review_reason, ...(state === 'changes' ? { revision: { reviewerId: reviewer_id, details: formDetails(details) } } : {}),
       })),
@@ -200,7 +231,7 @@ const compensationSchema = z.object({
     performanceBonus: z.number().min(0).max(1_000_000_000).optional(), joiningBonus: z.number().min(0).max(1_000_000_000).optional() }),
 });
 const actions = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
+  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'route', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
   z.object({ action: z.literal('draft'), draftId: z.uuid().nullish(), compensation: compensationSchema }),
   z.object({ action: z.literal('share'), meetingAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick the salary discussion date and time.').optional(),
     draftId: z.uuid().nullish(), breakup: z.record(z.string().max(60), z.number().min(0).max(1_000_000_000)).optional(), email: z.boolean(),
@@ -272,7 +303,11 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     const missing = fields.find(field => field.visible && field.required && !details[field.key]?.trim());
     if (missing) throw new CandidateActionError(400, `Fill in ${missing.label}.`);
     const positionTitle = input.channels.whatsapp ? (await getPosition(client, orgId, member.position_id)).title : details.profile;
-    if (input.target !== 'raiser') {
+    const req = checked(await client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).eq('position_id', member.position_id)
+      .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle());
+    const routing = req ? await candidateRouting(client, orgId, req, config) : undefined;
+    if (routing && input.target !== 'route') throw new CandidateActionError(400, 'Choose a reviewer from the requisition approval route.');
+    if (input.target === 'hr' || input.target === 'tech') {
       if (!input.reviewerId) throw new CandidateActionError(400, 'Select an individual HR or Tech member for this test.');
       const team = (await approvalTeams(client, orgId, input.reviewerId))[input.target];
       const reviewer = team.find(person => person.id === input.reviewerId);
@@ -284,9 +319,10 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
         reviewer_id: reviewer.id, reviewer_name: reviewer.name, details, review_hash: hash(token) }));
       return { warnings: await deliver() };
     }
-    const req = checked(await client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).eq('position_id', member.position_id)
-      .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle());
-    const reviewer = (await people(client, req?.raised_by ? [req.raised_by] : []))[0];
+    const reviewerId = input.target === 'route' ? routing?.options.find(o => o.id === input.reviewerId)?.id : req?.raised_by;
+    if (input.target === 'route' && !reviewerId) throw new CandidateActionError(400, 'Choose an eligible reviewer from the requisition approval route.');
+    if (reviewerId === by.id) throw new CandidateActionError(400, 'Another HR team member must submit this candidate for your approval.');
+    const reviewer = (await people(client, reviewerId ? [reviewerId] : []))[0];
     if (!reviewer) throw new CandidateActionError(400, 'Link a requisition with a requester before sending a live approval.');
     const token = newToken();
     const url = `${base}/api/recruitment/candidate-approval/${token}`;

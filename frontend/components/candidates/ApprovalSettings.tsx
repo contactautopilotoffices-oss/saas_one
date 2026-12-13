@@ -108,7 +108,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
             <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1">
                     <h2 className="font-display text-lg font-semibold text-text-primary">Hiring request approvals</h2>
-                    <p className="mt-1 max-w-[70ch] text-sm text-text-secondary">A request goes to the HR Head, then to the Director when the role is out of plan or above the CTC level. Nobody approves a request they raised: that level&rsquo;s backup takes it, or the other level does.</p>
+                    <p className="mt-1 max-w-[70ch] text-sm text-text-secondary">The reporting manager reviews first, followed by any department review and the HR Head. The Director approves budget exceptions. A requester cannot approve their own requisition.</p>
                 </div>
                 {canConfigure ? (
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
@@ -120,7 +120,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
                     <span className="inline-flex items-center gap-x-1.5 text-xs text-text-secondary"><Lock className="h-3.5 w-3.5" aria-hidden />Only the Tech team or an admin can change these.</span>
                 )}
             </div>
-            {!saved.hrHead.userId && !saved.director.userId && <p role="status" className="mt-3 rounded-lg bg-warning/15 px-3 py-2 text-sm text-amber-900">No approvers yet: hiring requests can be drafted but not submitted until the HR Head or the Director is set.</p>}
+            {!saved.hrHead.userId && !saved.director.userId && <p role="status" className="mt-3 rounded-lg bg-warning/15 px-3 py-2 text-sm text-amber-900">No approvers yet: hiring requests can be drafted but not submitted until an eligible HR approver is set.</p>}
             {error && <p role="alert" className="mt-3 text-sm font-medium text-error">{error}</p>}
 
             <div className="mt-4 grid gap-3 md:grid-cols-2">

@@ -1153,9 +1153,9 @@ export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
  * Owner 2026-11-24: a hiring request goes to its department head first ("hod"), then the HR Head, then (out of plan or
  * above the CTC level) the Director. Offers keep HR Head → Director only.
  */
-export const REQUISITION_LEVELS = ["hod", ...APPROVAL_LEVELS] as const;
+export const REQUISITION_LEVELS = ["manager", "hod", ...APPROVAL_LEVELS] as const;
 export type RequisitionLevel = (typeof REQUISITION_LEVELS)[number];
-export const APPROVAL_LEVEL_LABELS: Record<RequisitionLevel, string> = { hod: "Department head", hr_head: "HR Head", director: "Director" };
+export const APPROVAL_LEVEL_LABELS: Record<RequisitionLevel, string> = { manager: "Reporting manager", hod: "Department head", hr_head: "HR Head", director: "Director" };
 /** Owner 2026-11-24: hours the department head has before the request passes to the HR Head on its own. */
 export const HOD_DECISION_HOURS = 48;
 export const REQUEST_TYPES = ["new", "replacement"] as const;
@@ -1184,7 +1184,7 @@ export interface RecruitmentConfig {
    * endorse requisitions"). A head sees the requests raised for their department and may endorse them; endorsing does
    * not approve anything. Set in the Tech dashboard's HR Configs tab. Departments match ignoring case.
    */
-  departmentHeads: { department: string; userId: string }[];
+  departmentHeads: { department: string; userId: string; reviewRequisitions?: boolean; reviewCandidates?: boolean }[];
   /** Owner 2026-11-21: the rejection reasons HR picks from (Recruitment -> Configurations). */
   rejectionReasons: string[];
   /** Owner 2026-11-21: the offer letter template ({{candidate_name}}, {{role}}, {{ctc}}, {{joining_date}}, …). Empty: the default. */
@@ -1207,7 +1207,16 @@ export interface RequisitionHierarchy {
   source: "configured" | "employee_master";
 }
 
+export interface ApprovalRoute {
+  steps: { level: RequisitionLevel; id: string; name: string }[];
+  businessApprover?: { id: string; level: "manager" | "hod" };
+  directorChoice: boolean;
+  candidateHod: boolean;
+}
+
 export interface Requisition {
+  approvalRoute?: ApprovalRoute | null;
+  legacyUpcoming?: { level: ApprovalLevel; name: string }[];
   fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
@@ -1288,6 +1297,7 @@ export interface RequisitionAccess {
   canOpenPosition?: boolean;
   holidays?: string[];
   hodDecisionHours?: number;
+  eligibleApprovalLevels?: RequisitionLevel[];
   /** HR roles and admins: see every request. */
   seesAll: boolean;
   /** The levels this person approves at (primary or backup; "hod" when they head a department). */
@@ -1303,6 +1313,8 @@ export interface RequisitionAccess {
 }
 
 export interface RequisitionListResponse {
+  routePreview?: ApprovalRoute;
+  routeIssue?: string;
   requisitions: Requisition[];
   access: RequisitionAccess;
   /** Owner 2026-11-21: the departments that have a head (the form suggests them, so the head sees the request). */
