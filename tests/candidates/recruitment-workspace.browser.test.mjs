@@ -542,9 +542,9 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await grip.focus();
      await grip.press('ArrowDown');
      const sourcePort=editor.getByRole('button',{name:'Connect from Screening',exact:true});
-     const destination=editor.locator('[data-workflow-node="interview"]');
+     const destination=editor.getByRole('button',{name:'Connect to Interview',exact:true});
      await sourcePort.click();
-     await destination.getByRole('button',{name:/^Interview/}).click();
+     await destination.click();
      await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).waitFor();
      if(width===1440){
       await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).click();
@@ -648,8 +648,18 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await editor.getByRole('button',{name:'Undo',exact:true}).click();
      await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).waitFor();
      await editor.getByRole('button',{name:'Stage actions for Screening',exact:true}).click();
+     await editor.getByRole('button',{name:'Close stage tools'}).click();
+     await editor.getByText('Activities and completion rules',{exact:true}).click();
+     await editor.getByRole('button',{name:'Add activity'}).click();
+     await editor.getByLabel('Activity name',{exact:true}).fill('Phone review');
+     await editor.getByRole('button',{name:'Add activity'}).click();
+     await editor.getByLabel('Activity name',{exact:true}).last().fill('Interview review');
+     await editor.getByLabel('Pass any one activity').check();
+     await editor.getByRole('button',{name:'Stage actions for Screening',exact:true}).click();
      await editor.getByRole('button',{name:'Preview from here',exact:true}).click();
      await editor.getByText('Next stages from Screening',{exact:true}).waitFor();
+     assert.equal(await editor.getByRole('button',{name:'Assignment',exact:true}).isDisabled(),true);
+     await editor.getByLabel('Phone review passed').check();
      await editor.getByRole('button',{name:'Assignment',exact:true}).click();
      await editor.getByText('Next stages from Assignment',{exact:true}).waitFor();
      await editor.getByRole('button',{name:'Back to editing'}).click();

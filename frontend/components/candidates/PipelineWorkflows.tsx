@@ -194,9 +194,13 @@ function WorkflowEditor({libraryOnly,ctx,base,initial,initialName,stages,onClose
         <button className={BTN_SECONDARY} aria-pressed={preview} onClick={()=>setPreview(!preview)}><Eye size={16}/>{preview?'Back to editing':'Preview'}</button>
       </div>
       {preview && <div className={WELL+' mb-2 p-3'}><strong>Next stages from {step.name}</strong>
+        {step.activities.length>0 && <fieldset className="mt-2 grid gap-1"><legend className={LABEL}>{step.rule==='any'?'Pass any one activity':'Pass all activities'} to advance</legend>
+          {step.activities.map(a=><label key={a.id}><input type="checkbox" checked={trial[a.id]==='Passed'}
+            onChange={e=>setTrial({...trial,[a.id]:e.target.checked?'Passed':'Pending'})}/> {a.name||'Activity'} passed</label>)}
+        </fieldset>}
         <div className="mt-2 flex flex-wrap gap-2">{(()=>{
           const routes=nextChoices(workflowStages(steps,stages),step.statuses.find(t=>t.kind==='active')?.key??step.statuses[0].key);
-          return routes.length ? routes.map(t=><button key={t.key} className={BTN_SECONDARY} onClick={()=>setSelected(t.groupId!)}>{t.column??t.name}</button>) : <span>No manual next stage.</span>;
+          return routes.length ? routes.map(t=><button key={t.key} disabled={step.activities.length>0 && !ruleSummary(step,trial).done} className={BTN_SECONDARY} onClick={()=>setSelected(t.groupId!)}>{t.column??t.name}</button>) : <span>No manual next stage.</span>;
         })()}</div></div>}
       <WorkflowCanvas key={preview?'preview':'edit'} steps={steps} selected={step.id} onSelect={setSelected} onChange={preview?undefined:setSteps}
         library={library} onPreview={s=>{setSelected(s.id);setPreview(true);}} onAdd={addNext} onRemove={removeStep}/></section>
