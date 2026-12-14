@@ -508,7 +508,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                     {!positions?.length && <option value="">No positions yet</option>}
                     {positions?.map(p => <option key={p.id} value={p.id}>{p.title}{p.location ? ` · ${p.location}` : ''} · {p.status === 'open' ? `open ${p.daysOpen} d` : 'closed'}</option>)}
                 </select></div>
-                {position && orgStageList && <WorkflowControls key={position.id} ctx={{orgId,positionId:position.id}} positionName={position.title} stages={orgStageList.stages} data={workflow?.data} error={workflow?.error} members={list} disabled={position.status!=='open'||busy} configure={configure} onConfigured={()=>setConfigure(false)} refresh={refresh}/>}
+                {position && orgStageList && <WorkflowControls key={position.id} ctx={{orgId,positionId:position.id}} positionName={position.title} stages={orgStageList.stages} data={workflow?.data} error={workflow?.error} members={list} closed={position.status!=='open'} busy={busy} configure={configure} onConfigured={()=>setConfigure(false)} refresh={refresh}/>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                     {busy && <Spinner className="h-3.5 w-3.5 text-text-tertiary" />}

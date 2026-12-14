@@ -95,6 +95,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     at:`${today}T10:00`,mode:'online',status:'scheduled',scorecards:[],interviewerIds:[],joinUrl:'/meet/example'};
    let accessReads=0, summaryReads=0, pipelineReads=0, pendingDrop, applicationSend;
    let otherInterviews=[];
+   const workflows=[];
+   let appliedWorkflow=null;
    await page.route('**/api/**',async route=>{
     const url=route.request().url();
     let body;
@@ -123,7 +125,18 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/resumes?')) body={files:[{id:'resume-1',fileName:'asha.pdf',fileSize:1024,candidateId:candidate.candidateId,
      candidateName:candidate.fullName,textStatus:'ready',sourceKind:'own',createdAt:'2026-11-30'}],total:1,page:1,pageSize:20};
     else if(url.includes('/enrichment?')) body={fields:{'Original: Candidate Name':'unverified@example.com'},conflicts:[],resumes:[]};
-    else if(url.includes('/pipeline-workflows?')) body={applied:null,templates:[],results:{},canEdit:true};
+    else if(url.includes('/pipeline-workflows?')) body={applied:appliedWorkflow,templates:workflows,results:{},canEdit:true};
+    else if(url.endsWith('/pipeline-workflows')){
+     const request=route.request().postDataJSON();
+     if(request.action==='save'){
+      assert.equal(request.base,null);
+      const t={name:request.name,steps:request.steps,id:'template-'+workflows.length,revision:1};
+      workflows.push(t);body={template:t};
+     } else {
+      assert.equal(request.expected,appliedWorkflow?.id??null);
+      appliedWorkflow=workflows.find(t=>t.id===request.template);body={ok:true};
+     }
+    }
     else if(url.includes('/screening?')) body={questions:[],views:[{positionId:position.id,positionTitle:position.title,review:null,
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
@@ -614,6 +627,43 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      assert.ok(await ratings.evaluate(el=>el.previousElementSibling?.querySelector('h3')?.textContent==='Hiring process'));
      await profile.getByRole('button',{name:'Close',exact:true}).click();
      await profile.waitFor({state:'detached'});
+     async function openNew(name,copy){
+      await screen.getByRole('button',{name:'New workflow',exact:true}).click();
+      const dialog=page.getByRole('dialog',{name:'New workflow',exact:true});
+      await dialog.getByLabel('Workflow name').fill(name);
+      if(copy)await dialog.getByRole('radio',{name:/Copy current workflow/}).check();
+      await dialog.getByRole('button',{name:'Open canvas'}).click();
+     }
+     await openNew('Field hiring',false);
+     await editor.getByRole('button',{name:'Add next stage from Screening',exact:true}).click();
+     await editor.getByLabel('New stage name').fill('Work sample');
+     await editor.getByRole('button',{name:'Create and connect'}).click();
+     await editor.getByRole('button',{name:'Stage actions for Work sample',exact:true}).click();
+     await editor.getByRole('button',{name:'Rename stage',exact:true}).click();
+     await editor.getByLabel('Stage name',{exact:true}).fill('Assignment');
+     await editor.getByRole('button',{name:'Save name'}).click();
+     await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).click();
+     await editor.getByRole('button',{name:'Delete stage',exact:true}).click();
+     assert.equal(await editor.getByRole('button',{name:'Stage actions for Assignment'}).count(),0);
+     await editor.getByRole('button',{name:'Undo',exact:true}).click();
+     await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Stage actions for Screening',exact:true}).click();
+     await editor.getByRole('button',{name:'Preview from here',exact:true}).click();
+     await editor.getByText('Next stages from Screening',{exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Assignment',exact:true}).click();
+     await editor.getByText('Next stages from Assignment',{exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Back to editing'}).click();
+     await editor.getByRole('button',{name:'Save for position'}).click();
+     await screen.getByLabel('Position workflow').getByRole('option',{name:'Field hiring · v1'}).waitFor({state:'attached'});
+     await openNew('Field hiring copy',true);
+     await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Save for position'}).click();
+     await screen.getByLabel('Position workflow').getByRole('option',{name:'Field hiring copy · v1'}).waitFor({state:'attached'});
+     assert.deepEqual(workflows[0].steps,workflows[1].steps);
+     await openNew('Standard again',false);
+     assert.equal(await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).count(),0);
+     await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+
     }
     if (screenshots) await page.screenshot({path:`${screenshots}/${id}-${width}.png`,fullPage:true});
    }
