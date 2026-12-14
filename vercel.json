@@ -220,6 +220,10 @@
       "schedule": "15 * * * *"
     },
     {
+      "path": "/api/cron/application-reminders",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/cron/recruitment-followups",
       "schedule": "*/15 * * * *"
     },

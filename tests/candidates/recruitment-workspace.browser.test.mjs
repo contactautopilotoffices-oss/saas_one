@@ -97,6 +97,8 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    let otherInterviews=[];
    const workflows=[];
    let appliedWorkflow=null;
+   let applicationSubmitted=false;
+   let reminderRule={enabled:true,minutes:180,channels:['app'],recipients:['recruiter']};
    let sharedCalculator={version:0,draft:null};
    await page.route('**/api/**',async route=>{
     const url=route.request().url();
@@ -109,6 +111,12 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
     }
     else if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
+    else if(url.includes('/application-reminders')) {
+     const row={id:'link-1',full_name:'Sonia Roy',phone:'2025550140',position:position.title,due_at:new Date(Date.now()-600000).toISOString(),submitted_at:applicationSubmitted?new Date().toISOString():null};
+     if(route.request().method()==='PUT'){reminderRule=route.request().postDataJSON().rule;body={ok:true};}
+     else if(new URL(url).searchParams.has('id')){applicationSubmitted=true;body={item:{...row,submitted_at:new Date().toISOString()}};}
+     else body={items:applicationSubmitted?[]:[row],total:applicationSubmitted?0:1,waiting:0,submitted:applicationSubmitted?1:0,rule:reminderRule,canConfigure:true,history:[]};
+    }
     else if(url.includes('/ctc-draft')) {
      if (route.request().method()==='PUT') {
       const {candidateId,draft,version}=route.request().postDataJSON();
@@ -259,6 +267,18 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    assert.equal(await page.locator('.recruitment-header h1').evaluate(el=>getComputedStyle(el).fontWeight), '800');
    assert.equal(await page.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--success').trim()), '#15803d');
    assert.equal(await page.locator('#recruitment-nav-home').getAttribute('aria-current'),'page');
+   const followups=page.getByRole('region',{name:'Applications to follow up'});
+   await followups.getByRole('button',{name:'Reminder settings'}).click();
+   const reminderDialog=page.getByRole('dialog',{name:'Reminder settings'});
+   await reminderDialog.getByLabel('Time limit').fill('4');
+   await reminderDialog.getByLabel('Email',{exact:true}).check();
+   await reminderDialog.getByRole('button',{name:'Save'}).click();
+   await followups.getByText('Reminder settings saved').waitFor();
+   assert.equal(reminderRule.minutes,240);
+   assert.deepEqual(reminderRule.channels,['app','email']);
+   await followups.getByRole('button',{name:/Call Sonia Roy/}).click();
+   await followups.getByText('Sonia Roy · Submitted').waitFor();
+   await followups.getByText('No overdue applications.').waitFor();
    await page.getByRole('tab',{name:'Overview',exact:true}).focus();
    await page.keyboard.press('End');
    assert.equal(await page.getByRole('tab',{name:'Insights',exact:true}).getAttribute('aria-selected'),'true');
