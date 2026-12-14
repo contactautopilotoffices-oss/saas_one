@@ -467,7 +467,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                     </section>
                 )}
 
-                {calculator && open && <PersonalCalculator orgId={orgId} onClose={() => setCalculator(false)} />}
+                {calculator && open && <PersonalCalculator key={r.candidateId} orgId={orgId} candidateId={r.candidateId} onClose={() => setCalculator(false)} />}
                 {tab === 'overview' && (
                     <>
                         {open && <CandidateScorecards key={`scorecards:${r.candidateId}:${pipeline?.position.id ?? ''}`} orgId={orgId} candidateId={r.candidateId}

@@ -97,6 +97,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    let otherInterviews=[];
    const workflows=[];
    let appliedWorkflow=null;
+   let sharedCalculator={version:0,draft:null};
    await page.route('**/api/**',async route=>{
     const url=route.request().url();
     let body;
@@ -108,6 +109,15 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
     }
     else if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
+    else if(url.includes('/ctc-draft')) {
+     if (route.request().method()==='PUT') {
+      const {candidateId,draft,version}=route.request().postDataJSON();
+      assert.equal(candidateId,candidate.candidateId);
+      assert.equal(version,sharedCalculator.version);
+      sharedCalculator={version:version+1,draft};
+     } else assert.equal(new URL(url).searchParams.get('candidateId'),candidate.candidateId);
+     body=sharedCalculator;
+    }
     else if(url.includes('/positions?')) body={positions:[position]};
     else if(url.includes('/members?')) {
      if (++pipelineReads===1 && width===1440) return route.fulfill({status:503,json:{error:'Test pipeline failure'}});
@@ -613,7 +623,12 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).last().click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
      await profile.getByRole('button',{name:'CTC calculator'}).click();
-     assert.equal(await calculator.getByLabel('Target amount',{exact:false}).inputValue(),'750000');
+     const profileTarget=calculator.getByLabel('Target amount',{exact:false});
+     assert.equal(await profileTarget.inputValue(),'');
+     await profileTarget.fill('840000');
+     await calculator.getByRole('button',{name:'Close'}).click();
+     await profile.getByRole('button',{name:'CTC calculator'}).click();
+     assert.equal(await profileTarget.inputValue(),'840000');
      await calculator.getByRole('button',{name:'Close'}).click();
      await profile.getByText('Job application',{exact:true}).waitFor();
      const ratings=profile.getByRole('region',{name:'Interview feedback'});
