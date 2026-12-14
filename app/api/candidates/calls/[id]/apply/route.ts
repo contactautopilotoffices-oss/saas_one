@@ -15,7 +15,7 @@ type Params = { params: Promise<{ id: string }> };
 export async function POST(request: Request, { params }: Params) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
-  const auth = await requireCandidateAccess(body.orgId);
+  const auth = await requireCandidateAccess(body.orgId, "hr");
   if (auth.error) return auth.error;
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });

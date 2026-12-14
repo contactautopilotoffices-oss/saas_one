@@ -8,9 +8,11 @@ import {
     Building2, Hash, ShieldCheck, CheckCircle, Info, ZoomIn, ZoomOut, Maximize2, RotateCcw
 } from 'lucide-react';
 
+import { EmployeeApprovalPreview } from '../recruitment/ApprovalRoutePreview';
 import { formatAppRole } from '../../lib/accounts/roles';
 
 interface HROrgChartTreeProps {
+    orgId: string;
     employees: any[];
     tickets: any[];
     onSelectEmployee?: (emp: any) => void;
@@ -18,6 +20,7 @@ interface HROrgChartTreeProps {
 }
 
 export default function HROrgChartTree({
+    orgId,
     employees = [],
     tickets = [],
     onSelectEmployee,
@@ -1238,6 +1241,7 @@ export default function HROrgChartTree({
                                 {/* TAB 1: HR PROFILE INFORMATION */}
                                 {activeDetailTab === 'profile' && (
                                     <div className="space-y-4">
+                                        {inspectingEmp.user_id && <EmployeeApprovalPreview key={inspectingEmp.user_id} orgId={orgId} employee={inspectingEmp.user_id} />}
                                         <div className="grid grid-cols-2 gap-3">
                                             <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 space-y-1">
                                                 <p className="text-[10px] font-extrabold uppercase text-slate-400">Employee Code</p>

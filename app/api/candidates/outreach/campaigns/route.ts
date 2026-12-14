@@ -41,7 +41,7 @@ export async function POST(request: Request) {
   const limited = rateLimited("outreach-campaign", auth.user.id, body.action === "preview" ? { maxRequests: 60, windowMs: 60_000 } : WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
-    if (body.action === "preview") return NextResponse.json(await previewCampaign(auth.admin, auth.orgId, body));
+    if (body.action === "preview") return NextResponse.json(await previewCampaign(auth.admin, auth.orgId, body, (await actorFor(auth.admin, auth.user)).name));
     if (body.action !== "send") return NextResponse.json({ error: "Choose preview or send." }, { status: 400 });
     const campaign = await createCampaign(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body);
     if (body.search) return NextResponse.json({ campaign, processed: 0, done: campaign.status === "done" || campaign.status === "cancelled" });

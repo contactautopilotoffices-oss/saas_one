@@ -12,6 +12,7 @@ import { downloadCsv,recordsToCsv } from './export-csv';
 import { api, type ApiResult } from './api';
 import BulkOutreachDialog, { type OutreachSelection } from './BulkOutreachDialog';
 import type { PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
+import { OptionInput } from './FieldPickers';
 import FilterRail, { FilterStrip } from './FilterRail';
 import { formatCount } from './format';
 import KeywordBar from './KeywordBar';
@@ -133,6 +134,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [retry, setRetry] = useState(0);
     const [loading, setLoading] = useState(true);
     const [ranked, setRanked] = useState<SearchResponse | null>(null);
+    const [minimumScore, setMinimumScore] = useState('');
+    const rankRequest = useRef<AbortController | null>(null);
     const [ranking, setRanking] = useState(false);
     const [notices, setNotices] = useState<string[]>([]);
     const [prefer, setPrefer] = useState<Preferences>({});
@@ -381,11 +384,21 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         }
     }
 
+    useEffect(() => {
+        setRanked(null);
+        setRanking(false);
+        return () => rankRequest.current?.abort();
+    }, [filterKey, prefer, jobText, dataVersion]);
+
     const rank = async () => {
         if (sharedRequest) { setShowShared(true); return; }
+        rankRequest.current?.abort();
+        const controller = new AbortController();
+        rankRequest.current = controller;
         setRanking(true);
         setNotices([]);
-        const res = await api<SearchResponse>('/api/candidates/rank', { json: { orgId, filters, prefer, jobText } });
+        const res = await api<SearchResponse>('/api/candidates/rank', { json: { orgId, filters, prefer, jobText }, signal: controller.signal });
+        if (controller.signal.aborted) return;
         setRanking(false);
         if (!res.ok) { setNotices([res.error]); if (res.noAccess) reportError(res); return; }
         setNotices(res.data.notices);
@@ -436,7 +449,10 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     };
 
     const records = list?.key === filterKey ? list.records : [];
-    const results: SearchResult[] = ranked ? ranked.results : records.map(plainResult);
+    const thresholdActive = !!ranked && minimumScore !== '';
+    const results: SearchResult[] = ranked
+        ? ranked.results.filter(r => !thresholdActive || (r.matchPercent !== null && r.matchPercent >= Number(minimumScore)))
+        : records.map(plainResult);
     const active = hasActiveFilter(filters) || preferred.length > 0;
     const activeCount = filterChips(filters).length + filters.keywords.length + filters.excludes.length;
     const sortOptions = useMemo<DropdownOption<SortValue>[]>(() => [
@@ -493,6 +509,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     </summary>
                     {startingPointsOpen && <div className="mt-3 space-y-3">
                         <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <label htmlFor="search-resume-role" className="font-medium text-text-secondary">Designation / role sourced for</label>
+                            <OptionInput id="search-resume-role" orgId={orgId} field="resumeSourcedRole" value={filters.resumeSourcedRole ?? ''}
+                                onChange={resumeSourcedRole => update({ resumeSourcedRole })} placeholder="Search uploaded resume designations" />
+                        </div>
                         <Suspense fallback={<Spinner />}><SavedSearches orgId={orgId} filters={filters} onLoad={f => { clearAll(); update({ ...EMPTY_FILTERS, ...f }); }} /></Suspense>
                     </div>}
                 </details>
@@ -608,6 +629,23 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                         </div>
                     </div>
 
+                    {ranked && <div className={`${PANEL} flex flex-wrap items-center gap-3 px-4 py-3`}>
+                        <label className="flex items-center gap-2 text-sm font-semibold">Minimum match score
+                            <select value={minimumScore} onChange={e => { setMinimumScore(e.target.value); pickAll(false); }}
+                                className="rounded-lg border border-border bg-surface px-2 py-1.5 text-text-primary">
+                                <option value="">All ranked results</option>
+                                {Array.from({ length: 101 }, (_, score) => <option key={score} value={score}>{score}%</option>)}
+                            </select>
+                        </label>
+                        {thresholdActive && <>
+                            <span role="status" className="text-sm text-text-secondary">{formatCount(results.length)} of {formatCount(ranked.comparedCount)} compared meet the cutoff</span>
+                            <button type="button" className={BTN_PRIMARY} disabled={!results.length}
+                                onClick={() => setBulkSend({ applicationIds: results.map(r => r.record.id), jobApplication: true })}>
+                                <Send className="h-4 w-4" aria-hidden />Send job application to {formatCount(results.length)}
+                            </button>
+                        </>}
+                    </div>}
+
                     {active && (
                         <UnderstoodCard
                             filters={filters}
@@ -685,7 +723,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                     <button type="button" onClick={() => pickAll(false)} className={`ml-auto inline-flex h-8 items-center gap-x-1 rounded-lg px-2 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-text-primary ${FOCUS}`}><X className="h-3.5 w-3.5" aria-hidden />Clear</button>
                                 </>
                             )}
-                            {!loading && !listError && total !== null && total > PAGE_SIZE && (
+                            {!thresholdActive && !loading && !listError && total !== null && total > PAGE_SIZE && (
                                 <button type="button" onClick={() => setBulkSend({ search: { filters, total } })} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Message all {formatCount(total)} matches</button>
                             )}
                         </div>

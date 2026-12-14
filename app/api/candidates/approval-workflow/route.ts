@@ -6,7 +6,6 @@ import { WRITE_RATE_LIMIT } from '@/backend/lib/candidates/config';
 import { defaultFlowDeps } from '@/backend/lib/candidates/hiring';
 import { defaultInterviewDeps } from '@/backend/lib/candidates/interviews';
 import { loadRecruitmentConfig } from '@/backend/lib/candidates/requisitions';
-import { approvalReviewPreview } from '@/backend/lib/candidates/candidate-approval-review-page';
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from '../_lib/auth';
 
 const headers = { 'Cache-Control': 'private, no-store' };
@@ -49,11 +48,6 @@ export async function POST(request: Request) {
         await MeetingService.discard(userId, meetingId);
       },
     });
-    // Owner 2026-12-09: the preview shows HR the HOD's approval page exactly as it will be rendered.
-    if ('page' in result && result.page) {
-      const { page, ...preview } = result;
-      return NextResponse.json({ ...preview, pageHtml: await approvalReviewPreview(auth.admin, page.organizationId, page.details) }, { headers });
-    }
     return NextResponse.json(result, { headers });
   } catch (error) { return errorResponse(error, 'Could not save this recruitment step.'); }
 }

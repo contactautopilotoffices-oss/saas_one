@@ -1,3 +1,5 @@
+import { messageEditsSchema, type MessagePreview } from "./message-edits";
+import { positionDesignation } from "./position-designation";
 import { channelEnabled } from "./hrms-notifications";
 import { emailLayout, textHtml } from './workflow-email';
 import {logMessage} from "./audit";
@@ -92,6 +94,7 @@ const CreateInput = z.object({
   mailConnectionId: z.string().regex(UUID).nullish(),
   expectedStage: z.string().min(1).max(80).optional(),
   jobApplication: z.boolean().optional(),
+  edits: messageEditsSchema.optional(),
 }).refine(input => Boolean(input.applicationIds) !== Boolean(input.search) && !(input.search && input.expectedStage),
   "Choose candidates from the list or use all matches in the search.");
 
@@ -125,7 +128,8 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
   const input = parsed.data;
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
   const wa = templateOf(settings, input.whatsappTemplateId, "whatsapp");
-  const em = templateOf(settings, input.emailTemplateId, "email");
+  const originalEmail = templateOf(settings, input.emailTemplateId, "email");
+  const em = originalEmail ? { ...originalEmail, ...input.edits?.email } : null;
   if (input.jobApplication) requireApplicationLink(wa, em);
   if (!wa && !em) throw new CandidateActionError(400, "Pick a WhatsApp template, an email template, or both.");
   let mailConnectionId: string | null = null;
@@ -144,7 +148,7 @@ export async function createCampaign(client: SupabaseClient, orgId: string, by: 
   const channels = [...(wa ? ["whatsapp" as const] : []), ...(em ? ["email" as const] : [])];
   const values = {
     organization_id: orgId, stage_update: !!input.expectedStage, source: opts.source ?? "manual", channels, position_id: input.positionId ?? null, requisition_id: opts.requisitionId ?? null,
-    whatsapp_template: wa, email_template: em, mail_connection_id: mailConnectionId, status: "queued",
+    whatsapp_template: wa ? { ...wa, fieldEdits: input.edits?.fields } : null, email_template: em, mail_connection_id: mailConnectionId, status: "queued",
     created_by: by.id ?? null, created_by_name: by.name,
   };
   if (input.search) {
@@ -227,7 +231,7 @@ export async function processCampaign(client: SupabaseClient, orgId: string, cam
   const rows = (queued ?? []) as SendRow[];
 
   const positionInfo = c.position_id
-    ? ((await client.from("candidate_positions").select("title, location").eq("organization_id", orgId).eq("id", c.position_id).maybeSingle()).data as { title?: string; location?: string | null } | null)
+    ? ((await client.from("candidate_positions").select("title, designation, department, location").eq("organization_id", orgId).eq("id", c.position_id).maybeSingle()).data as { title?: string; location?: string | null } | null)
     : null;
   let processed = 0;
   for (const row of rows) {
@@ -276,12 +280,13 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
   }
   const fullName = (p.full_name ?? "").trim();
   const values: PlaceholderValues = {
-    first_name: fullName.split(/\s+/)[0] || null, full_name: fullName || null, role: position?.title ?? null, location: position?.location ?? null,
+    first_name: fullName.split(/\s+/)[0] || null, full_name: fullName || null, role: positionDesignation(position), location: position?.location ?? null,
     company: settings.companyName, application_link: linkUrl, recruiter_name: c.created_by_name ?? `${settings.companyName} Recruitment`,
   };
 
   if (row.channel === "whatsapp") {
-    const { params, gaps } = whatsappParams(template, values);
+    const waValues = { ...values, ...(template as OutreachTemplate & { fieldEdits?: PlaceholderValues }).fieldEdits };
+    const { params, gaps } = whatsappParams(template, waValues);
     if (gaps.length) return skip(`Missing ${gaps.join(", ")} for the template.`);
     let result: { success: boolean; error?: string; providerReference?: string };
     try {
@@ -292,7 +297,7 @@ async function sendOne(client: SupabaseClient, orgId: string, c: CampaignRow, se
     await finish(client, row.id, result.success
       ? { status: "sent", sent_at: new Date().toISOString(), recipient: `91${phoneKey}`, link_id: linkId, provider_ref: result.providerReference ?? null }
       : { status: "failed", recipient: `91${phoneKey}`, error: (result.error ?? "WhatsApp did not accept the message").slice(0, 500) });
-    if (result.success) { await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'whatsapp',kind:'campaign',sourceRef:`s-${row.id}`,recipient:`91${phoneKey}`,templateId:template.id,content:fillTemplate(template.body,values).text,senderId:c.created_by,by:c.created_by_name,ok:true}); await logSent(client, orgId, c, row, "whatsapp", template); await markContacted(client, orgId, row.candidate_id); }
+    if (result.success) { await logMessage(client,orgId,{candidateId:row.candidate_id,channel:'whatsapp',kind:'campaign',sourceRef:`s-${row.id}`,recipient:`91${phoneKey}`,templateId:template.id,content:fillTemplate(template.body,waValues).text,senderId:c.created_by,by:c.created_by_name,ok:true}); await logSent(client, orgId, c, row, "whatsapp", template); await markContacted(client, orgId, row.candidate_id); }
     return;
   }
 
@@ -393,7 +398,7 @@ export async function campaignSends(client: SupabaseClient, orgId: string, id: u
 }
 
 /** Previews one candidate's messages exactly as they would go (the bulk dialog shows the first person's). */
-export async function previewCampaign(client: SupabaseClient, orgId: string, body: unknown): Promise<{ whatsapp: string | null; email: { subject: string; body: string } | null; gaps: string[]; recipients: number }> {
+export async function previewCampaign(client: SupabaseClient, orgId: string, body: unknown, senderName?: string | null): Promise<MessagePreview & { whatsapp: string | null; email: { subject: string; body: string } | null; gaps: string[]; recipients: number }> {
   const input = CreateInput.safeParse(body ?? {});
   if (!input.success) throw new CandidateActionError(400, input.error.issues[0]?.message ?? "Pick the candidates and the templates.");
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
@@ -412,18 +417,18 @@ export async function previewCampaign(client: SupabaseClient, orgId: string, bod
   const rows = await getRecordRows(client, orgId, ids.slice(0, 1));
   const first = (rows as unknown as { full_name?: string | null }[])[0];
   const position = input.data.positionId
-    ? ((await client.from("candidate_positions").select("title, location").eq("organization_id", orgId).eq("id", input.data.positionId).maybeSingle()).data as { title?: string; location?: string | null } | null)
+    ? ((await client.from("candidate_positions").select("title, designation, department, location").eq("organization_id", orgId).eq("id", input.data.positionId).maybeSingle()).data as { title?: string; location?: string | null } | null)
     : null;
   const name = (first?.full_name ?? "").trim();
   const values: PlaceholderValues = {
-    first_name: name.split(/\s+/)[0] || null, full_name: name || null, role: position?.title ?? null, location: position?.location ?? null,
-    company: settings.companyName, application_link: "https://…/apply/(their own link)", recruiter_name: null,
+    first_name: name.split(/\s+/)[0] || null, full_name: name || null, role: positionDesignation(position), location: position?.location ?? null,
+    company: settings.companyName, application_link: "https://…/apply/(their own link)", recruiter_name: senderName ?? "Recruitment team",
   };
   const waText = wa ? fillTemplate(wa.body, values) : null;
   const emSubject = em ? fillTemplate(em.subject ?? "", values) : null;
-  const emBody = em ? fillTemplate(em.body, { ...values, recruiter_name: "(your name)" }) : null;
+  const emBody = em ? fillTemplate(em.body, values) : null;
   const gaps = [...new Set([...(waText?.gaps ?? []), ...(emSubject?.gaps ?? []), ...(emBody?.gaps ?? [])])];
-  return { whatsapp: waText?.text ?? null, email: em ? { subject: emSubject!.text, body: emBody!.text } : null, gaps, recipients };
+  return { values, emailTemplate: em ? { subject: em.subject ?? "", body: em.body } : null, whatsappTemplate: wa ? { body: wa.body, params: wa.params } : null, whatsapp: waText?.text ?? null, email: em ? { subject: emSubject!.text, body: emBody!.text } : null, gaps, recipients };
 }
 
 // Automatic outreach when a hiring request is approved ---------------------------------------------------------------------

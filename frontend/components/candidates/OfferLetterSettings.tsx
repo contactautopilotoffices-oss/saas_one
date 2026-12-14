@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import FinalLetterEditor from './FinalLetterEditor';
 import { RotateCcw } from 'lucide-react';
 import { api, qs } from './api';
 import { Spinner, useUi } from './ui';
@@ -12,6 +13,7 @@ import { K_BTN, K_BTN_PRIMARY, K_AREA, K_CARD, Loading } from './page-kit';
  * {{joining_date}}, {{recruiter_name}}. Empty: the built-in letter.
  */
 export default function OfferLetterSettings({ orgId }: { orgId: string }) {
+    const [editFinal,setEditFinal] = useState(false);
     const { notify } = useUi();
     const [saved, setSaved] = useState<string | null>(null);
     const [fallback, setFallback] = useState('');
@@ -51,6 +53,10 @@ export default function OfferLetterSettings({ orgId }: { orgId: string }) {
             </div>
             {saved === null ? <Loading />
                 : <textarea aria-label="Offer letter template" rows={14} value={text} onChange={e => setText(e.target.value)} maxLength={20000} className={`${K_AREA} mt-4 font-mono text-[13px]`} />}
+            <div className="mt-5 border-t border-border pt-4">
+                {editFinal ? <FinalLetterEditor orgId={orgId} onClose={()=>setEditFinal(false)} onSaved={()=>{setEditFinal(false);notify('Final letter template saved','success');}}/>
+                  : <button type="button" className={K_BTN} onClick={()=>setEditFinal(true)}>Edit final offer letter template and signature</button>}
+            </div>
         </section>
     );
 }

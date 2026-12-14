@@ -54,7 +54,7 @@ export function DrawerHead({
                     {meta && <p className="m-0 mt-1 text-sm text-text-secondary">{meta}</p>}
                     {tiles && <DetailTiles className="mt-3">{tiles}</DetailTiles>}
                 </div>
-                {actions && <div className={`ml-auto flex shrink-0 items-center justify-end gap-2 ${small ? '' : 'flex-wrap'}`}>{actions}</div>}
+                {actions && <div className={`ml-auto flex shrink-0 items-center justify-end gap-2 ${small ? '' : 'max-w-full flex-wrap'}`}>{actions}</div>}
             </div>
             {children}
         </div>

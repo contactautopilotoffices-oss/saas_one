@@ -1217,7 +1217,7 @@ export interface RecruitmentConfig {
    * endorse requisitions"). A head sees the requests raised for their department and may endorse them; endorsing does
    * not approve anything. Set in the Tech dashboard's HR Configs tab. Departments match ignoring case.
    */
-  departmentHeads: { department: string; userId: string }[];
+  departmentHeads: { department: string; userId: string; reviewRequisitions?: boolean; reviewCandidates?: boolean }[];
   /** Owner 2026-11-21: the rejection reasons HR picks from (Recruitment -> Configurations). */
   rejectionReasons: string[];
   /** Owner 2026-11-21: the offer letter template ({{candidate_name}}, {{role}}, {{ctc}}, {{joining_date}}, …). Empty: the default. */
@@ -1240,14 +1240,28 @@ export interface RequisitionHierarchy {
   source: "configured" | "employee_master";
 }
 
+export interface ApprovalRoute {
+  manager?: string | null;
+  hod?: string | null;
+  reviewedBy?: Partial<Record<RequisitionLevel, string>>;
+  hrReviewerIds?: string[];
+  hrHead?: RecruitmentConfig["hrHead"];
+  director?: RecruitmentConfig["director"];
+  steps: { level: RequisitionLevel; id: string; name: string }[];
+  businessApprover?: { id: string; level: "manager" | "hod" };
+  directorChoice: boolean;
+  candidateHod: boolean;
+}
+
 export interface Requisition {
+  approvalRoute?: ApprovalRoute | null;
+  legacyUpcoming?: { level: ApprovalLevel; name: string }[];
   formDetails?: import("./request-form").RequestDetails | null;
   fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
   canDecide?: boolean;
-  approvalRoute?: { reviewedBy?: Partial<Record<RequisitionLevel,string>>; hrReviewerIds?: string[]; manager: string | null; hod: string | null; hrHead: RecruitmentConfig["hrHead"]; director: RecruitmentConfig["director"] } | null;
   currentLevel: RequisitionLevel | null;
   currentApproverId: string | null;
   currentApproverName: string | null;
@@ -1325,6 +1339,7 @@ export interface RequisitionAccess {
   canContactMatches?: boolean;
   holidays?: string[];
   hodDecisionHours?: number;
+  eligibleApprovalLevels?: RequisitionLevel[];
   /** HR roles and admins: see every request. */
   seesAll: boolean;
   /** The levels this person approves at (primary or backup; "hod" when they head a department). */
@@ -1341,6 +1356,8 @@ export interface RequisitionAccess {
 }
 
 export interface RequisitionListResponse {
+  routePreview?: ApprovalRoute;
+  routeIssue?: string;
   formContext?: import("./request-form").FormContext;
   requisitions: Requisition[];
   access: RequisitionAccess;

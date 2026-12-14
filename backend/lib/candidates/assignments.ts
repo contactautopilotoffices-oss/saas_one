@@ -1,3 +1,5 @@
+import { messageEditsSchema } from "./message-edits";
+import { positionDesignation } from "./position-designation";
 import { channelEnabled } from "./hrms-notifications";
 /**
  * The assignment stage (owner 2026-11-24, from the 23 Nov HR meeting; migration
@@ -37,13 +39,13 @@ interface Person { candidateId: string; fullName: string; phoneKey: string | nul
 async function person(client: SupabaseClient, orgId: string, candidateId: string, positionId: string | null): Promise<Person> {
   const [{ data: c }, { data: p }] = await Promise.all([
     client.from("candidates").select("id, full_name, phone, blacklisted_at, removed_at").eq("organization_id", orgId).eq("id", candidateId).maybeSingle(),
-    positionId ? client.from("candidate_positions").select("title, location").eq("organization_id", orgId).eq("id", positionId).maybeSingle() : Promise.resolve({ data: null }),
+    positionId ? client.from("candidate_positions").select("title, designation, department, location").eq("organization_id", orgId).eq("id", positionId).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   if (!c) throw new CandidateActionError(404, "Candidate not found.");
   const row = c as { full_name?: string | null; phone?: string | null; blacklisted_at?: string | null; removed_at?: string | null };
   const pos = p as { title?: string; location?: string | null } | null;
   return { candidateId, fullName: (row.full_name ?? "").trim(), phoneKey: parsePhone(row.phone ?? "").key,
-    blocked: Boolean(row.blacklisted_at || row.removed_at) || !await canContactCandidate(client, orgId, candidateId), role: pos?.title ?? null, location: pos?.location ?? null };
+    blocked: Boolean(row.blacklisted_at || row.removed_at) || !await canContactCandidate(client, orgId, candidateId), role: positionDesignation(pos), location: pos?.location ?? null };
 }
 
 async function whatsapp(settings: OutreachSettings, templateId: string, p: Person, values: Record<string, string | null>, send: Sender): Promise<{ ok: boolean; note: string | null;templateId?:string;content?:string;recipient?:string }> {
@@ -66,7 +68,7 @@ const text = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slic
 
 // Assignments -----------------------------------------------------------------------------------------------------------
 
-export interface AssignmentInput { applicationId: string | null; candidateId: string; positionId: string; title: unknown; brief: unknown; guidelines?: unknown; driveLink?: unknown; attachment?: unknown; dueAt?: unknown }
+export interface AssignmentInput { applicationId: string | null; candidateId: string; positionId: string; title: unknown; brief: unknown; guidelines?: unknown; driveLink?: unknown; attachment?: unknown; dueAt?: unknown; edits?: unknown }
 
 export interface AssignmentView {
   id: string; positionId: string; positionTitle: string | null; title: string; brief: string; guidelines: string | null; driveLink: string | null;
@@ -82,6 +84,8 @@ export async function sendAssignment(client: SupabaseClient, orgId: string, by: 
   const title = text(input.title, 200);
   const brief = text(input.brief, 8000);
   if (!title || !brief) throw new CandidateActionError(400, "Give the assignment a title and a brief.");
+  const edits = messageEditsSchema.optional().safeParse(input.edits);
+  if (!edits.success) throw new CandidateActionError(400, "Check the WhatsApp message fields.");
   const attachment = BriefAttachmentSchema.nullish().safeParse(input.attachment);
   if (!attachment.success) throw new CandidateActionError(400, "Choose a valid assignment attachment.");
   if (attachment.data) await briefDownloadUrl(client, orgId, attachment.data);
@@ -119,7 +123,7 @@ export async function sendAssignment(client: SupabaseClient, orgId: string, by: 
     throw new CandidateActionError(500, "The assignment could not be saved. Try again.");
   }
   const id = (row as { id: string }).id;
-  const sent = await whatsapp(settings, settings.assignment.whatsappTemplateId, p, { assignment_title: title, due_date: due ? istDue(due) : "the date in the brief", assignment_link: link.url }, deps.send ?? defaultScreeningSender);
+  const sent = await whatsapp(settings, settings.assignment.whatsappTemplateId, p, { assignment_title: title, due_date: due ? istDue(due) : "the date in the brief", assignment_link: link.url, ...edits.data?.fields }, deps.send ?? defaultScreeningSender);
   await client.from(ASSIGNMENTS).update({ send_error: sent.ok ? null : sent.note }).eq("id", id);
   await logMessage(client, orgId, { candidateId: input.candidateId, channel: "whatsapp", kind: "assignment", ok: sent.ok, error: sent.note, by: by.name,senderId:by.id,templateId:sent.templateId,content:sent.content,recipient:sent.recipient });
   await recordAction(client, orgId, by, {

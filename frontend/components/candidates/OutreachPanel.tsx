@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import type { MessagePreview, MessageEdits } from '@/backend/lib/candidates/message-edits';
+import { MessagePreviewEditor } from './MessagePreviewEditor';
 import { Send } from 'lucide-react';
 import { isSelectionStage, oneLine, STAGE_MESSAGE_MAX, type StageDef } from '@/backend/lib/candidates/stage-list';
 import type { CampaignSummary } from '@/backend/lib/candidates/outreach-campaigns';
@@ -24,6 +26,8 @@ export function OutreachBody({ orgId, record, positionId, stage, notification, o
     const [mail, setMail] = useState<{ address?: string; message?: string } | null>(null);
     const [whatsapp, setWhatsapp] = useState(false);
     const [email, setEmail] = useState(false);
+    const [emailPreview,setEmailPreview]=useState<MessagePreview|null>(null);
+    const [edits,setEdits]=useState<MessageEdits>({});
     const [edited, setEdited] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [results, setResults] = useState<{ whatsapp?: string; email?: string } | null>(null);
@@ -40,6 +44,10 @@ export function OutreachBody({ orgId, record, positionId, stage, notification, o
             });
         }
         if (notification.emailTemplateId && record.email) {
+            void api<MessagePreview>('/api/candidates/outreach/campaigns',{signal,json:{orgId,action:'preview',applicationIds:[record.id],positionId,emailTemplateId:notification.emailTemplateId}}).then(res=>{
+                if(signal.aborted)return;
+                if(res.ok)setEmailPreview(res.data);else setMail({message:res.error});
+            });
             void api<{ mailboxes: { address: string }[] }>(`/api/candidates/outreach/campaigns${qs({ orgId })}`, { signal }).then(res => {
                 if (signal.aborted) return;
                 if (!res.ok && res.noAccess) reportError(res);
@@ -55,7 +63,7 @@ export function OutreachBody({ orgId, record, positionId, stage, notification, o
         ? 'Thank you for your time. We have decided not to move forward with your application for this role.'
         : isSelectionStage(stage) ? 'We are pleased to let you know you are moving forward in the recruitment process. Our recruiter will share the next steps.' : ''));
     const clean = oneLine(text);
-    const canSend = (whatsapp || email) && (!whatsapp || (preview?.canSend && clean.length > 0 && clean.length <= STAGE_MESSAGE_MAX)) && (!email || !!mail?.address);
+    const canSend = (whatsapp || email) && (!whatsapp || (preview?.canSend && clean.length > 0 && clean.length <= STAGE_MESSAGE_MAX)) && (!email || (!!mail?.address && !!emailPreview?.emailTemplate));
 
     const send = async () => {
         if (!canSend || busy || results) return;
@@ -63,7 +71,7 @@ export function OutreachBody({ orgId, record, positionId, stage, notification, o
         const [wa, em] = await Promise.all([
             whatsapp ? api('/api/candidates/outreach', { json: { orgId, applicationId: record.id, positionId, kind: 'stage_update', expectedStage, message: clean } }) : null,
             email ? api<{ campaign: CampaignSummary }>('/api/candidates/outreach/campaigns', { json: {
-                orgId, action: 'send', applicationIds: [record.id], positionId, expectedStage, emailTemplateId: notification.emailTemplateId,
+                orgId, action: 'send', applicationIds: [record.id], positionId, expectedStage, emailTemplateId: notification.emailTemplateId, edits,
             } }) : null,
         ]);
         setBusy(false);
@@ -99,15 +107,14 @@ export function OutreachBody({ orgId, record, positionId, stage, notification, o
             {whatsapp && update && (
                 <div>
                     <label htmlFor="cand-outreach-text" className={LABEL}>WhatsApp message</label>
+                    <div className={WELL+' mt-2 p-3 text-sm'}><p className="whitespace-pre-wrap">{update.opening}</p>
                     <textarea id="cand-outreach-text" rows={3} value={text} onChange={e => setEdited(e.target.value)} disabled={busy || !!results}
                         className={`${INPUT} mt-1.5 h-auto min-h-[84px] resize-y py-2`} />
                     <p className={`mt-1 text-xs ${clean.length > STAGE_MESSAGE_MAX ? 'text-error' : 'text-text-secondary'}`}>{clean.length}/{STAGE_MESSAGE_MAX} characters. Uses the approved WhatsApp template.</p>
-                    <details className="mt-2 text-sm">
-                        <summary className="cursor-pointer font-medium text-text-secondary">Preview WhatsApp</summary>
-                        <p className={`${WELL} mt-2 whitespace-pre-wrap p-3 text-text-primary`}>{[update.opening, clean, update.closing].filter(Boolean).join('\n\n')}</p>
-                    </details>
+                    <p className="mt-2 whitespace-pre-wrap">{update.closing}</p></div>
                 </div>
             )}
+            {email && (emailPreview ? <MessagePreviewEditor preview={emailPreview} edits={edits} onChange={setEdits} disabled={busy || !!results}/> : <p role="status">{mail?.message || 'Loading email…'}</p>)}
             {results && <div className={`${WELL} space-y-1 px-3 py-2 text-sm`} role="status">
                 {results.whatsapp && <p><strong>WhatsApp</strong> · {results.whatsapp}</p>}
                 {results.email && <p><strong>Email</strong> · {results.email}</p>}

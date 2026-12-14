@@ -46,7 +46,11 @@ function decisionPage(summary: LinkSummary, level: ApprovalLevel, error: string 
 <h1>Hiring request ${esc(summary.requisitionNo)}</h1>
 <p class="muted">Your decision as ${esc(APPROVAL_LEVEL_LABELS[level])}. Nothing is recorded until you press the button.</p>
 ${error ? `<p class="err" role="alert">${esc(error)}</p>` : ""}
-</section><section class="rf-card"><h2>Request details</h2><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
+</section>${summary.route?.length ? `<section class="rf-card"><h2>Approval progress</h2><ol><li>${esc(summary.raisedByName)} · Requester · Submitted</li>${summary.route.map((step, i, steps) => {
+  const current = steps.findIndex(s => s.level === level);
+  const status = i === current ? "Awaiting approval" : i < current ? "Earlier step" : step.level === "director" ? "Only if required" : "Upcoming";
+  return `<li${i === current ? ' aria-current="step"' : ''}>${esc(step.name)} · ${esc(APPROVAL_LEVEL_LABELS[step.level])} · ${status}</li>`;
+}).join("")}</ol></section>` : ""}<section class="rf-card"><h2>Request details</h2><table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
 <p class="muted">Justification</p><div class="just">${esc(summary.justification ?? "—")}</div>
 ${summary.structureNote ? `<p class="muted">Place in the current structure</p><div class="just">${esc(summary.structureNote)}</div>` : ""}
 </section><section class="rf-card"><form method="POST" action=""><input type="hidden" name="updatedAt" value="${esc(summary.updatedAt ?? '')}"><fieldset><legend>Your decision</legend>

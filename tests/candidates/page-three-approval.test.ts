@@ -22,18 +22,24 @@ const form = { roleTitle: "Engineer", department: "Operations", location: "Mumba
   budgetMaxCtc: 500000, justification: "New site", requestedInPlan: true, internalMobility: false, submit: true };
 const migration = readFileSync("supabase/migrations/20261129000003_recruitment_approval_gates.sql", "utf8");
 
+async function createManagerApprovedRequest(...args: Parameters<typeof createRequisition>) {
+  const request = await createRequisition(...args);
+  assert.equal(request.currentApproverId, director);
+  return decideRequisition(args[0], org, by(director), request.id, { decision: "approve" }, args[4]);
+}
+
 async function setup() {
   const db = await freshDb();
   await db.exec("create role service_role");
   await db.exec(migration);
   await db.exec(migration);
-  await db.exec(readFileSync("supabase/migrations/20261205000001_recruitment_direct_positions.sql", "utf8"));
   await db.query("insert into organizations(id) values ($1)", [org]);
   for (const [id, role] of [[manager, "manager"], [head, "hr_head"], [director, "director"]]) {
     await db.query("insert into auth.users(id) values ($1)", [id]);
     await db.query("insert into users(id, full_name, email) values ($1,$2,$3)", [id, role, `${role}@example.test`]);
     await db.query("insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)", [org, id, role]);
   }
+  await db.query("insert into employee_profiles(organization_id,user_id,reporting_manager_id,employee_code,first_name,last_name) values ($1,$2,$3,'MGR','Test','Manager')", [org, manager, director]);
   const client = pgliteSupabase(db);
   await saveRecruitmentConfig(client, org, { hrHead: { userId: head }, director: { userId: director } });
   return { db, client };
@@ -44,7 +50,7 @@ it("keeps the manual plan default and refuses activation without plan data", asy
   assert.throws(() => validateOutreachSettings({ ...DEFAULT_OUTREACH, headcountPlan: { enabled: true, entries: [], activatedAt: null } }));
   const { db, client } = await setup();
   try {
-    const request = await createRequisition(client, org, by(manager), form, { now: () => at("20") });
+    const request = await createManagerApprovedRequest(client, org, by(manager), form, { now: () => at("20") });
     assert.equal(await checkHeadcountPlan(client, org, request.id), null);
     await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { now: () => at("20") });
     assert.ok((await getRequisition(client, org, request.id)).requisition.positionId);
@@ -60,8 +66,8 @@ it("uses the enabled plan, rechecks stale capacity atomically, and routes extra 
     await saveOutreachSettings(client, org, { ...DEFAULT_OUTREACH, headcountPlan: { enabled: true, activatedAt: null,
       entries: [{ role: "Engineer", department: "Operations", location: "Mumbai", openings: 1 }] } }, by(head));
     await db.query("update organization_settings set recruitment_config = jsonb_set(recruitment_config, '{outreach,headcountPlan,activatedAt}', '\"2026-11-01T00:00:00Z\"') where organization_id = $1", [org]);
-    const a = await createRequisition(client, org, by(manager), { ...form, requestedInPlan: null }, { now: () => at("20") });
-    const b = await createRequisition(client, org, by(manager), form, { now: () => at("20") });
+    const a = await createManagerApprovedRequest(client, org, by(manager), { ...form, requestedInPlan: null }, { now: () => at("20") });
+    const b = await createManagerApprovedRequest(client, org, by(manager), form, { now: () => at("20") });
     assert.equal(a.requestedInPlan, true);
     assert.equal((await checkHeadcountPlan(client, org, b.id))?.inPlan, true);
     const approved = await decideRequisition(client, org, by(head), a.id, { decision: "approve", inPlan: false }, { now: () => at("20") });
@@ -78,17 +84,15 @@ it("uses the enabled plan, rechecks stale capacity atomically, and routes extra 
   } finally { await db.close(); }
 });
 
-it("creates standalone positions and keeps the scope and uniqueness of requisition positions", async () => {
+it("blocks direct, cross-scope and duplicate position creation while allowing recovery of the approved position", async () => {
   const { db, client } = await setup();
   try {
-    const direct = await createPosition(client, org, by(head), { title: "Direct hire" });
-    assert.equal((await updatePosition(client, org, direct.id, { title: "Updated direct hire" }, by(head))).title, "Updated direct hire");
-    const request = await createRequisition(client, org, by(manager), form, { now: () => at("20") });
+    await assert.rejects(createPosition(client, org, by(head), { title: "Unapproved" }), { status: 409 });
+    const request = await createManagerApprovedRequest(client, org, by(manager), form, { now: () => at("20") });
     await assert.rejects(openRequisitionPosition(client, org, by(head), request.id), { status: 409 });
     const approved = await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { now: () => at("20") });
     assert.ok(approved.positionId);
     const original = await openRequisitionPosition(client, org, by(head), request.id);
-    await assert.rejects(db.query("update candidate_positions set requisition_id=null where id=$1", [original.id]), /keep its hiring request/);
     await assert.rejects(updatePosition(client, org, original.id, { openings: 2 }, by(head)), { status: 409 });
     await assert.rejects(updatePosition(client, org, original.id, { title: "Different role" }, by(head)), { status: 409 });
     await db.query("update recruitment_requisitions set position_id=null where id=$1", [request.id]);
@@ -118,7 +122,7 @@ it("reads an attached JD at approval and keeps the requested scope and criteria"
         keywords: ["Prototyping"],
       }) };
     };
-    const request = await createRequisition(client, org, by(manager), {
+    const request = await createManagerApprovedRequest(client, org, by(manager), {
       ...form, minExperienceYears: 0, maxExperienceYears: 1, qualification: "B.E.", requiredSkills: ["Design systems"], goodToHaveSkills: ["Accessibility"],
     }, { jd: { fileName: "role.pdf", text: jd, pdfBase64: "" }, now: () => at("20") });
     await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { jdCaller, now: () => at("20") });
@@ -145,7 +149,7 @@ it("keeps a generated JD editable and carries pasted text into the approved posi
     });
     assert.match(result.jdText, /Draft duties/);
     const jdText = "Edited duties and AutoCAD as a good-to-have.";
-    const request = await createRequisition(client, org, by(manager), { ...form, jdText, goodToHaveSkills: ["AutoCAD"] }, { now: () => at("20") });
+    const request = await createManagerApprovedRequest(client, org, by(manager), { ...form, jdText, goodToHaveSkills: ["AutoCAD"] }, { now: () => at("20") });
     await decideRequisition(client, org, by(head), request.id, { decision: "approve", inPlan: true }, { now: () => at("20"), jdCaller: async call => {
       assert.ok(call.user.includes(jdText));
       return { model: "fixture", text: JSON.stringify(call.label === "position details" ? { title: "Different title", tools: [] } : { summary: "Engineer", must: {}, prefer: {}, keywords: [] }) };
@@ -162,7 +166,7 @@ it("escalates the whole approval chain after three working days even when the cu
   const { db, client } = await setup();
   try {
     await saveOutreachSettings(client, org, { ...DEFAULT_OUTREACH, holidays: ["2026-11-23"] }, by(head));
-    const request = await createRequisition(client, org, by(manager), form, { now: () => at("20") });
+    const request = await createManagerApprovedRequest(client, org, by(manager), form, { now: () => at("20") });
     await db.query("update recruitment_requisitions set current_level='director', current_approver_id=$1, level_entered_at=$2 where id=$3", [director, at("25"), request.id]);
     const sent: string[] = [];
     const deps: NotifyDeps = { appUrl: "https://app.test", async sendEmail(to, subject) { sent.push(`${to} ${subject}`); },

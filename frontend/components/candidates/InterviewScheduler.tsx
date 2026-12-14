@@ -1,5 +1,8 @@
 'use client';
-import { candidateInvite, type inviteSettings } from '@/backend/lib/candidates/interview-invite';
+import { MessagePreviewEditor } from './MessagePreviewEditor';
+import type { MessageEdits } from '@/backend/lib/candidates/message-edits';
+import { positionDesignation } from '@/backend/lib/candidates/position-designation';
+import { guidelinesLine, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import ScorecardChannels from './ScorecardChannels';
 import { useReviewerAccess, type ReviewerOption as Person } from './useReviewerAccess';
 import {ProviderActions} from './ProviderConnections';
@@ -70,7 +73,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const { notify, reportError } = useUi();
     const roundOptions = workflowRounds ?? interviewRoundOptions(position.interviewRounds);
     const roundListId = React.useId();
-    const [draftRound,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => defaultInterviewRound(stages, member.stage, position.interviewRounds));
+    const [draftRound,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => position.interviewRounds?.[0] ?? defaultInterviewRound(stages, member.stage,position.interviewRounds));
     const round=workflowRounds && !workflowRounds.includes(draftRound) ? workflowRounds[0]??'' : draftRound;
     const [at,setAt,clearat]=useDraftState(`${orgId}:interview:${member.id}:at`,tomorrowAt11);
     const [mode,setMode,clearmode]=useDraftState<InterviewMode>(`${orgId}:interview:${member.id}:mode`,'online');
@@ -93,15 +96,19 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [saving, setBusy] = useState(false);
     const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null } | null>(null);
 
-    const [inviteConfig, setInviteConfig] = useState<ReturnType<typeof inviteSettings> | null>(null);
+    const [settings,setSettings]=useState<OutreachSettings|null>(null);
+    const [edits,setEdits]=useState<MessageEdits>({});
+    const invite=settings?.templates.find(t=>t.id===settings.interview.inviteTemplateId && t.channel==='whatsapp');
+    const emailInvite=settings?.templates.find(t=>t.id==='email_interview_invite' && t.channel==='email');
     const { people, setPeople, choose, activating } = useReviewerAccess(orgId);
     const busy = saving || activating;
     useEffect(() => {
         const ctrl = new AbortController();
-        void api<{ people: Person[]; settings: ReturnType<typeof inviteSettings> }>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1', invitePreview: '1' })}`, { signal: ctrl.signal }).then(res => {
-            if (ctrl.signal.aborted) return;
-            if (res.ok) { setPeople(res.data.people); setInviteConfig(res.data.settings); setDirectoryError(''); }
-            else setDirectoryError(res.error);
+        void api<{settings:OutreachSettings}>('/api/candidates/outreach/settings'+qs({orgId}),{signal:ctrl.signal}).then(res=>{
+            if(res.ok && !ctrl.signal.aborted)setSettings(res.data.settings);
+        });
+        void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: '1' })}`, { signal: ctrl.signal }).then(res => {
+            if (!ctrl.signal.aborted) setPeople(res.ok ? res.data.people : []);
         });
         return () => ctrl.abort();
     }, [orgId, directoryRevision, setPeople]);
@@ -112,15 +119,12 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     }, [people, query]);
     const choices = stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && !x.needsRemark) })).filter(g => g.stages.length);
     const first = record.fullName.split(' ')[0];
-    const preview = inviteConfig && at && candidateInvite(inviteConfig, record.fullName, position.title, round.trim(), at,
-        mode === 'online', venue.trim() || null, '[interview page link]', '[video meeting link]');
-
     const save = async () => {
         if (!at || !round.trim() || busy) return;
         setBusy(true);
         const res = await api<{ interview: Interview; sent: InterviewSend[] }>('/api/candidates/interviews', {
             json: {
-                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode,
+                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode, edits,
                 ...(venue.trim() ? { venue: venue.trim() } : {}), interviewerIds: [...picked], ...(note.trim() ? { note: note.trim() } : {}),
                 ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers, panelWhatsApp, managerEmail, managerWhatsApp },
             },
@@ -270,17 +274,15 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                     <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={managerWhatsApp} onChange={e=>setManagerWhatsApp(e.target.checked)}/>WhatsApp</label>
                 </div>
                 <p className="mt-1 text-xs text-text-tertiary">You also get the link to copy or share on WhatsApp once it is scheduled.</p>
-                {((toEmail && canEmail) || (toWhatsApp && canWhatsApp)) && <section aria-label="Candidate invitation preview" className={`${WELL} mt-3 space-y-3 p-3 text-sm`}>
-                    <h4 className="font-semibold">Candidate invitation preview</h4>
-                    {preview ? <>
-                        <p>{preview.where} · {preview.values.interview_time}</p>
-                        {toEmail && canEmail && <div><strong>Email</strong>{inviteConfig?.emailEnabled && preview.email
-                            ? <><p>{preview.email.subject}</p><p className="whitespace-pre-line">{preview.email.body}</p><p>{preview.email.button}</p></>
-                            : <p>Email delivery is unavailable.</p>}</div>}
-                        {toWhatsApp && canWhatsApp && <div><strong>WhatsApp</strong><p className="whitespace-pre-line">{inviteConfig?.whatsappEnabled ? preview.whatsapp : 'WhatsApp delivery is disabled.'}</p></div>}
-                        <p className="text-xs text-text-secondary">Links are created when you schedule the interview.</p>
-                    </> : <p>{directoryError || 'Choose a time to preview the invitation.'}</p>}
-                </section>}
+                {settings && ((toWhatsApp && canWhatsApp) || (toEmail && canEmail)) && <details className="mt-3">
+                    <summary className="cursor-pointer text-sm font-semibold">Review candidate invite</summary>
+                    <MessagePreviewEditor edits={edits} onChange={setEdits} preview={{
+                        whatsappTemplate:toWhatsApp && canWhatsApp ? invite : null,
+                        emailTemplate:toEmail && canEmail && emailInvite ? {subject:emailInvite.subject ?? '',body:emailInvite.body} : null,
+                        values:{first_name:first,full_name:record.fullName,role:positionDesignation(position),company:settings.companyName,
+                            round,interview_time:interviewWhen(at),location:venue,interview_page:'[Interview details]',company_profile:settings.companyProfileUrl,
+                            guidelines:guidelinesLine(mode==='online'?settings.interview.guidelinesOnline:settings.interview.guidelinesInPerson)},
+                    }}/></details>}
             </fieldset>
             </FormGroup>
 
@@ -347,6 +349,13 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
         (i.meeting && ((i.status ?? 'scheduled') === 'scheduled' && i.meeting.status === 'live' || ['uploaded', 'transcribing', 'identifying', 'extracting'].includes(i.meeting.status))) ||
         (i.analysis && ['uploaded', 'transcribing', 'analysing'].includes(i.analysis.status)),
     ) ?? false;
+    const awaitingAnalysis = list?.some(i => i.meeting?.status === 'ready' && !i.analysis);
+    useEffect(() => {
+        if (!awaitingAnalysis || opened) return;
+        const timer = window.setInterval(() => setReload(n => n + 1), 10_000);
+        const limit = window.setTimeout(() => window.clearInterval(timer), 120_000);
+        return () => { window.clearInterval(timer); window.clearTimeout(limit); };
+    }, [awaitingAnalysis, opened, record.candidateId]);
     useEffect(() => {
         if (!processing || opened) return;
         const timer = window.setInterval(() => setReload(n => n + 1), 10_000);
@@ -425,6 +434,8 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
                                 <p className="mt-1 text-xs text-text-tertiary">Press it when the interview starts, with this laptop or phone in the room.</p>
                             </div>
                         )}
+                        {!analysis && i.meeting?.status === 'ready' && <button type="button" className={BTN_GHOST}
+                            onClick={() => setReload(n => n + 1)}>Check for AI analysis</button>}
                         {analysis?.status === 'failed' && (
                             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-error">
                                 <span>{analysis.error ?? 'Could not analyse the interview.'}</span>

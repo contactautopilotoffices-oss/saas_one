@@ -1,5 +1,8 @@
 'use client';
 
+import { positionDesignation } from '@/backend/lib/candidates/position-designation';
+import { MessagePreviewEditor } from './MessagePreviewEditor';
+import type { MessageEdits, MessagePreview } from '@/backend/lib/candidates/message-edits';
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Eye, Send } from 'lucide-react';
 import type { CampaignSummary } from '@/backend/lib/candidates/outreach-campaigns';
@@ -10,7 +13,7 @@ import { api, qs } from './api';
 import { formatCount } from './format';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
 
-export type OutreachSelection = { applicationIds: string[]; search?: never } | { applicationIds?: never; search: { filters: SearchFilters; total: number } };
+export type OutreachSelection = { applicationIds: string[]; search?: never; jobApplication?: boolean } | { applicationIds?: never; jobApplication?: never; search: { filters: SearchFilters; total: number } };
 
 function useOutreachChoices(orgId: string, open: boolean) {
     type Choices = { settings: OutreachSettings; mailboxes: { id: string; address: string }[]; positions: Pick<Position, 'id' | 'title' | 'location'>[] };
@@ -36,15 +39,16 @@ function useOutreachChoices(orgId: string, open: boolean) {
     return { state, error };
 }
 
-export default function BulkOutreachDialog({ orgId, applicationIds, search, open, onClose, candidate }: OutreachSelection & { orgId: string; open: boolean; onClose: () => void; candidate?: { name: string; positionId?: string } }) {
+export default function BulkOutreachDialog({ orgId, applicationIds, search, jobApplication, open, onClose, candidate }: OutreachSelection & { orgId: string; open: boolean; onClose: () => void; candidate?: { name: string; positionId?: string } }) {
     const { notify } = useUi();
     const { state, error } = useOutreachChoices(orgId, open);
     const [positionId, setPositionId] = useState(candidate?.positionId ?? '');
     const [whatsapp, setWhatsapp] = useState(false);
     const [email, setEmail] = useState(false);
     const [mailbox, setMailbox] = useState('');
-    const [preview, setPreview] = useState<{ whatsapp: string | null; email: { subject: string; body: string } | null; gaps: string[] } | null>(null);
+    const [preview, setPreview] = useState<(MessagePreview & { whatsapp: string | null; email: { subject: string; body: string } | null; gaps: string[] }) | null>(null);
     const [busy, setBusy] = useState<'preview' | 'send' | null>(null);
+    const [edits,setEdits]=useState<MessageEdits>({});
     const [progress, setProgress] = useState<CampaignSummary | null>(null);
     const [seenOpen, setSeenOpen] = useState(open);
     const attempt = useRef<{ body: string; id: string } | null>(null);
@@ -55,14 +59,14 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
     }, [open]);
     if (open !== seenOpen) {
         setSeenOpen(open);
-        if (open) { setPreview(null); setProgress(null); setWhatsapp(false); setEmail(false); setPositionId(candidate?.positionId ?? ''); setMailbox(''); }
+        if (open) { setPreview(null); setEdits({}); setProgress(null); setWhatsapp(false); setEmail(false); setPositionId(candidate?.positionId ?? ''); setMailbox(''); }
     }
     const wa = state?.settings.templates.find(t => t.id === 'wa_job_opening' && t.channel === 'whatsapp');
     const em = state?.settings.templates.find(t => t.id === 'email_job_opening' && t.channel === 'email');
     const chosenWa = whatsapp ? wa?.id : null;
     const chosenEm = email ? em?.id : null;
     const chosenMailbox = mailbox || state?.mailboxes[0]?.id || '';
-    const body = { orgId, ...(search ? { search } : { applicationIds }), ...(candidate ? { jobApplication: true } : {}), positionId: positionId || null, whatsappTemplateId: chosenWa || null, emailTemplateId: chosenEm || null, mailConnectionId: chosenEm ? chosenMailbox || null : null };
+    const body = { orgId, ...(Object.keys(edits).length ? { edits } : {}), ...(search ? { search } : { applicationIds }), ...(candidate || jobApplication ? { jobApplication: true } : {}), positionId: positionId || null, whatsappTemplateId: chosenWa || null, emailTemplateId: chosenEm || null, mailConnectionId: chosenEm ? chosenMailbox || null : null };
     const position = state?.positions.find(p => p.id === positionId);
     const ready = !!position?.location?.trim() && (!whatsapp || !!wa) && (!email || !!em) && (whatsapp || email);
     const needsMailbox = !!chosenEm && !state?.mailboxes.length;
@@ -103,7 +107,7 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
     const recipientCount = search?.total ?? applicationIds?.length ?? 0;
     const people = `${formatCount(recipientCount)} ${recipientCount === 1 ? 'candidate' : 'candidates'}`;
     return (
-        <Dialog open={open} onClose={() => { if (busy !== 'send' || progress) onClose(); }} labelId="bulk-outreach-title" size="lg" title={candidate ? `Send job application to ${candidate.name}` : `Send a message to ${people}`}
+        <Dialog open={open} onClose={() => { if (busy !== 'send' || progress) onClose(); }} labelId="bulk-outreach-title" size="lg" title={candidate ? `Send job application to ${candidate.name}` : jobApplication ? `Send job application to ${people}` : `Send a message to ${people}`}
             description={candidate ? 'Choose a position and how to send the application link.' : 'Each person gets their own copy, and their own application form link. Blacklisted people and anyone without a valid number or email are skipped.'}
             footer={progress ? <button type="button" onClick={onClose} className={BTN_PRIMARY}>Close</button> : <>
                 <button type="button" onClick={onClose} className={BTN_GHOST}>Cancel</button>
@@ -116,9 +120,9 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
                 <div className="space-y-4">
                     {search && <p className="text-sm text-text-secondary">This includes every candidate matching the current filters, across all pages.</p>}
                     <label className="block"><span className={LABEL}>Position (the role, location and application link in the message)</span>
-                        <select value={positionId} onChange={e => { setPositionId(e.target.value); setPreview(null); }} className={`${INPUT} mt-1`}>
+                        <select value={positionId} onChange={e => { setPositionId(e.target.value); setPreview(null); setEdits({}); }} className={`${INPUT} mt-1`}>
                             <option value="">Choose a position</option>
-                            {state.positions.map(p => <option key={p.id} value={p.id}>{p.title}{p.location ? ` · ${p.location}` : ''}</option>)}
+                            {state.positions.map(p => <option key={p.id} value={p.id}>{positionDesignation(p)}{p.location ? ` · ${p.location}` : ''}</option>)}
                         </select>
                     </label>
                     {position && !position.location?.trim() && <p role="status" className="text-sm text-warning">Add a location to this position before sending.</p>}
@@ -126,10 +130,10 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
                         <legend className={LABEL}>Job opening with application link</legend>
                         <div className="mt-2 grid gap-3 sm:grid-cols-2">
                             <label className={`${WELL} flex items-center gap-2 p-3 text-sm font-medium`}>
-                                <input type="checkbox" checked={whatsapp} disabled={!wa || !!busy} className="accent-primary" onChange={e => { setWhatsapp(e.target.checked); setPreview(null); }} />WhatsApp
+                                <input type="checkbox" checked={whatsapp} disabled={!wa || !!busy} className="accent-primary" onChange={e => { setWhatsapp(e.target.checked); setPreview(null); setEdits({}); }} />WhatsApp
                             </label>
                             <label className={`${WELL} flex items-center gap-2 p-3 text-sm font-medium`}>
-                                <input type="checkbox" checked={email} disabled={!em || !!busy} className="accent-primary" onChange={e => { setEmail(e.target.checked); setPreview(null); }} />Email
+                                <input type="checkbox" checked={email} disabled={!em || !!busy} className="accent-primary" onChange={e => { setEmail(e.target.checked); setPreview(null); setEdits({}); }} />Email
                             </label>
                         </div>
                     </fieldset>
@@ -141,8 +145,7 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
                     {preview && (
                         <div className="space-y-3">
                             <p className={LABEL}>Preview, for the first person</p>
-                            {preview.whatsapp && <div className={`${WELL} whitespace-pre-wrap px-3 py-2 text-sm text-text-primary`}><span className="mb-1 block text-xs font-semibold text-success">WhatsApp</span>{preview.whatsapp}</div>}
-                            {preview.email && <div className={`${WELL} whitespace-pre-wrap px-3 py-2 text-sm text-text-primary`}><span className="mb-1 block text-xs font-semibold text-info">Email · {preview.email.subject}</span>{preview.email.body}</div>}
+                            <MessagePreviewEditor preview={preview} edits={edits} onChange={setEdits} disabled={!!busy}/>
                             {preview.gaps.length > 0 && <p className="flex items-start gap-1.5 text-sm text-warning"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />Nothing to fill {preview.gaps.map(g => `{{${g}}}`).join(', ')}{preview.gaps.some(g => g === 'role' || g === 'location') ? ': choose a position' : ''}. People whose message would have a gap are skipped.</p>}
                         </div>
                     )}

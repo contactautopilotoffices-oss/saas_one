@@ -13,12 +13,12 @@ import { Loader2, Plus, Save, Trash2 } from 'lucide-react';
  */
 
 interface Person { id: string; name: string; department: string | null }
-interface Head { department: string; userId: string }
-interface Row { key: number; department: string; userId: string }
+interface Head { department: string; userId: string; reviewRequisitions?: boolean; reviewCandidates?: boolean }
+interface Row extends Head { key: number }
 
 let nextKey = 1;
-const toRows = (heads: Head[]): Row[] => heads.map(h => ({ key: nextKey++, department: h.department, userId: h.userId }));
-const sig = (rows: { department: string; userId: string }[]) => JSON.stringify(rows.map(r => [r.department.trim().toLowerCase(), r.userId]).sort());
+const toRows = (heads: Head[]): Row[] => heads.map(h => ({ key: nextKey++, ...h }));
+const sig = (rows: Head[]) => JSON.stringify(rows.map(r => [r.department.trim().toLowerCase(), r.userId, !!r.reviewRequisitions, !!r.reviewCandidates]).sort());
 
 export default function DepartmentHeadSettings({ organizationId }: { organizationId: string }) {
     const [saved, setSaved] = useState<Head[] | null>(null);
@@ -60,7 +60,7 @@ export default function DepartmentHeadSettings({ organizationId }: { organizatio
         setNote(null);
         const res = await fetch('/api/recruitment/department-heads', {
             method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ orgId: organizationId, heads: rows.map(r => ({ department: r.department.trim(), userId: r.userId })) }),
+            body: JSON.stringify({ orgId: organizationId, heads: rows.map(r => ({ department: r.department.trim(), userId: r.userId, reviewRequisitions: r.reviewRequisitions, reviewCandidates: r.reviewCandidates })) }),
         });
         const data = await res.json().catch(() => null);
         setSaving(false);
@@ -74,8 +74,7 @@ export default function DepartmentHeadSettings({ organizationId }: { organizatio
         <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-5" aria-label="Department heads">
             <h3 className="text-sm font-bold text-slate-900 md:text-base">Department heads</h3>
             <p className="mt-0.5 text-xs text-slate-500">
-                Department heads can approve, send back, hold or reject their department’s requests in <span className="font-semibold">Recruitment → Hiring</span>.
-                Approved, a request goes on to the HR Head. If the head does not decide within 48 hours, it passes to the HR Head on its own. The department on a request must match the name here.
+                Every requester goes through their reporting manager. Optionally add a department head to review requisitions before HR or to approve candidates.
             </p>
             {!saved ? <p className="mt-3 flex items-center gap-2 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading</p> : (
                 <>
@@ -102,6 +101,8 @@ export default function DepartmentHeadSettings({ organizationId }: { organizatio
                                                 {r.userId && !people.some(p => p.id === r.userId) && <option value={r.userId}>{nameOf(r.userId)}</option>}
                                                 {people.map(p => <option key={p.id} value={p.id}>{p.name}{p.department ? ` · ${p.department}` : ''}</option>)}
                                             </select>
+                                            <label className="text-xs"><input type="checkbox" checked={!!r.reviewRequisitions} onChange={e => patch(r.key, { reviewRequisitions: e.target.checked })} /> Review after reporting manager</label>
+                                            <label className="text-xs"><input type="checkbox" checked={!!r.reviewCandidates} onChange={e => patch(r.key, { reviewCandidates: e.target.checked })} /> Approve candidates</label>
                                             <button type="button" onClick={() => { setNote(null); setRows(list => list.filter(x => x.key !== r.key)); }} aria-label={`Remove the ${r.department || 'new'} row`} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>
                                         </>
                                     ) : (

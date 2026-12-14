@@ -44,6 +44,8 @@ export type Stage = string;
 export const STAGE_KEY = /^[a-z0-9_]{1,40}$/;
 
 export interface StageDef {
+  routeKeys?: string[];
+  groupId?: string;
   key: Stage;
   name: string;
   /** The board column (round) it sits under; null for an out-of-the-flow stage. */
@@ -102,12 +104,8 @@ export function defaultInterviewRound(stages: StageDef[], key: string, plan: rea
   return options.find(option => interviewRoundKey(option) === round) ?? options[0];
 }
 
-/**
- * Owner 2026-12-08 order: Final → Salary Discussion Pending (HR moves) → Completed → LOI accepted → Pending Approval
- * (automatic) → HOD approves → Offer Letter (automatic).
- */
 export function canManuallyMoveStage(from: string, to: string): boolean {
-  if (to === 'approval_granted' || to === 'pending_approval') return false;
+  if (to === 'approval_granted' || to === 'salary_pending') return false;
   if (to === 'salary_completed') return from === 'salary_pending';
   return to !== 'offer' || !CANDIDATE_APPROVAL_STAGES.some(stage => stage === from);
 }
@@ -143,10 +141,10 @@ export const DEFAULT_STAGES: readonly StageDef[] = [
   }),
   s("final_select", "Final round select", "Final", "progress", "green"),
   s("final_reject", "Final round reject", "Final", "rejected", "red", { whatsapp: true, message: REJECT_TEXT }),
-  s("salary_pending", "Salary Discussion Pending", "Salary discussion", "progress", "teal"),
-  s("salary_completed", "Salary Discussion Completed", "Salary discussion", "progress", "green"),
   s("pending_approval", "Pending Approval", "Approval", "progress", "amber"),
   s("approval_granted", "Approval Granted", "Approval", "progress", "green"),
+  s("salary_pending", "Salary Discussion Pending", "Salary discussion", "progress", "teal"),
+  s("salary_completed", "Salary Discussion Completed", "Salary discussion", "progress", "green"),
   s("offer", "Offer Letter", "Offer Letter", "progress", "violet"),
   s("joined", "Joined", "Joined", "progress", "green"),
   s("feedback_pending", "L1/L2/L3 Feedback Pending", null, "out", "amber"),
@@ -228,6 +226,7 @@ export function reasonNeeded(stages: readonly StageDef[], from: Stage, to: Stage
   const target = findStage(stages, to);
   if (!target) return null;
   if (target.kind === "rejected" || target.kind === "out") return "reject";
+  if (findStage(stages, from)?.routeKeys?.includes(to)) return null;
   const a = columnIndexOf(stages, from);
   const b = columnIndexOf(stages, to);
   return a >= 0 && b >= 0 && b < a ? "back" : null;
@@ -237,6 +236,28 @@ export function reasonNeeded(stages: readonly StageDef[], from: Stage, to: Stage
 export const withReason = (reason: string, note: string) => (note.trim() ? `${reason} — ${note.trim()}` : reason);
 
 /** "Next round": the first stage of the next column. */
+export function connectedMove(stages: readonly StageDef[], from: string, to: string) {
+  const source = findStage(stages, from), target = findStage(stages, to);
+  return !source?.routeKeys || !target || source.kind !== 'progress' || target.kind === 'out' ||
+    source.groupId === target.groupId || (target.kind !== 'rejected' && source.routeKeys.includes(to));
+}
+
+export function nextChoices(stages: readonly StageDef[], key: string) {
+  const source = findStage(stages, key);
+  const explicit = source?.routeKeys;
+  const linear = nextRoundStage(stages, key);
+  const candidates = explicit ? explicit.map(id => findStage(stages, id)) : [linear,
+    ...(['screening_pending','screening'].includes(key) ? [findStage(stages,'l2_pending')] : [])];
+  const columns = new Set<string>();
+  return candidates.filter((s): s is StageDef => {
+    if (!s || s.hidden || s.kind !== 'progress' || !canManuallyMoveStage(key, s.key)) return false;
+    const column = s.groupId ?? s.column ?? s.key;
+    if (columns.has(column)) return false;
+    columns.add(column);
+    return true;
+  });
+}
+
 export function nextRoundStage(stages: readonly StageDef[], key: Stage): StageDef | null {
   const columns = boardColumns(stages);
   const at = columnIndexOf(stages, key);

@@ -17,18 +17,18 @@ type SalaryDraft = Omit<CtcInputs, 'state' | 'basicFloor' | 'vda' | DeductionKey
     otherDeductions: string;
 };
 
-export function salaryDraft(details: ApprovalDetails, packet?: ApprovalPacket | null): SalaryDraft {
+export function salaryDraft(details: Partial<ApprovalDetails>, packet?: ApprovalPacket | null): SalaryDraft {
     const saved = packet?.salaryDraft ?? packet?.compensation;
     const prior = packet?.breakup;
     const [, stateRow, skillRow, basicRow, vdaRow] = CTC_REVIEW_ROWS;
-    const state = saved?.inputs.state ?? CTC_STATES[prior?.[stateRow] ?? -1] ?? ctcStateFor(details.location);
+    const state = saved?.inputs.state ?? CTC_STATES[prior?.[stateRow] ?? -1] ?? ctcStateFor(details.location ?? '');
     const skill = saved?.skill ?? CTC_SKILLS[prior?.[skillRow] ?? -1] ?? '';
     const wage = state && skill ? CTC_WAGES[state][skill] : undefined;
     const old = saved?.scenario;
     const bonuses = saved?.inputs ?? details;
     return {
         pf: true, esi: 'auto', maharashtraExemption: false, statutoryBonus: false, mediclaim: 408,
-        payrollMonth: Number(details.joiningDate.slice(5, 7)) || Number(new Intl.DateTimeFormat('en', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())),
+        payrollMonth: Number(details.joiningDate?.slice(5, 7)) || Number(new Intl.DateTimeFormat('en', { month: 'numeric', timeZone: 'Asia/Kolkata' }).format(new Date())),
         ...saved?.inputs,
         gender: saved?.inputs.gender ?? (saved?.inputs.maharashtraExemption ? 'Female' : 'Other'),
         employeePfOverride: String(saved?.inputs.employeePfOverride ?? ''),
@@ -98,7 +98,7 @@ const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-primary
 
 export function SalaryCalculator({ draft, onChange, approved, checkApproved = true, fields = DEFAULT_CTC_FORM }: {
     /** checkApproved: compare with approved amounts; off before the HOD approval (owner 2026-12-08: salary comes first). */
-    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: ApprovalDetails; checkApproved?: boolean; fields?: CtcField[];
+    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: Partial<ApprovalDetails>; checkApproved?: boolean; fields?: CtcField[];
 }) {
     const { state, skill, scenario } = draft;
     const inputId = useId();

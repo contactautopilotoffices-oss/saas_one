@@ -413,6 +413,11 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    let hiringAllowed = false;
    let accessReads=0, summaryReads=0, pipelineReads=0, pendingDrop, applicationSend;
    let otherInterviews=[];
+   const workflows=[];
+   let appliedWorkflow=null;
+   let applicationSubmitted=false;
+   let reminderRule={enabled:true,minutes:180,channels:['app'],recipients:['recruiter']};
+   let sharedCalculator={version:0,draft:null};
    await page.route('**/api/**',async route=>{
     const url=route.request().url();
     let body;
@@ -425,6 +430,21 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      body={hr:true,configure:true,reports:true,audit:true,privacy:true,requests:true};
     }
     else if(/\/candidate-[12]\/positions\?/.test(url)) body={memberships:[]};
+    else if(url.includes('/application-reminders')) {
+     const row={id:'link-1',full_name:'Sonia Roy',phone:'2025550140',position:position.title,due_at:new Date(Date.now()-600000).toISOString(),submitted_at:applicationSubmitted?new Date().toISOString():null};
+     if(route.request().method()==='PUT'){reminderRule=route.request().postDataJSON().rule;body={ok:true};}
+     else if(new URL(url).searchParams.has('id')){applicationSubmitted=true;body={item:{...row,submitted_at:new Date().toISOString()}};}
+     else body={items:applicationSubmitted?[]:[row],total:applicationSubmitted?0:1,waiting:0,submitted:applicationSubmitted?1:0,rule:reminderRule,canConfigure:true,history:[]};
+    }
+    else if(url.includes('/ctc-draft')) {
+     if (route.request().method()==='PUT') {
+      const {candidateId,draft,version}=route.request().postDataJSON();
+      assert.equal(candidateId,candidate.candidateId);
+      assert.equal(version,sharedCalculator.version);
+      sharedCalculator={version:version+1,draft};
+     } else assert.equal(new URL(url).searchParams.get('candidateId'),candidate.candidateId);
+     body=sharedCalculator;
+    }
     else if(url.includes('/positions?')) body={positions:[position]};
     else if(url.includes('/members?')) {
      if (++pipelineReads===1 && width===1440) return route.fulfill({status:503,json:{error:'Test pipeline failure'}});
@@ -442,6 +462,18 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/resumes?')) body={files:[{id:'resume-1',fileName:'asha.pdf',fileSize:1024,candidateId:candidate.candidateId,
      candidateName:candidate.fullName,textStatus:'ready',sourceKind:'employee_referral',sourceName:'Dev Shah',createdAt:'2026-11-30'}],referralName:'Dev Shah',total:1,page:1,pageSize:20};
     else if(url.includes('/enrichment?')) body={fields:{'Original: Candidate Name':'unverified@example.com'},conflicts:[],resumes:[]};
+    else if(url.includes('/pipeline-workflows?')) body={applied:appliedWorkflow,templates:workflows,results:{},canEdit:true};
+    else if(url.endsWith('/pipeline-workflows')){
+     const request=route.request().postDataJSON();
+     if(request.action==='save'){
+      assert.equal(request.base,null);
+      const t={name:request.name,steps:request.steps,id:'template-'+workflows.length,revision:1};
+      workflows.push(t);body={template:t};
+     } else {
+      assert.equal(request.expected,appliedWorkflow?.id??null);
+      appliedWorkflow=workflows.find(t=>t.id===request.template);body={ok:true};
+     }
+    }
     else if(url.includes('/screening?')) body={questions:[],views:[{positionId:position.id,positionTitle:position.title,stage:"screening_pending",review:null,
      screening:{id:'screening-1',status:'answered',answers:{}}}]};
     else if(url.includes('/calls?')) body={calls:[]};
@@ -472,6 +504,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/outreach/campaigns?')) body={campaigns:[],mailboxes:[{id:'mailbox',address:'recruitment@example.com'}]};
     else if(url.endsWith('/outreach/campaigns')) {
      applicationSend=route.request().postDataJSON();
+     if(applicationSend.action==='preview')return route.fulfill({json:{values:{role:'Intern - Tech'},whatsappTemplate:{body:'Role: {{role}}',params:['role']},whatsapp:'Role: Intern - Tech',email:null,gaps:[]}});
      body={done:true,campaign:{status:'done',counts:{sent:1,failed:0,unknown:0,skipped:0,queued:0,sending:0}}};
     }
     else if(url.includes('/recruiters?')) body={people:[]};
@@ -555,6 +588,18 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
    assert.equal(await page.locator('.recruitment-header h1').evaluate(el=>getComputedStyle(el).fontWeight), '800');
    assert.equal(await page.evaluate(()=>getComputedStyle(document.body).getPropertyValue('--success').trim()), '#15803d');
    assert.equal(await page.locator('#recruitment-nav-home').getAttribute('aria-current'),'page');
+   const followups=page.getByRole('region',{name:'Applications to follow up'});
+   await followups.getByRole('button',{name:'Reminder settings'}).click();
+   const reminderDialog=page.getByRole('dialog',{name:'Reminder settings'});
+   await reminderDialog.getByLabel('Time limit').fill('4');
+   await reminderDialog.getByLabel('Email',{exact:true}).check();
+   await reminderDialog.getByRole('button',{name:'Save'}).click();
+   await followups.getByText('Reminder settings saved').waitFor();
+   assert.equal(reminderRule.minutes,240);
+   assert.deepEqual(reminderRule.channels,['app','email']);
+   await followups.getByRole('button',{name:/Call Sonia Roy/}).click();
+   await followups.getByText('Sonia Roy · Submitted').waitFor();
+   await followups.getByText('No overdue applications.').waitFor();
    await page.getByRole('tab',{name:'Overview',exact:true}).focus();
    await page.keyboard.press('End');
    assert.equal(await page.getByRole('tab',{name:'Insights',exact:true}).getAttribute('aria-selected'),'true');
@@ -732,6 +777,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      ];
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
+     await profile.getByText('Recruiter feedback', {exact:true}).waitFor();
      await profile.getByText('Referral · Referred by Dev Shah',{exact:true}).waitFor();
      await profile.getByText('Good candidate').waitFor();
      await profile.getByText('Job application',{exact:true}).waitFor();
@@ -790,10 +836,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await sendPosition.waitFor();
      assert.equal(await sendPosition.inputValue(),position.id);
      await send.getByRole('checkbox',{name:'WhatsApp',exact:true}).check();
+     await send.getByRole('button',{name:'Preview',exact:true}).click();
+     await send.getByLabel('Designation',{exact:true}).fill('Intern - HR');
+     await send.getByText('Role: Intern - HR',{exact:true}).waitFor();
      await send.getByRole('button',{name:'Send job application',exact:true}).click();
      await send.getByText('1 sent',{exact:false}).waitFor();
      assert.deepEqual(applicationSend.applicationIds,[candidate.id]);
      assert.equal(applicationSend.whatsappTemplateId,'wa_job_opening');
+     assert.equal(applicationSend.edits.fields.role,'Intern - HR');
      await page.keyboard.press('Escape');
      await send.waitFor({state:'hidden'});
      assert.ok(await profile.isVisible(),'Escape closes the send dialog and keeps the profile open');
@@ -866,6 +916,29 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
       await screen.getByRole('alert').getByText('Test pipeline failure').waitFor();
       await screen.getByRole('button',{name:'Retry pipeline'}).click();
      }
+     await screen.getByRole('button',{name:'Configure',exact:true}).click();
+     const editor=page.getByRole('dialog',{name:'Configure pipeline'});
+     await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).click();
+     const grip=editor.getByRole('button',{name:'Move Interview (arrow keys)',exact:true});
+     await grip.focus();
+     await grip.press('ArrowDown');
+     const sourcePort=editor.getByRole('button',{name:'Connect from Screening',exact:true});
+     const destination=editor.getByRole('button',{name:'Connect to Interview',exact:true});
+     await sourcePort.click();
+     await destination.click();
+     await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).waitFor();
+     if(width===1440){
+      await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).click();
+      await sourcePort.dragTo(destination);
+      await editor.getByRole('button',{name:'Disconnect Interview',exact:true}).waitFor();
+     }
+     await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+     assert.equal(await screen.getByRole('button',{name:'Add candidates'}).count(),0);
+     await screen.getByRole('button',{name:'Search the database for this JD'}).waitFor();
+     await screen.getByRole('button',{name:'CTC calculator'}).click();
+     const calculator=page.getByRole('dialog',{name:'CTC calculator'});
+     await calculator.getByLabel('Target amount', {exact:false}).fill('750000');
+     await calculator.getByRole('button',{name:'Close'}).click();
      await screen.getByText('1 candidate needs a follow-up').click();
      if (width===1440) {
       await page.setViewportSize({width,height:1200});
@@ -920,6 +993,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      }
      await screen.getByRole('button',{name:'Asha Rao',exact:true}).last().click();
      const profile=page.getByRole('dialog',{name:'Asha Rao',exact:true});
+     await profile.getByRole('button',{name:'CTC calculator'}).click();
+     const profileTarget=calculator.getByLabel('Target amount',{exact:false});
+     assert.equal(await profileTarget.inputValue(),'');
+     await profileTarget.fill('840000');
+     await calculator.getByRole('button',{name:'Close'}).click();
+     await profile.getByRole('button',{name:'CTC calculator'}).click();
+     assert.equal(await profileTarget.inputValue(),'840000');
+     await calculator.getByRole('button',{name:'Close'}).click();
      await profile.getByText('Job application',{exact:true}).waitFor();
      const ratings=profile.getByRole('region',{name:'Interview feedback'});
      await ratings.getByText('Pending feedback',{exact:true}).waitFor();
@@ -932,6 +1013,53 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      assert.ok(await ratings.evaluate(el=>el.previousElementSibling?.querySelector('h3')?.textContent==='Hiring process'));
      await profile.getByRole('button',{name:'Close',exact:true}).click();
      await profile.waitFor({state:'detached'});
+     async function openNew(name,copy){
+      await screen.getByRole('button',{name:'New workflow',exact:true}).click();
+      const dialog=page.getByRole('dialog',{name:'New workflow',exact:true});
+      await dialog.getByLabel('Workflow name').fill(name);
+      if(copy)await dialog.getByRole('radio',{name:/Copy current workflow/}).check();
+      await dialog.getByRole('button',{name:'Open canvas'}).click();
+     }
+     await openNew('Field hiring',false);
+     await editor.getByRole('button',{name:'Add next stage from Screening',exact:true}).click();
+     await editor.getByLabel('New stage name').fill('Work sample');
+     await editor.getByRole('button',{name:'Create and connect'}).click();
+     await editor.getByRole('button',{name:'Stage actions for Work sample',exact:true}).click();
+     await editor.getByRole('button',{name:'Rename stage',exact:true}).click();
+     await editor.getByLabel('Stage name',{exact:true}).fill('Assignment');
+     await editor.getByRole('button',{name:'Save name'}).click();
+     await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).click();
+     await editor.getByRole('button',{name:'Delete stage',exact:true}).click();
+     assert.equal(await editor.getByRole('button',{name:'Stage actions for Assignment'}).count(),0);
+     await editor.getByRole('button',{name:'Undo',exact:true}).click();
+     await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Stage actions for Screening',exact:true}).click();
+     await editor.getByRole('button',{name:'Close stage tools'}).click();
+     await editor.getByText('Activities and completion rules',{exact:true}).click();
+     await editor.getByRole('button',{name:'Add activity'}).click();
+     await editor.getByLabel('Activity name',{exact:true}).fill('Phone review');
+     await editor.getByRole('button',{name:'Add activity'}).click();
+     await editor.getByLabel('Activity name',{exact:true}).last().fill('Interview review');
+     await editor.getByLabel('Pass any one activity').check();
+     await editor.getByRole('button',{name:'Stage actions for Screening',exact:true}).click();
+     await editor.getByRole('button',{name:'Preview from here',exact:true}).click();
+     await editor.getByText('Next stages from Screening',{exact:true}).waitFor();
+     assert.equal(await editor.getByRole('button',{name:'Assignment',exact:true}).isDisabled(),true);
+     await editor.getByLabel('Phone review passed').check();
+     await editor.getByRole('button',{name:'Assignment',exact:true}).click();
+     await editor.getByText('Next stages from Assignment',{exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Back to editing'}).click();
+     await editor.getByRole('button',{name:'Save for position'}).click();
+     await screen.getByLabel('Position workflow').getByRole('option',{name:'Field hiring · v1'}).waitFor({state:'attached'});
+     await openNew('Field hiring copy',true);
+     await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).waitFor();
+     await editor.getByRole('button',{name:'Save for position'}).click();
+     await screen.getByLabel('Position workflow').getByRole('option',{name:'Field hiring copy · v1'}).waitFor({state:'attached'});
+     assert.deepEqual(workflows[0].steps,workflows[1].steps);
+     await openNew('Standard again',false);
+     assert.equal(await editor.getByRole('button',{name:'Stage actions for Assignment',exact:true}).count(),0);
+     await editor.getByRole('button',{name:'Cancel',exact:true}).click();
+
     }
     if (screenshots) await page.screenshot({path:`${screenshots}/${id}-${width}.png`,fullPage:true});
    }

@@ -1,5 +1,8 @@
 'use client';
 
+import { requisitionProgress, hrDirectorFallback, directorDecisionOverdue } from '@/backend/lib/candidates/requisition-progress';
+import { ApprovalRoutePreview } from './ApprovalRoutePreview';
+
 import { defaultForm, missingFields, sections, sectionKeys, type FieldKey, type FormContext } from '@/backend/lib/candidates/request-form';
 import LastChanged from '@/frontend/components/candidates/LastChanged';
 import RequestMatches from './RequestMatches';
@@ -119,7 +122,8 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const access = state?.access;
     const all = state?.requisitions ?? [];
     // Owner 2026-11-24: a department head's requests are the ones waiting on them by name.
-    const waitingOnMe = (r: Requisition) => r.canDecide === true || (!!access?.canRaise && r.status === 'sent_back' && !r.currentLevel && r.raisedBy === access.userId);
+    const waitingOnMe = (r: Requisition) => (r.status === 'submitted' || r.status === 'on_hold') && !!access && r.raisedBy !== access.userId && r.currentLevel !== null
+        && ((r.currentLevel === 'hod' || r.currentLevel === 'manager') ? r.currentApproverId === access.userId : (access.approverLevels.includes(r.currentLevel) || hrDirectorFallback(r,access.userId,access)));
     const norm = (v: string | null) => (v ?? '').trim().toLowerCase();
     const shown = all
         .filter(r => filter === 'all' ? true : filter === 'mine' ? waitingOnMe(r) : ['draft', 'submitted', 'on_hold', 'sent_back'].includes(r.status))
@@ -146,7 +150,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
 
     return (
         <div className="space-y-5">
-            <RequisitionForm departmentEdit={!!form.editor} context={form.editor?.context ?? state?.formContext} planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={form.editor ? form.requisition?.department ?? null : state?.requesterDepartment ?? null} hierarchy={form.editor?.hierarchy.departments ?? state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
+            <RequisitionForm preview={state?.routePreview} routeIssue={state?.routeIssue} departmentEdit={!!form.editor} context={form.editor?.context ?? state?.formContext} planAutomatic={!!access?.headcountPlanEnabled} orgId={orgId} open={form.open} requisition={form.requisition} department={form.editor ? form.requisition?.department ?? null : state?.requesterDepartment ?? null} hierarchy={form.editor?.hierarchy.departments ?? state?.hierarchy?.departments ?? []} onClose={() => setForm(f => ({ ...f, open: false }))}
                 onSaved={r => {
                     setForm({ open: false, requisition: null });
                     setState(current => current && ({ ...current, requisitions: [r, ...current.requisitions.filter(item => item.id !== r.id)] }));
@@ -179,7 +183,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
             <div className="mt-3 flex gap-x-3" aria-label="How hiring requests work">
                 <Briefcase className="mt-0.5 hidden h-4 w-4 shrink-0 text-primary sm:block" aria-hidden />
                 <div className="min-w-0 space-y-1 text-sm text-text-secondary">
-                    <p>A hiring request goes to its department head, then the HR Head, and to the Director when the role is out of plan or above the CTC level. Final approval opens the position.</p>
+                    <p>{mode === 'hr' ? 'Every request raised from the “Hiring requests” page in people’s sidebars: who raised it, where it stands and who it waits on. ' : ''}A request to hire goes to the requester’s reporting manager, then through the department’s configured reviews to the HR Head, and to the Director when the role is out of plan or above the CTC level. Approved, it becomes an open position. Nothing is approved by the system.</p>
                     {access && !access.configured && <p className="flex items-center gap-x-1.5 text-xs font-medium text-amber-800 dark:text-amber-300"><AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />The approvers are not set yet: ask the Tech team to set them in the Tech dashboard → HR Configs. Requests can be drafted but not submitted.</p>}
                     {mode === 'manager' && access && !access.canRaise && <p className="text-xs text-text-tertiary">{headOf.length ? 'You see the requests raised for the departments you head, and can endorse them. ' : 'You can follow your earlier requests here. '}Raising a new one is not switched on for your login: the Tech team decides who can.</p>}
                     {mode === 'manager' && access?.canRaise && headOf.length > 0 && <p className="text-xs text-text-tertiary">You also see the requests raised for the departments you head, and can endorse them.</p>}
@@ -286,7 +290,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
 }
 
 /** Stage 1: the requisition form. Save as draft, or submit for approval. */
-function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { departmentEdit:boolean; context?: FormContext; planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
+function RequisitionForm({ preview, routeIssue, departmentEdit, context, planAutomatic, orgId, open, requisition, department, hierarchy, onClose, onSaved }: { preview?: import("@/backend/lib/candidates/types").ApprovalRoute; routeIssue?: string | null; departmentEdit:boolean; context?: FormContext; planAutomatic: boolean; orgId: string; open: boolean; requisition: Requisition | null; department: string | null; hierarchy: { department: string; designations: string[] }[]; onClose: () => void; onSaved: (r: Requisition) => void }) {
     const { notify, reportError } = useUi();
     const [f, setF] = useState<FormState>(EMPTY_FORM);
     const [jd, setJd] = useState<File | null>(null);
@@ -356,6 +360,7 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
         nominees:(context?.nominees ?? []).filter(p=>f.nomineeIds.includes(p.id)), requiredSkills:bodyValues.requiredSkills, goodToHaveSkills:bodyValues.goodToHaveSkills,
         qualification:selections(f.qualification).filter(v => settings.qualification.includes(v)), industry:selections(f.industry).filter(v => settings.industry.includes(v)),
     },planAutomatic);
+    if (routeIssue) missing.push(routeIssue);
     const canSubmit = !!context && missing.length === 0 && (!jd || !!f.jdText.trim());
 
     const save = async (submit: boolean) => {
@@ -487,7 +492,7 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
     return (
         <Dialog open={open} onClose={() => { if (!busy && !generating) onClose(); }} labelId="req-form-title" size="xl"
             title={editing ? `Edit request${requisition.requisitionNo ? ` · ${requisition.requisitionNo}` : ''}` : 'Raise a hiring request'}
-            description="Reviewed through your reporting chain and then by HR. Out-of-plan roles, or ones above the CTC level, also go to the Director."
+            description="Reviewed by your reporting manager, then HR. The Director reviews budget exceptions."
             footer={<>
                 {!canSubmit && <p role="status" className="self-center text-xs leading-snug text-text-secondary sm:mr-auto sm:max-w-[24rem]">To submit, still needed: {missing.join(', ')}.</p>}
                 <button type="button" onClick={cancel} disabled={!!busy || readingPdf || generating} className={K_BTN_GHOST}>Cancel</button>
@@ -496,6 +501,7 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
             </>}
         >
             <div className="space-y-5">
+                {preview && <ApprovalRoutePreview route={preview} />}
                 {!department && <p role="alert" className="rounded-xl bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">Your employee profile needs an assigned department. Ask the Tech team or HR to update it.</p>}
                 {restored && (
                     <p role="status" className="flex flex-wrap items-center gap-x-2 rounded-xl bg-primary/[.06] px-3 py-2 text-sm text-text-primary ring-1 ring-inset ring-primary/20">
@@ -513,6 +519,25 @@ function RequisitionForm({ departmentEdit, context, planAutomatic, orgId, open, 
             </div>
         </Dialog>
     );
+}
+
+function ApprovalProgress({ request, approvals }: { request: Requisition; approvals: RequisitionResponse['approvals'] }) {
+    const steps = requisitionProgress(request, approvals);
+    const stopped = ['rejected', 'sent_back', 'withdrawn'].includes(request.status);
+    return <section className={`${K_CARD_BASE} p-4`} aria-label="Approval progress">
+        <h3 className="mb-3 font-semibold">Approval progress</h3>
+        <ol className="flex flex-wrap gap-2">
+            <li className="rounded-lg border p-2 text-sm"><strong>{request.raisedByName}</strong><br />Requester · {request.status === 'draft' ? 'Draft' : 'Submitted'}</li>
+            {steps.map(step => <li key={step.level} aria-current={step.current ? 'step' : undefined}
+                className={`flex-1 min-w-32 rounded-lg border-t-4 p-2 text-sm ${step.current ? 'border-primary bg-primary/10' : step.status === 'Approved' ? 'border-green-600 bg-surface-elevated' : 'border-border bg-surface-elevated'}`}>
+                <strong>{step.name}</strong><br />{APPROVAL_LEVEL_LABELS[step.level]} · {step.status}
+            </li>)}
+        </ol>
+        {request.currentLevel==='director' && request.status==='submitted' && <p className="mt-2 text-sm text-text-secondary">
+            Either configured Director can approve. {directorDecisionOverdue(request.status,request.currentLevel,request.levelEnteredAt) ? 'The HR Head or backup can also approve now.' : 'The HR Head or backup can approve after 48 hours.'}</p>}
+        {request.status === 'sent_back' && <p>Returned to {request.raisedByName} for changes.</p>}
+        {(stopped || request.status === 'on_hold') && <p>{request.holdReason && request.status === 'on_hold' ? request.holdReason : request.decisionReason}</p>}
+    </section>;
 }
 
 /** One request: the details, the history, and (for its approver) the decision. */
@@ -535,6 +560,13 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
     }, [id, orgId, nonce, notify, reportError]);
     const s = state && state.requisition.id === id ? state : null;
     const r = s?.requisition ?? null;
+    useEffect(() => {
+        if (r?.currentLevel !== 'director' || r.status !== 'submitted' || !r.levelEnteredAt || s?.canDecide || !s?.access.approverLevels.includes('hr_head')) return;
+        const remaining = Date.parse(r.levelEnteredAt) + 48 * 3_600_000 - Date.now();
+        if (remaining <= 0) return;
+        const timer = setTimeout(() => setNonce(n => n + 1), remaining + 100);
+        return () => clearTimeout(timer);
+    }, [r,s]);
     const [busy, setBusy] = useState(false);
     const [decision, setDecision] = useState<RequisitionDecision | null>(initialDecision);
     const [reason, setReason] = useState('');
@@ -566,6 +598,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
     // Takes the decision directly when given (Resume sends at once; reading it back from state in the same click would
     // still see the previous render's null and do nothing).
     // Owner 2026-11-24: the HR Head deciding at the department head's level (after 48 h) decides as the HR Head.
+    const lateDirectorApproval = !!(r && s && hrDirectorFallback(r,s.access.userId,s.access));
     const actingLevel = r?.currentLevel === 'hod' && s && r.currentApproverId !== s.access.userId ? 'hr_head' : r?.currentLevel ?? null;
     const decide = (chosen: RequisitionDecision | null = decision) => {
         if (!r || !chosen) return;
@@ -630,12 +663,13 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
         >
             {!r || !s ? <Loading /> : (
                 <div className="space-y-4">
+                    <ApprovalProgress request={r} approvals={s.approvals} />
                     {s.canDecide && (
                         <section className={`${K_CARD_BASE} border-primary/40 px-4 py-4`} aria-label="Your decision">
-                            <p className="text-sm font-semibold text-text-primary">Your decision as {APPROVAL_LEVEL_LABELS[actingLevel!]}</p>
+                            <p className="text-sm font-semibold text-text-primary">{lateDirectorApproval ? "HR approval after 48 hours" : "Your decision as "+APPROVAL_LEVEL_LABELS[actingLevel!]}</p>
                             <p className="mt-0.5 text-xs text-text-secondary">
                                 {r.currentLevel === 'hod' && actingLevel === 'hr_head' ? 'The department head has not decided in 48 hours, so you can decide in their place. ' : ''}
-                                {r.status === 'sent_back' ? 'Pass this correction back to the previous person in the approval chain.' : r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes this request to the next approver in the reporting chain.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
+                                {r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes the request to the next reviewer shown above.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
                             </p>
                             {r.status === 'on_hold' ? (
                                 <div className="mt-3 flex justify-end"><button type="button" onClick={() => { setDecision('resume'); decide('resume'); }} disabled={busy} className={K_BTN_PRIMARY}>Resume</button></div>

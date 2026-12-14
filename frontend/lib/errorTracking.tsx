@@ -72,6 +72,16 @@ function parseUserAgent(ua: string): { browser: string; os: string; device: stri
 const LOG_LIMIT_PER_MINUTE = 10;
 const LOG_WINDOW_MS = 60 * 1000;
 let logTimestamps: number[] = [];
+const ISSUE_LOG_PATH = '/api/internal/issue-logs';
+const COOLDOWN_KEY = 'issue-log-retry-at';
+let retryAt = 0;
+let pendingReport = Promise.resolve(false);
+
+function coolingDown() {
+  try { retryAt = Math.max(retryAt, Number(localStorage.getItem(COOLDOWN_KEY)) || 0); } catch { /* Storage may be disabled. */ }
+  return Date.now() < retryAt;
+}
+
 const recentlyLoggedErrors = new Set<string>();
 
 // Send error to backend (silent - no user impact)
@@ -81,29 +91,21 @@ async function captureError(payload: ErrorPayload | UserFeedbackPayload) {
 
     // 1. Sliding Window Rate Limiting (Max 10 requests per 60 seconds per browser window)
     logTimestamps = logTimestamps.filter((t) => now - t < LOG_WINDOW_MS);
-    if (logTimestamps.length >= LOG_LIMIT_PER_MINUTE) {
+    if (coolingDown() || logTimestamps.length >= LOG_LIMIT_PER_MINUTE) {
       // Throttle limit reached - suppress further logs locally to prevent Vercel spikes
-      return;
+      return false;
     }
 
     // 2. Client-side Deduplication (Suppress identical error message on same route within 10s)
     const pageRoute = typeof window !== 'undefined' ? window.location.pathname : '';
     const dedupeKey = `${payload.category}:${pageRoute}:${payload.error_message.slice(0, 100)}`;
     if (recentlyLoggedErrors.has(dedupeKey)) {
-      return;
+      return false;
     }
     recentlyLoggedErrors.add(dedupeKey);
     setTimeout(() => recentlyLoggedErrors.delete(dedupeKey), 10000);
 
     logTimestamps.push(now);
-
-    const supabase = createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-
-    // Add user context if available
-    if (user && !payload.user_id) {
-      payload.user_id = user.id;
-    }
 
     // Get current page context
     if (typeof window !== 'undefined') {
@@ -117,16 +119,28 @@ async function captureError(payload: ErrorPayload | UserFeedbackPayload) {
       payload.screen_size = `${window.screen.width}x${window.screen.height}`;
     }
 
-    // Send to API (non-blocking)
-    fetch('/api/internal/issue-logs', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).catch(() => {
-      // Silent fail - never impact user
-    });
+    // Serialize reports so a burst observes the first 429 before sending the next report.
+    pendingReport = pendingReport.then(async () => {
+      if (coolingDown()) return false;
+      if (!payload.user_id) {
+        const { data: { session } } = await createClient().auth.getSession();
+        payload.user_id = session?.user.id;
+      }
+      const response = await fetch(ISSUE_LOG_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (response.status === 429) {
+        const seconds = Number(response.headers.get('Retry-After'));
+        retryAt = Date.now() + (seconds > 0 && Number.isFinite(seconds) ? seconds * 1000 : LOG_WINDOW_MS);
+        try { localStorage.setItem(COOLDOWN_KEY, String(retryAt)); } catch { /* Keep the in-memory cooldown. */ }
+      }
+      return response.ok;
+    }).catch(() => false);
+    return pendingReport;
   } catch {
-    // Silent fail
+    return false;
   }
 }
 
@@ -180,6 +194,8 @@ export function setupApiInterceptor() {
   const originalFetch = window.fetch;
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const urlString = input instanceof Request ? input.url : String(input);
+    if (urlString.includes(ISSUE_LOG_PATH)) return originalFetch(input, init);
     const startTime = Date.now();
 
     try {
@@ -187,8 +203,7 @@ export function setupApiInterceptor() {
       const duration = Date.now() - startTime;
 
       // Capture API errors (4xx, 5xx) - Ignore 400 validation/credentials errors & issue tracker itself to prevent loops
-      const urlString = input instanceof Request ? input.url : String(input);
-      if (!response.ok && response.status !== 400 && response.status !== 401 && !urlString.includes('/api/internal/issue-logs')) {
+      if (!response.ok && response.status !== 400 && response.status !== 401) {
         let errorBody: { error?: string } = {};
         try {
           errorBody = await response.clone().json();
@@ -231,10 +246,8 @@ export function setupApiInterceptor() {
 
       return response;
     } catch (error: any) {
-      // Network errors
-      // Network errors - Ignore the issue tracker itself
-      const urlString = input instanceof Request ? input.url : String(input);
-      if (!urlString.includes('/api/internal/issue-logs')) {
+      // A cancelled request is expected when a component unmounts.
+      if (error?.name !== 'AbortError') {
         captureError({
           category: 'api_error',
           severity: 'high',
@@ -360,7 +373,7 @@ export async function submitUserFeedback(
   screenshotUrl?: string
 ): Promise<boolean> {
   try {
-    await captureError({
+    return await captureError({
       category: 'user_feedback',
       severity: 'medium',
       source: 'frontend',
@@ -372,7 +385,6 @@ export async function submitUserFeedback(
       occurred_at: new Date().toISOString(),
       ...(window as any).__errorContext,
     });
-    return true;
   } catch {
     return false;
   }
@@ -382,7 +394,10 @@ export async function submitUserFeedback(
 // 6. INITIALIZE ALL TRACKING
 // ============================================================
 
+let initialized = false;
 export function initIssueTracking(context: ErrorContext = {}) {
+  if (typeof window === 'undefined' || initialized) return;
+  initialized = true;
   initErrorTracking(context);
   setupApiInterceptor();
   initPerformanceMonitoring();

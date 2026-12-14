@@ -98,8 +98,7 @@ function useNotificationPermission() {
             const result = await Notification.requestPermission();
             setPermission(result);
             if (result === 'granted') {
-                // Trigger FCM sync by reloading or dispatching event
-                window.dispatchEvent(new Event('visibilitychange'));
+                document.dispatchEvent(new Event('notification-permission-granted'));
             }
         } catch (err) {
             console.error('Failed to request notification permission:', err);
@@ -107,7 +106,7 @@ function useNotificationPermission() {
             Notification.requestPermission((result) => {
                 setPermission(result);
                 if (result === 'granted') {
-                    window.dispatchEvent(new Event('visibilitychange'));
+                    document.dispatchEvent(new Event('notification-permission-granted'));
                 }
             });
         }

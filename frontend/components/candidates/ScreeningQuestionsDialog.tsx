@@ -64,7 +64,7 @@ export default function ScreeningQuestionsDialog({ orgId, positionId, positionTi
         const res = await api<{ own: ApplicationField[] }>(`/api/candidates/positions/${encodeURIComponent(positionId)}/screening-questions`, { method: 'PUT', json: { orgId, fields: own, fullList:true } });
         setSaving(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
-        notify(res.data.own.length ? `Saved: candidates for ${positionTitle} get these questions` : 'Saved: this position uses the standard questions', 'success');
+        notify(res.data.own.length ? `Saved screening checklist for ${positionTitle}` : 'Saved: this position uses the standard questions', 'success');
         setDirty(false);
         onSaved?.();
         onClose();

@@ -240,8 +240,15 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
     setReview(m);
   };
   const send = async () => {
-    if (!review) return;
-    const result = await call<{ message: RecruitmentEmail }>('send', { id: review.id, reviewedAt: review.updated_at });
+    if (!review || !draft) return;
+    let approved = review;
+    if (draft.subject !== review.subject || draft.body !== review.body) {
+      const saved = await call<{message:RecruitmentEmail}>('draft', {...draft});
+      if (!saved) return;
+      approved = saved.message;
+      setReview(approved);
+    }
+    const result = await call<{ message: RecruitmentEmail }>('send', { id: approved.id, reviewedAt: approved.updated_at });
     if (!result) return;
     setReview(result.message);
     if (result.message.status === 'sent') {
@@ -483,9 +490,11 @@ export default function EmailView({ orgId, onRequisitions }: { orgId: string; on
       {errorMessage}
       {draft && <div className="space-y-3">
         {review ? <>
-          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><p className="font-medium break-words">{review.subject}</p><EmailBody text={review.body}/><p className='text-sm'>{mailDefaults.template?.buttonLabel || 'Reply to recruitment'} · mailto:{review.sender}</p>
+          <p className="break-words text-sm">From: {review.sender}<br />To: {review.recipient}</p><label className="block"><span className={LABEL}>Subject</span><input className={FIELD+' w-full'} disabled={busy || review.status!=='draft'} maxLength={250} value={draft.subject} onChange={e=>setDraft({...draft,subject:e.target.value})}/></label>
+          <label className="block"><span className={LABEL}>Message</span><textarea className={FIELD+' min-h-48 w-full py-2'} disabled={busy || review.status!=='draft'} maxLength={20000} value={draft.body} onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
+          <p className='text-sm'>{mailDefaults.template?.buttonLabel || 'Reply to recruitment'} · mailto:{review.sender}</p>
           {review.last_error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{review.last_error} Close this preview and open the outgoing email to resolve its status.</p>}
-          <div className="flex flex-wrap gap-x-2 gap-y-2"><button type="button" className={BTN_SECONDARY} disabled={busy || review.status !== 'draft'} onClick={() => setReview(null)}>Edit email</button><button type="button" className={BTN_PRIMARY} disabled={busy || review.status !== 'draft'} onClick={() => void send()}>Send email</button></div>
+          <div className="flex flex-wrap gap-x-2 gap-y-2"><button type="button" className={BTN_PRIMARY} disabled={busy || review.status !== 'draft'} onClick={() => void send()}>Send email</button></div>
         </> : <>
           <label className="block"><span className={LABEL}>Subject</span><input aria-label="Email subject" className={`${FIELD} mt-1 w-full`} maxLength={250} value={draft.subject} disabled={busy} onChange={e => setDraft({ ...draft, subject: e.target.value })} /></label>
           <label className="block"><span className={LABEL}>Message</span><textarea rows={8} aria-label="Email message" className={`${FIELD} mt-1 min-h-48 w-full py-2`} maxLength={20000} value={draft.body} disabled={busy} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>

@@ -10,12 +10,12 @@ import { INPUT, OVERLAY } from './ui';
 function useOptions(orgId: string, field: OptionField, text: string, enabled: boolean): OptionItem[] {
     const [state, setState] = useState<{ key: string; options: OptionItem[] }>({ key: '', options: [] });
     const typed = text.trim();
-    const key = enabled && typed ? `${field}:${typed.toLowerCase()}` : '';
+    const key = enabled && (typed || field === "resumeSourcedRole") ? `${orgId}:${field}:${typed.toLowerCase()}` : '';
     useEffect(() => {
         if (!key) return;
         const ctrl = new AbortController();
         const t = setTimeout(() => {
-            void api<{ options: OptionItem[] }>(`/api/candidates/options${qs({ orgId, field, q: typed })}`, { signal: ctrl.signal }).then(res => {
+            void api<{ options: OptionItem[] }>(`/api/candidates/options${qs({ orgId, field, q: typed, top: !typed })}`, { signal: ctrl.signal }).then(res => {
                 if (res.ok) setState({ key, options: res.data.options });
             });
         }, 150);
@@ -251,6 +251,7 @@ export function OptionInput({ id, orgId, field, value, onChange, placeholder }: 
                 type="text"
                 autoComplete="off"
                 value={value}
+                maxLength={field === "resumeSourcedRole" ? 200 : undefined}
                 placeholder={placeholder}
                 onFocus={() => { setFocused(true); setClosed(false); }}
                 onBlur={() => setFocused(false)}

@@ -25,6 +25,7 @@ import { audit } from "./audit";
 import { PreferSchema, type Preferences } from "./query-spec";
 import { CandidateActionError, getRecordRows, markResumes, toRecord } from "./records";
 import { findStage, firstStage, reasonNeeded, stageName, type StageDef } from "./stage-list";
+import { connectedMove } from "./stage-list";
 import { positionFunnels, positionStageList } from "./pipeline-workflow-store";
 import { loadRecruitmentConfig } from "./requisitions";
 import { workingDaysBetween } from "./workdays";
@@ -492,7 +493,7 @@ export async function listMemberships(client: SupabaseClient, orgId: string, can
   if (!rows.length) return [];
   const ids = [...new Set(rows.map((r) => r.position_id as string))];
   // A deleted position no longer shows on the person (owner 2026-11-16).
-  const positions = await client.from("candidate_positions").select("id, title, location, status").eq("organization_id", orgId).in("id", ids).is("deleted_at", null);
+  const positions = await client.from("candidate_positions").select("id, title, designation, department, location, status").eq("organization_id", orgId).in("id", ids).is("deleted_at", null);
   if (positions.error) fail("load the positions", positions.error);
   const byId = new Map((positions.data ?? []).map((p) => [p.id as string, p as { id: string; title: string; location: string | null; status: "open" | "closed" }]));
   return rows.flatMap((row) => {
@@ -522,6 +523,7 @@ export async function moveMember(client: SupabaseClient, orgId: string, by: Acto
   const stage = target.key;
   const remark = cleanRemark(remarkInput);
   const before = await getMember(client, orgId, positionId, memberId);
+  if (!connectedMove(stages, before.stage as string, stage)) throw new CandidateActionError(409, "Choose a connected stage in this position workflow.");
   if (expectedStage !== undefined && before.stage !== expectedStage) throw new CandidateActionError(409, "The candidate's stage changed. Refresh before reviewing.");
   if (target.hidden && before.stage !== stage) throw new CandidateActionError(400, `"${target.name}" is hidden in Configurations, so nobody can be moved there.`);
   if (target.needsRemark && !remark && before.stage !== stage) throw new CandidateActionError(400, `Say what "${target.name}" means for this candidate: a remark is required.`);

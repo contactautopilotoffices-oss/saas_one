@@ -1,3 +1,4 @@
+import { positionDesignation } from "./position-designation";
 import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail } from './workflow-email';
 /**
@@ -80,7 +81,7 @@ export async function publicInterview(client: SupabaseClient, token: string, now
   const [config, { data: person }, { data: pos }] = await Promise.all([
     loadRecruitmentConfig(client, row.organization_id),
     client.from("candidates").select("full_name").eq("organization_id", row.organization_id).eq("id", row.candidate_id).maybeSingle(),
-    row.position_id ? client.from("candidate_positions").select("title, location, department, summary, jd_text").eq("organization_id", row.organization_id).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
+    row.position_id ? client.from("candidate_positions").select("title, designation, department, location, summary, jd_text").eq("organization_id", row.organization_id).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const p = pos as { title?: string; location?: string | null; department?: string | null; summary?: string | null; jd_text?: string | null } | null;
   const online = row.mode === "online";
@@ -92,7 +93,7 @@ export async function publicInterview(client: SupabaseClient, token: string, now
     companyProfileUrl: s.companyProfileUrl || null,
     companyAbout: s.companyAbout || document.about || null,
     firstName: ((person as { full_name?: string | null } | null)?.full_name ?? "").trim().split(/\s+/)[0] || null,
-    role: p?.title ?? null,
+    role: positionDesignation(p),
     location: p?.location ?? null,
     department: p?.department ?? null,
     round: row.round,

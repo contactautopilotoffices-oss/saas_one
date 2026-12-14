@@ -30,6 +30,7 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>!Number.isNaN(
 const educationLevel = z.object({ mode: z.enum(["any", "specific", "none"]), picks: z.array(word).max(20) });
 
 const FiltersSchema = z.object({
+  resumeSourcedRole: z.string().trim().max(200).optional(),
   roles: z.array(word).max(20).optional(), designations: z.array(word).max(20).optional(), sources: z.array(word).max(20).optional(),
   statuses: z.array(z.enum(RECORD_STATUSES)).max(RECORD_STATUSES.length).optional(),
   contactedAfter: isoDate.optional(), contactedBefore: isoDate.optional(), appliedPositionId: z.string().uuid().nullable().optional(),
@@ -125,6 +126,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
 
   // shortcut: legacy views expose contact fields, not validity keys; upgrade the profile migration for strict completeness.
   if (!f.includeIncomplete) q = legacy ? q.or("email.not.is.null,phone.not.is.null") : q.eq("incomplete", "false");
+  if (f.resumeSourcedRole) q = q.ilike("resume_sourced_roles", contains(f.resumeSourcedRole));
   if (f.roles?.length) q = q.or(f.roles.map(value => ilike(roleColumn, value)).join(","));
   if (f.designations?.length) q = q.or(f.designations.map(value => ilike("current_designation", value)).join(","));
   if (f.sources?.length) q = q.or(f.sources.map(value => ilike("candidate_source", value)).join(","));
@@ -509,7 +511,7 @@ export async function resumeFieldAvailability(client: SupabaseClient, orgId: str
 }
 
 // The typing dropdown --------------------------------------------------------------------------------------------------
-const OPTION_COLUMNS: Record<Exclude<OptionField, "keyword">, { column: string; kind: string; view?: string }> = {
+const OPTION_COLUMNS: Record<Exclude<OptionField, "keyword" | "resumeSourcedRole">, { column: string; kind: string; view?: string }> = {
   source: { column: "candidate_source", kind: "Source" },
   role: { column: "role", kind: "Role" },
   designation: { column: "current_designation", kind: "Designation" },
@@ -525,7 +527,13 @@ const OPTION_SCAN = 1000;
 const OPTION_LIMIT = 7;
 
 export function isOptionField(value: unknown): value is OptionField {
-  return value === "keyword" || (typeof value === "string" && Object.hasOwn(OPTION_COLUMNS, value));
+  return value === "resumeSourcedRole" || value === "keyword" || (typeof value === "string" && Object.hasOwn(OPTION_COLUMNS, value));
+}
+
+async function resumeRoleOptions(client: SupabaseClient, orgId: string, query: string, limit: number): Promise<OptionItem[]> {
+  const { data, error } = await client.rpc("recruitment_resume_role_options", { p_org: orgId, p_query: query, p_limit: limit });
+  if (error) failed(error);
+  return data ?? [];
 }
 
 /** Rows read for a dropdown with nothing typed: every record of an organisation of today's size, bounded. */
@@ -543,6 +551,7 @@ async function sourcedRoleOptions(client: SupabaseClient, orgId: string, text: s
  * typed (owner 2026-11-16: "Search for a role" lists the roles people were sourced for).
  */
 export async function topOptions(client: SupabaseClient, orgId: string, field: Exclude<OptionField, "keyword">, limit = 40): Promise<OptionItem[]> {
+  if (field === "resumeSourcedRole") return resumeRoleOptions(client, orgId, "", limit);
   if (field === "role") {
     const options = await sourcedRoleOptions(client, orgId, "", limit);
     if (options) return options;
@@ -566,6 +575,7 @@ export async function topOptions(client: SupabaseClient, orgId: string, field: E
 }
 
 export async function filterOptions(client: SupabaseClient, orgId: string, field: OptionField, text: string, today = new Date().toISOString().slice(0, 10)): Promise<OptionItem[]> {
+  if (field === "resumeSourcedRole") return resumeRoleOptions(client, orgId, text.trim().slice(0, 200), OPTION_LIMIT);
   const typed = text.trim().slice(0, 60);
   if (!typed) return [];
   if (field === "role") {
