@@ -11,6 +11,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
 import InviteMemberModal from './InviteMemberModal'; // This is actually our AddMemberModal now
 import ReliabilityBadge from './ReliabilityBadge';
+import { effectiveUserRole } from '@/backend/lib/users/managementRoles';
 import { useAuth } from '@/frontend/context/AuthContext';
 import ClientQRGeneratorModal from '../vms/ClientQRGeneratorModal';
 import { registerSessionCache } from '../../lib/dashboard/sessionCaches';
@@ -648,7 +649,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
     const filteredUsers = users.filter(u => {
         const matchesSearch = u.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
             u.email.toLowerCase().includes(searchQuery.toLowerCase());
-        const userRole = u.orgRole || u.propertyRole || '';
+        const userRole = effectiveUserRole(u.orgRole, u.propertyRole) || '';
         const matchesRole = roleFilter === 'all' || userRole === roleFilter;
 
         const isUserPending = (u.is_approved === false || u.approval_status === 'pending') && u.approval_status !== 'rejected';
@@ -859,7 +860,7 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
                                             {/* Role Badge */}
                                             <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 text-amber-700 text-[10px] font-black uppercase tracking-wider rounded-lg border border-amber-100">
                                                 <Star className="w-3 h-3" />
-                                                {formatRole(user.orgRole || user.propertyRole || 'member')}
+                                                {formatRole(effectiveUserRole(user.orgRole, user.propertyRole) || 'member')}
                                             </span>
 
                                             {/* Property Badge / Super Tenant Properties */}

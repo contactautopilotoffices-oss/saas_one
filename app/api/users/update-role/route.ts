@@ -86,7 +86,11 @@ export async function POST(request: NextRequest) {
                 .eq('organization_id', organizationId)
                 .eq('is_active', true)
                 .maybeSingle();
-            if (data?.role) {
+            // An org row holding 'staff' is the plain workspace membership (recruitment and HR need it active), not an
+            // org-wide role. It must not outrank the person's active role at this property when the new role is a
+            // property role either, or the change is taken as an org→property demotion and switches that row off.
+            const plainOrgRowUnderPropertyRole = data?.role === 'staff' && oldRoleSource === 'property' && !isNewRoleOrgLevel;
+            if (data?.role && !plainOrgRowUnderPropertyRole) {
                 // Active org membership takes priority
                 oldRole = data.role;
                 oldRoleSource = 'org';
