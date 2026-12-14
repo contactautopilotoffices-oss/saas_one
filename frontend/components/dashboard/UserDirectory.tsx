@@ -327,18 +327,14 @@ const UserDirectory = ({ orgId, orgName, propertyId, properties = [], onUserUpda
     };
 
     const fetchUserPropertyAssignments = async (userId: string, defaultPropId?: string, defaultPropName?: string, defaultRole?: string) => {
-        if (propAssignPropsMap[userId]) return; // already loaded
+        if (propAssignPropsMap[userId] || !orgId) return; // already loaded
         try {
-            const { data } = await supabase
-                .from('property_memberships')
-                .select('property_id, role, properties(name)')
-                .eq('user_id', userId)
-                .eq('is_active', true);
-            let props = (data || []).map((r: any) => ({
-                property_id: r.property_id,
-                name: r.properties?.name || r.property_id,
-                role: r.role,
-            }));
+            // Read on the server: RLS hides other users' property_memberships from the browser.
+            const params = new URLSearchParams({ userId, organizationId: orgId });
+            const res = await fetch(`/api/users/assign-property?${params.toString()}`);
+            const data = await res.json();
+            if (!res.ok) throw new Error(data?.error || 'Failed to load properties');
+            let props: { property_id: string; name: string; role: string }[] = Array.isArray(data?.properties) ? data.properties : [];
             if (props.length === 0 && defaultPropId) {
                 props = [{
                     property_id: defaultPropId,

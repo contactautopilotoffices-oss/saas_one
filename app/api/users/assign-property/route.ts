@@ -4,6 +4,58 @@ import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { canAssignProperties } from '@/backend/lib/users/managementRoles';
 
 /**
+ * GET /api/users/assign-property?userId=...&organizationId=...
+ * List a user's active property assignments in one organization.
+ * Read on the server because property_memberships RLS only lets a user read
+ * their own rows (or a master admin read all), so an org super admin reading
+ * another user's rows from the browser got nothing back and the added
+ * properties vanished on refresh. Same caller check as POST.
+ */
+export async function GET(request: NextRequest) {
+    try {
+        const supabase = await createClient();
+        const { data: { user }, error: authError } = await supabase.auth.getUser();
+        if (authError || !user) {
+            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
+
+        const userId = request.nextUrl.searchParams.get('userId');
+        const organizationId = request.nextUrl.searchParams.get('organizationId');
+        if (!userId || !organizationId) {
+            return NextResponse.json({ error: 'Missing required fields: userId, organizationId' }, { status: 400 });
+        }
+
+        const adminClient = createAdminClient();
+        const [{ data: callerMembership }, { data: callerProfile }] = await Promise.all([
+            adminClient.from('organization_memberships').select('role')
+                .eq('user_id', user.id).eq('organization_id', organizationId).eq('is_active', true).maybeSingle(),
+            adminClient.from('users').select('is_master_admin').eq('id', user.id).maybeSingle(),
+        ]);
+        if (callerProfile?.is_master_admin !== true && !canAssignProperties(callerMembership?.role)) {
+            return NextResponse.json({ error: 'Only organization super admins or master admins can view property assignments' }, { status: 403 });
+        }
+
+        const { data, error } = await adminClient
+            .from('property_memberships')
+            .select('property_id, role, properties!inner(name, organization_id)')
+            .eq('user_id', userId)
+            .eq('is_active', true)
+            .eq('properties.organization_id', organizationId);
+        if (error) throw error;
+
+        type Row = { property_id: string; role: string; properties: { name: string | null } | { name: string | null }[] | null };
+        const properties = ((data || []) as Row[]).map(r => {
+            const prop = Array.isArray(r.properties) ? r.properties[0] : r.properties;
+            return { property_id: r.property_id, name: prop?.name || r.property_id, role: r.role };
+        });
+        return NextResponse.json({ properties });
+    } catch (error) {
+        console.error('List property assignments error:', error);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    }
+}
+
+/**
  * POST /api/users/assign-property
  * Add or remove a property assignment for an existing user.
  * Used by org super admin to give a user access to multiple properties.
