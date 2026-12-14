@@ -13,7 +13,7 @@ import { api, qs } from './api';
 import { formatCount } from './format';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, Dialog, INPUT, LABEL, Spinner, useUi, WELL } from './ui';
 
-export type OutreachSelection = { applicationIds: string[]; search?: never } | { applicationIds?: never; search: { filters: SearchFilters; total: number } };
+export type OutreachSelection = { applicationIds: string[]; search?: never; jobApplication?: boolean } | { applicationIds?: never; jobApplication?: never; search: { filters: SearchFilters; total: number } };
 
 function useOutreachChoices(orgId: string, open: boolean) {
     type Choices = { settings: OutreachSettings; mailboxes: { id: string; address: string }[]; positions: Pick<Position, 'id' | 'title' | 'location'>[] };
@@ -39,7 +39,7 @@ function useOutreachChoices(orgId: string, open: boolean) {
     return { state, error };
 }
 
-export default function BulkOutreachDialog({ orgId, applicationIds, search, open, onClose, candidate }: OutreachSelection & { orgId: string; open: boolean; onClose: () => void; candidate?: { name: string; positionId?: string } }) {
+export default function BulkOutreachDialog({ orgId, applicationIds, search, jobApplication, open, onClose, candidate }: OutreachSelection & { orgId: string; open: boolean; onClose: () => void; candidate?: { name: string; positionId?: string } }) {
     const { notify } = useUi();
     const { state, error } = useOutreachChoices(orgId, open);
     const [positionId, setPositionId] = useState(candidate?.positionId ?? '');
@@ -66,7 +66,7 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
     const chosenWa = whatsapp ? wa?.id : null;
     const chosenEm = email ? em?.id : null;
     const chosenMailbox = mailbox || state?.mailboxes[0]?.id || '';
-    const body = { orgId, ...(Object.keys(edits).length ? { edits } : {}), ...(search ? { search } : { applicationIds }), ...(candidate ? { jobApplication: true } : {}), positionId: positionId || null, whatsappTemplateId: chosenWa || null, emailTemplateId: chosenEm || null, mailConnectionId: chosenEm ? chosenMailbox || null : null };
+    const body = { orgId, ...(Object.keys(edits).length ? { edits } : {}), ...(search ? { search } : { applicationIds }), ...(candidate || jobApplication ? { jobApplication: true } : {}), positionId: positionId || null, whatsappTemplateId: chosenWa || null, emailTemplateId: chosenEm || null, mailConnectionId: chosenEm ? chosenMailbox || null : null };
     const position = state?.positions.find(p => p.id === positionId);
     const ready = !!position?.location?.trim() && (!whatsapp || !!wa) && (!email || !!em) && (whatsapp || email);
     const needsMailbox = !!chosenEm && !state?.mailboxes.length;
@@ -107,7 +107,7 @@ export default function BulkOutreachDialog({ orgId, applicationIds, search, open
     const recipientCount = search?.total ?? applicationIds?.length ?? 0;
     const people = `${formatCount(recipientCount)} ${recipientCount === 1 ? 'candidate' : 'candidates'}`;
     return (
-        <Dialog open={open} onClose={() => { if (busy !== 'send' || progress) onClose(); }} labelId="bulk-outreach-title" size="lg" title={candidate ? `Send job application to ${candidate.name}` : `Send a message to ${people}`}
+        <Dialog open={open} onClose={() => { if (busy !== 'send' || progress) onClose(); }} labelId="bulk-outreach-title" size="lg" title={candidate ? `Send job application to ${candidate.name}` : jobApplication ? `Send job application to ${people}` : `Send a message to ${people}`}
             description={candidate ? 'Choose a position and how to send the application link.' : 'Each person gets their own copy, and their own application form link. Blacklisted people and anyone without a valid number or email are skipped.'}
             footer={progress ? <button type="button" onClick={onClose} className={BTN_PRIMARY}>Close</button> : <>
                 <button type="button" onClick={onClose} className={BTN_GHOST}>Cancel</button>

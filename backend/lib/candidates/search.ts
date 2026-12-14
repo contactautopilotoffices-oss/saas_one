@@ -169,7 +169,7 @@ export async function rankFiltered(
 
   const spec = specFromFilters(filters, prefer);
   const query = jobText.trim() || spec.summary;
-  const { results, aiRanked, model } = await rerank(query, spec, matched.records, TOP_N_MAX, deps.caller);
+  const { results, aiRanked, model } = await rerank(query, spec, matched.records, RANK_POOL, deps.caller);
   if (matched.records.length && !aiRanked) notices.push("AI ranking is unavailable right now. Please try again in a moment.");
   if (matched.total > matched.records.length) notices.push(`AI compared the first ${matched.records.length} of ${matched.total} in the current order. Add a filter or change the sort to compare others.`);
   const done = Date.now();
@@ -178,7 +178,7 @@ export async function rankFiltered(
     organization_id: orgId,
     user_id: userId,
     query: query.slice(0, MAX_QUERY_LENGTH),
-    top_n: TOP_N_MAX,
+    top_n: RANK_POOL,
     spec,
     matching_count: matched.total,
     compared_count: matched.records.length,
@@ -197,7 +197,7 @@ export async function rankFiltered(
   return {
     results,
     understood: { summary: describeFilters(filters), chips: [] },
-    topN: TOP_N_MAX,
+    topN: RANK_POOL,
     matchingCount: matched.total,
     comparedCount: matched.records.length,
     aiRanked,

@@ -18,6 +18,8 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   const record={id:'record',candidateId:'person',fullName:'Test',email:'test@example.test',phone:null,currentOrganization:null,currentDesignation:null,location:null,totalExpMonths:null,role:null,candidateSource:null,sourcingDate:null,relevantExpMonths:null,noticePeriodDays:null,currentInhand:null,expectedInhand:null,remark:null,status:'new',sheetId:null,sourceRow:null,createdAt:'2026-01-01',updatedAt:'2026-01-01'};
   await page.route('**/api/**',route=>{
    const url=new URL(route.request().url());
+   if(url.pathname.endsWith('/rank')) return route.fulfill({json:{aiRanked:true,matchingCount:43,comparedCount:4,notices:[],
+    results:[92,80,79,null].map((matchPercent,i)=>({rank:i+1,matchPercent,record:{...record,id:'row-'+i,fullName:'Applicant '+i},criteria:[],reasons:[],missing:[],summary:''}))}});
    if(url.pathname.endsWith('/audit')){assert.equal(route.request().postDataJSON().count,1);return route.fulfill({status:auditOk?200:503,json:auditOk?{ok:true}:{error:'Unavailable'}});}
    if(url.pathname.endsWith('/filter')) {
     searchReads++;
@@ -55,7 +57,22 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   await dialog.getByRole('button',{name:'Close',exact:true}).last().click();
   await page.getByRole('checkbox',{name:'Select all shown',exact:true}).check();
   await page.getByRole('button',{name:'Export to Excel',exact:true}).click();await page.getByText('Export stopped: the audit record could not be saved.').waitFor();assert.equal(downloads,0);
-  auditOk=true;const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel',exact:true}).click();const file=await downloaded;assert.match(file.suggestedFilename(),/^candidate-search-.*\.csv$/);assert.equal(downloads,1);assert.deepEqual(errors,[]);await page.close();
+  auditOk=true;const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel',exact:true}).click();const file=await downloaded;assert.match(file.suggestedFilename(),/^candidate-search-.*\.csv$/);assert.equal(downloads,1);await page.getByRole('button',{name:'Rank with AI'}).click();
+  const threshold=page.getByRole('combobox',{name:'Minimum match score'});
+  await threshold.selectOption('100');
+  assert.ok(await page.getByRole('button',{name:'Send job application to 0',exact:true}).isDisabled());
+  await threshold.selectOption('80');
+  assert.equal(await page.getByRole('button',{name:'Message all 43 matches'}).count(),0);
+  await page.getByRole('button',{name:'Send job application to 2',exact:true}).click();
+  const rankedDialog=page.getByRole('dialog',{name:'Send job application to 2 candidates'});
+  await rankedDialog.getByRole('combobox').selectOption('position-1');
+  await rankedDialog.getByRole('checkbox',{name:'WhatsApp',exact:true}).check();
+  const sending=page.waitForRequest(req=>req.method()==='POST'&&new URL(req.url()).pathname.endsWith('/outreach/campaigns'));
+  await rankedDialog.getByRole('button',{name:'Send to 2 candidates'}).click();
+  const rankedPayload=(await sending).postDataJSON();
+  assert.deepEqual(rankedPayload.applicationIds,['row-0','row-1']);
+  assert.equal(rankedPayload.jobApplication,true);assert.equal(rankedPayload.search,undefined);
+  assert.deepEqual(errors,[]);await page.close();
  }
  }finally{await browser?.close();await new Promise(done=>server.close(done));}
 });
