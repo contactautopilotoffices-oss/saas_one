@@ -1,4 +1,6 @@
 'use client';
+import type { MessageEdits, MessagePreview } from '@/backend/lib/candidates/message-edits';
+import { MessagePreviewEditor } from './MessagePreviewEditor';
 import {ProviderActions} from './ProviderConnections';
 
 import { useDraftState } from './useDraftState';
@@ -402,10 +404,11 @@ function Handovers({ orgId, handovers, onChanged }: { orgId: string; handovers: 
 
 function JoiningMessage({orgId,offerId}:{orgId:string;offerId:string}){
  const {notify}=useUi();const [open,setOpen]=useState(false),[kind,setKind]=useState('prejoining'),[venue,setVenue]=useState(''),[contact,setContact]=useState(''),[preview,setPreview]=useState(''),[busy,setBusy]=useState(false);
- const send=async(review:boolean)=>{setBusy(true);const r=await api<{preview?:string;sent?:boolean}>(`/api/candidates/offers/${offerId}`,{method:'PATCH',json:{orgId,action:'joining_message',kind,venue,contact,preview:review}});setBusy(false);if(!r.ok){notify(r.error,'error');return;}if(review)setPreview(r.data.preview??'');else{setOpen(false);setPreview('');notify('Joining message sent','success');}};
+ const [editor,setEditor]=useState<MessagePreview|null>(null),[edits,setEdits]=useState<MessageEdits>({});
+ const send=async(review:boolean)=>{setBusy(true);const r=await api<{preview?:string;editor?:MessagePreview;sent?:boolean}>(`/api/candidates/offers/${offerId}`,{method:'PATCH',json:{orgId,action:'joining_message',kind,venue,contact,preview:review,edits:review?undefined:edits}});setBusy(false);if(!r.ok){notify(r.error,'error');return;}if(review){setPreview(r.data.preview??'');setEditor(r.data.editor??null);setEdits({});}else{setOpen(false);setPreview('');notify('Joining message sent','success');}};
  return <><button className={K_BTN} onClick={()=>setOpen(true)}>Send joining message</button><Dialog open={open} onClose={()=>!busy&&setOpen(false)} title="Joining message" labelId={`joining-message-${offerId}`} footer={<button className={K_BTN_PRIMARY} disabled={busy} onClick={()=>void send(!preview)}>{preview?'Send this message':'Review message'}</button>}>
  <label className={K_LABEL}>Message type<select className={INPUT} value={kind} onChange={e=>{setKind(e.target.value);setPreview('');}}><option value="prejoining">Pre-joining WhatsApp</option><option value="joining_instructions">Joining instructions email</option></select></label>
  <label className={K_LABEL}>Joining venue<input className={INPUT} value={venue} onChange={e=>{setVenue(e.target.value);setPreview('');}}/></label>
- <label className={K_LABEL}>Recruiter contact<input className={INPUT} value={contact} onChange={e=>{setContact(e.target.value);setPreview('');}}/></label>{preview&&<p className="whitespace-pre-wrap">{preview}</p>}
+ <label className={K_LABEL}>Recruiter contact<input className={INPUT} value={contact} onChange={e=>{setContact(e.target.value);setPreview('');}}/></label>{preview && (editor ? <MessagePreviewEditor preview={editor} edits={edits} onChange={setEdits} disabled={busy}/> : <p className="whitespace-pre-wrap">{preview}</p>)}
  </Dialog></>;
 }

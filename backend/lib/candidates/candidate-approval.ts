@@ -1,3 +1,5 @@
+import { messageEditsSchema, type MessageEdits } from "./message-edits";
+import { positionDesignation } from "./position-designation";
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
@@ -141,14 +143,14 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
     const selection = member.stage === 'pending_approval' && !packet
       ? (await managerReviews(client, orgId, position.id)).find(r => r.meta.memberId === member.id && r.meta.reviewStage === 'final_select' && r.meta.decision === 'select') : null;
     const raiser = requisition?.raised_by_name || (requisition?.raised_by ? (await people(client, [requisition.raised_by]))[0]?.name : null);
-    return { memberId: member.id, positionId: position.id, title: position.title, stage: member.stage, stageName: stageName(stages, member.stage),
+    return { memberId: member.id, positionId: position.id, title: positionDesignation(position) ?? position.title, stage: member.stage, stageName: stageName(stages, member.stage),
       raiser: raiser ?? null, routing: requisition ? await candidateRouting(client, orgId, requisition, await loadRecruitmentConfig(client, orgId)) : undefined, packet: packet ? toPacket(packet) : null,
       testReviews: testRows.filter(review => review.member_id === member.id).map(({ id, reviewer_name, state, review_reason, reviewer_id, details }) => ({
         id, reviewer_name, state, review_reason, ...(state === 'changes' ? { revision: { reviewerId: reviewer_id, details: formDetails(details) } } : {}),
       })),
       responses: replies.filter(reply => reply.position_id === position.id).map(reply => ({ id: reply.id, message: reply.to_value,
         reason: reply.remark, byName: reply.created_by_name, at: reply.created_at })),
-      defaults: { profile: requisition?.role_title ?? position.title, department: requisition?.department ?? '', location: requisition?.location ?? position.location ?? '',
+      defaults: { profile: positionDesignation(position) ?? requisition?.role_title ?? position.title, department: requisition?.department ?? '', location: requisition?.location ?? position.location ?? '',
         budgetMin: String(requisition?.budget_min_ctc ?? ''), budgetMax: String(requisition?.budget_max_ctc ?? ''),
         replacement: requisition?.replacing_name ?? '', replacementOf: requisition?.replacing_name ?? '', reportingTo: requisition?.reporting_manager ?? '',
         joiningDate: requisition?.target_joining_date ?? '', reason: requisition?.justification ?? '', status: stageName(stages, member.stage),
@@ -231,14 +233,14 @@ const compensationSchema = z.object({
     performanceBonus: z.number().min(0).max(1_000_000_000).optional(), joiningBonus: z.number().min(0).max(1_000_000_000).optional() }),
 });
 const actions = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('request'), target: z.enum(['raiser', 'route', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
+  z.object({ action: z.literal('request'), edits: messageEditsSchema.optional(), target: z.enum(['raiser', 'route', 'hr', 'tech']), reviewerId: z.uuid().optional(), details: detailsSchema, channels: channelsSchema }),
   z.object({ action: z.literal('draft'), draftId: z.uuid().nullish(), compensation: compensationSchema }),
-  z.object({ action: z.literal('share'), meetingAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick the salary discussion date and time.').optional(),
+  z.object({ action: z.literal('share'), edits: messageEditsSchema.optional(), meetingAt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'Pick the salary discussion date and time.').optional(),
     draftId: z.uuid().nullish(), breakup: z.record(z.string().max(60), z.number().min(0).max(1_000_000_000)).optional(), email: z.boolean(),
     payrollConfirmed: z.literal(true).optional(),
     payrollReview: z.object({ state: z.enum(CTC_STATES), skill: z.enum(CTC_SKILLS), basicFloor: z.number().positive().max(1_000_000),
       vdaFloor: z.number().min(0).max(1_000_000), confirmed: z.literal(true) }).optional() }),
-  z.object({ action: z.literal('loi'), draftId: z.uuid().nullish(), letter: z.string().trim().min(20).max(20_000), joiningDate: dated, channels: channelsSchema }),
+  z.object({ action: z.literal('loi'), edits: messageEditsSchema.optional(), draftId: z.uuid().nullish(), letter: z.string().trim().min(20).max(20_000), joiningDate: dated, channels: channelsSchema }),
 ]);
 
 async function step(client: SupabaseClient, member: { id: string }, orgId: string, latest: string | null, action: string, by: Pick<Actor, 'id' | 'name'> | null, values: object) {
@@ -302,7 +304,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
       percentageHike: hike === null ? '' : String(Math.round(hike)), replacementOf: input.details.replacementOf ?? input.details.replacement, _form: fields };
     const missing = fields.find(field => field.visible && field.required && !details[field.key]?.trim());
     if (missing) throw new CandidateActionError(400, `Fill in ${missing.label}.`);
-    const positionTitle = input.channels.whatsapp ? (await getPosition(client, orgId, member.position_id)).title : details.profile;
+    const positionTitle = input.channels.whatsapp ? (positionDesignation(await getPosition(client, orgId, member.position_id)) ?? details.profile) : details.profile;
     const req = checked(await client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).eq('position_id', member.position_id)
       .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }).limit(1).maybeSingle());
     const routing = req ? await candidateRouting(client, orgId, req, config) : undefined;
@@ -314,7 +316,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
       if (!reviewer) throw new CandidateActionError(400, 'Select an active HR or Tech member for this test.');
       const token = TEST_PREFIX + newToken();
       const deliver = approvalDelivery(config.outreach, input.channels, reviewer, `${base}/api/recruitment/candidate-approval/${token}`,
-        { candidateName: details.candidateName, positionTitle }, deps, true);
+        { candidateName: details.candidateName, positionTitle }, deps, true,input.edits);
       checked(await client.from(TEST_TABLE).insert({ organization_id: orgId, member_id: member.id,
         reviewer_id: reviewer.id, reviewer_name: reviewer.name, details, review_hash: hash(token) }));
       return { warnings: await deliver() };
@@ -326,7 +328,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     if (!reviewer) throw new CandidateActionError(400, 'Link a requisition with a requester before sending a live approval.');
     const token = newToken();
     const url = `${base}/api/recruitment/candidate-approval/${token}`;
-    const deliver = approvalDelivery(config.outreach, input.channels, reviewer, url, { candidateName: details.candidateName, positionTitle }, deps);
+    const deliver = approvalDelivery(config.outreach, input.channels, reviewer, url, { candidateName: details.candidateName, positionTitle }, deps,false,input.edits);
     await step(client, member, orgId, expected, 'request', by, { hash: hash(token), requisition: req?.id, reviewer: reviewer.id, reviewerName: reviewer.name, details });
     return { warnings: await deliver() };
   }
@@ -395,7 +397,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
     if (input.email) {
       const calendar = interviewCalendar(meetingId!, when.toISOString(), 'Salary discussion', meetingUrl ?? '');
       try {
-        await deps.sendEmail(person.email!, 'Your salary discussion', reviewEmail(`Your salary discussion is scheduled for ${istText(when)}.`, url, 'View salary annexure and join the meeting'),
+        await deps.sendEmail(person.email!, input.edits?.email?.subject ?? 'Your salary discussion', reviewEmail(input.edits?.email?.body ?? `Your salary discussion is scheduled for ${istText(when)}.`, url, 'View salary annexure and join the meeting'),
           [{ ...calendar, filename: 'salary-discussion.ics' }]);
       }
       catch { warnings.push('Email failed. Copy the link to share it or try again.'); }
@@ -415,7 +417,7 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   const offerId = await salaryStep('loi', { letter, joiningDate: input.joiningDate, draftId: salaryDraft?.id ?? null,
     annualCtc: salaryDraft ? ctcTotals(salaryDraft.lines).annual : null });
   const warnings: string[] = [];
-  await releaseOffer(client, orgId, by, offerId, deps, input.channels, warnings);
+  await releaseOffer(client, orgId, by, offerId, deps, input.channels, warnings,input.edits);
   return { warnings };
 }
 
@@ -429,7 +431,7 @@ async function contact(client: SupabaseClient, orgId: string, candidateId: strin
 type ApprovalOutreach = Awaited<ReturnType<typeof loadRecruitmentConfig>>['outreach'];
 type Reviewer = Awaited<ReturnType<typeof people>>[number];
 function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels, reviewer: Reviewer, url: string,
-  { candidateName, positionTitle }: { candidateName: string; positionTitle: string }, deps: FlowDeps, test = false) {
+  { candidateName, positionTitle }: { candidateName: string; positionTitle: string }, deps: FlowDeps, test = false, edits?:MessageEdits) {
   if (channels.email && !reviewer.email) throw new CandidateActionError(400, 'This reviewer has no email address.');
   const phone = parsePhone(reviewer.phone ?? '').key;
   let whatsapp: Parameters<NonNullable<FlowDeps['sendWhatsApp']>>[0] | null = null;
@@ -437,14 +439,14 @@ function approvalDelivery(outreach: ApprovalOutreach, channels: DeliveryChannels
     const t = outreach.templates.find(x => x.id === 'wa_candidate_approval' && x.channel === 'whatsapp');
     if (!phone || !deps.sendWhatsApp || !t?.campaign) throw new CandidateActionError(400, 'Set up the approval WhatsApp template and reviewer’s phone first.');
     const { params, gaps } = whatsappParams(t, { first_name: reviewer.name.split(' ')[0], full_name: reviewer.name,
-      candidate_name: candidateName, role: positionTitle, company: outreach.companyName, approval_link: url });
+      candidate_name: candidateName, role: positionTitle, company: outreach.companyName, ...edits?.fields, approval_link: url });
     if (gaps.length) throw new CandidateActionError(400, 'Complete the approval WhatsApp template first.');
     whatsapp = { phone: `91${phone}`, campaignName: t.campaign, templateParams: params, userName: reviewer.name };
   }
   return async () => {
     const warnings: string[] = [];
-    if (channels.email) try { await deps.sendEmail(reviewer.email!, test ? 'Test candidate approval' : 'Candidate approval requested',
-      reviewEmail(test ? 'You’ve been invited to test the candidate approval form.' : 'A candidate is awaiting your review.', url, 'Review candidate')); }
+    if (channels.email) try { await deps.sendEmail(reviewer.email!, edits?.email?.subject ?? (test ? 'Test candidate approval' : 'Candidate approval requested'),
+      reviewEmail(edits?.email?.body ?? (test ? 'You’ve been invited to test the candidate approval form.' : 'A candidate is awaiting your review.'), url, 'Review candidate')); }
     catch { warnings.push('Approval email failed. You can resend the request from the profile.'); }
     if (whatsapp) try { if (!(await deps.sendWhatsApp!(whatsapp)).success) throw new Error(); }
     catch { warnings.push('Approval WhatsApp failed. You can resend the request from the profile.'); }

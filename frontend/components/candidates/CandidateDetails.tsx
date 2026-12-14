@@ -8,6 +8,7 @@ import {
     type BlacklistReason, type CandidateRecord, type Position, type PositionMember, type RecordStatus, type ResumeFile, type ResumeFilesResponse,
 } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
+import { positionDesignation } from '@/backend/lib/candidates/position-designation';
 import { Calculator } from 'lucide-react';
 import { PersonalCalculator } from './PersonalCalculator';
 import ScreeningPanel from './ScreeningPanel';
@@ -294,7 +295,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     // Owner 2026-11-25 (reference layout): the small label/value pairs under the name, only the ones on record.
     const facts: [string, string][] = [
         ['Added on', formatDate(r.createdAt)],
-        ...(pipeline ? [['Position', pipeline.position.title] as [string, string]] : []),
+        ...(pipeline ? [['Position', positionDesignation(pipeline.position) ?? pipeline.position.title] as [string, string]] : []),
     ];
     const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
     const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
@@ -631,7 +632,7 @@ function MembershipsList({ orgId, rows, error }: { orgId: string; rows: Membersh
                     {rows.map(({ member, position }) => (
                         <li key={member.id} className={`${WELL} px-3 py-2.5`}>
                             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary">{position.title}{position.location ? <span className="font-normal text-text-secondary"> · {position.location}</span> : null}</span>
+                                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-text-primary">{positionDesignation(position)}{position.location ? <span className="font-normal text-text-secondary"> · {position.location}</span> : null}</span>
                                 <Tag tone={position.status === 'open' ? 'success' : 'neutral'}>{position.status === 'open' ? 'Open' : 'Closed'}</Tag>
                             </div>
                             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-text-secondary"><StageChip stage={findStage(stages, member.stage) ?? unlistedStage(member.stage)} /> since {formatDate(member.stageChangedAt)}</p>

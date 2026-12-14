@@ -1,4 +1,14 @@
-import { APPROVAL_LEVEL_LABELS, type Requisition, type RequisitionApproval, type RequisitionLevel } from './types';
+import { APPROVAL_LEVEL_LABELS, type Requisition, type RequisitionApproval, type RequisitionLevel, type RequisitionAccess } from './types';
+
+export function directorDecisionOverdue(status: unknown, level: unknown, enteredAt: string | null, now = new Date()) {
+  return status === 'submitted' && level === 'director' && !!enteredAt && +now - Date.parse(enteredAt) >= 48 * 3_600_000;
+}
+
+export function hrDirectorFallback(request: Requisition, userId: string | undefined, access: Pick<RequisitionAccess, 'approverLevels'>, now = new Date()) {
+  return !!userId && request.raisedBy !== userId && !(request.approvalRoute && request.currentApproverId === userId)
+    && !access.approverLevels.includes('director') && access.approverLevels.includes('hr_head')
+    && directorDecisionOverdue(request.status, request.currentLevel, request.levelEnteredAt, now);
+}
 
 export function requisitionProgress(request: Requisition, approvals: RequisitionApproval[]) {
   const history = approvals.filter(a => !request.submittedAt || Date.parse(a.at) >= Date.parse(request.submittedAt));

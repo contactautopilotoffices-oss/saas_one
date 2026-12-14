@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { AlertTriangle, CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
 import { CTC_BONUSES, ctcSnapshot, DEFAULT_CTC_FORM, type CtcField } from '@/backend/lib/candidates/ctc-calculator';
+import { MessagePreviewEditor } from './MessagePreviewEditor';
+import type { MessageEdits } from '@/backend/lib/candidates/message-edits';
+import type { OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import type { approvalLetter } from '@/backend/lib/candidates/candidate-approval';
 import { OFFER_STATUS_LABELS, type CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
@@ -268,6 +271,8 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     const [payrollConfirmed, setPayrollConfirmed] = useState(false);
     const [salary, setSalary] = useState(() => salaryDraft(details, packet));
     const [preview, setPreview] = useState<LetterPreview | null>(null);
+    const [edits,setEdits]=useState<MessageEdits>({});
+    const [outreach,setOutreach]=useState<OutreachSettings|null>(null);
     const [letter, setLetter] = useState('');
     const [joiningDate, setJoiningDate] = useState('');
     const [error, setError] = useState('');
@@ -282,6 +287,9 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
     useEffect(() => {
         const controller = new AbortController();
         const signal = controller.signal;
+        if (step !== 'calculate') void api<{settings:OutreachSettings}>('/api/candidates/outreach/settings'+qs({orgId}),{signal}).then(res=>{
+            if(res.ok && !signal.aborted)setOutreach(res.data.settings);
+        });
         if (step === 'loi') void api<LetterPreview>(`${PATH}${qs({ orgId, view: 'letter', memberId: p.memberId })}`, { signal })
             .then(res => {
                 if (signal.aborted) return;
@@ -320,7 +328,7 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
             : { draftId: preview!.draftId, letter, joiningDate, channels };
         setBusy(true); setError('');
         const res = await api<{ url?: string; warnings: string[] }>(PATH, {
-            json: { orgId, memberId: p.memberId, latestId: preview?.approvalId ?? packet?.id ?? null, action: step === 'calculate' ? 'draft' : step, ...input },
+            json: { orgId, memberId: p.memberId, edits, latestId: preview?.approvalId ?? packet?.id ?? null, action: step === 'calculate' ? 'draft' : step, ...input },
         });
         setBusy(false);
         if (res.ok) onSaved(res.data.url, res.data.warnings, teamTest);
@@ -417,6 +425,15 @@ function WorkflowForm({ orgId, record, position: p, fields, ctcFields, step, tes
                     <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Email{step === 'share' && ' the calendar invite and salary annexure to the candidate'}</label>
                     {step !== 'share' && <label><input type="checkbox" checked={whatsapp} onChange={e => setWhatsapp(e.target.checked)} /> WhatsApp</label>}
                 </div>}
+                {step!=='calculate' && (email || whatsapp) && <details><summary className="cursor-pointer text-sm font-semibold">Review message</summary>
+                    <MessagePreviewEditor edits={edits} onChange={setEdits} disabled={busy} preview={{
+                        values:{first_name:step==='request'?'[Reviewer first name]':record.fullName.split(' ')[0],full_name:step==='request'?'[Reviewer]':record.fullName,candidate_name:record.fullName,role:p.title,company:outreach?.companyName,
+                            approval_link:'[Personal approval link]',loi_link:'[Personal LOI link]'},
+                        whatsappTemplate:whatsapp && step!=='share'?outreach?.templates.find(t=>t.id===(step==='request'?'wa_candidate_approval':outreach.offer.loiTemplateId)):null,
+                        emailTemplate:email?(step==='request'?{subject:teamTest?'Test candidate approval':'Candidate approval requested',body:teamTest?'You’ve been invited to test the candidate approval form.':'A candidate is awaiting your review.'}
+                            :step==='share'?{subject:'Your salary discussion',body:'Your salary discussion is scheduled for '+(upcomingMeetingAt?meetingTime(upcomingMeetingAt):meetingAt.replace('T',' '))+'.'}
+                            :{subject:'Letter of intent: '+p.title+' at '+(outreach?.companyName || 'Autopilot Offices'),body:'Please find your letter of intent and salary annexure below.'}):null,
+                    }}/></details>}
                 {error && <p role="alert" className="text-sm text-error">{error}</p>}
             </fieldset>
             <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle bg-surface px-4 py-3 sm:px-6">

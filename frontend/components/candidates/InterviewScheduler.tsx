@@ -1,4 +1,8 @@
 'use client';
+import { MessagePreviewEditor } from './MessagePreviewEditor';
+import type { MessageEdits } from '@/backend/lib/candidates/message-edits';
+import { positionDesignation } from '@/backend/lib/candidates/position-designation';
+import { guidelinesLine, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
 import {ProviderActions} from './ProviderConnections';
 
 import { useDraftState } from './useDraftState';
@@ -95,9 +99,16 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [busy, setBusy] = useState(false);
     const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null; screeningNoteMissing: boolean } | null>(null);
 
+    const [settings,setSettings]=useState<OutreachSettings|null>(null);
+    const [edits,setEdits]=useState<MessageEdits>({});
+    const invite=settings?.templates.find(t=>t.id===settings.interview.inviteTemplateId && t.channel==='whatsapp');
+    const emailInvite=settings?.templates.find(t=>t.id==='email_interview_invite' && t.channel==='email');
     const [people, setPeople] = useState<Person[] | null>(null);
     useEffect(() => {
         const ctrl = new AbortController();
+        void api<{settings:OutreachSettings}>('/api/candidates/outreach/settings'+qs({orgId}),{signal:ctrl.signal}).then(res=>{
+            if(res.ok && !ctrl.signal.aborted)setSettings(res.data.settings);
+        });
         void api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: '1' })}`, { signal: ctrl.signal }).then(res => {
             if (!ctrl.signal.aborted) setPeople(res.ok ? res.data.people : []);
         });
@@ -126,7 +137,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         setBusy(true);
         const res = await api<{ interview: Interview; sent: InterviewSend[]; screeningNoteMissing: boolean }>('/api/candidates/interviews', {
             json: {
-                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode,
+                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode, edits,
                 ...(venue.trim() ? { venue: venue.trim() } : {}), interviewerIds: [...picked], ...(note.trim() ? { note: note.trim() } : {}),
                 ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers },
             },
@@ -276,6 +287,15 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                     </label>
                 </div>
                 <p className="mt-1 text-xs text-text-tertiary">You also get the link to copy or share on WhatsApp once it is scheduled.</p>
+                {settings && ((toWhatsApp && canWhatsApp) || (toEmail && canEmail)) && <details className="mt-3">
+                    <summary className="cursor-pointer text-sm font-semibold">Review candidate invite</summary>
+                    <MessagePreviewEditor edits={edits} onChange={setEdits} preview={{
+                        whatsappTemplate:toWhatsApp && canWhatsApp ? invite : null,
+                        emailTemplate:toEmail && canEmail && emailInvite ? {subject:emailInvite.subject ?? '',body:emailInvite.body} : null,
+                        values:{first_name:first,full_name:record.fullName,role:positionDesignation(position),company:settings.companyName,
+                            round,interview_time:interviewWhen(at),location:venue,interview_page:'[Interview details]',company_profile:settings.companyProfileUrl,
+                            guidelines:guidelinesLine(mode==='online'?settings.interview.guidelinesOnline:settings.interview.guidelinesInPerson)},
+                    }}/></details>}
             </fieldset>
             </FormGroup>
 

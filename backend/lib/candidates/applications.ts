@@ -1,3 +1,4 @@
+import { positionDesignation } from "./position-designation";
 /**
  * The job application form (owner 2026-11-24, from the 23 Nov HR meeting: "outreach should carry the job application
  * form link so more candidate data is captured"; "the form should be the same as the template shared, for active and
@@ -223,14 +224,14 @@ export async function publicForm(client: SupabaseClient, token: string, download
   if (!link) return null;
   const [config, position, person] = await Promise.all([
     loadRecruitmentConfig(client, link.organization_id),
-    link.position_id ? client.from("candidate_positions").select("title, location, deleted_at").eq("organization_id", link.organization_id).eq("id", link.position_id).maybeSingle() : Promise.resolve({ data: null }),
+    link.position_id ? client.from("candidate_positions").select("title, designation, department, location, deleted_at").eq("organization_id", link.organization_id).eq("id", link.position_id).maybeSingle() : Promise.resolve({ data: null }),
     link.candidate_id ? client.from("candidates").select("full_name").eq("organization_id", link.organization_id).eq("id", link.candidate_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const p = position.data as { title?: string; location?: string | null; deleted_at?: string | null } | null;
   if (p?.deleted_at) return null;
   await client.from(LINKS).update({ opened_at: new Date().toISOString() }).eq("id", link.id).is("opened_at", null);
   const name = (person.data as { full_name?: string | null } | null)?.full_name ?? "";
-  if (link.kind === "assignment") return assignmentForm(client, link, config.outreach, downloadBrief, { role: p?.title ?? null, location: p?.location ?? null, firstName: name.trim().split(/\s+/)[0] || null });
+  if (link.kind === "assignment") return assignmentForm(client, link, config.outreach, downloadBrief, { role: positionDesignation(p), location: p?.location ?? null, firstName: name.trim().split(/\s+/)[0] || null });
   const screening = link.kind === "screening";
   if (screening) {
     // Answered once: the link does not take a second set.
@@ -243,7 +244,7 @@ export async function publicForm(client: SupabaseClient, token: string, download
   return {
     form: { ...form, intro: `${form.intro}\n\nWe collect contact details, work history and answers to assess your application. To ask us to remove your data, contact the recruitment team using the contact from your job posting or invitation.` },
     companyName: config.outreach.companyName,
-    role: p?.title ?? null,
+    role: positionDesignation(p),
     location: p?.location ?? null,
     firstName: name.trim().split(/\s+/)[0] || null,
     kind: screening ? "screening" : "application",

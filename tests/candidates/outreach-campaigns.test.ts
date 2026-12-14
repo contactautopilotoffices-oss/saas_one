@@ -4,6 +4,7 @@
  * (the senders are fakes: owner rule, no WhatsApp sends in tests).
  */
 import assert from "node:assert/strict";
+import { positionDesignation } from "../../backend/lib/candidates/position-designation";
 import { readFileSync } from "node:fs";
 import { after, before, describe, it } from "node:test";
 
@@ -253,7 +254,9 @@ describe("job application form and outreach", () => {
     const preview = await previewCampaign(client, ORG, { applicationIds: [ok.id], whatsappTemplateId: "wa_job_opening" });
     assert.deepEqual(preview.gaps, ["role", "location"], "no position: the role and location are missing");
 
-    const c = await createCampaign(client, ORG, ME, { applicationIds: [ok.id, noPhone.id, blocked.id, ok.id], positionId, whatsappTemplateId: "wa_job_opening" });
+    assert.equal(positionDesignation({ title: "Intern", department: "Tech" }), "Intern - Tech");
+    assert.equal(positionDesignation({ title: "Intern - HR", department: "HR" }), "Intern - HR");
+    const c = await createCampaign(client, ORG, ME, { applicationIds: [ok.id, noPhone.id, blocked.id, ok.id], positionId, whatsappTemplateId: "wa_job_opening", edits: { fields: { location: "Mumbai office" } } });
     assert.deepEqual([c.status, c.total, c.counts.queued], ["queued", 3, 3], "one row per person");
     whatsapp.length = 0;
     // Two batches at the same moment: each message is claimed once.
@@ -263,7 +266,7 @@ describe("job application form and outreach", () => {
     const [first] = whatsapp;
     assert.equal(first.phone, "919876533333");
     assert.equal(first.campaignName, "hr_candidate_job_opening_v1");
-    assert.deepEqual(first.templateParams.slice(0, 3), ["Neha", "Senior Graphic Designer", "Mumbai"]);
+    assert.deepEqual(first.templateParams.slice(0, 3), ["Neha", "Senior Graphic Designer", "Mumbai office"]);
     assert.match(first.templateParams[3], /\/apply\/[A-Za-z0-9_-]{32}$/, "her own application link");
     const after1 = await getCampaign(client, ORG, c.id);
     assert.deepEqual([after1.status, after1.counts.sent, after1.counts.skipped], ["done", 1, 2]);
@@ -298,7 +301,7 @@ describe("job application form and outreach", () => {
     await db.query("insert into public.candidate_resume_mail_connections (organization_id, address, addresses, refresh_token_enc, dc, can_send) values ($1, 'hr@example.com', array['hr@example.com'], 'mock', 'in', true)", [ORG]);
     const input = { applicationIds: [record.id], positionId, emailTemplateId: "email_selection" };
     await assert.rejects(createCampaign(client, ORG, ME, { ...input, expectedStage: "l1_select" }), /stage changed/);
-    const campaign = await createCampaign(client, ORG, ME, { ...input, expectedStage: "final_select" });
+    const campaign = await createCampaign(client, ORG, ME, { ...input, expectedStage: "final_select", edits: { email: { subject: "Next steps", body: "Hi {{first_name}}, the {{role}} interview is next." } } });
     const sent: string[] = [];
     await processCampaign(client, ORG, campaign.id, { ...senders, async email(message) {
       sent.push(message.body);
@@ -306,7 +309,7 @@ describe("job application form and outreach", () => {
     } });
     assert.deepEqual(campaign.channels, ["email"]);
     assert.equal((await getCampaign(client, ORG, campaign.id)).counts.sent, 1);
-    assert.match(sent[0], /moving forward.*Senior Graphic Designer/);
+    assert.equal(sent[0], "Hi Meera, the Senior Graphic Designer interview is next.");
   });
 
   it("stops a send, and runs automatic outreach for an approved request within working hours", async () => {

@@ -1,5 +1,7 @@
 'use client';
 
+import { MessagePreviewEditor } from './MessagePreviewEditor';
+import type { MessageEdits } from '@/backend/lib/candidates/message-edits';
 import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
 import { FileText, Link2, Send, Sparkles } from 'lucide-react';
@@ -132,6 +134,9 @@ function AssignmentComposer({ orgId, record, positions, settings, onClose, onSen
     const [busy, setBusy] = useState(false);
     const [attachment, setAttachment] = useState<BriefAttachment | null>(null);
     const [file, setFile] = useState<File | null>(null);
+    const [edits,setEdits]=useState<MessageEdits>({});
+    const template=settings.templates.find(t=>t.id===settings.assignment.whatsappTemplateId && t.channel==='whatsapp');
+    const position=positions.find(p=>p.positionId===positionId);
     const library = settings.assignment.library;
     const use = (id: string) => {
         const t = library.find(x => x.id === id);
@@ -147,7 +152,7 @@ function AssignmentComposer({ orgId, record, positions, settings, onClose, onSen
             if (!upload.ok) { setBusy(false); notify(upload.error, 'error'); return; }
             briefAttachment = upload.data.attachment;
         }
-        const res = await api<{ sent: boolean; note: string | null }>('/api/candidates/assignments', { json: { orgId, action: 'send', applicationId: record.id, positionId, title: draft.title, brief: draft.brief, guidelines: draft.guidelines, driveLink: draft.driveLink, attachment: briefAttachment, dueAt: draft.due ? new Date(draft.due).toISOString() : null } });
+        const res = await api<{ sent: boolean; note: string | null }>('/api/candidates/assignments', { json: { orgId, action: 'send', applicationId: record.id, positionId, edits, title: draft.title, brief: draft.brief, guidelines: draft.guidelines, driveLink: draft.driveLink, attachment: briefAttachment, dueAt: draft.due ? new Date(draft.due).toISOString() : null } });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
         notify(res.data.sent ? 'Assignment sent on WhatsApp; the stakeholders are told' : (res.data.note ?? 'Saved, but not sent'), res.data.sent ? 'success' : 'info');
@@ -179,6 +184,12 @@ function AssignmentComposer({ orgId, record, positions, settings, onClose, onSen
                     <div><label className={LABEL} htmlFor="as-drive">Drive link (optional)</label><input id="as-drive" className={`${INPUT} mt-1`} value={draft.driveLink} onChange={set('driveLink')} placeholder="https://drive.google.com/…" /></div>
                     <div><label className={LABEL} htmlFor="as-due">Deadline</label><input id="as-due" type="datetime-local" className={`${INPUT} mt-1`} value={draft.due} onChange={set('due')} /></div>
                 </div>
+                {template && <details><summary className="cursor-pointer text-sm font-semibold">Review WhatsApp</summary>
+                    <MessagePreviewEditor edits={edits} onChange={setEdits} preview={{whatsappTemplate:template,values:{
+                        first_name:record.fullName.split(' ')[0],full_name:record.fullName,company:settings.companyName,
+                        role:position?.positionTitle,location:position?.location,assignment_title:draft.title,
+                        due_date:draft.due || 'the date in the brief',assignment_link:'[Personal assignment link]',
+                    }}}/></details>}
             </fieldset>
         </Dialog>
     );

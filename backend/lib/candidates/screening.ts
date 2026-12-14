@@ -1,3 +1,4 @@
+import { positionDesignation } from "./position-designation";
 import { z } from "zod";
 import { positionStageList } from "./pipeline-workflow-store";
 import { connectedMove, nextChoices } from "./stage-list";
@@ -49,12 +50,12 @@ interface PersonCtx { fullName: string; phoneKey: string | null; blacklisted: bo
 async function context(client: SupabaseClient, orgId: string, candidateId: string, positionId: string): Promise<PersonCtx> {
   const [{ data: person }, { data: pos }, contactAllowed] = await Promise.all([
     client.from("candidates").select("full_name, phone, blacklisted_at").eq("organization_id", orgId).eq("id", candidateId).maybeSingle(),
-    client.from("candidate_positions").select("title, location").eq("organization_id", orgId).eq("id", positionId).maybeSingle(),
+    client.from("candidate_positions").select("title, designation, department, location").eq("organization_id", orgId).eq("id", positionId).maybeSingle(),
     canContactCandidate(client, orgId, candidateId),
   ]);
   const p = person as { full_name?: string | null; phone?: string | null; blacklisted_at?: string | null } | null;
   const q = pos as { title?: string; location?: string | null } | null;
-  return { fullName: (p?.full_name ?? "").trim(), phoneKey: parsePhone(p?.phone ?? "").key, blacklisted: !contactAllowed, role: q?.title ?? null, location: q?.location ?? null };
+  return { fullName: (p?.full_name ?? "").trim(), phoneKey: parsePhone(p?.phone ?? "").key, blacklisted: !contactAllowed, role: positionDesignation(q), location: q?.location ?? null };
 }
 
 async function sendQuestions(settings: OutreachSettings, ctx: PersonCtx, senderName: string | null, link: string, send: ScreeningSender): Promise<{ ok: boolean; note: string | null; uncertain?: boolean;templateId?:string;content?:string;recipient?:string }> {
@@ -217,8 +218,8 @@ export async function screeningViews(client: SupabaseClient, orgId: string, cand
   const ms = (members ?? []) as { id: string; position_id: string; stage: string | null; screening_checklist: ChecklistItem[] | null; screening_version: number; screening_completed_at: string | null }[];
   if (!ms.length) return { questions: screeningForm(settings).fields, views: [] };
   const [{ data: positions }, screenings, reviews] = await Promise.all([
-    client.from("candidate_positions").select("id, status, title, location, summary, jd_text, screening_fields").eq("organization_id", orgId).is("deleted_at", null).in("id", ms.map((m) => m.position_id))
-      .then((r) => (r.error ? client.from("candidate_positions").select("id, status, title, location, summary, jd_text").eq("organization_id", orgId).is("deleted_at", null).in("id", ms.map((m) => m.position_id)) : r)),
+    client.from("candidate_positions").select("id, status, title, designation, department, location, summary, jd_text, screening_fields").eq("organization_id", orgId).is("deleted_at", null).in("id", ms.map((m) => m.position_id))
+      .then((r) => (r.error ? client.from("candidate_positions").select("id, status, title, designation, department, location, summary, jd_text").eq("organization_id", orgId).is("deleted_at", null).in("id", ms.map((m) => m.position_id)) : r)),
     client.from(SCREENINGS).select("id, position_id, status, error, sent_at, sent_by_name, answered_at, answers, created_at").eq("organization_id", orgId).eq("candidate_id", candidateId).order("created_at", { ascending: false }),
     screeningReviews(client, orgId, undefined, candidateId),
   ]);
@@ -231,7 +232,7 @@ export async function screeningViews(client: SupabaseClient, orgId: string, cand
     const screeningStage = [settings.screening.stageKey, "screening_pending", "screening"].find(key => stages.some(stage => stage.key === key && !stage.hidden && stage.kind === "progress")) ?? null;
     const choices = screeningStage ? nextChoices(stages, screeningStage) : [];
     return {
-      positionId: p.id, positionTitle: p.title, location: p.location, stage: m.stage, memberId: m.id,
+      positionId: p.id, positionTitle: positionDesignation(p) ?? p.title, location: p.location, stage: m.stage, memberId: m.id,
       checklist: m.screening_checklist, version: m.screening_version, completedAt: iso(m.screening_completed_at),
       open: p.status === "open", screeningStage: screeningStage && m.stage === "sourced" && !connectedMove(stages, m.stage, screeningStage) ? null : screeningStage, startNeedsRemark: !!stages.find(s => s.key === screeningStage)?.needsRemark,
       nextStages: choices.map(s => ({key: s.key, name: s.column ?? s.name, needsRemark: s.needsRemark})),

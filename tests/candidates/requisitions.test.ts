@@ -360,6 +360,44 @@ describe("manpower requisitions", () => {
     assert.deepEqual((await getRequisition(client, ORG, costly.id)).requisition.status, "rejected");
   });
 
+  it("allows the second configured Director to decide immediately and gives each Director their own notification", async () => {
+    const previous = await loadRecruitmentConfig(client, ORG);
+    try {
+      await q("update users set email='second@example.com' where id=$1",[TECH]);
+      await q("update organization_memberships set role='director' where user_id=$1 and organization_id=$2",[TECH,ORG]);
+      const slots = {director:{userId:DIRECTOR, backupUserId:TECH}, hrHead:{userId:HR_HEAD,backupUserId:HR_BACKUP}};
+      await saveRecruitmentConfig(client,ORG,slots);
+      const r=await createRequisition(client,ORG,by(MANAGER,"Ravi Kumar"),{...FORM,submit:true}).then(managerApproved);
+      const pending=await decideRequisition(client,ORG,by(HR_HEAD,"Anita Verma"),r.id,{decision:"approve",inPlan:false},{notify});
+      assert.equal(pending.currentApproverId,DIRECTOR);
+      const recipients = sent.filter(m=>m.subject.includes('awaits your approval')).map(m=>m.to);
+      assert.ok(recipients.includes("sunil@example.com") && recipients.includes("second@example.com"));
+      assert.ok(canDecide(pending,TECH,await requisitionAccess(client,TECH,ORG)));
+      assert.equal((await decideRequisition(client,ORG,by(TECH,"Second Director"),r.id,{decision:"approve"})).status,"approved");
+      await assert.rejects(decideRequisition(client,ORG,by(DIRECTOR,"First Director"),r.id,{decision:"approve"}),/nothing to decide/);
+    } finally {
+      await saveRecruitmentConfig(client, ORG, { director: previous.director, hrHead: previous.hrHead });
+      await q("update organization_memberships set role='tech' where user_id=$1 and organization_id=$2", [TECH, ORG]);
+      await q("update users set email=null where id=$1", [TECH]);
+    }
+  });
+
+  it("permits the configured HR backup to approve at exactly 48 elapsed hours and records who stepped in", async () => {
+    const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, submit: true }).then(managerApproved);
+    const pending = await decideRequisition(client, ORG, by(HR_HEAD, "Anita Verma"), r.id, { decision: "approve", inPlan: false });
+    const deadline = Date.parse(pending.levelEnteredAt!) + 48 * 3600000;
+    const decide = (id:string, decision:string, time:number) => decideRequisition(client, ORG, by(id,"Acting HR"), r.id,
+      {decision,reason:"Reviewed",expectedLevel:"director"},{now:()=>new Date(time)});
+    await assert.rejects(decide(HR_BACKUP,"approve",deadline-1), /Only the Director/);
+    await assert.rejects(decide(HR_BACKUP,"reject",deadline), /Only the Director/);
+    await assert.rejects(decide(MANAGER,"approve",deadline), /person who raised/);
+    await assert.rejects(decide(TECH,"approve",deadline), /Only the Director/);
+    assert.equal((await decide(HR_BACKUP,"approve",deadline)).status,"approved");
+    const { approvals }=await getRequisition(client,ORG,r.id);
+    assert.ok(approvals.some(a=>a.level==="director" && a.byName==="Acting HR" && a.reason?.includes("48 hours")));
+    await assert.rejects(decide(DIRECTOR,"approve",deadline), /nothing to decide/);
+  });
+
   it("send back for change, put on hold, resume, withdraw", async () => {
     const r = await createRequisition(client, ORG, by(MANAGER, "Ravi Kumar"), { ...FORM, roleTitle: "Security Supervisor", submit: true }).then(managerApproved);
     const sentBack = await decideRequisition(client, ORG, by(HR_BACKUP, "Deepa Rao"), r.id, { decision: "send_back", reason: "Add the reporting manager." }, { notify });

@@ -97,7 +97,7 @@ export const PLACEHOLDERS = {
   first_name: "The candidate's first name",
   full_name: "The candidate's full name",
   candidate_name: 'The candidate’s name on the approval request',
-  role: "The role (the position's title)",
+  role: "The position designation and department",
   location: "The role's location",
   company: "Your company's name",
   company_profile: "The link to your company profile (Outreach → Automatic)",
@@ -241,7 +241,12 @@ export function stageNotification(stage: StageDef, whatsappSupported: boolean, r
   return whatsapp || emailTemplateId ? { whatsapp, emailTemplateId } : null;
 }
 
+export const APPLICATION_REMINDER_EMAIL: OutreachTemplate = {
+  id: 'email_application_reminder', name: 'Overdue application reminder to HR', channel: 'email',
+  subject: 'Application overdue', body: '{{full_name}} · {{role}}',
+};
 export const EVENT_TEMPLATES:OutreachTemplate[]=[
+ APPLICATION_REMINDER_EMAIL,
  {id:'wa_prejoining',name:'Pre-joining contact (manual)',channel:'whatsapp',campaign:'hr_candidate_prejoining_v1',params:['first_name','role','joining_date','recruiter_name','recruiter_contact'],body:'Hello {{first_name}}, checking in before you join as {{role}} on {{joining_date}}. Please contact {{recruiter_name}} at {{recruiter_contact}} if you need help.'},
  {id:'email_joining_instructions',name:'Joining instructions (manual)',channel:'email',subject:'Joining instructions for {{role}}',body:'Hello {{first_name}}, please join on {{joining_date}} at {{joining_venue}}. Your contact is {{recruiter_name}}: {{recruiter_contact}}.'},
  {id:'email_screening',name:'Screening questions',channel:'email',subject:'Screening questions for {{role}}',body:'Hello {{first_name}}, please complete the screening questions for {{role}}: {{screening_link}}'},

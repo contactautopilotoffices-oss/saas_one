@@ -1,6 +1,6 @@
 'use client';
 
-import { requisitionProgress } from '@/backend/lib/candidates/requisition-progress';
+import { requisitionProgress, hrDirectorFallback, directorDecisionOverdue } from '@/backend/lib/candidates/requisition-progress';
 import { ApprovalRoutePreview } from './ApprovalRoutePreview';
 
 import LastChanged from '@/frontend/components/candidates/LastChanged';
@@ -112,7 +112,7 @@ export default function RequisitionsView({ orgId, mode, refreshVersion = 0, allo
     const all = state?.requisitions ?? [];
     // Owner 2026-11-24: a department head's requests are the ones waiting on them by name.
     const waitingOnMe = (r: Requisition) => (r.status === 'submitted' || r.status === 'on_hold') && !!access && r.raisedBy !== access.userId && r.currentLevel !== null
-        && ((r.currentLevel === 'hod' || r.currentLevel === 'manager') ? r.currentApproverId === access.userId : access.approverLevels.includes(r.currentLevel));
+        && ((r.currentLevel === 'hod' || r.currentLevel === 'manager') ? r.currentApproverId === access.userId : (access.approverLevels.includes(r.currentLevel) || hrDirectorFallback(r,access.userId,access)));
     const norm = (v: string | null) => (v ?? '').trim().toLowerCase();
     const shown = all
         .filter(r => filter === 'all' ? true : filter === 'mine' ? waitingOnMe(r) : ['draft', 'submitted', 'on_hold', 'sent_back'].includes(r.status))
@@ -457,6 +457,8 @@ function ApprovalProgress({ request, approvals }: { request: Requisition; approv
                 <strong>{step.name}</strong><br />{APPROVAL_LEVEL_LABELS[step.level]} · {step.status}
             </li>)}
         </ol>
+        {request.currentLevel==='director' && request.status==='submitted' && <p className="mt-2 text-sm text-text-secondary">
+            Either configured Director can approve. {directorDecisionOverdue(request.status,request.currentLevel,request.levelEnteredAt) ? 'The HR Head or backup can also approve now.' : 'The HR Head or backup can approve after 48 hours.'}</p>}
         {request.status === 'sent_back' && <p>Returned to {request.raisedByName} for changes.</p>}
         {(stopped || request.status === 'on_hold') && <p>{request.holdReason && request.status === 'on_hold' ? request.holdReason : request.decisionReason}</p>}
     </section>;
@@ -479,6 +481,13 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
     }, [id, orgId, nonce, notify, reportError]);
     const s = state && state.requisition.id === id ? state : null;
     const r = s?.requisition ?? null;
+    useEffect(() => {
+        if (r?.currentLevel !== 'director' || r.status !== 'submitted' || !r.levelEnteredAt || s?.canDecide || !s?.access.approverLevels.includes('hr_head')) return;
+        const remaining = Date.parse(r.levelEnteredAt) + 48 * 3_600_000 - Date.now();
+        if (remaining <= 0) return;
+        const timer = setTimeout(() => setNonce(n => n + 1), remaining + 100);
+        return () => clearTimeout(timer);
+    }, [r,s]);
     const [busy, setBusy] = useState(false);
     const [decision, setDecision] = useState<RequisitionDecision | null>(initialDecision);
     const [reason, setReason] = useState('');
@@ -503,6 +512,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
     // Takes the decision directly when given (Resume sends at once; reading it back from state in the same click would
     // still see the previous render's null and do nothing).
     // Owner 2026-11-24: the HR Head deciding at the department head's level (after 48 h) decides as the HR Head.
+    const lateDirectorApproval = !!(r && s && hrDirectorFallback(r,s.access.userId,s.access));
     const actingLevel = r?.currentLevel === 'hod' && s && r.currentApproverId !== s.access.userId ? 'hr_head' : r?.currentLevel ?? null;
     const decide = (chosen: RequisitionDecision | null = decision) => {
         if (!r || !chosen) return;
@@ -569,7 +579,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                     <ApprovalProgress request={r} approvals={s.approvals} />
                     {s.canDecide && (
                         <section className={`${K_CARD_BASE} border-primary/40 px-4 py-4`} aria-label="Your decision">
-                            <p className="text-sm font-semibold text-text-primary">Your decision as {APPROVAL_LEVEL_LABELS[actingLevel!]}</p>
+                            <p className="text-sm font-semibold text-text-primary">{lateDirectorApproval ? "HR approval after 48 hours" : "Your decision as "+APPROVAL_LEVEL_LABELS[actingLevel!]}</p>
                             <p className="mt-0.5 text-xs text-text-secondary">
                                 {r.currentLevel === 'hod' && actingLevel === 'hr_head' ? 'The department head has not decided in 48 hours, so you can decide in their place. ' : ''}
                                 {r.status === 'on_hold' ? 'This request is on hold. Resume it to decide.' : actingLevel === 'manager' ? 'Your approval passes the request to the next reviewer shown above.' : actingLevel === 'hod' ? 'Your approval passes it to the HR Head.' : actingLevel === 'hr_head' ? 'In plan and within the CTC level, your approval opens the role and the Director is informed. Out of plan, or above the level, it goes to the Director.' : 'Your approval opens the role.'}
@@ -579,7 +589,7 @@ export function RequisitionDrawer({ orgId, id, onClose, onChanged, onEdit, initi
                             ) : (
                                 <>
                                     <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                                        {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).map(([d, label]) => (
+                                        {([['approve', 'Approve'], ['send_back', 'Send back'], ['hold', 'Put on hold'], ['reject', 'Reject']] as const).filter(([d])=>!lateDirectorApproval || d==='approve').map(([d, label]) => (
                                             <button key={d} type="button" onClick={() => setDecision(d)} aria-pressed={decision === d}
                                                 className={`h-10 rounded-lg px-3 text-sm font-semibold ring-1 ring-inset focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${decision === d ? (d === 'reject' ? 'bg-red-50 text-red-800 ring-red-600 dark:bg-red-500/15 dark:text-red-300' : 'bg-primary/10 text-primary-dark ring-primary dark:text-primary-light') : 'bg-surface text-text-primary ring-border hover:bg-surface-elevated'}`}>{label}</button>
                                         ))}

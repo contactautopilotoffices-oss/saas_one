@@ -7,6 +7,7 @@ import { RequisitionDrawer } from '@/frontend/components/recruitment/Requisition
 import HubBars from './HubBars';
 import DashboardScorecards from './DashboardScorecards';
 import HubCandidates from './HubCandidates';
+import { hrDirectorFallback } from '@/backend/lib/candidates/requisition-progress';
 import ApplicationFollowups from './ApplicationFollowups';
 import { INTERVIEW_STATUS_LABELS, OFFER_STATUS_LABELS, STATUS_LABELS, type CandidateRecord, type CandidateListResponse, type RecruitmentDashboard, type RequisitionListResponse } from '@/backend/lib/candidates/types';
 import { api, NO_ACCESS_MESSAGE, qs } from '@/frontend/components/candidates/api';
@@ -172,7 +173,11 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     const work=data?(scope==='mine'?data.myWork??EMPTY_WORK:data.today):EMPTY_WORK;
 
     const waitingOnMe = useMemo(
-        () => (reqs?.requisitions ?? []).filter(r => r.status === 'submitted' && r.raisedBy !== reqs?.access.userId && r.currentLevel !== null && ((r.currentLevel === 'hod' || r.currentLevel === 'manager') ? !!reqs?.access.userId && r.currentApproverId === reqs.access.userId : reqs?.access.approverLevels.includes(r.currentLevel))),
+        () => reqs?.requisitions.filter(r => {
+            if (r.status !== 'submitted' || r.raisedBy === reqs.access.userId || !r.currentLevel) return false;
+            if (r.currentLevel === 'hod' || r.currentLevel === 'manager') return r.currentApproverId === reqs.access.userId;
+            return reqs.access.approverLevels.includes(r.currentLevel) || hrDirectorFallback(r, reqs.access.userId, reqs.access);
+        }) ?? [],
         [reqs],
     );
 

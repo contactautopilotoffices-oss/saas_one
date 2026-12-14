@@ -1,3 +1,4 @@
+import type { MessageEdits } from "./message-edits";
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { loadRecruitmentConfig } from './requisitions';
 import { fillTemplate,whatsappParams,type PlaceholderValues } from './outreach-settings';
@@ -7,7 +8,7 @@ import { CandidateActionError } from './records';
 import type { Actor } from './actions';
 import { parsePhone } from './normalize';
 import type { FlowDeps } from './hiring';
-export async function candidateFlowMessage(client:SupabaseClient,orgId:string,deps:Pick<FlowDeps,'sendEmail'|'sendWhatsApp'>,event:string,candidateId:string,values:PlaceholderValues,attachments?:Parameters<FlowDeps['sendEmail']>[3],actor?:Actor){
+export async function candidateFlowMessage(client:SupabaseClient,orgId:string,deps:Pick<FlowDeps,'sendEmail'|'sendWhatsApp'>,event:string,candidateId:string,values:PlaceholderValues,attachments?:Parameters<FlowDeps['sendEmail']>[3],actor?:Actor,edits?:MessageEdits){
  if(!await canContactCandidate(client,orgId,candidateId))return 0;
  const config=await loadRecruitmentConfig(client,orgId);
  const person=await client.from('candidates').select('full_name,email,phone').eq('organization_id',orgId).eq('id',candidateId).maybeSingle();if(person.error)throw person.error;if(!person.data)return 0;
@@ -16,7 +17,9 @@ export async function candidateFlowMessage(client:SupabaseClient,orgId:string,de
  for(const channel of ['email','whatsapp'] as const){
   if(channel==='email'&&!person.data.email || channel==='whatsapp'&&(!deps.sendWhatsApp||!person.data.phone))continue;
   const t=config.outreach.templates.find(t=>t.id===`${channel==='email'?'email':'wa'}_${event}`&&t.channel===channel);if(!t)continue;
-  const body=fillTemplate(t.body,v),subject=fillTemplate(t.subject??'',v),params=whatsappParams(t,v);
+  const text=channel==='email' && edits?.email ? edits.email : t;
+  const rendered=channel==='whatsapp'?{...v,...edits?.fields}:v;
+  const body=fillTemplate(text.body,rendered),subject=fillTemplate(text.subject??'',rendered),params=whatsappParams(t,rendered);
   const gaps=[...new Set([...body.gaps,...subject.gaps,...(channel==='whatsapp'?params.gaps:[])])];
   if(gaps.length)throw new CandidateActionError(400,`Fill these template details: ${gaps.join(', ')}`);
   plans.push({channel,templateId:t.id,body:body.text,subject:subject.text,campaign:t.campaign,params:params.params});

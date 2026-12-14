@@ -185,6 +185,7 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
     else if(url.includes('/outreach/campaigns?')) body={campaigns:[],mailboxes:[{id:'mailbox',address:'recruitment@example.com'}]};
     else if(url.endsWith('/outreach/campaigns')) {
      applicationSend=route.request().postDataJSON();
+     if(applicationSend.action==='preview')return route.fulfill({json:{values:{role:'Intern - Tech'},whatsappTemplate:{body:'Role: {{role}}',params:['role']},whatsapp:'Role: Intern - Tech',email:null,gaps:[]}});
      body={done:true,campaign:{status:'done',counts:{sent:1,failed:0,unknown:0,skipped:0,queued:0,sending:0}}};
     }
     else if(url.includes('/recruiters?')) body={people:[]};
@@ -504,10 +505,14 @@ test('recruitment navigation, layouts, theme and responsive error states', { tim
      await sendPosition.waitFor();
      assert.equal(await sendPosition.inputValue(),position.id);
      await send.getByRole('checkbox',{name:'WhatsApp',exact:true}).check();
+     await send.getByRole('button',{name:'Preview',exact:true}).click();
+     await send.getByLabel('Designation',{exact:true}).fill('Intern - HR');
+     await send.getByText('Role: Intern - HR',{exact:true}).waitFor();
      await send.getByRole('button',{name:'Send job application',exact:true}).click();
      await send.getByText('1 sent',{exact:false}).waitFor();
      assert.deepEqual(applicationSend.applicationIds,[candidate.id]);
      assert.equal(applicationSend.whatsappTemplateId,'wa_job_opening');
+     assert.equal(applicationSend.edits.fields.role,'Intern - HR');
      await page.keyboard.press('Escape');
      await send.waitFor({state:'hidden'});
      assert.ok(await profile.isVisible(),'Escape closes the send dialog and keeps the profile open');

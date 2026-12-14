@@ -1,3 +1,4 @@
+import { directorDecisionOverdue, hrDirectorFallback } from "./requisition-progress";
 import { APPROVAL_FORM_LABELS, DEFAULT_APPROVAL_FORM, type ApprovalFormKey } from './candidate-approval-types';
 import { CTC_INPUT_LABELS, CTC_REQUIRED_FIELDS, DEFAULT_CTC_FORM, type CtcFieldKey } from './ctc-calculator';
 
@@ -897,7 +898,7 @@ export async function listRequisitions(client: SupabaseClient, orgId: string, vi
   const approverLevels = viewer.approverLevels ?? [];
   if (!viewer.seesAll && !viewer.headOf?.length) {
     const shared = approverLevels.filter(level => level !== "manager");
-    const levels = shared.includes("hr_head") ? [...new Set([...shared, "hod"])] : shared;
+    const levels = shared.includes("hr_head") ? [...new Set([...shared, "hod", "director"])] : shared;
     const review = levels.length ? `,and(status.in.(submitted,on_hold),current_level.in.(${levels.join(",")}))` : "";
     q = q.or(`raised_by.eq.${viewer.userId},current_approver_id.eq.${viewer.userId}${review}`);
   }
@@ -1101,6 +1102,7 @@ async function record(client: SupabaseClient, orgId: string, requisitionId: stri
 async function guardedUpdate(client: SupabaseClient, orgId: string, row: Record<string, unknown>, level: RequisitionLevel | null | undefined, values: Record<string, unknown>, what: string): Promise<void> {
   let q = client.from(TABLE).update(values).eq("organization_id", orgId).eq("id", row.id as string).eq("status", row.status as string);
   if (level !== undefined) q = level === null ? q.is("current_level", null) : q.eq("current_level", level);
+  if (level === "director" && row.level_entered_at) q = q.eq("level_entered_at", iso(row.level_entered_at));
   const { data, error } = await q.select("id");
   if (error) fail(what, error);
   if (!((data as unknown[] | null) ?? []).length) throw new CandidateActionError(409, "This request changed a moment ago, perhaps by someone else. Refresh to see where it stands now.");
@@ -1286,7 +1288,11 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   if (parsed.data.expectedLevel && parsed.data.expectedLevel !== level) throw new CandidateActionError(409, "The approval step changed. Refresh the request.");
   if (!level) throw new CandidateActionError(409, "This request is not waiting at any level.");
   if (row.raised_by === by.id) throw new CandidateActionError(403, "A request cannot be approved by the person who raised it.");
-  if (!approversFor(config, row, level, nowDate).includes(by.id)) {
+  const assigned = approversFor(config, row, level, nowDate).includes(by.id);
+  const directorFallback = !assigned && decision === "approve"
+    && directorDecisionOverdue(row.status, level, isoOrNull(row.level_entered_at), nowDate)
+    && approversAt(config, "hr_head").includes(by.id);
+  if (!assigned && !directorFallback) {
     throw new CandidateActionError(403, level === "hod"
       ? `Only the department head can decide on this request now. The HR Head can decide in their place after ${config.outreach.requisitionTiming.hodDecisionHours} working hours.`
       : `Only the ${APPROVAL_LEVEL_LABELS[level]} (or their backup) can decide on this request now.`);
@@ -1300,7 +1306,7 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
   // The HR Head deciding at the department head's level (after 48 h) decides as the HR Head.
   const steppingIn = level === "hod" && by.id !== row.current_approver_id;
   const acting: RequisitionLevel = steppingIn ? "hr_head" : level;
-  if (!canApproveRequisitionAtLevel(await candidateRoleFacts(by.id, orgId, client), acting)) {
+  if (!canApproveRequisitionAtLevel(await candidateRoleFacts(by.id, orgId, client), directorFallback ? "hr_head" : acting)) {
     throw new CandidateActionError(403, `Your active organisation role cannot approve as ${APPROVAL_LEVEL_LABELS[acting]}. Ask Tech to check your organisation role and HR Configs, or use an authorised approver account.`);
   }
   const noted = (text: string | null) => (steppingIn ? [text, `Decided in place of the department head (no decision in ${config.outreach.requisitionTiming.hodDecisionHours} working hours).`].filter(Boolean).join(" ") : text);
@@ -1364,7 +1370,7 @@ export async function decideRequisition(client: SupabaseClient, orgId: string, b
     }
     return approveFinal(client, orgId, by, row, config, reason, now, deps, level, { inPlan, via, recordAs: "hr_head", note: noted(reason) });
   }
-  return approveFinal(client, orgId, by, row, config, reason, now, deps, level, { via, recordAs: acting, note: reason });
+  return approveFinal(client, orgId, by, row, config, reason, now, deps, level, { via, recordAs: acting, note: directorFallback ? [reason, "Approved by the configured HR approver after 48 hours at the Director step."].filter(Boolean).join(" ") : reason });
 }
 
 /**
@@ -1581,7 +1587,7 @@ export function canDecide(requisition: Requisition, userId: string, access: Pick
   if (requisition.currentLevel === "hod") {
     return (requisition.currentApproverId === userId && access.approverLevels.includes("hod")) || (access.approverLevels.includes("hr_head") && hoursAtLevel(requisition.levelEnteredAt, now, access.holidays) >= (access.hodDecisionHours ?? HOD_DECISION_HOURS));
   }
-  return access.approverLevels.includes(requisition.currentLevel);
+  return access.approverLevels.includes(requisition.currentLevel) || hrDirectorFallback(requisition, userId, access, now);
 }
 
 /** For the reminders job: the requests waiting at a level, with how long they have waited there. */

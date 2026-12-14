@@ -1,3 +1,4 @@
+import { positionDesignation } from "./position-designation";
 /**
  * Candidate outreach on WhatsApp (owner 2026-11-16, mockup board 7; migration 20261116000003).
  *
@@ -220,10 +221,10 @@ export async function previewOutreach(client: SupabaseClient, orgId: string, inp
 
   let positionTitle: string | null = null;
   if (positionId) {
-    const { data, error } = await client.from("candidate_positions").select("id, title").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
+    const { data, error } = await client.from("candidate_positions").select("id, title, designation, department").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
     if (error) fail("check the position", error);
     if (!data) throw new CandidateActionError(400, "That position no longer exists.");
-    positionTitle = (data as { title: string }).title;
+    positionTitle = positionDesignation(data);
   }
   const roleTitle = positionTitle ?? record.role ?? null;
 

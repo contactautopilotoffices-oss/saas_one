@@ -1,3 +1,4 @@
+import { canApproveRequisitionAtLevel, candidateRoleFacts } from "./access";
 /**
  * Requisition alerts, reminders and escalation (owner 2026-11-17; Stage 2 of the Recruitment Module spec: "task plus
  * email and WhatsApp alert to the approver; reminder at 24 h and 48 h; escalation at 72 h").
@@ -234,8 +235,8 @@ async function deliver(client: SupabaseClient, orgId: string, deps: NotifyDeps, 
 }
 
 /** The approver is told a request waits on them (on submission, and when it moves to the Director). */
-async function notifyAwaiting(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, approverId: string, level: RequisitionLevel, kind: "awaiting" | "reminder_24" | "reminder_48"): Promise<void> {
-  const [who, extra] = await Promise.all([people(client, [approverId, r.raisedBy]), deps.matrixRecipients(orgId, kind === "awaiting" ? REQUISITION_EVENT_KEYS.awaiting : REQUISITION_EVENT_KEYS.reminder, { approverId, requesterId: r.raisedBy })]);
+async function notifyAwaiting(client: SupabaseClient, orgId: string, deps: NotifyDeps, r: Requisition, approverId: string, level: RequisitionLevel, kind: "awaiting" | "reminder_24" | "reminder_48", includeMatrix=true): Promise<void> {
+  const [who, extra] = await Promise.all([people(client, [approverId, r.raisedBy]), includeMatrix ? deps.matrixRecipients(orgId, kind === "awaiting" ? REQUISITION_EVENT_KEYS.awaiting : REQUISITION_EVENT_KEYS.reminder, { approverId, requesterId: r.raisedBy }) : {emails:[],users:[]}]);
   const approver = who.get(approverId);
   const link = await deps.decisionLink(orgId, r, approverId, level);
   const reminder = kind !== "awaiting";
@@ -445,8 +446,15 @@ export function requisitionNotifier(client: SupabaseClient, orgId: string, deps:
     // A resume keeps the links (the request returns to the same level and approver).
     if (event.kind === "awaiting" || (event.kind === "decided" && event.decision !== "resumed")) await revokeLinks(deps, event.requisition.id);
     if (event.kind === "awaiting") {
-      await notifyAwaiting(client, orgId, deps, event.requisition, event.approverId, event.level, "awaiting");
-      await inApp(deps, orgId, [event.approverId], `Your decision: hiring request ${event.requisition.roleTitle}`, `${event.requisition.requisitionNo ?? ""} raised by ${event.requisition.raisedByName ?? "a manager"} waits on you as ${APPROVAL_LEVEL_LABELS[event.level]}.`);
+      const recipients = new Set([event.approverId]);
+      if (event.level === "director") {
+        const { director } = await loadHiringRequestConfig(client, orgId);
+        for (const id of [director.userId, director.backupUserId]) {
+          if (id && !recipients.has(id) && id !== event.requisition.raisedBy && canApproveRequisitionAtLevel(await candidateRoleFacts(id,orgId,client),"director")) recipients.add(id);
+        }
+      }
+      await Promise.all([...recipients].map(id => notifyAwaiting(client, orgId, deps, event.requisition, id, event.level, "awaiting", id===event.approverId)));
+      await inApp(deps, orgId, [...recipients], `Your decision: hiring request ${event.requisition.roleTitle}`, `${event.requisition.requisitionNo ?? ""} raised by ${event.requisition.raisedByName ?? "a manager"} waits on you as ${APPROVAL_LEVEL_LABELS[event.level]}.`);
     } else if (event.kind === "raised") await notifyRaised(client, orgId, deps, event.requisition, event.approverId);
     else if (event.kind === "decided") {
       await notifyDecided(client, orgId, deps, event.requisition, event.decision, event.reason, event.byName);

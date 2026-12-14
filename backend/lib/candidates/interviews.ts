@@ -1,3 +1,5 @@
+import { messageEditsSchema } from "./message-edits";
+import { positionDesignation } from "./position-designation";
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 /**
  * Interviews (owner 2026-11-19; HRMS meeting: "FMS meeting integration … generate meeting links directly within the
@@ -101,6 +103,7 @@ export function defaultInterviewDeps(appUrl: string, mailOrgId?: string): Interv
 }
 
 const Input = z.object({
+  edits: messageEditsSchema.optional(),
   applicationId: z.string().regex(UUID, "Pick the candidate."),
   positionId: z.string().regex(UUID, "Pick the position."),
   round: z.string().trim().min(1, "Say which round, e.g. L1.").max(60, "Keep the round under 60 characters."),
@@ -167,12 +170,12 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     .eq("organization_id", orgId).eq("position_id", positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();
   if (memberError || !member) throw new CandidateActionError(409, "Couldn't confirm the candidate's position. Refresh and try again.");
   const workflow=await positionWorkflow(client,orgId,positionId);
-  const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
+  const { data: pos, error: posErr } = await client.from("candidate_positions").select("title, designation, department, interview_rounds").eq("organization_id", orgId).eq("id", positionId).is("deleted_at", null).maybeSingle();
   if (posErr) throw new CandidateActionError(500, "Couldn't load the position. Please try again.");
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
   const rounds=workflow?workflowInterviewRounds(workflow.steps):pos.interview_rounds?.length?pos.interview_rounds:null;
   if (rounds && !rounds.some((round: string) => round.toLowerCase() === input.round.toLowerCase())) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
-  const role = (pos as { title: string }).title;
+  const role = positionDesignation(pos) ?? "the role";
 
   // The interviewers: only people on the Task Manager's list (the meeting's own check is the same).
   const everyone = input.interviewerIds.length ? await deps.people() : [];
@@ -235,18 +238,18 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
     const t = settings.interview.inviteTemplateId ? settings.templates.find((x) => x.id === settings.interview.inviteTemplateId && x.channel === "whatsapp") : undefined;
     const configured = t && pageUrl ? whatsappParams(t, {
       first_name: firstName(record.fullName), full_name: record.fullName, round: input.round, role, company: settings.companyName, interview_time: label,
-      interview_page: pageUrl, location: venue, company_profile: settings.companyProfileUrl || null, guidelines: guidelinesLine(guidelines), recruiter_name: by.name,
+      interview_page: pageUrl, location: venue, company_profile: settings.companyProfileUrl || null, guidelines: guidelinesLine(guidelines), recruiter_name: by.name, ...input.edits?.fields,
     }) : null;
     const message = configured && !configured.gaps.length && t
       ? { campaign: t.campaign ?? "", params: configured.params }
-      : { campaign: campaignFor("interview_invite"), params: [firstName(record.fullName), param(input.round), param(role), param(label), param(where)] };
+      : { campaign: campaignFor("interview_invite"), params: [firstName(record.fullName), param(input.round), param(input.edits?.fields?.role ?? role), param(label), param(where)] };
     deliveries.push(inviteOnWhatsApp(client, orgId, by, deps, { record, positionId, role, interviewId, round: input.round, where, blacklisted, now, ...message }));
   }
   if (input.notify.email) {
     if (blacklisted) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "This person is blacklisted. No message goes to them." });
     else if (!record.email) deliveries.push({ to: "candidate", channel: "email", name: record.fullName, ok: false, note: "No email address on record." });
     else {
-      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,{role,round:input.round,interview_time:label,interview_page:where},[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)]).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
+      deliveries.push(candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_invite',record.candidateId,{role,round:input.round,interview_time:label,interview_page:where},[interviewCalendar(interviewId,new Date(`${input.at}:00+05:30`).toISOString(),`Interview: ${role}`,where)],by,input.edits).then(count=>({to:'candidate' as const,channel:'email' as const,name:record.fullName,ok:count>0,note:count?null:'The email was not sent. Check the template and candidate contact details.'})));
     }
   }
   // Owner 2026-11-24: the hiring manager, the department head and the Director hear of it (not the people on the panel,
@@ -314,7 +317,7 @@ export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: 
     interviewPanelPeople(client, orgId, deps),
     client.from("users").select("email").eq("id", interviewerId).maybeSingle(),
     getRecord(client, orgId, row.application_id),
-    client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle(),
+    client.from("candidate_positions").select("title, designation, department").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle(),
     client.from("candidate_actions").select("remark, meta, created_by_name").eq("organization_id", orgId).eq("candidate_id", row.candidate_id)
       .contains("meta", { kind: "interview", interviewId: id }).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
@@ -343,7 +346,7 @@ export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: 
   }
 
   const who = { to: "interviewer" as const, name: person.name };
-  const role = position.data?.title ?? "the role";
+  const role = positionDesignation(position.data) ?? "the role";
   const label = istLabel(row.at_local);
   const round = row.round ?? "Interview";
   let scorecard: string | undefined;

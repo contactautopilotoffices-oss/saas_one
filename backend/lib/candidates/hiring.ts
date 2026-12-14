@@ -1,3 +1,5 @@
+import { positionDesignation } from "./position-designation";
+import { messageEditsSchema, type MessageEdits } from "./message-edits";
 import { fillTemplate } from "./outreach-settings";
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
@@ -245,7 +247,7 @@ async function loadInterview(client: SupabaseClient, orgId: string, id: unknown)
 async function interviewContext(client: SupabaseClient, orgId: string, row: InterviewRow) {
   const [{ data: person }, { data: pos }] = await Promise.all([
     client.from("candidates").select("full_name, email, blacklisted_at").eq("organization_id", orgId).eq("id", row.candidate_id).maybeSingle(),
-    row.position_id ? client.from("candidate_positions").select("title").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
+    row.position_id ? client.from("candidate_positions").select("title, designation, department").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const people = await emailsOf(client, [...row.interviewer_ids, row.created_by]);
   return {
@@ -255,7 +257,7 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
       name: (person as { full_name?: string } | null)?.full_name ?? "the candidate",
       email: await canContactCandidate(client, orgId, row.candidate_id) ? ((person as { email?: string | null } | null)?.email ?? null) : null,
     },
-    role: (pos as { title?: string } | null)?.title ?? null,
+    role: positionDesignation(pos),
     panel: row.interviewer_ids.map((id) => people.get(id)).filter(Boolean) as { name: string | null; email: string | null }[],
     booker: row.created_by ? people.get(row.created_by) ?? null : null,
   };
@@ -402,7 +404,7 @@ export async function listScorecardInterviews(client: SupabaseClient, orgId: str
       allRows<Record<string, unknown>>((from, to) => client.from(CARDS)
         .select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at")
         .eq("organization_id", orgId).in("interview_id", batch.map(row => row.id)).not("submitted_at", "is", null).order("id").range(from, to)),
-      positionIds.length ? client.from("candidate_positions").select("id, title").eq("organization_id", orgId).in("id", positionIds) : null,
+      positionIds.length ? client.from("candidate_positions").select("id, title, designation, department").eq("organization_id", orgId).in("id", positionIds) : null,
     ]);
     if (positions?.error) fail("load the scorecard positions", positions.error);
     for (const position of positions?.data ?? []) titles.set(position.id, position.title);
@@ -437,10 +439,10 @@ export async function scorecardContext(client: SupabaseClient, token: { entityId
     .eq("organization_id", orgId).eq("id", interview.candidate_id).is("removed_at", null).maybeSingle();
   if (error) fail("load the scorecard candidate", error);
   if (!candidate) return null;
-  const position = interview.position_id ? await client.from("candidate_positions").select("title").eq("organization_id", orgId)
+  const position = interview.position_id ? await client.from("candidate_positions").select("title, designation, department").eq("organization_id", orgId)
     .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : null;
   return {
-    candidate: candidate.full_name as string, role: (position?.data?.title ?? null) as string | null,
+    candidate: candidate.full_name as string, role: positionDesignation(position?.data),
     round: interview.round, when: istText(new Date(interview.at)), panelName: card.panelName,
   };
 }
@@ -632,10 +634,10 @@ async function whatsappReminders(client: SupabaseClient, orgId: string, deps: Fl
     if (!p || p.blacklisted_at || !phone || !await canContactCandidate(client, orgId, row.candidate_id)) continue;
     const { data: stamped } = await client.from(INTERVIEWS).update({ wa_reminded_at: now.toISOString() }).eq("id", row.id).is("wa_reminded_at", null).select("id");
     if (!(stamped ?? []).length) continue;
-    const { data: pos } = row.position_id ? await client.from("candidate_positions").select("title, location").eq("id", row.position_id).maybeSingle() : { data: null };
+    const { data: pos } = row.position_id ? await client.from("candidate_positions").select("title, designation, department, location").eq("id", row.position_id).maybeSingle() : { data: null };
     const guidelines = row.mode === "online" ? settings.interview.guidelinesOnline : settings.interview.guidelinesInPerson;
     const { params, gaps } = whatsappParams(t, {
-      first_name: firstName(p.full_name ?? ""), full_name: p.full_name ?? null, round: row.round, role: (pos as { title?: string } | null)?.title ?? null,
+      first_name: firstName(p.full_name ?? ""), full_name: p.full_name ?? null, round: row.round, role: positionDesignation(pos),
       location: row.mode === "online" ? null : row.venue, company: settings.companyName, company_profile: settings.companyProfileUrl || null,
       interview_time: istText(new Date(row.at)), interview_page: `${deps.appUrl}/interview/${x.public_token}`, guidelines: guidelinesLine(guidelines) || null,
     });
@@ -745,13 +747,13 @@ async function toOffers(client: SupabaseClient, orgId: string, rows: Record<stri
   const ids = rows.map((r) => r.id as string);
   const [people, positions, reqs, events, names] = await Promise.all([
     client.from("candidates").select("id, full_name").in("id", [...new Set(rows.map((r) => r.candidate_id as string))]),
-    client.from("candidate_positions").select("id, title").eq("organization_id", orgId).in("id", [...new Set(rows.map((r) => r.position_id as string).filter(Boolean))]),
+    client.from("candidate_positions").select("id, title, designation, department").eq("organization_id", orgId).in("id", [...new Set(rows.map((r) => r.position_id as string).filter(Boolean))]),
     client.from("recruitment_requisitions").select("id, requisition_no").eq("organization_id", orgId).in("id", [...new Set(rows.map((r) => r.requisition_id as string).filter(Boolean))]),
     client.from(EVENTS).select("offer_id, action, level, reason, by_name, created_at").eq("organization_id", orgId).in("offer_id", ids).order("created_at", { ascending: false }),
     emailsOf(client, rows.map((r) => r.current_approver_id as string | null)),
   ]);
   const nameOf = new Map(((people.data ?? []) as { id: string; full_name: string }[]).map((p) => [p.id, p.full_name]));
-  const titleOf = new Map(((positions.data ?? []) as { id: string; title: string }[]).map((p) => [p.id, p.title]));
+  const titleOf = new Map(((positions.data ?? []) as { id: string; title: string }[]).map((p) => [p.id, positionDesignation(p) ?? p.title]));
   const reqNo = new Map(((reqs.data ?? []) as { id: string; requisition_no: string | null }[]).map((p) => [p.id, p.requisition_no]));
   const eventsOf = new Map<string, Offer["events"]>();
   for (const e of (events.data ?? []) as Record<string, unknown>[]) {
@@ -1120,7 +1122,7 @@ export async function editLetter(client: SupabaseClient, orgId: string, by: Acto
 }
 
 /** Releases the letter to the candidate by email (T10: by a person). Blocked until approved and with no blanks left. */
-export async function releaseOffer(client: SupabaseClient, orgId: string, by: Actor, id: string, deps: FlowDeps, channels?: DeliveryChannels, warnings?: string[]): Promise<Offer> {
+export async function releaseOffer(client: SupabaseClient, orgId: string, by: Actor, id: string, deps: FlowDeps, channels?: DeliveryChannels, warnings?: string[], edits?:MessageEdits): Promise<Offer> {
   const row = await loadOffer(client, orgId, id);
   if ("candidate_approval_id" in row && (!row.candidate_approval_id || !channels)) throw new CandidateActionError(409, "Send the LOI from the candidate profile at Salary Discussion Completed.");
   if (row.status === "pending") throw new CandidateActionError(409, "This offer is still waiting for approval: it cannot be released until every approval is in.");
@@ -1150,7 +1152,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
     const t = config.outreach.templates.find((x) => x.id === config.outreach.offer.loiTemplateId && x.channel === "whatsapp");
     const phoneKey = parsePhone((person as { phone?: string | null } | null)?.phone ?? "").key;
     if (!pageUrl || !deps.sendWhatsApp || !t?.campaign || !phoneKey) return false;
-    const { params, gaps } = whatsappParams(t, { first_name: firstName(offer.candidateName), full_name: offer.candidateName, role: offer.positionTitle, company: config.outreach.companyName, loi_link: pageUrl });
+    const { params, gaps } = whatsappParams(t, { first_name: firstName(offer.candidateName), full_name: offer.candidateName, role: offer.positionTitle, company: config.outreach.companyName, ...edits?.fields, loi_link: pageUrl });
     if (gaps.length) return false;
     let ok = false;
     let why: string | null = null;
@@ -1167,8 +1169,8 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
       if (tokenError) { console.error("[candidates] offer page token not saved", tokenError); token = null; }
     }
     pageUrl = token ? offerPageUrl(token, deps.appUrl || APP_URL) : null;
-    const html = `<div style="font-family:Georgia,serif;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap">${esc(row.letter)}</div>${breakupHtml(offer.breakup, config.outreach.offer)}${pageUrl ? `<p style="margin-top:16px;font-family:system-ui,sans-serif"><a href="${esc(pageUrl)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Accept or decline</a></p>` : ""}`;
-    const subject = `Letter of intent: ${offer.positionTitle ?? "your new role"} at ${config.outreach.companyName || "Autopilot Offices"}`;
+    const html = (channels?.email ? `<p style="white-space:pre-wrap">${esc(edits?.email?.body ?? "Please find your letter of intent and salary annexure below.")}</p>` : "") + `<div style="font-family:Georgia,serif;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap">${esc(row.letter)}</div>${breakupHtml(offer.breakup, config.outreach.offer)}${pageUrl ? `<p style="margin-top:16px;font-family:system-ui,sans-serif"><a href="${esc(pageUrl)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Accept or decline</a></p>` : ""}`;
+    const subject = edits?.email?.subject ?? `Letter of intent: ${offer.positionTitle ?? "your new role"} at ${config.outreach.companyName || "Autopilot Offices"}`;
     if (channels && !pageUrl) throw new CandidateActionError(503, "The candidate’s LOI link could not be created.");
     if (!channels || channels.email) {
       delivered = (await send(deps, [email], subject, html, attachment ? [attachment] : undefined)) > 0;
@@ -1321,7 +1323,7 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
   const [personResult, appResult, positionResult] = await Promise.all([
     client.from("candidates").select("full_name, email, phone").eq("organization_id", orgId).eq("id", candidateId).is("removed_at", null).maybeSingle(),
     row.application_id ? client.from("candidate_records").select("location, current_organization, current_designation").eq("organization_id", orgId).eq("id", row.application_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    row.position_id ? client.from("candidate_positions").select("title, department, location").eq("organization_id", orgId).eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
+    row.position_id ? client.from("candidate_positions").select("title, designation, department, location").eq("organization_id", orgId).eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
   ]);
   const readError = personResult.error ?? appResult.error ?? positionResult.error;
   if (readError) fail("load the onboarding handover", readError);
@@ -1334,7 +1336,7 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
   const q = (pos ?? {}) as { title?: string; department?: string | null; location?: string | null };
   const snapshot = {
     candidate: { name: p.full_name ?? null, email: p.email ?? null, phone: p.phone ?? null, currentLocation: a.location ?? null, currentOrganization: a.current_organization ?? null, currentDesignation: a.current_designation ?? null },
-    role: q.title ?? null, department: q.department ?? null, location: q.location ?? null,
+    role: positionDesignation(q), department: q.department ?? null, location: q.location ?? null,
     ctc: Number(row.proposed_ctc), breakup: (row.breakup as Record<string, number>) ?? {}, joiningDate: iso(row.joining_date)?.slice(0, 10) ?? null,
     letter: (row.letter as string | null) ?? null,
     letterFileName: (row.letter_file_name as string | null) ?? null, approvalRevision: row.approval_revision,
@@ -1679,7 +1681,7 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
 }
 
 export async function joiningMessage(client:SupabaseClient,orgId:string,by:Actor,id:string,body:unknown,deps:FlowDeps){
- const input=z.object({kind:z.enum(['prejoining','joining_instructions']),venue:z.string().trim().max(1000),contact:z.string().trim().min(1).max(200),preview:z.boolean()}).safeParse(body);
+ const input=z.object({kind:z.enum(['prejoining','joining_instructions']),venue:z.string().trim().max(1000),contact:z.string().trim().min(1).max(200),preview:z.boolean(),edits:messageEditsSchema.optional()}).safeParse(body);
  if(!input.success)throw new CandidateActionError(400,'Choose the message, joining location, and recruiter contact.');
  const row=await loadOffer(client,orgId,id);if(row.status!=='accepted')throw new CandidateActionError(409,'Joining messages are for accepted offers.');
  const config=await loadRecruitmentConfig(client,orgId);const offer=(await toOffers(client,orgId,[row]))[0];
@@ -1688,8 +1690,11 @@ export async function joiningMessage(client:SupabaseClient,orgId:string,by:Actor
  if(!template)throw new CandidateActionError(400,'Configure this joining message template first.');
  const values={first_name:offer.candidateName.split(' ')[0],full_name:offer.candidateName,role:offer.positionTitle,joining_date:offer.joiningDate,joining_venue:input.data.venue,recruiter_name:by.name,recruiter_contact:input.data.contact,company:config.outreach.companyName};
  const filled=fillTemplate(template.body,values);if(filled.gaps.length)throw new CandidateActionError(400,`Fill these template details: ${filled.gaps.join(', ')}`);
- if(input.data.preview)return {preview:filled.text};
- const sent=await candidateFlowMessage(client,orgId,deps,event,row.candidate_id as string,values,undefined,by);
+ if(input.data.preview)return {preview:filled.text,editor:{
+   values,whatsappTemplate:template.channel==='whatsapp'?{body:template.body,params:template.params}:null,
+   emailTemplate:template.channel==='email'?{subject:template.subject??'',body:template.body}:null,
+ }};
+ const sent=await candidateFlowMessage(client,orgId,deps,event,row.candidate_id as string,values,undefined,by,input.data.edits);
  if(!sent)throw new CandidateActionError(502,'The joining message was not delivered. Check contact permission and provider settings.');
  return {sent:true};
 }

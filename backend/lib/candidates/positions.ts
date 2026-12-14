@@ -485,7 +485,7 @@ export async function listMemberships(client: SupabaseClient, orgId: string, can
   if (!rows.length) return [];
   const ids = [...new Set(rows.map((r) => r.position_id as string))];
   // A deleted position no longer shows on the person (owner 2026-11-16).
-  const positions = await client.from("candidate_positions").select("id, title, location, status").eq("organization_id", orgId).in("id", ids).is("deleted_at", null);
+  const positions = await client.from("candidate_positions").select("id, title, designation, department, location, status").eq("organization_id", orgId).in("id", ids).is("deleted_at", null);
   if (positions.error) fail("load the positions", positions.error);
   const byId = new Map((positions.data ?? []).map((p) => [p.id as string, p as { id: string; title: string; location: string | null; status: "open" | "closed" }]));
   return rows.flatMap((row) => {
