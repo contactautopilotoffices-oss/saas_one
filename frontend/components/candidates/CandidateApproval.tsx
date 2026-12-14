@@ -1,5 +1,7 @@
 'use client';
 
+import FinalLetterEditor from './FinalLetterEditor';
+
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { AlertTriangle, CalendarClock, ClipboardList, FileCheck2, Handshake, History, MessageSquareText, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import { APPROVAL_FIELDS, APPROVAL_MONEY_FIELDS, APPROVAL_PERCENT_FIELDS, DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalDetails, type ApprovalFormField, type ApprovalPosition } from '@/backend/lib/candidates/candidate-approval-types';
@@ -136,7 +138,7 @@ export default function CandidateApproval({ orgId, record, nonce, activePosition
                 {savedDraft ? <div className="space-y-2">
                     <p className="text-sm font-medium">Salary draft saved · {formatDateTime(savedDraft.savedAt)}</p><SalaryTotals lines={savedDraft.lines} />
                 </div> : packet?.breakup && ctcSnapshot(packet.breakup) && <SalaryTotals lines={packet.breakup} />}
-                {p.offerLetter && (p.stage === 'offer' || p.offerLetter.fileName) && <OfferLetterUpload orgId={orgId} letter={p.offerLetter} record={record} role={p.title}
+                {p.offerLetter && (p.stage === 'offer' || p.offerLetter.fileName || p.offerLetter.generatedRevision) && <OfferLetterUpload key={JSON.stringify([p.offerLetter.offerId,p.offerLetter.generatedRevision,p.offerLetter.uploadedRevision])} orgId={orgId} letter={p.offerLetter} record={record} role={p.title}
                     canUpload={p.stage === 'offer' && p.loi?.status === 'accepted'} onUploaded={() => setVersion(n => n + 1)} />}
                 {!!p.responses?.length && <details className="rounded-xl border border-border-subtle px-3 py-2.5 text-sm"><summary className="cursor-pointer font-semibold"><History className="mr-2 inline size-4 align-text-bottom text-primary" aria-hidden />Response history</summary>
                     <ul className="ml-2 mt-3 space-y-3 border-l border-indigo-200 pl-3 dark:border-indigo-400/30">{p.responses.map(reply => <li key={reply.id}>
@@ -188,6 +190,12 @@ function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded 
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [compose, setCompose] = useState(false);
+    const [editing, setEditing] = useState(false);
+    const [choice,setChoice] = useState<''|'uploaded'|'generated'>('');
+    const both = !!letter.fileName && !!letter.generatedRevision;
+    const source = both ? choice : letter.generatedRevision ? 'generated' : 'uploaded';
+    const attachment = source === 'generated' ? 'Generated offer letter.pdf' : letter.fileName;
+    const generatedUrl = '/api/candidates/generated-offer' + qs({orgId,offer:letter.offerId,pdf:1});
     const [subject, setSubject] = useState('');
     const [message, setMessage] = useState('');
     const [sending, setSending] = useState(false);
@@ -211,7 +219,7 @@ function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded 
         event.preventDefault();
         if (sending || !record.email) return;
         setSending(true); setError('');
-        const result = await api(path, { method: 'PATCH', json: { orgId, action: 'email_offer_letter', email: record.email, subject, message } });
+        const result = await api(path, { method: 'PATCH', json: { orgId, action: 'email_offer_letter', email: record.email, subject, message, source, revision:(source==='generated'?letter.generatedRevision:letter.uploadedRevision) ?? undefined } });
         setSending(false);
         if (result.ok) { setCompose(false); notify('Offer letter emailed.', 'success'); }
         else setError(result.error);
@@ -220,6 +228,10 @@ function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded 
     return <section aria-label="Offer letter" className="space-y-2 rounded-xl border border-border p-3 text-sm">
         <h5 className="font-semibold">Offer letter</h5>
         {letter.fileName && <a href={path} className="break-all font-medium text-primary underline">Download {letter.fileName}</a>}
+        {letter.generatedRevision && <a href={generatedUrl} target="_blank" rel="noreferrer" className="block text-primary underline">Preview generated offer letter PDF</a>}
+        {canUpload && !compose && (editing ? <FinalLetterEditor orgId={orgId} offer={letter.offerId} onClose={()=>setEditing(false)}
+            onSaved={()=>{setEditing(false); onUploaded(); notify('Generated offer letter saved','success');}}/>
+            : <button type="button" className={BTN_SECONDARY} disabled={busy || sending || letter.emailState==='pending'} onClick={()=>setEditing(true)}>{letter.generatedRevision?'Edit generated offer letter':'Generate offer letter'}</button>)}
         {canUpload && <form onSubmit={upload} className="flex flex-wrap items-end gap-2">
             <label className="min-w-0"><span className={LABEL}>Offer letter PDF (up to 4 MB)</span>
                 <input className="block max-w-full text-sm" name="file" type="file" accept="application/pdf,.pdf" required disabled={busy || sending || letter.emailState === 'pending'} />
@@ -228,15 +240,18 @@ function OfferLetterUpload({ orgId, letter, record, role, canUpload, onUploaded 
         </form>}
         {letter.emailedAt && <p role="status">Emailed {formatDateTime(letter.emailedAt)}</p>}
         {(letter.emailState === 'pending' || letter.emailState === 'unknown') && <p role="status">Email delivery {letter.emailState === 'pending' ? 'pending' : 'unconfirmed'}. Check the sent mailbox before sending another copy.</p>}
-        {canUpload && letter.fileName && !letter.emailState && (record.email ? compose ? (
+        {canUpload && both && !letter.emailState && <label className="block"><span className={LABEL}>PDF to email</span>
+            <select aria-label="PDF to email" className={INPUT} value={choice} disabled={compose||sending} onChange={e=>setChoice(e.target.value as typeof choice)}>
+            <option value="">Choose an attachment</option><option value="uploaded">Uploaded · {letter.fileName}</option><option value="generated">Generated offer letter</option></select></label>}
+        {canUpload && !editing && (letter.fileName || letter.generatedRevision) && !letter.emailState && (record.email ? compose ? (
             <form aria-label="Email offer letter" onSubmit={emailOffer} className="space-y-3">
-                <p>To <strong>{record.email}</strong> · Attaching {letter.fileName}</p>
+                <p>To <strong>{record.email}</strong> · Attaching {attachment}</p>
                 <label className="block"><span className={LABEL}>Subject</span><input required maxLength={200} value={subject} className={INPUT} onChange={e => setSubject(e.target.value)} disabled={sending} /></label>
                 <label className="block"><span className={LABEL}>Message</span><textarea required maxLength={8000} rows={6} value={message} className={INPUT} onChange={e => setMessage(e.target.value)} disabled={sending} /></label>
                 <div className="flex gap-2"><button type="button" className={BTN_GHOST} disabled={sending} onClick={() => setCompose(false)}>Cancel</button>
                     <button type="submit" className={BTN_PRIMARY} disabled={sending || busy}>{sending ? 'Sending…' : 'Send email'}</button></div>
             </form>
-        ) : <button type="button" className={BTN_PRIMARY} disabled={busy} onClick={openEmail}>Send offer letter</button> : <p>Add the candidate’s email address before sending.</p>)}
+        ) : <button type="button" className={BTN_PRIMARY} disabled={busy || !source} onClick={openEmail}>Send offer letter</button> : <p>Add the candidate’s email address before sending.</p>)}
         {error && <p role="alert" className="text-error">{error}</p>}
     </section>;
 }

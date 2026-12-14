@@ -64,7 +64,7 @@ export interface ApprovalPosition {
     revision?: { reviewerId: string; details: ApprovalDetails } }[];
   defaults: Partial<ApprovalDetails>;
   loi: { status: OfferStatus; reason: string | null } | null;
-  offerLetter: { offerId: string; fileName: string | null; emailState: 'pending' | 'sent' | 'unknown' | null; emailedAt: string | null } | null;
+  offerLetter: { generatedRevision?: string | null; uploadedRevision?: string | null; offerId: string; fileName: string | null; emailState: 'pending' | 'sent' | 'unknown' | null; emailedAt: string | null } | null;
 }
 
 export const salaryHike = (previous: string, proposed: string) => Number(previous) > 0 && Number(proposed) > 0

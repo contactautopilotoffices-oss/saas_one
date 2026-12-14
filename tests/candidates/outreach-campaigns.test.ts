@@ -12,7 +12,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { listActions, setBlacklist } from "../../backend/lib/candidates/actions";
-import { filterRecords, getFullRecord, parseFilters, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
+import { filterOptions, filterRecords, topOptions, getFullRecord, parseFilters, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
 import { APPLICATION_SOURCE, personalLink, openLink, publicForm, submitApplication, listApplications, FormError, recordFieldsFrom } from "../../backend/lib/candidates/applications";
 import {
   cancelCampaign, campaignSends, createAutoCampaign, createCampaign, getCampaign, previewCampaign, processCampaign, type CampaignSenders,
@@ -352,6 +352,18 @@ describe("job application form and outreach", () => {
         union all select $1::uuid, md5('bulk-match-1')::uuid, 'MEP, HVAC', 'new'`, [ORG]);
       await db.exec("commit");
     } catch (error) { await db.exec("rollback"); throw error; }
+    // These 600 uploads predate the search migration. Their application role is different.
+    await db.query(`insert into candidate_resume_files
+      (organization_id, candidate_id, sha256, file_name, file_type, file_size, storage_path, status, sourced_role)
+      select $1, md5('bulk-match-' || n)::uuid, repeat(md5(n::text), 2), 'resume.pdf', 'pdf', 1, 'fixtures/' || n,
+        'ready', 'BMS Operator' from generate_series(1, 600) n`, [ORG]);
+    await db.exec(readFileSync("supabase/migrations/20261214000003_resume_designation_search.sql", "utf8"));
+    assert.ok((await topOptions(client, ORG, "resumeSourcedRole")).some(option => option.text === "BMS Operator"));
+    const suggested = await filterOptions(client, ORG, "resumeSourcedRole", "bms");
+    assert.equal(Number(suggested[0].count), 600);
+    const sourced = await filterRecords(client, ORG, parseFilters({ resumeSourcedRole: suggested[0].text }), 30, 20, undefined, true);
+    assert.equal(sourced.total, 600);
+    assert.equal(sourced.records.length, 20);
     const filters = parseFilters({ roles: ["MEP, HVAC"], keywords: [{ text: "HVAC", required: true, alts: ["VRF"] }], sort: "name" });
     const stats: string[] = [];
     const traced = { ...client, rpc: async (name: string, args: Record<string, unknown>) => {

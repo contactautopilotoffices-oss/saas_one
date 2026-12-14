@@ -25,6 +25,8 @@ test('Search retries loading, sends to all matches, and audits selected exports'
     if (searchReads === 1) return route.fulfill({status:503,json:{error:'Search temporarily unavailable'}});
     return route.fulfill({json:{records:[record],total:43,blankCount:0,page:1,pageSize:20,resumeFields:true}});
    }
+   if(url.pathname.endsWith('/options') && url.searchParams.get('field')==='resumeSourcedRole')
+    return route.fulfill({json:{options:[{text:'BMS Operator',kind:'Designation',count:43}]}});
    if(url.pathname.endsWith('/positions')) { positionReads++;return route.fulfill({json:{positions:[{id:'position-1',title:'Engineer',location:'Bengaluru'}]}}); }
    if(url.pathname.endsWith('/outreach/settings')) return route.fulfill({json:{settings:{templates:[{id:'wa_job_opening',channel:'whatsapp'}]}}});
    if(url.pathname.endsWith('/outreach/campaigns')) return route.fulfill({json:route.request().method()==='GET'?{mailboxes:[]}:
@@ -37,6 +39,11 @@ test('Search retries loading, sends to all matches, and audits selected exports'
   await page.getByRole('button',{name:'Retry search'}).click();
   const all=page.getByRole('button',{name:'Message all 43 matches'});
   await all.waitFor();assert.equal(positionReads,0,'closed position picker makes no request');
+  await page.getByText('Start from a role or a saved search').click();
+  await page.getByLabel('Designation / role sourced for',{exact:true}).click();
+  const filtered=page.waitForRequest(req=>new URL(req.url()).pathname.endsWith('/filter') && req.postDataJSON()?.filters?.resumeSourcedRole==='BMS Operator');
+  await page.getByRole('button',{name:/BMS Operator/}).click();
+  await filtered;
   await all.click();
   const dialog=page.getByRole('dialog',{name:'Send a message to 43 candidates'});
   await dialog.getByRole('combobox').selectOption('position-1');

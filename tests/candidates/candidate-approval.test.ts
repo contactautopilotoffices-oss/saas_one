@@ -30,7 +30,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await db.exec(readFileSync('supabase/migrations/20261201000005_recruitment_offer_letter_email.sql', 'utf8'));
     await db.exec(readFileSync('supabase/migrations/20261202000001_recruitment_approval_test_reviews.sql', 'utf8'));
     await db.exec('create table if not exists task_assignments (id uuid primary key)');
-    for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates']) {
+    for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates','20261214000004_generated_offer_letters']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
     const stages = (await db.query<{ key: string }>('select key from recruitment_stages where organization_id=$1 order by sort_order', [org])).rows;
@@ -254,7 +254,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     } finally { await db.exec('rollback'); }
     await respondOnPage(client, loiToken, { response: 'accepted' }, deps);
     assert.equal((await overview()).stageName, 'Offer Letter');
-    assert.deepEqual((await overview()).offerLetter, { offerId: offer.id, fileName: null, emailState: null, emailedAt: null });
+    assert.deepEqual((await overview()).offerLetter, { offerId: offer.id, fileName: null, generatedRevision: null, uploadedRevision: null, emailState: null, emailedAt: null });
     const mail = { email: 'candidate@example.test', subject: 'Your Engineer offer letter', message: 'Please review the attached offer letter.' };
     await assert.rejects(sendFinalOfferEmail(client, org, hr, offer.id, mail, deps), /Upload the offer letter PDF/);
     await attachOfferPdf(client, org, hr, offer.id, 'Offer Letter.pdf', pdf, true);
@@ -276,6 +276,16 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.equal((await overview()).offerLetter?.emailState, 'sent');
     assert.ok((await overview()).offerLetter?.emailedAt);
     await assert.rejects(sendFinalOfferEmail(client, org, hr, offer.id, mail, deps), /already been emailed/);
+
+    const generated = Buffer.from('%PDF-1.7 generated and reviewed');
+    const revision = randomUUID();
+    await db.query("update recruitment_offers set generated_offer_pdf=$2, generated_offer_revision=$3 where id=$1", [offer.id, generated.toString('base64'), revision]);
+    await assert.rejects(sendFinalOfferEmail(client, org, hr, offer.id, mail, deps), /Choose the uploaded or generated/);
+    await assert.rejects(sendFinalOfferEmail(client, org, hr, offer.id, {...mail, source:'generated',revision:randomUUID()}, deps), /PDF changed/);
+    assert.deepEqual((await staffOfferPdf(client, org, offer.id, true))?.content, pdf);
+    await sendFinalOfferEmail(client, org, hr, offer.id, {...mail,source:'generated',revision}, deps);
+    assert.deepEqual(email.at(-1)?.files?.[0]?.content, generated);
+    assert.doesNotMatch(email.at(-1)!.html, /<h2>Salary annexure/);
 
     const alternatePosition = await createPosition(client, org, hr, { title: 'Test Engineer' });
     await addMembers(client, org, hr, alternatePosition.id, [record.id]);

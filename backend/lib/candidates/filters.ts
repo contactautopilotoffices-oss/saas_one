@@ -100,6 +100,7 @@ export function allKeywordTerms(keywords: KeywordToken[]): string[] {
 }
 
 export interface SearchFilters {
+  resumeSourcedRole?: string;
   roles?: string[]; designations?: string[]; sources?: string[]; statuses?: RecordStatus[];
   contactedAfter?: string | null; contactedBefore?: string | null; appliedPositionId?: string | null;
   includeIncomplete?: boolean; salaryType?: "inhand" | "ctc";
@@ -172,6 +173,7 @@ export const EMPTY_FILTERS: SearchFilters = {
   salaryMin: null,
   salaryMax: null,
   includeNoSalary: false,
+  resumeSourcedRole: "",
   role: "",
   company: "",
   designation: "",
@@ -281,6 +283,7 @@ export interface FilterChip {
 export function filterChips(f: SearchFilters): FilterChip[] {
   const chips: FilterChip[] = [];
   const add = (id: string, label: string, clear: Partial<SearchFilters>) => chips.push({ id, label, clear });
+  if (f.resumeSourcedRole?.trim()) add("resumeSourcedRole", `Resume sourced for: ${f.resumeSourcedRole.trim()}`, { resumeSourcedRole: "" });
   if (f.roles?.length) add("roles", `Roles: ${f.roles.join(' / ')}`, {roles:[]});
   if (f.designations?.length) add("designations", `Designations: ${f.designations.join(' / ')}`, {designations:[]});
   if (f.sources?.length) add("sources", `Sources: ${f.sources.join(' / ')}`, {sources:[]});
@@ -511,7 +514,7 @@ export interface FilterResponse {
   resumeFields: boolean;
 }
 
-export type OptionField = "source" | "keyword" | "location" | "role" | "company" | "designation" | "industry" | "institute";
+export type OptionField = "resumeSourcedRole" | "source" | "keyword" | "location" | "role" | "company" | "designation" | "industry" | "institute";
 
 /** GET /api/candidates/options: what the dropdown offers while HR types, from the organisation's own records. */
 export interface OptionItem {

@@ -36,9 +36,11 @@ export function useFCM() {
             if (document.visibilityState === 'visible') void sync();
         };
         void sync();
+        document.addEventListener('notification-permission-granted', sync);
         document.addEventListener('visibilitychange', onVisible);
         return () => {
             current = false;
+            document.removeEventListener('notification-permission-granted', sync);
             document.removeEventListener('visibilitychange', onVisible);
         };
     }, [userId]);

@@ -118,7 +118,7 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
     client.from(TABLE).select(columns).eq('organization_id', orgId).in('member_id', memberships.map(row => row.member.id)).order('created_at', { ascending: false }).order('id', { ascending: false }),
     client.from('recruitment_requisitions').select(reqColumns).eq('organization_id', orgId).in('position_id', ids)
       .eq('status', 'approved').is('deleted_at', null).order('created_at', { ascending: false }),
-    client.from('recruitment_offers').select('id,position_id,status,response_reason,candidate_approval_id,final_offer_file_name,final_offer_email_state,final_offer_emailed_at').eq('organization_id', orgId).eq('candidate_id', candidateId)
+    client.from('recruitment_offers').select('id,position_id,status,response_reason,candidate_approval_id,final_offer_file_name,generated_offer_revision,uploaded_offer_revision,final_offer_email_state,final_offer_emailed_at').eq('organization_id', orgId).eq('candidate_id', candidateId)
       .in('position_id', ids).order('created_at', { ascending: false }),
     loadStages(client, orgId),
     client.from(TEST_TABLE).select('id, member_id, reviewer_id, reviewer_name, state, review_reason, details').eq('organization_id', orgId)
@@ -157,8 +157,8 @@ export async function candidateApprovalOverview(client: SupabaseClient, orgId: s
         positionType: requisition?.request_type === 'replacement' ? 'Replacement' : requisition?.request_type === 'new' ? 'New Position' : '',
         proposedCtc: String(selection?.meta.proposedCtc ?? '') },
       loi: loi ? { status: loi.status, reason: loi.response_reason } : null,
-      offerLetter: loi?.candidate_approval_id && (loi.status === 'accepted' || loi.final_offer_file_name)
-        ? { offerId: loi.id, fileName: loi.final_offer_file_name, emailState: loi.final_offer_email_state, emailedAt: loi.final_offer_emailed_at } : null,
+      offerLetter: loi?.candidate_approval_id && (loi.status === 'accepted' || loi.final_offer_file_name || loi.generated_offer_revision)
+        ? { offerId: loi.id, fileName: loi.final_offer_file_name, generatedRevision: loi.generated_offer_revision, uploadedRevision: loi.uploaded_offer_revision, emailState: loi.final_offer_email_state, emailedAt: loi.final_offer_emailed_at } : null,
     };
   }));
 }

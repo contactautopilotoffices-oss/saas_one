@@ -1070,6 +1070,7 @@ export async function staffOfferPdf(client: SupabaseClient, orgId: string, id: s
 }
 
 const FinalOfferEmailInput = z.object({
+  source: z.enum(["generated", "uploaded"]).optional(), revision: z.string().uuid().optional(),
   email: z.email().trim(), subject: z.string().trim().min(1).max(200).refine(v => !/[\r\n]/.test(v), 'Use a single-line subject.'),
   message: z.string().trim().min(1).max(8000),
 });
@@ -1081,10 +1082,10 @@ export async function sendFinalOfferEmail(client: SupabaseClient, orgId: string,
   const row = await loadOffer(client, orgId, id);
   const breakup = row.breakup as Record<string, number> | null;
   const annexure = breakup && ctcSnapshot(breakup) ? breakupHtml(breakup, CTC_ROWS) : '';
-  const claim = await client.rpc('recruitment_claim_final_offer_email', { p_org: orgId, p_offer: id, p_email: email });
+  const claim = await client.rpc('recruitment_claim_final_offer_email', { p_org: orgId, p_offer: id, p_email: email, ...(parsed.data.source && { p_source: parsed.data.source, p_revision: parsed.data.revision ?? null }) });
   if (claim.error) fail('prepare the offer letter email', claim.error);
-  const letter = claim.data as { candidateId: string; applicationId: string | null; positionId: string; fileName: string; pdf: string };
-  const html = `<div style="white-space:pre-wrap">${esc(message)}</div>${annexure && `<h2>Salary annexure</h2>${annexure}`}`;
+  const letter = claim.data as { candidateId: string; applicationId: string | null; positionId: string; fileName: string; pdf: string; source?: string; revision?: string };
+  const html = `<div style="white-space:pre-wrap">${esc(message)}</div>${(letter.source === "generated" ? "" : annexure) && `<h2>Salary annexure</h2>${annexure}`}`;
   try {
     await deps.sendEmail(email, subject, html, [{ filename: letter.fileName, content: Buffer.from(letter.pdf, 'base64'), contentType: 'application/pdf' }]);
   } catch (error) {
@@ -1100,7 +1101,7 @@ export async function sendFinalOfferEmail(client: SupabaseClient, orgId: string,
   if (saved.error || !saved.data) throw new CandidateActionError(503, 'Delivery succeeded, but its status could not be saved. Check the sent mailbox before trying again.');
   await logMessage(client, orgId, { candidateId: letter.candidateId, kind: 'final_offer_letter', channel: 'email', recipient: email, subject, content: message, senderId: by.id, by: by.name, ok: true });
   await recordAction(client, orgId, by, { candidateId: letter.candidateId, applicationId: letter.applicationId, positionId: letter.positionId,
-    action: 'remark', toValue: 'Offer letter emailed', meta: { kind: 'final_offer_letter_emailed', offerId: id } })
+    action: 'remark', toValue: 'Offer letter emailed', meta: { kind: 'final_offer_letter_emailed', offerId: id, attachment: letter.fileName, source: letter.source, revision: letter.revision } })
     .catch(() => console.error('[candidates] Could not add the offer letter email to activity', id));
   return { sentAt };
 }

@@ -44,11 +44,7 @@ export const requestForToken = async (): Promise<string | null> => {
     if (!messaging || typeof window === 'undefined') return null;
 
     try {
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') {
-            console.warn('[FCM] Notification permission not granted.');
-            return null;
-        }
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return null;
 
         // Always register — browser deduplicates if already registered
         await navigator.serviceWorker.register('/firebase-messaging-sw.js', {

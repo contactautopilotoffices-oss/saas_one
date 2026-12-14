@@ -47,10 +47,11 @@ const nextConfig: NextConfig = {
    * Next's file tracing cannot see the bin folder and leaves it out of the deployment.
    * The route then fails on Vercel with: The input directory ".../bin" does not exist.
    *
-   * Listed only for the two routes that print a PDF, because the folder is 66 MB and
+   * Listed only for the routes that print a PDF, because the folder is 66 MB and
    * must not be copied into every function.
    */
   outputFileTracingIncludes: {
+    '/api/candidates/generated-offer': ['./node_modules/@sparticuz/chromium/bin/**/*', './backend/lib/candidates/offer-art/*.png'],
     '/api/reports/task-manager-usage/pdf': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/cron/task-manager-report': ['./node_modules/@sparticuz/chromium/bin/**/*'],
   },

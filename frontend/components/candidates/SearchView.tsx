@@ -12,6 +12,7 @@ import { downloadCsv,recordsToCsv } from './export-csv';
 import { api, type ApiResult } from './api';
 import BulkOutreachDialog, { type OutreachSelection } from './BulkOutreachDialog';
 import type { PanelToggleVariant } from '@/frontend/components/ui/PanelToggle';
+import { OptionInput } from './FieldPickers';
 import FilterRail, { FilterStrip } from './FilterRail';
 import { formatCount } from './format';
 import KeywordBar from './KeywordBar';
@@ -457,6 +458,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                     </summary>
                     {startingPointsOpen && <div className="mt-3 space-y-3">
                         <SearchFor orgId={orgId} dataVersion={dataVersion} onPosition={applyPosition} />
+                        <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <label htmlFor="search-resume-role" className="font-medium text-text-secondary">Designation / role sourced for</label>
+                            <OptionInput id="search-resume-role" orgId={orgId} field="resumeSourcedRole" value={filters.resumeSourcedRole ?? ''}
+                                onChange={resumeSourcedRole => update({ resumeSourcedRole })} placeholder="Search uploaded resume designations" />
+                        </div>
                         <Suspense fallback={<Spinner />}><SavedSearches orgId={orgId} filters={filters} onLoad={f => { update(f); }} /></Suspense>
                     </div>}
                 </details>
