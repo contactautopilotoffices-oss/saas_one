@@ -1,5 +1,6 @@
 'use client';
 
+import ScorecardChannels from '../../candidates/ScorecardChannels';
 import DashboardScorecards from './DashboardScorecards';
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, Clock3, MapPin, RefreshCw, Users, Video } from 'lucide-react';
@@ -85,7 +86,7 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
     const [nonce, setNonce] = useState(0);
     const [picked, setPicked] = useState<string | null>(null);
     const [updating, setUpdating] = useState(false);
-    const [scorecardChannel, setScorecardChannel] = useState('email');
+    const [scorecardChannels, setScorecardChannels] = useState<('email' | 'whatsapp')[]>(['email']);
     const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
     const { from, to } = rangeOf(view, anchor);
     const today = dayStart(now);
@@ -178,7 +179,7 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
         if (!sel || updating || (status === 'cancelled' && !window.confirm('Cancel this interview and notify the candidate and panel?'))) return;
         setUpdating(true);
         setNotice(null);
-        const res = await updateInterview(orgId, sel.id, status === 'done' ? { status, scorecardChannel } : { status });
+        const res = await updateInterview(orgId, sel.id, status === 'done' ? { status, scorecardChannels } : { status });
         if (res.ok) {
             const warning = res.data.scorecardWarning;
             const delivery = status === 'done' && res.data.told ? ` ${res.data.told} scorecard link${res.data.told === 1 ? '' : 's'} sent.` : '';
@@ -438,10 +439,8 @@ export default function HubInterviews({ orgId, data, scope='team', onOpen, onInt
                             <div className="mt-4 flex flex-wrap gap-2.5">
                                 {sel.status === 'scheduled' && sel.joinPath && <a href={sel.joinPath} target="_blank" rel="noopener noreferrer" className={BTN}>Join the call</a>}
                                 {sel.status === 'scheduled' && sel.canManage && <>
-                                    <select aria-label="Scorecard delivery" disabled={updating} value={scorecardChannel} onChange={e => setScorecardChannel(e.target.value)} className={BTN}>
-                                        <option value="email">Scorecard by email</option><option value="whatsapp">Scorecard by WhatsApp</option>
-                                    </select>
-                                    <button type="button" disabled={updating} onClick={() => void changeStatus('done')} className={BTN}>Mark done</button>
+                                    <ScorecardChannels selected={scorecardChannels} onChange={setScorecardChannels} disabled={updating} />
+                                    <button type="button" disabled={updating || !scorecardChannels.length} onClick={() => void changeStatus('done')} className={BTN}>Mark done</button>
                                     <button type="button" disabled={updating} onClick={() => void changeStatus('cancelled')} className={`${BTN} text-error`}>Cancel interview</button>
                                 </>}
                                 {sel.applicationId && <button type="button" onClick={() => onInterview(sel.applicationId!)} className={BTN}>Open interviews & scorecards</button>}

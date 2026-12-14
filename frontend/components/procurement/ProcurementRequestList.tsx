@@ -5,7 +5,7 @@ import {
     Clock, CheckCircle2, XCircle, ChevronRight, 
     ShoppingBag, User, Building2, Wallet, 
     ArrowRight, Loader2, Package, Eye, ChevronDown, Trash2,
-    Plus, FileText, Truck, ClipboardList, Pencil, UserCheck
+    Plus, FileText, Truck, ClipboardList, Pencil, UserCheck, Search, X
 } from 'lucide-react';
 import { formatDistanceToNow, format } from 'date-fns';
 import ConfirmModal from '../ui/ConfirmModal';
@@ -112,11 +112,59 @@ export default function ProcurementRequestList({
     
     // Internal state for uncontrolled mode
     const [internalFloorFilter, setInternalFloorFilter] = useState('all');
+    const [statusFilter, setStatusFilter] = useState<string>('all');
+    const [searchQuery, setSearchQuery] = useState('');
     
     // Use either prop or internal state
     const requests = propRequests !== undefined ? propRequests : internalRequests;
     const floorFilter = propFloorFilter !== undefined ? propFloorFilter : internalFloorFilter;
     const setFloorFilter = propSetFloorFilter !== undefined ? propSetFloorFilter : setInternalFloorFilter;
+
+    const isAssignedToMe = (req: ProcurementRequest) => {
+        if (!user?.id) return false;
+        return (
+            req.target_approver_id === user.id ||
+            (Array.isArray(req.target_approver_ids) && req.target_approver_ids.includes(user.id)) ||
+            req.assignee_uid === user.id
+        );
+    };
+
+    const statusCounts = useMemo(() => {
+        const counts: Record<string, number> = { all: requests.length, my_approvals: 0 };
+        for (const r of requests) {
+            counts[r.status] = (counts[r.status] || 0) + 1;
+            if (r.status === 'pending_approval' && isAssignedToMe(r)) {
+                counts.my_approvals += 1;
+            }
+        }
+        return counts;
+    }, [requests, user?.id]);
+
+    const filteredRequests = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        return requests.filter((req) => {
+            if (statusFilter === 'my_approvals') {
+                if (!(req.status === 'pending_approval' && isAssignedToMe(req))) return false;
+            } else if (statusFilter !== 'all') {
+                if (req.status !== statusFilter) return false;
+            }
+            if (q) {
+                const hay = [
+                    req.ticket?.ticket_number,
+                    req.ticket?.title,
+                    req.requester?.full_name,
+                    req.vendor_name,
+                    req.service_description,
+                    ...(req.items || []).map((it) => it.name),
+                ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+    }, [requests, statusFilter, searchQuery, user?.id]);
 
     const detailsContentRef = useRef<HTMLDivElement>(null);
 
@@ -557,28 +605,107 @@ export default function ProcurementRequestList({
                 isLoading={isDeleting}
             />
 
-            <div className="lg:col-span-3 flex items-center justify-between bg-white p-4 rounded-3xl border border-slate-200 shadow-sm mb-2">
-                <div className="flex items-center gap-4">
-                    <h3 className="text-lg font-black text-slate-900">Material Requests</h3>
-                    <div className="flex items-center gap-2">
-                        <Building2 className="w-4 h-4 text-slate-400" />
-                        <select 
-                            value={floorFilter}
-                            onChange={(e) => setFloorFilter(e.target.value)}
-                            className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-600 focus:outline-none focus:ring-2 focus:ring-primary/20 transition-all"
-                        >
-                            <option value="all">All Floors</option>
-                            {hasUnspecified && <option value="unspecified">Unspecified</option>}
-                            {allFloors.map(f => (
-                                <option key={`floor-${f}`} value={String(f)}>
-                                    {f === 0 ? 'Ground Floor' : f === -1 ? 'Basement 1' : f === -2 ? 'Basement 2' : `Floor ${f}`}
-                                </option>
-                            ))}
-                        </select>
+            <div className="lg:col-span-3 bg-white p-4 rounded-2xl border border-slate-200 shadow-sm space-y-3">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                        <h3 className="text-base font-black text-slate-900">Material Requests</h3>
+                        <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold">
+                            {filteredRequests.length}{filteredRequests.length !== requests.length ? ` of ${requests.length}` : ''}
+                        </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative flex-1 sm:w-64">
+                            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={(e) => setSearchQuery(e.target.value)}
+                                placeholder="Search ticket #, title, item, vendor..."
+                                className="w-full h-9 pl-8 pr-7 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                            />
+                            {searchQuery && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchQuery('')}
+                                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                >
+                                    <X className="w-3.5 h-3.5" />
+                                </button>
+                            )}
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                            <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
+                            <select 
+                                value={floorFilter}
+                                onChange={(e) => setFloorFilter(e.target.value)}
+                                className="h-9 bg-slate-50 border border-slate-200 rounded-lg px-2.5 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                            >
+                                <option value="all">All Floors</option>
+                                {hasUnspecified && <option value="unspecified">Unspecified</option>}
+                                {allFloors.map(f => (
+                                    <option key={`floor-${f}`} value={String(f)}>
+                                        {f === 0 ? 'Ground Floor' : f === -1 ? 'Basement 1' : f === -2 ? 'Basement 2' : `Floor ${f}`}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {(statusFilter !== 'all' || searchQuery || floorFilter !== 'all') && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setStatusFilter('all');
+                                    setSearchQuery('');
+                                    setFloorFilter('all');
+                                }}
+                                className="h-9 px-2.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 inline-flex items-center gap-1"
+                            >
+                                Clear
+                                <X className="w-3 h-3" />
+                            </button>
+                        )}
                     </div>
                 </div>
-                <div className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-                    {requests.length} Request{requests.length !== 1 ? 's' : ''}
+
+                {/* Status Filter Pills */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+                    {[
+                        { key: 'all', label: 'All Orders', count: statusCounts.all || 0 },
+                        ...(statusCounts.my_approvals > 0
+                            ? [{ key: 'my_approvals', label: 'Assigned to Me', count: statusCounts.my_approvals, highlight: true }]
+                            : []),
+                        { key: 'pending_approval', label: 'Waiting for Approval', count: statusCounts.pending_approval || 0, highlight: (statusCounts.pending_approval || 0) > 0 },
+                        { key: 'pending_quotation', label: 'Pending Quotation', count: statusCounts.pending_quotation || 0 },
+                        { key: 'approved', label: 'Approved', count: statusCounts.approved || 0 },
+                        { key: 'ordered', label: 'Ordered', count: statusCounts.ordered || 0 },
+                        { key: 'delivered', label: 'Received', count: statusCounts.delivered || 0 },
+                        { key: 'rejected', label: 'Rejected', count: statusCounts.rejected || 0 },
+                    ].map((pill) => {
+                        const active = statusFilter === pill.key;
+                        return (
+                            <button
+                                key={pill.key}
+                                type="button"
+                                onClick={() => setStatusFilter(pill.key)}
+                                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                                    active
+                                        ? 'bg-slate-900 text-white'
+                                        : pill.highlight
+                                            ? 'bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100'
+                                            : 'bg-slate-50 text-slate-600 border border-slate-200 hover:bg-slate-100'
+                                }`}
+                            >
+                                <span>{pill.label}</span>
+                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
+                                    active ? 'bg-white/20 text-white' : 'bg-white text-slate-500'
+                                }`}>
+                                    {pill.count}
+                                </span>
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
 
@@ -601,13 +728,14 @@ export default function ProcurementRequestList({
                             </div>
                         ))}
                     </div>
-                ) : requests.length === 0 ? (
-                    <div className="bg-white p-12 rounded-3xl border border-slate-200 text-center space-y-4">
-                        <ShoppingBag className="w-16 h-16 text-slate-100 mx-auto" />
-                        <p className="text-slate-400 font-bold uppercase tracking-widest text-sm">No orders found</p>
+                ) : filteredRequests.length === 0 ? (
+                    <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
+                        <ShoppingBag className="w-12 h-12 text-slate-200 mx-auto" />
+                        <p className="text-slate-500 font-bold text-sm">No matching material requests</p>
+                        <p className="text-slate-400 text-xs">Try clearing your search or switching the status filter.</p>
                     </div>
                 ) : (
-                    requests.map(req => {
+                    filteredRequests.map(req => {
                         const isExpanded = expandedRequests.has(req.id);
                         const currentStep = getStatusStep(req.status);
                         
@@ -633,10 +761,20 @@ export default function ProcurementRequestList({
                                                         {getStatusLabel(req.status)}
                                                     </span>
                                                 </div>
-                                                <p className="text-xs text-slate-500 font-medium mt-0.5 cursor-help" title={req.ticket?.title || 'No Title'}>{req.ticket?.title || 'No Title'}</p>
-                                                {req.items?.length > 0 && (
-                                                    <p className="text-[10px] text-slate-400 font-medium mt-0.5">{req.items.length} item{req.items.length > 1 ? 's' : ''} requested</p>
-                                                )}
+                                                <p className="text-xs text-slate-600 font-medium mt-0.5 line-clamp-1" title={req.ticket?.title || 'No Title'}>{req.ticket?.title || 'No Title'}</p>
+                                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-400 font-medium mt-1">
+                                                    {req.items?.length > 0 && (
+                                                        <span>{req.items.length} item{req.items.length > 1 ? 's' : ''}</span>
+                                                    )}
+                                                    {req.requester?.full_name && (
+                                                        <span>· By {req.requester.full_name}</span>
+                                                    )}
+                                                    {req.status === 'pending_approval' && (req.target_approver?.full_name || req.target_approver_names?.length) && (
+                                                        <span className="text-amber-700 font-semibold">
+                                                            · Approver: {req.target_approver_names?.join(', ') || req.target_approver?.full_name}
+                                                        </span>
+                                                    )}
+                                                </div>
                                             </div>
                                         </div>
                                         

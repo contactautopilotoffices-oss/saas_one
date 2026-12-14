@@ -1,3 +1,6 @@
+import { channelEnabled } from "./hrms-notifications";
+import { workflowEmail } from './workflow-email';
+import { loadRecruitmentConfig } from './requisitions';
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
@@ -5,6 +8,7 @@ import type { Actor } from "./actions";
 import { audit, logMessage } from "./audit";
 import { canContactCandidate } from "./candidate-consent";
 import { companyEmail } from "./company-email";
+import { documentInvite } from "./onboarding-documents";
 import { retryHandover } from "./hiring";
 import { CandidateActionError } from "./records";
 
@@ -20,6 +24,7 @@ const person = z.object({
 const kinds = z.enum(["form", "document", "equipment"]);
 const item = z.object({
   id: z.uuid(), kind: kinds, label: z.string().trim().min(1, "Name every checklist item.").max(120), required: z.boolean(),
+  appointmentLetter: z.literal(true).optional(),
 });
 const version = { id: z.uuid(), revision: z.number().int().nonnegative() };
 export const onboardingInput = z.discriminatedUnion("action", [
@@ -34,14 +39,18 @@ export const onboardingInput = z.discriminatedUnion("action", [
   }),
   z.object({ action: z.literal("review"), ...version, itemId: z.uuid(),
     status: z.enum(["pending", "received", "verified", "rejected"]), note: z.string().trim().max(500).optional() }),
-  z.object({ action: z.literal("activate"), ...version }),
+  z.object({ action: z.literal("activate"), ...version, actualJoiningDate: z.iso.date() }),
   z.object({ action: z.literal("remind"), ...version }),
 ]);
 
 export type OnboardingAction = z.infer<typeof onboardingInput>;
 export type OnboardingItem = z.infer<typeof item> & {
+  code?: string;
   status: "pending" | "received" | "verified" | "rejected";
   note?: string | null;
+  hasOriginal?: boolean;
+  originalId?: string;
+  hasSubmission?: boolean;
 };
 export interface OnboardingRow {
   id: string;
@@ -51,6 +60,11 @@ export interface OnboardingRow {
   position_id: string | null;
   offer_status: string | null;
   joining_date: string | null;
+  actual_joining_date: string | null;
+  portal_enabled: boolean;
+  canReviewDocuments?: boolean;
+  canReadDocuments?: boolean;
+  managed?:boolean;
   person: { name: string; email: string | null; role: string | null; department?: string | null; location?: string | null };
   checklist: OnboardingItem[];
   revision: number;
@@ -61,14 +75,15 @@ export interface OnboardingRow {
   cancelled: boolean;
   contact_blocked: boolean;
 }
-const QUEUE = "recruitment_onboarding_queue";
+const QUEUE = "hr_onboarding_workspace";
 const CASES = "recruitment_onboarding_cases";
-const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked";
+const columns = "id, case_id, offer_id, candidate_id, position_id, offer_status, joining_date, actual_joining_date, portal_enabled, person, checklist, revision, started_at, finalized_at, activated_at, employee_profile_id, cancelled, contact_blocked";
 
 function check(error: { code?: string; message: string } | null): void {
   if (!error) return;
   if (error.code === "P4000") throw new CandidateActionError(400, error.message);
   if (error.code === "P4040") throw new CandidateActionError(404, error.message);
+  if (error.code === "42501") throw new CandidateActionError(403, "You do not have permission for this onboarding action.");
   if (error.code === "P4090") throw new CandidateActionError(409, error.message);
   if (error.code === "23505") throw new CandidateActionError(409, "An employee record changed. Refresh and try again.");
   if (["42P01", "42883", "PGRST202", "PGRST205"].includes(error.code ?? "")) {
@@ -77,11 +92,13 @@ function check(error: { code?: string; message: string } | null): void {
   throw error;
 }
 
-export async function listOnboarding(client: SupabaseClient, orgId: string): Promise<OnboardingRow[]> {
+export async function listOnboarding(client: SupabaseClient, orgId: string, actorId?: string): Promise<OnboardingRow[]> {
   const rows: OnboardingRow[] = [];
   const pageSize = 200;
   for (let offset = 0; ; offset += pageSize) {
-    const { data, error } = await client.from(QUEUE).select(columns).eq("organization_id", orgId)
+    // PostgREST can only sort this RPC's result by fields in its projection.
+    const query = actorId ? client.rpc("mh2_hr_queue",{p_org:orgId,p_actor:actorId}).select(`${columns}, created_at`) : client.from(QUEUE).select(columns).eq("organization_id", orgId);
+    const { data, error } = await query
       .order("created_at", { ascending: false }).order("id").range(offset, offset + pageSize - 1);
     check(error);
     const page = (data ?? []) as OnboardingRow[];
@@ -97,8 +114,8 @@ async function loadCase(client: SupabaseClient, orgId: string, id: string): Prom
   return data as OnboardingRow;
 }
 
-export async function removeOnboarding(client: SupabaseClient, orgId: string, actor: Actor, entryId: string) {
-  const { data, error } = await client.rpc("recruitment_remove_onboarding", { p_org: orgId, p_entry: entryId });
+export async function removeOnboarding(client: SupabaseClient, orgId: string, actor: Actor, entryId: string, scoped=false) {
+  const { data, error } = scoped ? await client.rpc("mh2_remove_scoped",{p_org:orgId,p_actor:actor.id,p_id:entryId}) : await client.rpc("recruitment_remove_onboarding", { p_org: orgId, p_entry: entryId });
   check(error);
   const removed = Number(data);
   if (removed) await audit(client, orgId, actor, { action: "onboarding", entityType: "onboarding", entityId: entryId,
@@ -116,6 +133,20 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
   if (!recipient.success || row.contact_blocked || (row.candidate_id && !await canContactCandidate(client, orgId, row.candidate_id))) {
     throw new CandidateActionError(409, "This candidate cannot be emailed. Check their email and contact permissions.");
   }
+  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const [{ outreach }, sender] = await Promise.all([loadRecruitmentConfig(client, orgId),
+    client.from('users').select('email').eq('id', actor.id).maybeSingle()]);
+  check(sender.error);
+  if(!channelEnabled(outreach,'onboarding_checklist','email'))throw new CandidateActionError(409,'Onboarding reminders are disabled in HR Configs.');
+  const details = `<p>Dear ${escape(row.person.name)},</p><p>Please send the following items to complete onboarding for ${escape(row.person.role || 'your new role')}.</p><ul>${pending.map(i => `<li>${escape(i.label)}${i.note ? `: ${escape(i.note)}` : ''}</li>`).join('')}</ul>`;
+  const mail = workflowEmail(outreach, 'onboarding_checklist', `Your onboarding checklist · ${row.person.role || row.person.name}`, details,
+    row.portal_enabled ? { url: documentInvite(orgId,row.id,recipient.data), label: 'Open your private checklist' }
+      : { url: sender.data?.email ? `mailto:${sender.data.email}` : outreach.companyProfileUrl, label: sender.data?.email ? 'Contact HR' : 'View company profile' },
+    {candidate_name: row.person.name, role: row.person.role, recruiter_name: actor.name});
+  const message = {
+    candidateId: row.candidate_id, channel: "email" as const, kind: "onboarding_reminder",
+    recipient: recipient.data, subject: mail.subject, by: actor.name, senderId: actor.id, sourceRef: `onboarding:${input.id}`,
+  };
   // Keep the claim on an ambiguous mail failure so a retry cannot immediately send the same email twice.
   const now = new Date();
   const earlier = new Date(+now - 5 * 60_000).toISOString();
@@ -126,15 +157,8 @@ async function sendReminder(client: SupabaseClient, orgId: string, actor: Actor,
   check(claim.error);
   if (!claim.data?.length) throw new CandidateActionError(409, "The case changed or a reminder was just attempted. Try again in five minutes.");
 
-  const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-  const subject = "Your onboarding checklist";
-  const message = {
-    candidateId: row.candidate_id, channel: "email" as const, kind: "onboarding_reminder",
-    recipient: recipient.data, subject, by: actor.name, senderId: actor.id, sourceRef: `onboarding:${input.id}`,
-  };
   try {
-    await companyEmail(client, orgId, recipient.data, subject,
-      `<p>Please send the following to your HR contact to complete onboarding:</p><ul>${pending.map(i => `<li>${escape(i.label)}${i.note ? `: ${escape(i.note)}` : ""}</li>`).join("")}</ul>`);
+    await companyEmail(client, orgId, recipient.data, mail.subject, mail.html);
   } catch (error) {
     await logMessage(client, orgId, { ...message, ok: false, error: "Onboarding reminder delivery failed." });
     throw error;

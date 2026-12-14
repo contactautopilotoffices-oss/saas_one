@@ -50,7 +50,7 @@ export async function GET(request: NextRequest) {
             id, request_no, organization_id, property_id, requester_id,
             assigned_allocator_id, assigned_approver_id,
             amount_requested, allocated_amount, approved_amount, paid_amount,
-            purpose, status, workflow_version, created_at, remarks, approval_remarks,
+            purpose, status, sent_back_stage, workflow_version, created_at, remarks, approval_remarks,
             property:properties(id, name, code),
             requester:users!petty_cash_requests_requester_id_fkey(id, full_name, email)
         `)
@@ -72,20 +72,20 @@ export async function GET(request: NextRequest) {
             const deepLink = `/${orgId}/petty-cash?request_id=${r.id}`;
 
             // Case A: Allocator action
-            if (r.workflow_version === 2 && r.status === 'submitted' && r.assigned_allocator_id === user.id && r.requester_id !== user.id) {
+            if (r.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === user.id && r.requester_id !== user.id) {
                 actions.push({
                     id: `pc-alloc-${r.id}`,
                     source: 'petty_cash',
-                    title: `Petty Cash: Allocate #${r.request_no}`,
+                    title: `Petty Cash: ${r.status === 'sent_back' ? 'Reallocate' : 'Allocate'} #${r.request_no}`,
                     subtitle: `${propertyName} • Requested by ${requesterName}`,
                     description: `Amount: ₹${Number(r.amount_requested).toLocaleString('en-IN')} • Purpose: ${r.purpose}`,
-                    badgeLabel: 'Allocation Pending',
+                    badgeLabel: r.status === 'sent_back' ? 'Re-allocation Pending' : 'Allocation Pending',
                     badgeVariant: 'amber',
                     ticketNumber: r.request_no,
                     created_at: r.created_at,
                     deepLink,
                     actions: [
-                        { label: 'Allocate Cash', actionKey: 'allocate', variant: 'primary', isQuickAction: true },
+                        { label: r.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', actionKey: 'allocate', variant: 'primary', isQuickAction: true },
                         { label: 'View', actionKey: 'view', variant: 'outline', isQuickAction: false }
                     ],
                     rawPettyCash: r
@@ -155,8 +155,8 @@ export async function GET(request: NextRequest) {
                 });
             }
 
-            // Case E: Requester revision (Sent Back)
-            if (r.status === 'sent_back' && r.requester_id === user.id) {
+            // Case E: Requester revision (Sent Back from allocation)
+            if (r.status === 'sent_back' && r.sent_back_stage !== 'approval' && r.requester_id === user.id) {
                 actions.push({
                     id: `pc-rev-${r.id}`,
                     source: 'petty_cash',

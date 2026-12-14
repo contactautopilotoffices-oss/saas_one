@@ -1,6 +1,7 @@
 'use client';
 
 import { useRecruitmentSources } from './useRecruitmentSources';
+import SelectMenu, { type MenuOption } from '@/frontend/components/task-manager/assign/SelectMenu';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, CircleAlert, CircleCheck, Download, FileCheck, FileText, Folder, FolderDown, FolderOpen, Link2, RefreshCw, ScanText, Square, SquareCheck, Trash2, Upload, X } from 'lucide-react';
@@ -79,22 +80,37 @@ type Run = {
 };
 type Preset = 'year' | 'all' | 'custom';
 
-function ResumeSourceFields({ value, onChange, label, disabled, automatic = false, sources }: {
+type ReferrerDirectory = { options: MenuOption[]; error: string; loading: boolean; retry: () => void };
+
+function sourceOptionLabel(key: string, name: string) {
+    return key !== 'employee_referral' && name.toLowerCase() === 'referral' ? `${name} (custom)` : name;
+}
+
+function ResumeSourceFields({ value, onChange, label, disabled, automatic = false, sources, directory }: {
+    directory: ReferrerDirectory;
     sources: Record<string, string>; value: UploadSource | null; onChange: (source: UploadSource | null) => void; label: string; disabled?: boolean; automatic?: boolean;
 }) {
     const choice = value === null ? 'auto' : value.kind === 'portal' && value.name?.toLowerCase() === 'linkedin' ? 'linkedin' : value.kind ?? 'unknown';
     return <div className="flex flex-wrap items-center gap-2">
         <select aria-label={label} value={choice} disabled={disabled} className={`${K_FIELD} max-w-full`} onChange={e => {
             const kind = e.target.value;
-            onChange(kind === 'auto' ? null : kind === 'unknown' ? { kind: null, name: null } : kind === 'linkedin' ? { kind: 'portal', name: 'LinkedIn' } : { kind: kind as SourceKind, name: sources[kind] ?? null });
+            onChange(kind === 'auto' ? null : kind === 'unknown' ? { kind: null, name: null } : kind === 'linkedin' ? { kind: 'portal', name: 'LinkedIn' } : { kind: kind as SourceKind, name: kind === 'employee_referral' ? null : sources[kind] ?? null });
         }}>
             {automatic && <option value="auto">Detect from filename</option>}
             <option value="unknown">Unknown</option>
             <option value="linkedin">LinkedIn</option>
             {value?.kind && choice !== 'linkedin' && !sources[value.kind] && <option value={value.kind}>{value.name || value.kind} (retired)</option>}
-            {Object.entries(sources).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
+            {Object.entries(sources).map(([key, text]) => <option key={key} value={key}>{sourceOptionLabel(key, text)}</option>)}
         </select>
-        {value?.kind && <input aria-label={`${label} name`} placeholder={choice === 'vendor' ? 'Vendor name' : 'Portal name'}
+        {choice === 'employee_referral' ? <fieldset disabled={disabled} className="min-w-0 w-64 max-w-full">
+            <SelectMenu label="Referred by" value={value?.referrerId ?? ''} options={directory.options} inlineSearch
+                placeholder={value?.name || 'Choose an employee'} emptyText={directory.loading ? 'Loading Employee Directory…' : 'No employees found'}
+                onChange={id => {
+                    const person = directory.options.find(p => p.value === id);
+                    if (person) onChange({ kind: 'employee_referral', referrerId: id, name: person.label });
+                }} />
+            {directory.error && <p role="alert">{directory.error} <button type="button" className={K_BTN_GHOST} onClick={directory.retry}>Retry</button></p>}
+        </fieldset> : value?.kind && <input aria-label={`${label} name`} placeholder={choice === 'vendor' ? 'Vendor name' : 'Portal name'}
             maxLength={120} disabled={disabled} value={value?.name ?? ''} onChange={e => onChange({ kind: value!.kind, name: e.target.value })} className={`${K_FIELD} w-40 max-w-full`} />}
     </div>;
 }
@@ -414,7 +430,8 @@ function attentionOf(f: ResumeFile): { kind: string; why: string } {
 }
 
 export default function ResumesView({ orgId, readingRequest = 0, importRequest = 0, refreshVersion = 0, onDataChanged }: { orgId: string; readingRequest?: number; importRequest?: number; refreshVersion?: number; onDataChanged?: () => void }) {
-    const { sources, error: sourceError } = useRecruitmentSources(orgId);
+    const { sources: configuredSources, error: sourceError } = useRecruitmentSources(orgId);
+    const sources = { ...configuredSources, employee_referral: 'Referral' };
     const [workspace, setWorkspace] = useState<'library' | 'import' | 'attention'>(importRequest ? 'import' : 'library');
     const [seenImportRequest, setSeenImportRequest] = useState(importRequest);
     if (seenImportRequest !== importRequest) { setSeenImportRequest(importRequest); setWorkspace('import'); }
@@ -567,6 +584,8 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
 
     const startUpload = async (files: Picked[]) => {
         if (!files.length || uploading) return;
+        const missing = files.find(file => { const { source } = detailsFor(file); return source.kind === 'employee_referral' && !source.referrerId; });
+        if (missing) { notify(`Choose the referring employee for ${missing.file.name} before uploading.`, 'error'); return; }
         stopRef.current = false;
         const bytesTotal = files.reduce((n, p) => n + p.file.size, 0);
         setRun({ phase: 'running', total: files.length, done: 0, uploaded: 0, duplicates: 0, known: [], failed: [], bytesTotal, bytesDone: 0, current: '' });
@@ -732,7 +751,24 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
     const reviewParsed=async(id:string)=>{const res=await api<{extracted:unknown;extraction_confirmed_at:string|null}>(`/api/candidates/resumes/${id}${qs({orgId,parsed:1})}`);if(res.ok)setParsedReview({id,details:res.data.extracted,confirmed:!!res.data.extraction_confirmed_at});else reportError(res);};
     const [editing, setEditing] = useState<{ file: ResumeFile; source: UploadSource; sourcedRole: string } | null>(null);
     const [savingDetails, setSavingDetails] = useState(false);
-    const editDetails = (f: ResumeFile) => setEditing({ file: f, source: { kind: f.sourceKind, name: f.sourceName }, sourcedRole: f.sourcedRole ?? '' });
+    const editDetails = (f: ResumeFile) => setEditing({ file: f, source: { kind: f.sourceKind, name: f.sourceName, referrerId: f.referrerId }, sourcedRole: f.sourcedRole ?? '' });
+    const needsDirectory = uploadSource?.kind === 'employee_referral' || editing?.source.kind === 'employee_referral'
+        || Object.values(fileDetails).some(f => f.source?.kind === 'employee_referral');
+    const [directoryResult, setDirectoryResult] = useState<{ orgId: string; options: MenuOption[]; error: string } | null>(null);
+    const currentDirectory = directoryResult?.orgId === orgId ? directoryResult : null;
+    useEffect(() => {
+        if (!needsDirectory || currentDirectory) return;
+        const ctrl = new AbortController();
+        type Employee = { id: string; name: string; department: string | null; code: string };
+        void api<{ people: Employee[] }>(`/api/candidates/resumes${qs({ orgId, view: 'referrers' })}`, { signal: ctrl.signal }).then(res => {
+            if (ctrl.signal.aborted) return;
+            setDirectoryResult({ orgId, error: res.ok ? '' : res.error, options: res.ok ? res.data.people.map(p => ({
+                value: p.id, label: p.name, sub: [p.department, p.code].filter(Boolean).join(' · '),
+            })) : [] });
+        });
+        return () => ctrl.abort();
+    }, [needsDirectory, orgId, currentDirectory]);
+    const directory = { options: currentDirectory?.options ?? [], error: currentDirectory?.error ?? '', loading: !currentDirectory, retry: () => setDirectoryResult(null) };
     const saveDetails = async () => {
         if (!editing) return;
         setSavingDetails(true);
@@ -1086,7 +1122,7 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
 
                 <div className="mt-3 flex flex-wrap items-end gap-4">
                     <div><p className={`${K_LABEL} mb-1`}>Batch source</p>
-                        <ResumeSourceFields sources={sources} value={uploadSource} onChange={setUploadSource} label="Batch source" disabled={uploading} automatic />
+                        <ResumeSourceFields directory={directory} sources={sources} value={uploadSource} onChange={setUploadSource} label="Batch source" disabled={uploading} automatic />
                     </div>
                     <label className={K_LABEL}>Designation / role sourced for
                         <input list="resume-role-titles" value={batchRole} onChange={e => setBatchRole(e.target.value)} disabled={uploading} maxLength={200}
@@ -1133,7 +1169,7 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
                                                 {p.folder && <span className="block truncate text-xs text-text-tertiary" title={p.folder}>{p.folder}</span>}
                                             </span>
                                             <div className="flex w-full flex-wrap gap-2 pl-8 sm:w-auto sm:pl-0">
-                                                <ResumeSourceFields sources={sources} value={detailsFor(p).source} label={`Source for ${p.file.name}`} disabled={uploading}
+                                                <ResumeSourceFields directory={directory} sources={sources} value={detailsFor(p).source} label={`Source for ${p.file.name}`} disabled={uploading}
                                                     onChange={source => setFileDetails(d => ({ ...d, [p.key]: { ...d[p.key], source: source ?? undefined } }))} />
                                                 <input aria-label={`Designation for ${p.file.name}`} list="resume-role-titles" maxLength={200} disabled={uploading}
                                                     value={detailsFor(p).sourcedRole ?? ''} placeholder="Designation / role"
@@ -1394,7 +1430,7 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
                     {sourceError && <p role="alert" className="text-sm text-error">{sourceError}</p>}
                     <SelectPill label="Resume source" value={sourceFilter} onChange={setSourceFilter}>
                         <option value="">All sources</option><option value="linkedin">LinkedIn</option>
-                        {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{label}</option>)}<option value="unknown">Unknown</option>
+                        {Object.entries(sources).map(([key, label]) => <option key={key} value={key}>{sourceOptionLabel(key, label)}</option>)}<option value="unknown">Unknown</option>
                     </SelectPill>
                     <input aria-label="Filter by designation" placeholder="Filter by designation" list="resume-role-titles" value={roleFilter} onChange={e => setRoleFilter(e.target.value)} className={`${K_FIELD} w-48`} maxLength={200} />
                     <SelectPill label="Uploaded by" value={deviceFilter} onChange={setDeviceFilter}>
@@ -1550,10 +1586,10 @@ export default function ResumesView({ orgId, readingRequest = 0, importRequest =
                 description={editing?.file.fileName} footer={<>
                     <button className={K_BTN} onClick={()=>editing && void reviewParsed(editing.file.id)}>View parsed details</button>
                     <button type="button" disabled={savingDetails} onClick={() => setEditing(null)} className={K_BTN}>Cancel</button>
-                    <button type="button" disabled={savingDetails} onClick={() => void saveDetails()} className={K_BTN_PRIMARY}>{savingDetails && <Spinner />}Save</button>
+                    <button type="button" disabled={savingDetails || (editing?.source.kind === 'employee_referral' && !editing.source.referrerId && !editing.source.name)} onClick={() => void saveDetails()} className={K_BTN_PRIMARY}>{savingDetails && <Spinner />}Save</button>
                 </>}>
                 {editing && <div className="space-y-4">
-                    <ResumeSourceFields sources={sources} value={editing.source} label="Resume source" onChange={source => setEditing({ ...editing, source: source ?? { kind: null, name: null } })} disabled={savingDetails} />
+                    <ResumeSourceFields directory={directory} sources={sources} value={editing.source} label="Resume source" onChange={source => setEditing({ ...editing, source: source ?? { kind: null, name: null } })} disabled={savingDetails} />
                     <label className={`block ${K_LABEL}`}>Designation / role sourced for<input list="resume-role-titles" value={editing.sourcedRole} maxLength={200} disabled={savingDetails}
                         onChange={e => setEditing({ ...editing, sourcedRole: e.target.value })} className={`${K_FIELD} mt-1 w-full`} /></label>
                     <p className="text-xs text-text-secondary">The candidate&rsquo;s current job title and original sourcing history stay unchanged.</p>

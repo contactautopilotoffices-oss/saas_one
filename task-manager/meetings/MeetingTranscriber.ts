@@ -1,5 +1,5 @@
 import { GROQ_TRANSCRIBE_URL } from '../voice/VoiceTranscriber';
-import { fetchWithKeys, hasProviderKey } from '@/backend/lib/llm/providerKeys';
+import { fetchWithKeys, hasProviderKey, isKeyProblem } from '@/backend/lib/llm/providerKeys';
 
 /**
  * Meeting Notes — speech to text for a whole meeting (up to ~1 hour, 3–10 people, one phone on the table).
@@ -7,7 +7,7 @@ import { fetchWithKeys, hasProviderKey } from '@/backend/lib/llm/providerKeys';
  * Primary: Sarvam batch speech-to-text (SARVAM_API_KEY) — handles Hinglish, labels speakers ("Speaker 1", "Speaker 2"),
  * takes a 2-hour file as one job. It is ASYNCHRONOUS: `startSarvamJob` uploads and starts, `checkSarvamJob` is called
  * again on later polls until the job is done.
- * Backup: Groq Whisper (the shared Groq keys GROQ_API_KEY → _2 → _3, owner 2026-11-15) — synchronous, no speaker labels.
+ * Backup: Groq Whisper (shared Groq keys, with an optional speech key for split recordings) — synchronous, no speaker labels.
  *
  * Takes audio BYTES (reading them from storage is the caller's job). Never throws: every failure is a typed result.
  * Never logs what was said — only provider names, status codes and reasons.
@@ -234,13 +234,15 @@ export type WhisperResult =
 
 interface WhisperVerbose { text?: unknown; segments?: Array<{ start?: unknown; end?: unknown; text?: unknown; no_speech_prob?: unknown }> }
 
-export async function transcribeWithWhisper(files: AudioFile[], deps: SttDeps & { models?: readonly string[] } = {}): Promise<WhisperResult> {
+export async function transcribeWithWhisper(files: AudioFile[], deps: SttDeps & { models?: readonly string[]; signal?: AbortSignal; preferredKey?: string } = {}): Promise<WhisperResult> {
     const failures: Failures = [];
     const fail = (reason: SttFailure, detail: string): WhisperResult => ({ ok: false, reason, detail, failures });
     try {
         const env = deps.env ?? process.env;
         const doFetch = deps.fetch ?? fetch;
-        if (!hasProviderKey('groq', env)) return fail('no_key', 'no Groq key is set (GROQ_API_KEY, GROQ_API_KEY_2, GROQ_API_KEY_3)');
+        const whisperKey = deps.preferredKey?.trim();
+        const sharedKey = hasProviderKey('groq', env);
+        if (!whisperKey && !sharedKey) return fail('no_key', 'No Groq speech key is configured.');
         if (files.length === 0) return fail('silent', 'no audio');
 
         const perFile: TranscriptLine[][] = [];
@@ -258,7 +260,11 @@ export async function transcribeWithWhisper(files: AudioFile[], deps: SttDeps & 
                     form.append('model', model);
                     form.append('response_format', 'verbose_json');
                     form.append('temperature', '0');
-                    const res = await fetchWithKeys('groq', GROQ_TRANSCRIBE_URL, key => ({ method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form, signal: AbortSignal.timeout(WHISPER_TIMEOUT_MS) }), env, doFetch);
+                    const request = (key: string): RequestInit => ({ method: 'POST', headers: { Authorization: `Bearer ${key}` },
+                        body: form, signal: deps.signal ?? AbortSignal.timeout(WHISPER_TIMEOUT_MS) });
+                    let res = whisperKey ? await doFetch(GROQ_TRANSCRIBE_URL, request(whisperKey)) : null;
+                    if (!res || (isKeyProblem(res.status) && sharedKey)) res = await fetchWithKeys('groq', GROQ_TRANSCRIBE_URL, request, env, doFetch);
+                    if (res.status === 413) return fail('too_large', 'The provider requested a smaller audio file.');
                     if (!res.ok) { lastStatus = res.status; throw new Error(`HTTP ${res.status}`); }
                     const j = (await res.json()) as WhisperVerbose | null;
                     const segs = Array.isArray(j?.segments) ? j!.segments! : [];

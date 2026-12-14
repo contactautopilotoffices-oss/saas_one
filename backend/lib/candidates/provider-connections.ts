@@ -6,10 +6,10 @@ import {zohoApps,trustedZohoAccounts} from '../mail/oauth';
 import {CandidateActionError} from './records';
 import {canManageRecruitmentIntegration} from './access';
 
-export const Provider=z.enum(['google_calendar','zoho_calendar','zoho_sign','google_drive']);
+export const Provider=z.enum(['google_calendar','zoho_calendar','zoho_sign','google_drive','google_sheets']);
 export type ProviderName=z.infer<typeof Provider>;
 const TABLE='recruitment_provider_connections',STATES='recruitment_provider_oauth';
-export const scopes=(p:ProviderName)=>p==='google_drive'?'https://www.googleapis.com/auth/drive.readonly':p==='google_calendar'?'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly':p==='zoho_calendar'?'ZohoCalendar.calendar.READ,ZohoCalendar.event.ALL':'ZohoSign.documents.CREATE,ZohoSign.documents.READ';
+export const scopes=(p:ProviderName)=>p==='google_sheets'?'https://www.googleapis.com/auth/drive.file':p==='google_drive'?'https://www.googleapis.com/auth/drive.readonly':p==='google_calendar'?'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly':p==='zoho_calendar'?'ZohoCalendar.calendar.READ,ZohoCalendar.event.ALL':'ZohoSign.documents.CREATE,ZohoSign.documents.READ';
 function credentials(p:ProviderName,id?:string){
  const apps=p.startsWith('google_')?[{clientId:process.env.RECRUITMENT_GOOGLE_CLIENT_ID,clientSecret:process.env.RECRUITMENT_GOOGLE_CLIENT_SECRET}]:[{clientId:process.env.RECRUITMENT_ZOHO_CLIENT_ID,clientSecret:process.env.RECRUITMENT_ZOHO_CLIENT_SECRET},...zohoApps()];
  const app=apps.find(a=>a.clientId&&a.clientSecret&&(!id||a.clientId===id));
@@ -32,7 +32,7 @@ export async function finishProvider(db:SupabaseClient,userId:string,state:strin
  if(!await canManageRecruitmentIntegration(userId,s.organization_id,db))throw new CandidateActionError(403,'Recruitment integration access was removed.');
  const token=await json(await send(p.startsWith('google_')?'https://oauth2.googleapis.com/token':accounts(s.dc)+'/oauth/v2/token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),body:new URLSearchParams({grant_type:'authorization_code',code,redirect_uri:s.redirect_uri,client_id:app.clientId,client_secret:app.clientSecret})}));
  if(!token.refresh_token)throw new CandidateActionError(409,'No lasting access granted. Reconnect and approve offline access.');
- const saved=await db.from(TABLE).upsert({organization_id:s.organization_id,provider:p,client_id:app.clientId,refresh_token_enc:encryptToken(token.refresh_token),dc:s.dc,connected_by:userId,updated_at:new Date().toISOString()},{onConflict:'organization_id,provider'});if(saved.error)throw saved.error;return s.organization_id as string;
+ const saved=await db.from(TABLE).upsert({organization_id:s.organization_id,provider:p,client_id:app.clientId,refresh_token_enc:encryptToken(token.refresh_token),dc:s.dc,connected_by:userId,updated_at:new Date().toISOString()},{onConflict:'organization_id,provider'});if(saved.error)throw saved.error;return{orgId:s.organization_id as string,provider:p};
 }
 export async function providerGrant(db:SupabaseClient,orgId:string,p:ProviderName,send:typeof fetch=fetch){
  const result=await db.from(TABLE).select('*').eq('organization_id',orgId).eq('provider',p).single();if(result.error||!result.data)throw new CandidateActionError(409,`Connect ${p.replaceAll('_',' ')} in Recruitment Email → Integrations first.`);
@@ -40,7 +40,7 @@ export async function providerGrant(db:SupabaseClient,orgId:string,p:ProviderNam
  if(p==='google_drive'&&(!c.connected_by||!await canManageRecruitmentIntegration(c.connected_by,orgId,db)))throw new CandidateActionError(403,'The Drive connection owner no longer has integration access. Reconnect.');
  const token=await json(await send(p.startsWith('google_')?'https://oauth2.googleapis.com/token':accounts(c.dc)+'/oauth/v2/token',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),body:new URLSearchParams({grant_type:'refresh_token',refresh_token:decryptToken(c.refresh_token_enc),client_id:app.clientId,client_secret:app.clientSecret})}));
  if(typeof token.access_token!=='string')throw new CandidateActionError(502,'Provider did not return access. Reconnect.');
- const base=p==='google_drive'?'https://www.googleapis.com/drive/v3':p==='google_calendar'?'https://www.googleapis.com/calendar/v3':`https://${p==='zoho_sign'?'sign':'calendar'}.zoho.${c.dc}/api/v1`;
+ const base=p==='google_drive'||p==='google_sheets'?'https://www.googleapis.com/drive/v3':p==='google_calendar'?'https://www.googleapis.com/calendar/v3':`https://${p==='zoho_sign'?'sign':'calendar'}.zoho.${c.dc}/api/v1`;
  return {calendarId:c.calendar_id as string|null,base,headers:{Authorization:`${p.startsWith('google_')?'Bearer':'Zoho-oauthtoken'} ${token.access_token}`},async request(path:string,init:RequestInit={}){return json(await send(base+path,{...init,headers:{...this.headers,...init.headers},redirect:'error',signal:AbortSignal.timeout(25000)}));}};
 }
 export async function listProviders(db:SupabaseClient,orgId:string){const r=await db.from(TABLE).select('provider,calendar_id,updated_at').eq('organization_id',orgId);if(r.error)throw r.error;return{connections:r.data};}

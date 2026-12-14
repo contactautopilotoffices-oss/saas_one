@@ -1,9 +1,10 @@
 'use client';
 
 import { createContext, useContext, type ReactNode } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { isInternalPettyCashRole } from '@/frontend/lib/pettyCash/roles';
+import { pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
 
 export const DashboardContentContext = createContext<ReactNode>(undefined);
 
@@ -12,6 +13,8 @@ export function useDashboardContent() {
     const content = useContext(DashboardContentContext);
     const router = useRouter();
     const params = useParams();
+    const pathname = usePathname();
+    const searchParams = useSearchParams();
     const { membership } = useAuth();
     const orgId = typeof params?.orgId === 'string' ? params.orgId
         : membership?.properties?.find(p => p.id === params?.propertyId)?.organization_id || membership?.org_id;
@@ -33,8 +36,16 @@ export function useDashboardContent() {
         for (const [key, value] of Object.entries(query)) {
             if (value === undefined) search.delete(key); else search.set(key, value);
         }
-        const targetPath = typeof params?.orgId === 'string' ? `/${orgId}/dashboard` : '/dashboard';
-        router.push(`${targetPath}?${search.toString()}`, { scroll: false });
+        const { pathname, hash } = window.location;
+        if (pathname.endsWith('/dashboard')) {
+            pushDashboardNavigation(`${pathname}?${search}${hash}`);
+        } else {
+            const targetPath = typeof params?.orgId === 'string' ? `/${orgId}/dashboard` : '/dashboard';
+            router.push(`${targetPath}?${search}`, { scroll: false });
+        }
     };
-    return { dashboardContent: content, dashboardPropertyId: propertyId || '', dashboardRole, dashboardOrgId: orgId, navigateDashboard: navigate };
+    // Header title for the swapped-in screen: /reimbursements and ?tab=reimbursements are Reimbursements, the rest Petty Cash.
+    const dashboardTitle = content === undefined ? undefined
+        : (/\/reimbursements(\/|$)/.test(pathname || '') || searchParams?.get('tab') === 'reimbursements') ? 'Reimbursements' : 'Petty Cash';
+    return { dashboardContent: content, dashboardTitle, dashboardPropertyId: propertyId || '', dashboardRole, dashboardOrgId: orgId, navigateDashboard: navigate };
 }

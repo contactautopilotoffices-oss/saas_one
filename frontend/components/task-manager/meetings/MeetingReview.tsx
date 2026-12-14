@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
     AlertTriangle, ArrowLeft, AudioLines, Check, CheckCircle2, ChevronDown, Circle, CircleHelp, Copy, Download, FileText, Link2, Loader2, Lock, Mail, MessageCircle, Mic, NotebookText, Pencil, PhoneOff, Plus, RotateCcw, Send, Sparkles, Trash2, UserPlus, Video, X,
 } from 'lucide-react';
@@ -13,6 +13,7 @@ import PendingUploads from './PendingUploads';
 import AttendeesEditor from './AttendeesEditor';
 import GuestPanel from './GuestPanel';
 import { forgetMeeting } from './pieceStore';
+import { taskSwipeAction, transcriptOffset, transcriptWindow } from './meetingReviewInteractions';
 
 /**
  * Owner 2026-10-29: one meeting. While it is processing, this screen polls (each poll moves the work forward one step).
@@ -21,6 +22,7 @@ import { forgetMeeting } from './pieceStore';
  */
 
 type Data = { meeting: MeetingDetail; tasks: MeetingTask[]; people: MeetingPerson[]; me: { name: string; department: string } };
+type VirtualTranscriptHandle = { scrollToSecond: (seconds: number) => void };
 const IN_MEETING = 'In this meeting';
 const POLL_MS = 4_000;
 /**
@@ -31,7 +33,7 @@ const POLL_MS = 4_000;
 const pollDelay = (status: MeetingStatus) => (PROCESSING.includes(status) || status === 'live' ? POLL_MS : status === 'scheduled' ? 6_000 : null);
 const input = 'w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100';
 
-export default function MeetingReview({ space, meetingId, people: peopleWithVoice = [], onBack, backLabel = 'All meetings', onContinueRecording }: {
+export default function MeetingReview({ space, meetingId, people: peopleWithVoice = [], onBack, backLabel = 'All meetings', onContinueRecording, initialTranscriptSecond }: {
     space: MeetingSpace;
     meetingId: string;
     /** Everyone in the Task Manager with their "voice ready" mark (from the list); the meeting's own list is the fallback */
@@ -39,12 +41,15 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
     onBack: () => void;
     backLabel?: string;
     onContinueRecording: (id: string, title: string) => void;
+    initialTranscriptSecond?: number;
 }) {
     const [data, setData] = useState<Data | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState<string | null>(null);
     const [flash, setFlash] = useState<string | null>(null);
     const [showTranscript, setShowTranscript] = useState(false);
+    const [highlightedTranscriptSecond, setHighlightedTranscriptSecond] = useState<number | null>(null);
+    const transcriptRef = useRef<VirtualTranscriptHandle>(null);
     const [sendAs, setSendAs] = useState<SendAs>('autopilot');
     /** A task just added by hand: shown at the top, its title selected so the person can type straight away */
     const [newTaskId, setNewTaskId] = useState<string | null>(null);
@@ -65,6 +70,21 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
     const [sendLinkEmail, setSendLinkEmail] = useState(false);
     const saving = useRef(new Set<Promise<unknown>>());
     const alive = useRef(true);
+    const initialJumpDone = useRef(false);
+    const openTranscriptAt = useCallback((seconds: number | null) => {
+        setShowTranscript(true);
+        if (seconds === null) return;
+        const second = Math.floor(seconds);
+        setHighlightedTranscriptSecond(second);
+        window.setTimeout(() => transcriptRef.current?.scrollToSecond(second), 80);
+        window.setTimeout(() => setHighlightedTranscriptSecond(current => current === second ? null : current), 2200);
+    }, []);
+
+    useEffect(() => {
+        if (initialJumpDone.current || initialTranscriptSecond === undefined || data?.meeting.status !== 'ready') return;
+        initialJumpDone.current = true;
+        openTranscriptAt(initialTranscriptSecond);
+    }, [data?.meeting.status, initialTranscriptSecond, openTranscriptAt]);
 
     const load = useCallback(async () => {
         const r = await call<Data>(meetingUrl(meetingId, space));
@@ -157,7 +177,7 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
     const tab = taskTab ?? (toSend.length === 0 && sentTasks.length > 0 ? 'sent' : 'todo');
 
     return (
-        <div className="mx-auto max-w-4xl space-y-5">
+        <div className={`mx-auto max-w-4xl space-y-5 ${tab === 'todo' && readyToSend.length ? 'pb-24 sm:pb-0' : ''}`}>
             <BackButton onBack={onBack} label={backLabel} />
 
             {/* Header */}
@@ -448,6 +468,12 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
                 </>
             )}
 
+            {m.agenda && (
+                <Panel title="Agenda">
+                    <p className="whitespace-pre-line text-sm leading-6 text-zinc-700 dark:text-zinc-300">{m.agenda}</p>
+                </Panel>
+            )}
+
             {/* Processing */}
             {PROCESSING.includes(m.status) && (
                 <Panel>
@@ -521,7 +547,7 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
                                     <Plus className="h-3.5 w-3.5" /> Add task
                                 </button>
                                 <button type="button" disabled={!!busy || !readyToSend.length} onClick={() => void send(readyToSend.map(t => t.id))}
-                                    className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-black text-white hover:bg-indigo-700 disabled:opacity-40">
+                                    className="hidden items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-black text-white hover:bg-indigo-700 disabled:opacity-40 sm:flex">
                                     {busy === 'send-all' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />} Send all ready ({readyToSend.length})
                                 </button>
                             </div>
@@ -553,6 +579,7 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
                         )}
                         {toSend.map(t => (
                             <TaskCard key={t.id} task={t} space={space} meetingId={meetingId} groups={peopleByDept} busy={busy} track={track} justAdded={t.id === newTaskId}
+                                transcriptAvailable={m.transcript.length > 0} onOpenTranscript={openTranscriptAt}
                                 onSend={() => void send([t.id])} onChanged={() => void load()} onError={setFlash} />
                         ))}
                         <p className="px-1 text-[11px] text-zinc-500">
@@ -581,17 +608,15 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
                         <ChevronDown className={`h-4 w-4 text-zinc-500 transition-transform ${showTranscript ? 'rotate-180' : ''}`} />
                     </button>
                     {showTranscript && (
-                        <div className="max-h-[32rem] space-y-1.5 overflow-y-auto border-t border-zinc-100 p-5 dark:border-zinc-800">
-                            <VoiceNote voice={m.voice} />
-                            {m.transcript.map((l, i) => (
-                                <p key={i} id={`t-${Math.floor(l.start)}`} className="text-sm text-zinc-700 dark:text-zinc-300">
-                                    <span className="mr-2 font-mono text-[11px] text-zinc-400">{clock(l.start)}</span>
-                                    {l.speaker && (l.speakerUserId
-                                        ? <span className="mr-1 inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300" title={`Recognised by voice${l.voiceLabel ? ` (${l.voiceLabel})` : ''}`}><AudioLines className="h-3 w-3" aria-hidden />{l.speaker}:</span>
-                                        : <span className="mr-1 font-bold text-zinc-500">{l.speaker}:</span>)}
-                                    {l.text}
-                                </p>
-                            ))}
+                        <VirtualTranscript key={meetingId} ref={transcriptRef} lines={m.transcript} voice={m.voice} highlightedSecond={highlightedTranscriptSecond} />
+                    )}
+                    {tab === 'todo' && readyToSend.length > 0 && (
+                        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200 bg-white/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95 sm:hidden">
+                            <button type="button" disabled={!!busy} onClick={() => void send(readyToSend.map(t => t.id))}
+                                className="mx-auto flex w-full max-w-4xl items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50">
+                                {busy === 'send-all' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                                Send all ready <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{readyToSend.length}</span>
+                            </button>
                         </div>
                     )}
                 </div>
@@ -607,6 +632,129 @@ export default function MeetingReview({ space, meetingId, people: peopleWithVoic
         }
     }
 }
+
+const TRANSCRIPT_ESTIMATED_HEIGHT = 48;
+const TRANSCRIPT_OVERSCAN = 8;
+
+const VirtualTranscript = React.forwardRef<VirtualTranscriptHandle, {
+    lines: MeetingDetail['transcript'];
+    voice: MeetingDetail['voice'];
+    highlightedSecond: number | null;
+}>(function VirtualTranscript({ lines, voice, highlightedSecond }, ref) {
+    const containerRef = useRef<HTMLDivElement>(null);
+    const rowRefs = useRef(new Map<number, HTMLDivElement>());
+    const heights = useRef<number[]>([]);
+    const [measuredHeights, setMeasuredHeights] = useState<number[]>([]);
+    const [scrollTop, setScrollTop] = useState(0);
+    const [viewportHeight, setViewportHeight] = useState(512);
+    const pendingJumpIndex = useRef<number | null>(null);
+    const [showAll, setShowAll] = useState(false);
+    const range = useMemo(
+        () => transcriptWindow(lines.length, scrollTop, viewportHeight, measuredHeights, TRANSCRIPT_ESTIMATED_HEIGHT, TRANSCRIPT_OVERSCAN),
+        [lines.length, scrollTop, viewportHeight, measuredHeights],
+    );
+    const visibleRange = showAll ? { start: 0, end: lines.length, top: 0, bottom: 0 } : range;
+
+    useImperativeHandle(ref, () => ({
+        scrollToSecond(seconds) {
+            const exact = lines.findIndex(line => Math.floor(line.start) === seconds);
+            const later = exact < 0 ? lines.findIndex(line => Math.floor(line.start) >= seconds) : exact;
+            const index = exact >= 0 ? exact : later >= 0 ? later : lines.length - 1;
+            if (index < 0) return;
+            const offset = transcriptOffset(index, measuredHeights, TRANSCRIPT_ESTIMATED_HEIGHT);
+            pendingJumpIndex.current = index;
+            setScrollTop(offset);
+            if (containerRef.current) containerRef.current.scrollTop = offset;
+            const target = containerRef.current?.querySelector<HTMLElement>(`[data-transcript-index="${index}"]`);
+            if (target) {
+                target.focus({ preventScroll: true });
+                pendingJumpIndex.current = null;
+            }
+        },
+    }), [lines, measuredHeights]);
+
+    useEffect(() => {
+        const container = containerRef.current;
+        if (!container) return;
+        const updateHeight = () => setViewportHeight(container.clientHeight);
+        updateHeight();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(updateHeight);
+        observer.observe(container);
+        return () => observer.disconnect();
+    }, []);
+
+    useEffect(() => {
+        if (showAll || typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(entries => {
+            let nextHeights: number[] | null = null;
+            for (const entry of entries) {
+                const index = Number((entry.target as HTMLElement).dataset.transcriptIndex);
+                const height = (entry.target as HTMLElement).getBoundingClientRect().height;
+                const current = nextHeights ?? heights.current;
+                if (!Number.isInteger(index) || Math.abs((current[index] ?? 0) - height) < 1) continue;
+                if (!nextHeights) nextHeights = heights.current.slice();
+                nextHeights[index] = height;
+            }
+            if (nextHeights) {
+                heights.current = nextHeights;
+                setMeasuredHeights(nextHeights);
+            }
+        });
+        for (const row of rowRefs.current.values()) observer.observe(row);
+        return () => observer.disconnect();
+    }, [range.start, range.end, lines, showAll]);
+
+    useLayoutEffect(() => {
+        const index = pendingJumpIndex.current;
+        if (index === null || index < visibleRange.start || index >= visibleRange.end) return;
+        const target = containerRef.current?.querySelector<HTMLElement>(`[data-transcript-index="${index}"]`);
+        target?.focus({ preventScroll: true });
+        if (target) pendingJumpIndex.current = null;
+    }, [visibleRange.start, visibleRange.end, measuredHeights]);
+
+    return (
+        <div className="border-t border-zinc-100 dark:border-zinc-800">
+            <div className="px-5 pt-4"><VoiceNote voice={voice} /></div>
+            <div className="flex items-center justify-between gap-3 px-5 py-2 text-xs text-zinc-500">
+                <span>{lines.length.toLocaleString()} transcript lines</span>
+                <button type="button" aria-expanded={showAll} aria-controls="transcript-lines" onClick={() => {
+                    if (showAll) setScrollTop(containerRef.current?.scrollTop ?? 0);
+                    setShowAll(value => !value);
+                }}
+                    className="rounded-lg px-2 py-1 font-bold text-indigo-700 hover:bg-indigo-50 dark:text-indigo-300 dark:hover:bg-indigo-950/40">
+                    {showAll ? 'Use virtual scrolling' : 'Show full transcript'}
+                </button>
+            </div>
+            <div id="transcript-lines" ref={containerRef} role="region" aria-label={`Meeting transcript, ${lines.length} lines`} tabIndex={0}
+                onScroll={event => { if (!showAll) setScrollTop(event.currentTarget.scrollTop); }}
+                className="max-h-[32rem] overflow-y-auto px-5 pb-5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500">
+                {!showAll && <div aria-hidden="true" style={{ height: range.top }} />}
+                {lines.slice(visibleRange.start, visibleRange.end).map((line, offset) => {
+                    const index = visibleRange.start + offset;
+                    const second = Math.floor(line.start);
+                    return (
+                        <div key={`${index}-${line.start}`} ref={node => {
+                            if (!showAll && node) rowRefs.current.set(index, node);
+                            else rowRefs.current.delete(index);
+                        }}
+                            data-transcript-index={index} className="py-1.5">
+                            <p id={`t-${second}`} data-transcript-second={second} tabIndex={-1}
+                                className={`scroll-mt-24 rounded-md text-sm text-zinc-700 outline-none dark:text-zinc-300 ${highlightedSecond === second ? 'bg-indigo-100 ring-2 ring-indigo-300 dark:bg-indigo-950/60 dark:ring-indigo-700' : ''}`}>
+                                <span className="mr-2 font-mono text-[11px] text-zinc-400">{clock(line.start)}</span>
+                                {line.speaker && (line.speakerUserId
+                                    ? <span className="mr-1 inline-flex items-center gap-1 font-bold text-indigo-700 dark:text-indigo-300" title={`Recognised by voice${line.voiceLabel ? ` (${line.voiceLabel})` : ''}`}><AudioLines className="h-3 w-3" aria-hidden />{line.speaker}:</span>
+                                    : <span className="mr-1 font-bold text-zinc-500">{line.speaker}:</span>)}
+                                {line.text}
+                            </p>
+                        </div>
+                    );
+                })}
+                {!showAll && <div aria-hidden="true" style={{ height: range.bottom }} />}
+            </div>
+        </div>
+    );
+});
 
 function BackButton({ onBack, label }: { onBack: () => void; label: string }) {
     return (
@@ -738,7 +886,7 @@ function SentCard({ task: t }: { task: MeetingTask }) {
     );
 }
 
-function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, onSend, onChanged, onError }: {
+function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, transcriptAvailable, onOpenTranscript, onSend, onChanged, onError }: {
     space: MeetingSpace;
     task: MeetingTask;
     justAdded?: boolean;
@@ -746,6 +894,8 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
     groups: Array<[string, MeetingPerson[]]>;
     busy: string | null;
     track: <T>(p: Promise<T>) => Promise<T>;
+    transcriptAvailable: boolean;
+    onOpenTranscript: (seconds: number | null) => void;
     onSend: () => void;
     onChanged: () => void;
     onError: (msg: string) => void;
@@ -753,14 +903,24 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
     const [title, setTitle] = useState(t.title);
     const [note, setNote] = useState(t.note || '');
     const [saving, setSaving] = useState(false);
+    const [expanded, setExpanded] = useState(Boolean(justAdded));
+    const [swipeOffset, setSwipeOffset] = useState(0);
     const titleRef = useRef<HTMLInputElement>(null);
+    const suppressClick = useRef(false);
+    const gesture = useRef<{ x: number; y: number; allowSwipe: boolean; held: boolean; timer: number | null } | null>(null);
+    const suppressFollowingClick = () => {
+        suppressClick.current = true;
+        window.setTimeout(() => { suppressClick.current = false; }, 900);
+    };
 
     // A task just added by hand: bring it into view and select its title, ready to type over
     useEffect(() => {
-        if (!justAdded || !titleRef.current) return;
-        titleRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        titleRef.current.focus();
-        titleRef.current.select();
+        if (!justAdded) return;
+        window.requestAnimationFrame(() => {
+            titleRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+            titleRef.current?.focus();
+            titleRef.current?.select();
+        });
     }, [justAdded]);
 
     const save = (patch: Record<string, unknown>) => {
@@ -769,6 +929,62 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
             setSaving(false);
             if (!r.ok) onError(r.error); else onChanged();
         }));
+    };
+    const remove = () => void track(call(meetingUrl(meetingId, space), { action: 'delete_task', taskId: t.id }).then(r => (r.ok ? onChanged() : onError(r.error))));
+    const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (event.pointerType !== 'touch') return;
+        const target = event.target as HTMLElement;
+        const holdTarget = !!target.closest('[data-task-long-press]');
+        const interactive = !!target.closest('input,textarea,select,a,button,[role="button"]');
+        if (interactive && !holdTarget) return;
+        const active = { x: event.clientX, y: event.clientY, allowSwipe: !interactive || holdTarget, held: false, timer: null as number | null };
+        gesture.current = active;
+        if (holdTarget) {
+            active.timer = window.setTimeout(() => {
+                if (gesture.current !== active) return;
+                active.held = true;
+                setExpanded(true);
+                suppressFollowingClick();
+                window.requestAnimationFrame(() => titleRef.current?.focus());
+            }, 600);
+        }
+    };
+    const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+        const active = gesture.current;
+        if (!active) return;
+        const deltaX = event.clientX - active.x;
+        const deltaY = event.clientY - active.y;
+        if (Math.abs(deltaX) > 10 || Math.abs(deltaY) > 10) {
+            if (active.timer !== null) window.clearTimeout(active.timer);
+            active.timer = null;
+        }
+        if (active.allowSwipe && Math.abs(deltaX) > Math.abs(deltaY)) setSwipeOffset(Math.max(-48, Math.min(48, deltaX * 0.35)));
+    };
+    const onPointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+        const active = gesture.current;
+        if (!active) return;
+        if (active.timer !== null) window.clearTimeout(active.timer);
+        gesture.current = null;
+        setSwipeOffset(0);
+        if (active.held) { event.preventDefault(); return; }
+        if (!active.allowSwipe) return;
+        const action = taskSwipeAction(event.clientX - active.x, event.clientY - active.y);
+        if (!action) return;
+        suppressFollowingClick();
+        event.preventDefault();
+        if (busy) return;
+        if (action === 'send') {
+            if (t.ownerUserIds.length) onSend();
+            else onError('Choose an owner before sending this task.');
+        } else if (action === 'delete' && window.confirm('Remove this draft task?')) {
+            remove();
+        }
+    };
+    const cancelPointer = () => {
+        const timer = gesture.current?.timer;
+        if (typeof timer === 'number') window.clearTimeout(timer);
+        gesture.current = null;
+        setSwipeOffset(0);
     };
 
     if (t.status === 'sent' || t.status === 'sending') {
@@ -790,7 +1006,23 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
     const nameOf = new Map(groups.flatMap(([, ps]) => ps.map(p => [p.id, p.name] as const)));
     const setOwners = (ids: string[]) => void save({ ownerUserIds: ids });
     return (
-        <div className={`space-y-3 rounded-2xl border bg-white p-4 shadow-sm dark:bg-zinc-900 ${justAdded ? 'border-indigo-400 ring-2 ring-indigo-500/20 dark:border-indigo-600' : 'border-zinc-200 dark:border-zinc-800'}`}>
+        <div onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={cancelPointer}
+            style={swipeOffset ? { transform: `translateX(${swipeOffset}px)` } : undefined}
+            className={`touch-pan-y space-y-3 rounded-2xl border bg-white p-4 shadow-sm transition-transform motion-reduce:transition-none dark:bg-zinc-900 ${justAdded ? 'border-indigo-400 ring-2 ring-indigo-500/20 dark:border-indigo-600' : 'border-zinc-200 dark:border-zinc-800'}`}>
+            <button type="button" data-task-long-press aria-expanded={expanded} aria-controls={`task-details-${t.id}`}
+                onClick={event => {
+                    if (suppressClick.current) { suppressClick.current = false; event.preventDefault(); return; }
+                    setExpanded(value => !value);
+                }}
+                className="flex w-full items-start justify-between gap-3 text-left sm:hidden">
+                <span className="min-w-0">
+                    <span className="block truncate text-sm font-black text-zinc-900 dark:text-zinc-100">{title || 'Untitled task'}</span>
+                    <span className="mt-1 block text-xs font-semibold text-zinc-500">{t.ownerNames.join(', ') || 'Choose an owner'} · {t.dueDate ? niceDate(t.dueDate) : 'No due date'}</span>
+                    <span className="mt-1 block text-[10px] font-medium text-zinc-400">Swipe left to send · right to remove · hold to edit</span>
+                </span>
+                <ChevronDown className={`mt-0.5 h-4 w-4 shrink-0 text-zinc-500 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`} />
+            </button>
+            <div id={`task-details-${t.id}`} className={expanded ? 'space-y-3 sm:block' : 'hidden sm:block sm:space-y-3'}>
             <div className="flex items-start gap-2">
                 <input ref={titleRef} value={title} onChange={e => setTitle(e.target.value)} maxLength={200} aria-label="Task"
                     onBlur={() => { if (title.trim() && title.trim() !== t.title) void save({ title }); }}
@@ -838,6 +1070,11 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
                     <AudioLines className="h-3.5 w-3.5" /> Asked by {t.askedByName}
                 </p>
             )}
+            {t.possibleDuplicate && (
+                <p role="status" className="flex items-start gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> A selected owner already has an open task with this title. Check before sending.
+                </p>
+            )}
             {unmatched && <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">Heard &ldquo;{t.ownerName}&rdquo; — not matched to anyone in the Task Manager. Choose who it is for.</p>}
 
             <textarea value={note} onChange={e => setNote(e.target.value)} rows={2} maxLength={1000} placeholder="Note (optional)" aria-label="Note"
@@ -846,9 +1083,13 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
 
             {t.quote && (
                 <blockquote className="border-l-2 border-zinc-300 pl-3 text-xs italic text-zinc-500 dark:border-zinc-700">
-                    <a href={t.quoteAtSeconds !== null ? `#t-${Math.floor(t.quoteAtSeconds)}` : undefined} className="mr-1.5 not-italic font-mono text-zinc-400 hover:text-indigo-600">{t.quoteAtSeconds !== null ? clock(t.quoteAtSeconds) : ''}</a>
+                    <button type="button" disabled={!transcriptAvailable} onClick={() => onOpenTranscript(t.quoteAtSeconds)}
+                        className={`mr-1.5 inline-flex items-center gap-1 not-italic font-mono disabled:cursor-not-allowed disabled:opacity-70 ${t.quoteFound === true ? 'text-emerald-700 dark:text-emerald-400' : t.quoteFound === false ? 'text-red-700 dark:text-red-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                        {t.quoteFound === true ? <CheckCircle2 className="h-3.5 w-3.5" aria-label="Quote verified" /> : t.quoteFound === false ? <X className="h-3.5 w-3.5" aria-label="Quote not verified" /> : <CircleHelp className="h-3.5 w-3.5" aria-label="Quote not checked" />}
+                        {t.quoteAtSeconds !== null ? clock(t.quoteAtSeconds) : 'Open transcript'}
+                    </button>
                     &ldquo;{t.quote}&rdquo;
-                    {t.quoteFound === false && <span className="ml-1.5 not-italic font-semibold text-amber-600">(not found word for word in the transcript — check it)</span>}
+                    {t.quoteFound === false && <span className="ml-1.5 not-italic font-semibold text-red-600">(not verified word for word)</span>}
                 </blockquote>
             )}
 
@@ -856,7 +1097,7 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
 
             <div className="flex items-center justify-end gap-2">
                 {saving && <span className="mr-auto flex items-center gap-1 text-[11px] font-semibold text-zinc-400"><Loader2 className="h-3 w-3 animate-spin" /> Saving</span>}
-                <button type="button" disabled={!!busy} onClick={() => void track(call(meetingUrl(meetingId, space), { action: 'delete_task', taskId: t.id }).then(r => (r.ok ? onChanged() : onError(r.error))))}
+                <button type="button" disabled={!!busy} onClick={remove}
                     className="flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-zinc-500 hover:bg-red-50 hover:text-red-700 dark:hover:bg-red-950/40">
                     <Trash2 className="h-3.5 w-3.5" /> Remove
                 </button>
@@ -864,6 +1105,7 @@ function TaskCard({ task: t, space, meetingId, groups, busy, track, justAdded, o
                     className="flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-black text-white hover:bg-indigo-700 disabled:opacity-40">
                     {busy === `send:${t.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />} Send
                 </button>
+            </div>
             </div>
         </div>
     );

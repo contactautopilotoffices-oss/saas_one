@@ -4,7 +4,7 @@
  * ones (questions waiting, summary ready) and the full ranked detail stays on
  * the Meera page, which the template's button opens.
  *
- * Templates: WHATSAPP_META_TEMPLATES.md, "Meera" section. AiSensyService never
+ * Templates: docs/WHATSAPP_META_TEMPLATES.md, "Meera" section. AiSensyService never
  * throws, and neither does this.
  */
 

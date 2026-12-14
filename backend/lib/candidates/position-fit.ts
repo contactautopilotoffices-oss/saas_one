@@ -56,7 +56,7 @@ export function positionFit(record: CandidateRecord, position: Position): Positi
   if (d.noticeMaxDays !== null) {
     const has = record.noticePeriodDays;
     const verdict: FitVerdict = has === null ? "unknown" : has <= d.noticeMaxDays ? "meets" : "off";
-    checks.push({ key: "notice", label: "Notice period", verdict, candidate: has === null ? null : has === 0 ? "Immediate" : `${has} ${has === 1 ? "day" : "days"}`,
+    checks.push({ key: "notice", label: "Notice period", verdict, candidate: has === null ? "Notice unknown" : has === 0 ? "Immediate" : `${has} ${has === 1 ? "day" : "days"}`,
       requirement: d.noticeMaxDays === 0 ? "Immediate" : `${d.noticeMaxDays} ${d.noticeMaxDays === 1 ? "day" : "days"} or less` });
   }
 

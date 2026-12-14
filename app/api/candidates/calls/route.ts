@@ -20,7 +20,7 @@ export async function GET(request: Request) {
   const limited = rateLimited("calls", auth.user.id, CALL_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ calls: await listCalls(auth.admin, auth.orgId, candidateId.toLowerCase()) });
+    return NextResponse.json({ calls: await listCalls(auth.admin, auth.orgId, candidateId.toLowerCase(),undefined,auth.user.id) });
   } catch (error) {
     return errorResponse(error, "Couldn't load the calls");
   }

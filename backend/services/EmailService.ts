@@ -36,15 +36,16 @@ export const EmailService = {
         catch(reason:any){return {success:false,ambiguous:!['EAUTH','EENVELOPE','ECONNECTION'].includes(reason?.code),error:'Email provider failed'+(reason?.code?` (${reason.code})`:'')};}
     },
     // Generic sender — supports Resend API (RESEND_API_KEY) and SMTP credentials.
-    async sendEmail({ to, subject, html, attachments }: {
+    async sendEmail({ to, subject, html, attachments, dedupeId }: {
         to: string | string[];
         subject: string;
         html: string;
         attachments?: { filename: string; content: Buffer; contentType?: string }[];
+        dedupeId?: string;
     }) {
         // Deduplication guard
         const recipientKey = Array.isArray(to) ? to.slice().sort().join(',') : (to || '');
-        const dedupeKey = `${recipientKey.toLowerCase().trim()}:::${(subject || '').trim()}`;
+        const dedupeKey = `${recipientKey.toLowerCase().trim()}:::${dedupeId ? `event:${dedupeId}` : (subject || '').trim()}`;
         const now = Date.now();
         const lastSent = recentlySentEmails.get(dedupeKey);
         if (lastSent && now - lastSent < 45_000) {

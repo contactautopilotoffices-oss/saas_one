@@ -22,7 +22,7 @@ export async function POST(request: Request, { params }: Params) {
   const limited = rateLimited("calls", auth.user.id, CALL_RATE_LIMIT);
   if (limited) return limited;
   try {
-    const { call, record } = await applyCallFacts(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), id, body);
+    const { call, record } = await applyCallFacts(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), id, body, auth.user.id);
     // The record as the panel shows it (resume fields included), so an applied fact does not blank them on screen.
     const full = record ? await getFullRecord(auth.admin, auth.orgId, record.id) : null;
     if (record) after(() => indexPending(auth.admin, auth.orgId));

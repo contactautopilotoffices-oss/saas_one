@@ -161,7 +161,7 @@ export async function readExitWorkspace(db: SupabaseClient, actor: ExitActor): P
     const [config, cases, assigned, people] = await Promise.all([
         settings(db, orgId),
         allRows<ExitSummary>((from, to) => {
-            const cases = db.from(CASES).select(summaryColumns).eq('organization_id', orgId);
+            const cases = db.from(CASES).select(summaryColumns).eq('organization_id', orgId).eq('mh6_managed', false);
             return (canManage ? cases : cases.eq('manager_user_id', userId).eq('source', 'resignation'))
                 .order('created_at', { ascending: false }).order('id').range(from, to);
         }),
@@ -174,7 +174,7 @@ export async function readExitWorkspace(db: SupabaseClient, actor: ExitActor): P
 }
 
 async function loadCase(db: SupabaseClient, orgId: string, id: string): Promise<ExitDetail> {
-    const result = await db.from(CASES).select(detailColumns).eq('organization_id', orgId).eq('id', id).maybeSingle();
+    const result = await db.from(CASES).select(detailColumns).eq('organization_id', orgId).eq('mh6_managed', false).eq('id', id).maybeSingle();
     check(result.error);
     if (!result.data) throw new ExitError(404, 'Exit case not found.');
     return result.data as ExitDetail;

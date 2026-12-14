@@ -570,8 +570,8 @@ function AuthContent() {
                             src="/autopilot-logo-new.png"
                             alt="Autopilot Logo"
                             width={260}
-                            height={90}
-                            className="object-contain transition-smooth"
+                            height={70}
+                            className="h-auto object-contain transition-smooth dark:invert"
                             priority
                         />
                     </div>
@@ -613,7 +613,7 @@ function AuthContent() {
                                         {authMode === 'otp-verify' ? 'Verify OTP' : authMode === 'signup' ? 'Start Your Journey' : authMode === 'forgot' ? 'Reset Password' : authMode === 'update-password' ? 'New Password' : 'Welcome Back'}
                                     </h1>
                                     <p className="text-text-secondary font-body">
-                                        {authMode === 'otp-verify' ? `Enter the 6-digit code sent to ${email}` : authMode === 'signup' ? 'Create your account to get started' : authMode === 'forgot' ? 'Enter your email to receive a recovery link' : authMode === 'update-password' ? 'Secure your account with a new password' : 'Sign in to your facility management hub'}
+                                        {authMode === 'otp-verify' ? `Enter the 6-digit code sent to ${email}` : authMode === 'signup' ? 'Create your account to get started' : authMode === 'forgot' ? 'Enter your email to receive a recovery link' : authMode === 'update-password' ? 'Secure your account with a new password' : reviewPath ? 'Sign in with the account assigned to this review.' : 'Sign in to your facility management hub'}
                                     </p>
                                 </div>
 

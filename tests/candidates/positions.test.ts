@@ -170,4 +170,18 @@ describe("positions and pipelines", () => {
     assert.equal(listed.find((p) => p.id === position.id)?.interviewsDone, 2);
     assert.ok(listed.filter((p) => p.id !== position.id).every((p) => p.interviewsDone === 0));
   });
+  it("shares an open position and rejects a stale recruiter assignment", async () => {
+    const other = "00000000-0000-4000-8000-000000000002";
+    await db.query("insert into auth.users(id) values($1)", [other]);
+    const position = await createPosition(client,ORG,ME,{title:'Shared role'});
+    const shared = await updatePosition(client,ORG,position.id,{recruiterIds:[USER,other],expectedUpdatedAt:position.updatedAt},ME);
+    assert.deepEqual(shared.recruiterIds,[USER,other]);
+    assert.equal(shared.recruiterId,USER);
+    assert.ok((await listPositions(client,ORG,'open',false,other)).some(p=>p.id===position.id));
+    await assert.rejects(updatePosition(client,ORG,position.id,{recruiterIds:[],expectedUpdatedAt:position.updatedAt},ME),{status:409});
+    const removed = await updatePosition(client,ORG,position.id,{recruiterIds:[],expectedUpdatedAt:shared.updatedAt},ME);
+    assert.deepEqual(removed.recruiterIds,[]);
+    assert.equal(removed.recruiterId,null);
+  });
+
 });

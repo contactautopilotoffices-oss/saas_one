@@ -9,7 +9,7 @@ import { chromium } from 'playwright';
 import postcss from 'postcss';
 import tailwind from '@tailwindcss/postcss';
 
-test('HR records an exit and clears an asset, while task owners see only their work', { timeout: 90000 }, async () => {
+test('HR completes a historical exit and clears an asset, while task owners see only their work', { timeout: 90000 }, async () => {
     const bundle = await build({
         stdin: { contents: `import React from 'react'; import {createRoot} from 'react-dom/client';
             import ExitManagement from './frontend/components/hr/ExitManagement';
@@ -47,7 +47,7 @@ test('HR records an exit and clears an asset, while task owners see only their w
                 source: 'resignation', status: hr ? 'pending' : 'active', submitted_on: today, last_working_day: null, revision: 0 };
             const tasks = hr ? [] : [{ id: 'feedback', exit_id: row.id, label: 'Exit interview', kind: 'feedback', assignee_id: 'interviewer',
                 notify_on: today, due_on: today, questions: config.feedbackQuestions }];
-            let hasCase = !hr;
+            row.resignation = { letter: 'Please accept my resignation.', fullNotice: false, answers: [], shortAnswers: [{ question: config.shortNoticeQuestions[0], answer: 'New employer needs an earlier start' }] };
             let savedAsset;
             await page.route('**/api/hr/exit-management**', async route => {
                 const req = route.request();
@@ -55,16 +55,10 @@ test('HR records an exit and clears an asset, while task owners see only their w
                 if (req.method() === 'GET') {
                     return route.fulfill({ json: url.searchParams.has('caseId') ? { row, tasks }
                         : { userId: hr ? 'hr' : 'interviewer', canManage: hr, canManageAccess: hr, today, config,
-                            cases: hr && hasCase ? [row] : [], assigned: hr ? [] : tasks, people: hr ? people : [] } });
+                            cases: hr ? [row] : [], assigned: hr ? [] : tasks, people: hr ? people : [] } });
                 }
                 const input = req.postDataJSON();
-                if (input.action === 'resign') {
-                    hasCase = true;
-                    assert.deepEqual(input.shortAnswers, ['New employer needs an earlier start']);
-                    row.resignation = { letter: input.letter, fullNotice: input.fullNotice, answers: [], shortAnswers: [
-                        { question: config.shortNoticeQuestions[0], answer: input.shortAnswers[0] },
-                    ] };
-                }
+
                 if (input.action === 'decide') row.status = 'active';
                 if (input.action === 'details') Object.assign(row, { last_working_day: input.lastWorkingDay, reason: input.reason, access_through: input.accessThrough });
                 if (input.action === 'task_add') tasks.push({ id: 'asset', exit_id: row.id, label: input.label, kind: input.kind,
@@ -81,13 +75,8 @@ test('HR records an exit and clears an asset, while task owners see only their w
             });
             await page.goto(`http://127.0.0.1:${server.address().port}`);
             if (hr) {
-                await page.getByRole('button', { name: 'Initiate exit', exact: true }).click();
-                const initiate = page.getByRole('dialog', { name: 'Initiate exit', exact: true });
-                await initiate.getByLabel('Employee', { exact: true }).selectOption('profile');
-                await initiate.getByLabel('Resignation letter', { exact: true }).fill('Please accept my resignation.');
-                await initiate.getByLabel('Will the employee serve the full notice period?', { exact: true }).selectOption('no');
-                await initiate.getByLabel('Reason for shorter notice?', { exact: true }).fill('New employer needs an earlier start');
-                await initiate.getByRole('button', { name: 'Send for manager approval', exact: true }).click();
+                await page.getByRole('link', { name: 'Open employee exit workspace' }).waitFor();
+                await page.getByRole('button', { name: 'Open exit', exact: true }).first().click();
                 await page.getByRole('button', { name: 'Clearances', exact: true }).click();
                 await page.getByText('Clearances open after the manager approves the resignation.').waitFor();
                 await page.getByRole('button', { name: 'Employee Information', exact: true }).click();

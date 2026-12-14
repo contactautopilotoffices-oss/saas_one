@@ -45,6 +45,7 @@ const FiltersSchema = z.object({
   expMax: number,
   notice: z.array(z.enum(NOTICE_BUCKETS.map((b) => b.id) as [string, ...string[]])).max(NOTICE_BUCKETS.length),
   servingNotice: z.boolean(),
+  includeUnknownNotice: z.boolean(),
   salaryBasis: z.enum(["current", "expected"]),
   salaryUnit: z.enum(["year", "month"]),
   salaryMin: number,
@@ -116,8 +117,9 @@ interface Filterable<T> {
  * is often incomplete; HR chooses to see those through "more have blank details"). Call with `withoutResumeFields(f)`
  * before migration 20261107000001.
  */
-export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters, allowBlank: boolean, today: string, resumeText = false, legacy = false): T {
+export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters, allowBlank: boolean, today: string, resumeText = false, legacy = false, uploadRoles = false): T {
   let q = query;
+  const roleColumn = resumeText && uploadRoles ? "search_sourced_roles" : "role";
   const either = (column: string, terms: string[], blankOk = allowBlank) => {
     q = q.or((blankOk ? [`${column}.is.null`, ...terms] : terms).join(","));
   };
@@ -125,7 +127,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   // shortcut: legacy views expose contact fields, not validity keys; upgrade the profile migration for strict completeness.
   if (!f.includeIncomplete) q = legacy ? q.or("email.not.is.null,phone.not.is.null") : q.eq("incomplete", "false");
   if (f.resumeSourcedRole) q = q.ilike("resume_sourced_roles", contains(f.resumeSourcedRole));
-  if (f.roles?.length) q = q.or(f.roles.map(value => ilike("role", value)).join(","));
+  if (f.roles?.length) q = q.or(f.roles.map(value => ilike(roleColumn, value)).join(","));
   if (f.designations?.length) q = q.or(f.designations.map(value => ilike("current_designation", value)).join(","));
   if (f.sources?.length) q = q.or(f.sources.map(value => ilike("candidate_source", value)).join(","));
   if (f.statuses?.length) q = q.or(f.statuses.map(value => `status.eq.${value}`).join(","));
@@ -163,11 +165,12 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   if (f.notice.length || f.servingNotice) {
     const terms = NOTICE_BUCKETS.filter((b) => f.notice.includes(b.id)).map((b) => between("notice_period_days", b.min, b.max));
     if (f.servingNotice) terms.push("serving_notice.is.true");
-    either("notice_period_days", terms);
+    either("notice_period_days", terms, f.notice.length > 0 && f.includeUnknownNotice !== false);
   }
+  if (f.includeUnknownNotice === false) q = q.not("notice_period_days", "is", "null");
   const salary = salaryRupees(f);
   if (salary) either(salary.column, [between(salary.column, salary.min, salary.max)], allowBlank || f.includeNoSalary);
-  if (f.role.trim()) either("role", [ilike("role", f.role.trim())]);
+  if (f.role.trim()) either(roleColumn, [ilike(roleColumn, f.role.trim())]);
   if (f.company.trim()) either("current_organization", [ilike("current_organization", f.company.trim())]);
   if (f.designation.trim()) either("current_designation", [ilike("current_designation", f.designation.trim())]);
   if (f.industry.trim()) either("industry", [ilike("industry", f.industry.trim())]);
@@ -276,16 +279,17 @@ export function resetResumeColumnsCheck(): void {
   resumeColumnsMissingAt = 0;
 }
 
-async function withLegacyFilters<T extends {error:{message?:string;code?:string}|null}>(run:(legacy:boolean)=>PromiseLike<T>):Promise<T>{
-  const result=await run(false);
-  return result.error?.code==='42703' && /incomplete|willing_to_relocate|\bstate\b/.test(result.error.message??'') ? run(true) : result;
+async function withLegacyFilters<T extends {error:{message?:string;code?:string}|null}>(run:(legacy:boolean, uploadRoles:boolean)=>PromiseLike<T>):Promise<T>{
+  let result = await run(false, true);
+  if (result.error?.code === '42703' && result.error.message?.includes('search_sourced_roles')) result = await run(false, false);
+  return result.error?.code==='42703' && /incomplete|willing_to_relocate|\bstate\b/.test(result.error.message??'') ? run(true, false) : result;
 }
 async function countMatching(client: SupabaseClient, orgId: string, f: SearchFilters, allowBlank: boolean, today: string, view: string, distinct = false): Promise<number> {
   if (distinct) {
     const page = view === FILTER_VIEW ? await matchingPage(client, searchMatchArgs(orgId, f, allowBlank, today), 0, 0) : null;
-    return page?.total ?? (await distinctCandidateIds((a,b)=>withLegacyFilters(legacy=>applyFilters(visible(client,orgId,"id,candidate_id",undefined,view,f.showBlacklisted),f,allowBlank,today,view===FILTER_VIEW,legacy).order("id").range(a,b)))).length;
+    return page?.total ?? (await distinctCandidateIds((a,b)=>withLegacyFilters((legacy, uploadRoles)=>applyFilters(visible(client,orgId,"id,candidate_id",undefined,view,f.showBlacklisted),f,allowBlank,today,view===FILTER_VIEW,legacy,uploadRoles).order("id").range(a,b)))).length;
   }
-  const run = () => withLegacyFilters(legacy=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW,legacy));
+  const run = () => withLegacyFilters((legacy, uploadRoles)=>applyFilters(visible(client, orgId, "id", { count: "exact", head: true }, view, f.showBlacklisted), f, allowBlank, today, view === FILTER_VIEW,legacy,uploadRoles));
   let { count, error } = await run();
   if (noteBlacklistMissing(error)) ({ count, error } = await run());
   if (error) failed(error);
@@ -313,8 +317,8 @@ export async function filterRecords(
   const sort = searchSort(given);
 
   const run = (f: SearchFilters, columns: string, view: string) =>
-    readRecordColumns(recordColumns=>withLegacyFilters(async legacy=>{
-      const query=(fields:string)=>applyFilters(visible(client,orgId,fields,distinct ? undefined : {count:'exact'},view,f.showBlacklisted),f,f.includeBlank,today,view===FILTER_VIEW,legacy)
+    readRecordColumns(recordColumns=>withLegacyFilters(async (legacy, uploadRoles)=>{
+      const query=(fields:string)=>applyFilters(visible(client,orgId,fields,distinct ? undefined : {count:'exact'},view,f.showBlacklisted),f,f.includeBlank,today,view===FILTER_VIEW,legacy,uploadRoles)
         .order(sort.column,{ascending:sort.ascending,nullsFirst:false}).order('id');
       if(!distinct)return query(columns.replace(RECORD_COLUMNS,recordColumns)).range(from,from+size-1);
       try{
@@ -396,7 +400,7 @@ export async function keywordCounts(client: SupabaseClient, orgId: string, terms
  * Owner 2026-11-15: the same read says WHERE each keyword chip matched (the record's own fields, the resume, or
  * both), so a card can show it and HR sees why someone is in the list without opening the file.
  */
-async function attachSnippets(client: SupabaseClient, orgId: string, records: CandidateRecord[], keywords: KeywordToken[]): Promise<void> {
+export async function attachSnippets(client: SupabaseClient, orgId: string, records: CandidateRecord[], keywords: KeywordToken[]): Promise<void> {
   const terms = allKeywordTerms(keywords);
   // Every candidate on the page (at most 100): the text is what the search matched on, whether or not a file is linked.
   const ids = [...new Set(records.map((r) => r.candidateId))];
@@ -535,12 +539,23 @@ async function resumeRoleOptions(client: SupabaseClient, orgId: string, query: s
 /** Rows read for a dropdown with nothing typed: every record of an organisation of today's size, bounded. */
 const TOP_SCAN = 6000;
 
+async function sourcedRoleOptions(client: SupabaseClient, orgId: string, text: string, limit: number): Promise<OptionItem[] | null> {
+  const { data, error } = await client.rpc("recruitment_sourced_role_options", { p_org: orgId, p_text: text, p_limit: limit });
+  if (error && ["42883", "PGRST202"].includes(error.code)) return null;
+  if (error) failed(error);
+  return (data as { text: string; count: number }[]).map(row => ({ ...row, kind: "Role" }));
+}
+
 /**
  * The most common values of one column, with how many records have each, for a dropdown that opens with nothing
  * typed (owner 2026-11-16: "Search for a role" lists the roles people were sourced for).
  */
 export async function topOptions(client: SupabaseClient, orgId: string, field: Exclude<OptionField, "keyword">, limit = 40): Promise<OptionItem[]> {
   if (field === "resumeSourcedRole") return resumeRoleOptions(client, orgId, "", limit);
+  if (field === "role") {
+    const options = await sourcedRoleOptions(client, orgId, "", limit);
+    if (options) return options;
+  }
   const { column, kind, view } = OPTION_COLUMNS[field];
   const run = () => visible(client, orgId, column, undefined, view).not(column, "is", null).limit(TOP_SCAN);
   let { data, error } = await run();
@@ -563,6 +578,10 @@ export async function filterOptions(client: SupabaseClient, orgId: string, field
   if (field === "resumeSourcedRole") return resumeRoleOptions(client, orgId, text.trim().slice(0, 200), OPTION_LIMIT);
   const typed = text.trim().slice(0, 60);
   if (!typed) return [];
+  if (field === "role") {
+    const options = await sourcedRoleOptions(client, orgId, typed, OPTION_LIMIT);
+    if (options) return options;
+  }
   const sources = field === "keyword" ? KEYWORD_SOURCES.map((k) => OPTION_COLUMNS[k]) : [OPTION_COLUMNS[field]];
   const lists = await Promise.all(sources.map(async ({ column, kind, view }) => {
     const run = () => visible(client, orgId, column, undefined, view).ilike(column, contains(typed)).limit(OPTION_SCAN);

@@ -15,6 +15,7 @@ import ApprovalFormSettings from './ApprovalFormSettings';
 import RejectionReasonsSettings from './RejectionReasonsSettings';
 import StagesSettings from './StagesSettings';
 import RecruitmentMailButton from './RecruitmentMailButton';
+import { CopyVendorLoginLink } from './VendorJobAccess';
 import { IssueJobsWatcher } from './IssuesModal';
 import { BTN_SECONDARY, CARD, EASE_PATIENT, EmptyState, Spinner, UiProvider } from './ui';
 
@@ -59,7 +60,7 @@ const VIEWS: Array<{ id: View; label: string; icon: React.ComponentType<{ classN
     { id: 'dashboard', label: 'Dashboard', icon: Gauge },
     // Owner 2026-11-17: hiring requests (Stages 1 and 2 of the spec) sit before the positions they become. The tracker
     // lies with the HR team (the HR page's Recruitment tab) and the Tech dashboard; managers have no screen of their own yet.
-    { id: 'requisitions', label: 'Requisitions', icon: ClipboardList },
+    { id: 'requisitions', label: 'Hiring', icon: ClipboardList },
     { id: 'positions', label: 'Positions', icon: FolderKanban },
     { id: 'pipeline', label: 'Pipeline', icon: Layers },
     // Owner 2026-11-21: selection to joining (spec Stages 7-9).
@@ -256,7 +257,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
                       {/* Resume and sheet imports finish even when their tabs are hidden. */}
                       <Activity mode={(view === id && refreshingView !== id) || id === 'resumes' || id === 'sheets' ? 'visible' : 'hidden'}>
                         <Suspense fallback={<p role="status" className="flex items-center gap-2 py-4 text-sm text-text-secondary"><Spinner />Loading {label.toLowerCase()}…</p>}>
-                        {id === 'search' && <SearchView orgId={orgId} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
+                        {id === 'search' && <SearchView orgId={orgId} activeTab={view === 'search'} dataVersion={dataVersion} onDataChanged={onDataChanged} collapseStyle={collapseStyle} loadPosition={searchRequest} />}
                         {id === 'dashboard' && <RecruitmentDashboardView orgId={orgId} />}
                         {id === 'requisitions' && <HiringRequestsPage key={requisitionVersion} orgId={orgId} embedded mode="hr" />}
                         {id === 'offers' && <OffersView orgId={orgId} />}
@@ -292,6 +293,7 @@ export default function CandidateSearchTab({ orgId, collapseStyle = 'panel', vie
 
 function RecruitmentSettings({ orgId }: { orgId: string }) {
     const [section, setSection] = useState('stages');
+    const [vendorLinkMessage, setVendorLinkMessage] = useState('');
     const sections = [
         { id: 'stages', title: 'Hiring stages', description: 'Define the journey candidates follow and the rules for each transition.' },
         { id: 'rejections', title: 'Decision reasons', description: 'Give your team consistent reasons for candidate decisions and reporting.' },
@@ -303,6 +305,8 @@ function RecruitmentSettings({ orgId }: { orgId: string }) {
     return <div className="recruitment-workbench">
         <nav className="recruitment-section-nav" aria-label="Recruitment settings">
             {sections.map(item => <button key={item.id} type="button" aria-pressed={section === item.id} onClick={() => setSection(item.id)}>{item.title}</button>)}
+            <CopyVendorLoginLink onMessage={setVendorLinkMessage} />
+            {vendorLinkMessage && <p role="status" className="break-all px-3 text-sm">{vendorLinkMessage}</p>}
         </nav>
         <div className="min-w-0 space-y-5">
             <div className="recruitment-hero"><h2 className="text-xl font-semibold">{current.title}</h2><p className="mt-2 text-sm text-text-secondary">{current.description}</p></div>

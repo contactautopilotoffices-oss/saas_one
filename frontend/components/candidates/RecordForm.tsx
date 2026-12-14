@@ -279,6 +279,10 @@ function RecordFormBody({ orgId, record, open, onClose, onSaved, initialInput, d
         e?.preventDefault();
         const { input, errors: errs } = validate(form, withResumeFields);
         input.customFields={...additional,...(newField.trim()&&newValue.trim()?{[newField.trim()]:newValue.trim()}:{})};
+        if (form.status === 'rejected' && record?.status !== 'rejected' && (!form.remark.trim() || form.remark.trim() === record?.remark?.trim())) {
+            setServerError('Give a reason for rejecting this candidate in the Remark field.');
+            return;
+        }
         setErrors(errs);
         setServerError('');
         if (Object.keys(errs).length) return;

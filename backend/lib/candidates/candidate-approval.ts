@@ -4,6 +4,8 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import type { Actor } from './actions';
+import { canActAtApprovalLevel, candidateRoleFacts } from './access';
+import { notifyProfileOfferReviewer } from './hiring';
 import { canContactCandidate, canUseCandidate, candidateConsent } from './candidate-consent';
 import type { ApprovalDetails, ApprovalPacket, ApprovalPosition, DeliveryChannels } from './candidate-approval-types';
 import { DEFAULT_APPROVAL_FORM, monthlyCtc, salaryHike, type ApprovalCompensation, type ApprovalFormField, type SalaryCtcDraft } from './candidate-approval-types';
@@ -80,7 +82,7 @@ function toPacket(row: PacketRow): ApprovalPacket {
 
 async function candidateRouting(client: SupabaseClient, orgId: string, req: { id: string; raised_by: string | null; department: string | null; approval_route: ApprovalRoute | null }, config: RecruitmentConfig) {
   const route = req.approval_route;
-  const managerId = route?.steps[0].id ?? (req.raised_by ? await reportingManagerId(client, orgId, req.raised_by) : null);
+  const managerId = route?.steps?.[0]?.id ?? (req.raised_by ? await reportingManagerId(client, orgId, req.raised_by) : null);
   const directorChoice = route?.directorChoice ?? (managerId ? offersDirectorChoice((await people(client, [managerId]))[0]?.email) : false);
   const hod = headOfDepartment(config, req.department);
   let choices: { id: string; role: string }[];
@@ -207,7 +209,7 @@ const detailsSchema = z.object({
   performanceBonus: bonusAmount.optional(), joiningBonus: bonusAmount.optional(),
   percentageHike: percentage.optional(), consultantFees: percentage.refine(value => Number(value) >= 0 && Number(value) <= 100, 'Enter consultant fees from 0% to 100%.').optional(),
   billingAmount: amount.optional(), reportingTo: text.optional(), status: text.optional(), reason: text.optional(),
-  positionType: z.enum(['', 'New Position', 'Replacement']).optional(), replacedBy: text.optional(), replacementOf: text.optional(),
+  positionType: z.enum(['', 'New Position', 'Replacement']).optional(), replacedBy: text.optional(), replacementOf: text.optional(), hodNote: text.optional(),
 } satisfies Record<keyof ApprovalDetails, z.ZodType>).transform(details => ({
   ...details,
   proposedCtc: details.joiningCtcMonthly !== undefined && Number(details.joiningCtcMonthly) !== Number(monthlyCtc(details.proposedCtc))
@@ -414,10 +416,22 @@ export async function approvalAction(client: SupabaseClient, orgId: string, by: 
   if (input.channels.email && !person.email) throw new CandidateActionError(400, 'Add the candidate’s email address first.');
   if (input.channels.whatsapp && (!deps.sendWhatsApp || !parsePhone(person.phone ?? '').key)) throw new CandidateActionError(400, 'Add a valid candidate WhatsApp number first.');
   if (!salaryDraft && !packet.breakup) throw new CandidateActionError(400, 'Save the salary draft before sending the LOI.');
-  const offerId = await salaryStep('loi', { letter, joiningDate: input.joiningDate, draftId: salaryDraft?.id ?? null,
-    annualCtc: salaryDraft ? ctcTotals(salaryDraft.lines).annual : null });
+  const { hrHead } = await loadRecruitmentConfig(client, orgId);
+  let hr: string | null = null;
+  for (const id of [hrHead.userId, hrHead.backupUserId]) {
+    if (id && id !== by.id && canActAtApprovalLevel(await candidateRoleFacts(id, orgId, client), 'hr_head')) { hr = id; break; }
+  }
+  const prepared = checked(await client.rpc('recruitment_prepare_profile_offer', {
+    p_org: orgId, p_member: member.id, p_latest: expected, p_by: by.id, p_name: by.name, p_draft: salaryDraft?.id ?? null,
+    p_amount: Number(packet.details.proposedCtc),
+    p_letter: letter, p_joining: input.joiningDate, p_hr: hr, p_allow_direct: true,
+  }));
+  if (!prepared.ready) {
+    if (prepared.notify) await notifyProfileOfferReviewer(client, orgId, deps, prepared.id, prepared.notify);
+    return { awaitingApproval: true, warnings: ['The LOI is awaiting offer approval.'] };
+  }
   const warnings: string[] = [];
-  await releaseOffer(client, orgId, by, offerId, deps, input.channels, warnings,input.edits);
+  await releaseOffer(client, orgId, by, prepared.id, deps, input.channels, warnings,input.edits);
   return { warnings };
 }
 

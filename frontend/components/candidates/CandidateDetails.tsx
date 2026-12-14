@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ExitRehireStatus } from './ExitRehireStatus';
 import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
@@ -31,7 +32,7 @@ import CandidateApproval from './CandidateApproval';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
-type Files = { candidateId: string; files: ResumeFile[]; error: string };
+type Files = { candidateId: string; files: ResumeFile[]; referralName?: string | null; error: string };
 type Membership = { member: Omit<PositionMember, 'record'>; position: Pick<Position, 'id' | 'title' | 'location' | 'status'> };
 type Tab = 'overview' | 'resume' | 'activity' | 'positions' | 'interviews' | 'approval' | 'calls' | 'work';
 export type CandidateTab = Tab;
@@ -153,7 +154,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 setLoaded({ candidateId: r.candidateId, files: [], error: res.error });
                 return;
             }
-            setLoaded({ candidateId: r.candidateId, files: res.data.files, error: '' });
+            setLoaded({ candidateId: r.candidateId, files: res.data.files, referralName: res.data.referralName, error: '' });
             if (res.data.files.some(applicationResumePending)) timer = setTimeout(() => void loadFiles(true), 15_000);
             else if (polling) setRefreshNonce(n => n + 1);
         }
@@ -297,6 +298,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
         ['Added on', formatDate(r.createdAt)],
         ...(pipeline ? [['Position', positionDesignation(pipeline.position) ?? pipeline.position.title] as [string, string]] : []),
     ];
+    if (mine?.referralName) facts.push(['Source', `Referral · Referred by ${mine.referralName}`]);
     const addRemark = () => { goTo('activity'); setFocusRemark(n => n + 1); };
     const canSendApplication = !r.blacklisted && r.fullName !== 'Removed on request';
     const openJobApplication = (positionId = pipeline?.position.id) => setSendApplication({ positionId });
@@ -319,6 +321,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             visual={<span className="shrink-0 [&>span]:h-[72px] [&>span]:w-[72px] [&>span]:text-2xl"><RoundAvatar name={r.fullName} size="xl" /></span>}
             title={r.fullName}
             pills={<>
+                        {open && orgId && <ExitRehireStatus org={orgId} candidate={r.candidateId} />}
                         <button type="button" onClick={openStatus} aria-expanded={statusOpen} aria-label={`Status: ${STATUS_LABELS[r.status]}. Change status`} title="Change status"
                             className={`inline-flex h-7 items-center gap-x-1.5 rounded-full px-2.5 text-xs font-semibold transition-[filter] hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-offset-1 ${statusPill(r.status)}`}>
                             <span className={`h-2 w-2 rounded-full ${STATUS_DOT[r.status]}`} aria-hidden />{STATUS_LABELS[r.status]}<ChevronDown className="h-3.5 w-3.5 opacity-70" aria-hidden />
@@ -388,7 +391,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
             {/* Section tabs with an icon, an underline under the open one, a count pill where there is one to show. */}
             <div role="tablist" aria-label="Candidate sections" className="mt-4 flex gap-x-1 overflow-x-auto">
                 {([['overview', 'Overview', null, LayoutGrid], ['resume', 'Resume', files.length || null, FileText], ['activity', 'Activity', null, History], ['positions', 'Positions', null, Briefcase], ['calls', 'Calls', null, PhoneCall], ['interviews', 'Interviews', null, CalendarDays], ['work', 'Assignments', null, ClipboardList], ['approval', 'Approval & Offer', null, Handshake]] as const).map(([id, label, n, Icon]) => (
-                    <button key={id} type="button" role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
+                    <button key={id} type="button" role="tab" disabled={id === "calls" && (boardPipeline?.member.stage ?? activeRole?.member.stage) === "sourced"} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onKeyDown={event => { const tabs = Array.from(event.currentTarget.parentElement!.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')); const index = tabs.indexOf(event.currentTarget); const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1; if (next >= 0) { event.preventDefault(); tabs[next].focus(); tabs[next].click(); } }} onClick={() => goTo(id)}
                         className={`${TAB} ${tab === id ? TAB_ON : TAB_OFF}`}>
                         <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />
                         {label}{n ? <span className={TAB_COUNT}>{n}</span> : null}
@@ -413,7 +416,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {/* Change status */}
                 {statusOpen && (
                     <section className={`${CARD} px-4 py-4`} aria-label="Change status">
-                        <div className="flex items-center justify-between"><span className="font-semibold text-text-primary">Change status</span><span className="text-xs text-text-secondary">a remark is required only for Others</span></div>
+                        <div className="flex items-center justify-between"><span className="font-semibold text-text-primary">Change status</span><span className="text-xs text-text-secondary">Rejected and Others require a reason</span></div>
                         <div className="mt-3 grid grid-cols-2 gap-x-2 gap-y-1">
                             {RECORD_STATUSES.map(s => (
                                 <button key={s} type="button" onClick={() => setNextStatus(s)} aria-pressed={nextStatus === s}
@@ -424,7 +427,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                             ))}
                         </div>
                         <label htmlFor="cand-status-remark" className="mt-3 block text-xs font-medium text-text-secondary">Remark {statusNeedsRemark(nextStatus) ? <span className="text-error">*</span> : <span>(optional)</span>}</label>
-                        <textarea id="cand-status-remark" rows={2} maxLength={REMARK_MAX} value={statusRemark} onChange={e => setStatusRemark(e.target.value)} placeholder={statusNeedsRemark(nextStatus) ? 'Why Others? e.g. Candidate moved to the Bengaluru requirement.' : 'Why, if it helps the next person'} className={`${INPUT} mt-1.5 h-auto min-h-[72px] resize-y py-2.5 leading-relaxed`} />
+                        <textarea id="cand-status-remark" rows={2} maxLength={REMARK_MAX} value={statusRemark} onChange={e => setStatusRemark(e.target.value)} placeholder={statusNeedsRemark(nextStatus) ? 'Give the reason for this status change.' : 'Why, if it helps the next person'} className={`${INPUT} mt-1.5 h-auto min-h-[72px] resize-y py-2.5 leading-relaxed`} />
                         <div className="mt-3 flex justify-end gap-x-2">
                             <button type="button" onClick={() => setPanel(null)} disabled={busy} className={BTN_GHOST}>Cancel</button>
                             <button type="button" onClick={() => void saveStatus()} disabled={busy || nextStatus === r.status || (statusNeedsRemark(nextStatus) && !statusRemark.trim())} className={BTN_PRIMARY}>{busy && <Spinner />}Save status</button>
@@ -460,7 +463,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                         <label htmlFor="cand-bl-reason" className="mt-3 block text-xs font-medium text-text-secondary">Reason</label>
                         <select id="cand-bl-reason" value={reason} onChange={e => setReason(e.target.value as BlacklistReason)} className={`${INPUT} mt-1.5`}>{BLACKLIST_REASONS.map(k => <option key={k} value={k}>{BLACKLIST_REASON_LABELS[k]}</option>)}</select>
                         <label htmlFor="cand-bl-remark" className="mt-3 block text-xs font-medium text-text-secondary">Remark <span className="text-text-tertiary">· optional, keep it factual</span></label>
-                        <input id="cand-bl-remark" value={blRemark} onChange={e => setBlRemark(e.target.value)} maxLength={REMARK_MAX} placeholder="What happened, in one line" className={`${INPUT} mt-1.5`} />
+                        <textarea rows={4} id="cand-bl-remark" value={blRemark} onChange={e => setBlRemark(e.target.value)} maxLength={REMARK_MAX} placeholder="What happened, in one line" className={`${INPUT} mt-1.5`} />
                         <div className="mt-3 flex justify-end gap-x-2">
                             <button type="button" onClick={() => setPanel(null)} disabled={busy} className={BTN_GHOST}>Cancel</button>
                             <button type="button" onClick={() => void applyBlacklist('POST', { reason, remark: blRemark.trim() })} disabled={busy} className={BTN_DANGER_FILLED}>{busy && <Spinner />}<Ban className="h-4 w-4" />Blacklist</button>
@@ -515,7 +518,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {/* Owner 2026-11-24: the assignment (with the AI score, HR only) and the documents after selection */}
                 {tab === 'work' && open && <AssignmentsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r} onChanged={() => setHistoryNonce(n => n + 1)} />}
 
-                {tab === 'calls' && open && (
+                {tab === 'calls' && open && (boardPipeline?.member.stage ?? activeRole?.member.stage) !== 'sourced' && (
                     <CallsTab key={`${r.id}:${refreshNonce}`} orgId={orgId} record={r}
                         currentPositionId={pipeline?.position.id} onSendApplication={canSendApplication ? openJobApplication : undefined}
                         onMoved={() => { setMembershipNonce(n => n + 1); if (boardPipeline) boardPipeline.onMoved(); else onChanged?.(); }}

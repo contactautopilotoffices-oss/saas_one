@@ -1,5 +1,6 @@
 import { callOpporaTool } from './opporaClient';
 import type { CsvLead } from '@/frontend/lib/crm/abmOutreach';
+import { icpToDiscoverArgs, type AbmIcp } from '@/frontend/lib/crm/abmIcp';
 
 /**
  * Find decision makers with Oppora, and shape them into the leads abm_intake
@@ -141,6 +142,53 @@ export async function enrichPhones(
 }
 
 /**
+ * Fill in email addresses, for the runs that opted in.
+ *
+ * OFF unless the launch form's "also look up email addresses" box was
+ * ticked: Oppora charges per address found, and the 8-day sequence sends on
+ * WhatsApp and LinkedIn only, so for most runs an email is credits spent on
+ * a column nobody acts on. Same shape as enrichPhones: a miss is free and
+ * never blocks the import, and a lookup that goes asynchronous is left
+ * alone rather than re-called, which would start a second charged job.
+ */
+export async function enrichEmails(
+    leads: CsvLead[],
+    cap = 25
+): Promise<{ leads: CsvLead[]; found: number; pending: number; failed: number }> {
+    let found = 0;
+    let pending = 0;
+    let failed = 0;
+
+    const out = [...leads];
+    const targets = out
+        .map((l, i) => ({ l, i }))
+        .filter(({ l }) => !l.email && l.linkedin_url)
+        .slice(0, cap);
+
+    for (const { l, i } of targets) {
+        const res = await callOpporaTool('email_search', { linkedin_url: l.linkedin_url }, 45_000);
+        if (!res.ok) { failed++; continue; }
+
+        const content = (res.data as { content?: { type: string; text?: string }[] })?.content;
+        const text = Array.isArray(content)
+            ? content.filter((c) => c.type === 'text' && c.text).map((c) => c.text).join('\n')
+            : '';
+
+        if (/status:\s*pending/i.test(text) || /job_id/i.test(text)) { pending++; continue; }
+
+        const match = text.match(/email:\s*"?([^\s",]+@[^\s",]+?)"?(?:,|\s|$)/i);
+        if (match?.[1]) {
+            out[i] = { ...out[i], email: match[1] };
+            found++;
+        } else {
+            failed++;
+        }
+    }
+
+    return { leads: out, found, pending, failed };
+}
+
+/**
  * Run one page of discovery.
  *
  * Deliberately one page: each page is charged, so a single call with a known
@@ -152,24 +200,37 @@ export async function discoverLeads(opts: {
     area?: string | null;
     titles?: string[];
     industries?: string[];
+    /**
+     * The approved ICP. When given it decides every filter, including where
+     * to look, and nothing is widened behind the reviewer's back: a search
+     * that finds nobody says so, rather than quietly dropping the filters
+     * someone signed off.
+     */
+    icp?: AbmIcp | null;
 }): Promise<DiscoveryOutcome> {
     const limit = Math.max(1, Math.min(100, Math.floor(opts.limit)));
 
-    const base: Record<string, unknown> = {
-        limit,
-        management_levels: DECISION_MAKER_LEVELS,
-    };
-    if (opts.titles?.length) base.title = opts.titles;
-    if (opts.industries?.length) base.company_industries = opts.industries;
+    const icpArgs = opts.icp ? icpToDiscoverArgs(opts.icp) : null;
+    const { location: icpLocation, ...icpFilters } = icpArgs || {};
+
+    const base: Record<string, unknown> = icpArgs
+        ? { limit, ...icpFilters }
+        : { limit, management_levels: DECISION_MAKER_LEVELS };
+    if (!icpArgs && opts.titles?.length) base.title = opts.titles;
+    if (!icpArgs && opts.industries?.length) base.company_industries = opts.industries;
 
     // The area as typed first, then the city. A search that returns nobody is
     // not charged, so the first attempt costs nothing when it misses.
     const city = fallbackCity();
     const attempts: string[][] = [];
-    if (opts.area && !city.toLowerCase().startsWith(opts.area.trim().toLowerCase())) {
-        attempts.push([`${opts.area}, India`, opts.area]);
+    if (Array.isArray(icpLocation) && icpLocation.length) {
+        attempts.push(icpLocation as string[]);
+    } else {
+        if (opts.area && !city.toLowerCase().startsWith(opts.area.trim().toLowerCase())) {
+            attempts.push([`${opts.area}, India`, opts.area]);
+        }
+        attempts.push([city]);
     }
-    attempts.push([city]);
 
     let body: DiscoverResponse = {};
     for (const location of attempts) {
@@ -200,7 +261,9 @@ export async function discoverLeads(opts: {
         return {
             ok: false,
             error: 'Oppora found nobody usable for those filters',
-            detail: `${people.length} returned, none with a name, company and LinkedIn URL. Try a wider area or different titles.`,
+            detail: opts.icp
+                ? `${people.length} returned for the approved ICP, none with a name, company and LinkedIn URL. The ICP is probably too narrow: widen the company size, industries or titles, and send it for review again.`
+                : `${people.length} returned, none with a name, company and LinkedIn URL. Try a wider area or different titles.`,
             found: people.length,
             creditsCharged: body.credit_charged,
             creditsRemaining: body.credits_remaining,

@@ -550,5 +550,153 @@ export default function PettyCashStyles() {
     padding: 36px 16px;
   }
 }
+
+/* ---- Mockup look (docs/mockups/petty-cash): Inter, teal, quiet tables. Light mode only; dark mode keeps the rules above. ---- */
+.petty-cash-workflow {
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+html:not(.dark) .petty-cash-workflow {
+  --primary: #2F6F73; --primary-light: #4C8B8F; --primary-dark: #1F4F52; --primary-rgb: 47, 111, 115;
+  --color-primary: #2F6F73; --color-primary-light: #4C8B8F; --color-primary-dark: #1F4F52;
+  --text-primary: #0F172A; --text-secondary: #64748B; --color-text-primary: #0F172A; --color-text-secondary: #64748B;
+  --border: #E2E8F0; --color-border: #E2E8F0; --surface: #FFFFFF; --color-surface: #FFFFFF;
+  --surface-elevated: #F8FAFC; --color-surface-elevated: #F8FAFC;
+  --pc-heading: #111827; --pc-quiet: #94A3B8; --pc-divider: #F1F5F9; --pc-tabs: #EDF1F4; --pc-soft: rgba(47, 111, 115, 0.08);
+  color: #0F172A;
+}
+html:not(.dark) .petty-cash-workflow h1 { font-size: 1.5rem !important; font-weight: 600 !important; letter-spacing: -0.02em; color: var(--pc-heading); }
+html:not(.dark) .petty-cash-workflow h2 { font-weight: 600 !important; color: var(--pc-heading); }
+html:not(.dark) .petty-cash-workflow h3 { font-weight: 600 !important; }
+html:not(.dark) .petty-cash-workflow label, html:not(.dark) .pc-field-label {
+  text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: #334155;
+}
+html:not(.dark) .petty-cash-workflow .pc-input { border-radius: 10px; border-color: #E2E8F0; font-size: 14px; font-weight: 400; }
+html:not(.dark) .petty-cash-workflow .pc-input:focus { border-color: #2F6F73; box-shadow: 0 0 0 3px rgba(47, 111, 115, 0.14); }
+html:not(.dark) .petty-cash-workflow .pc-button { border-radius: 10px; background: #2F6F73; font-weight: 700; letter-spacing: 0; text-transform: none; box-shadow: none; }
+html:not(.dark) .petty-cash-workflow .pc-button:hover:not(:disabled) { background: #1F4F52; transform: none; box-shadow: none; }
+html:not(.dark) .petty-cash-workflow .pc-button-secondary { background: #FFFFFF; color: #0F172A; border: 1px solid #E2E8F0; }
+html:not(.dark) .petty-cash-workflow .pc-button-secondary:hover:not(:disabled) { background: #F8FAFC; }
+html:not(.dark) .petty-cash-workflow input[type=checkbox] { accent-color: #2F6F73; }
+html:not(.dark) .pc-panel, html:not(.dark) .pc-table-wrap { border-color: #E2E8F0; border-radius: 12px; box-shadow: 0 1px 2px rgb(16 24 40 / 4%); }
+html:not(.dark) .pc-panel-heading { border-color: var(--pc-divider); }
+html:not(.dark) .pc-table-wrap th {
+  background: #FFFFFF; color: #334155; font-size: 13px; font-weight: 500; letter-spacing: 0; text-transform: none;
+  padding: 12px; border-bottom: 1px solid var(--pc-divider);
+}
+html:not(.dark) .pc-table-wrap td { padding: 12px; border-bottom: 1px solid var(--pc-divider); color: #0F172A; font-size: 14px; }
+html:not(.dark) .pc-table-wrap tbody tr:hover { background: #F8FAFC; }
+html:not(.dark) .pc-alert { background: #FFF1F2; border-color: #FDA4AF; color: #881337; border-radius: 12px; font-size: 14px; }
+html:not(.dark) .pc-notice { background: #FFFBEB; border-color: #FCD34D; color: #78350F; border-radius: 12px; font-size: 14px; }
+html:not(.dark) .pc-success { background: #ECFDF5; border-color: #6EE7B7; color: #064E3B; border-radius: 12px; font-size: 14px; }
+html:not(.dark) .pc-status {
+  border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600; text-transform: none; letter-spacing: 0;
+  background: #F1F5F9; color: #334155; border: 1px solid #E2E8F0;
+}
+html:not(.dark) .pc-status[data-status=pending], html:not(.dark) .pc-status[data-status=submitted], html:not(.dark) .pc-status[data-status=pending_approval], html:not(.dark) .pc-status[data-status=settlement_submitted] { background: #FEF3C7; color: #92400E; border-color: #FDE68A; }
+html:not(.dark) .pc-status[data-status=approved] { background: #E0F2FE; color: #075985; border-color: #BAE6FD; }
+html:not(.dark) .pc-status[data-status=paid] { background: #EDE9FE; color: #5B21B6; border-color: #DDD6FE; }
+html:not(.dark) .pc-status[data-status=closed], html:not(.dark) .pc-status[data-status=settled], html:not(.dark) .pc-status[data-status=accepted] { background: #D1FAE5; color: #065F46; border-color: #A7F3D0; }
+html:not(.dark) .pc-status[data-status=rejected] { background: #FFE4E6; color: #9F1239; border-color: #FECDD3; }
+html:not(.dark) .pc-status[data-status=sent_back] { background: #FFEDD5; color: #9A3412; border-color: #FED7AA; }
+html:not(.dark) .pc-status[data-status=draft], html:not(.dark) .pc-status[data-status=cancelled], html:not(.dark) .pc-status[data-status=withdrawn] { background: #F1F5F9; color: #334155; border-color: #E2E8F0; }
+/* Main list: tabs, tiles, toolbar, bulk bar, row actions. */
+.pc-tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; max-width: 100%; border-radius: 12px; padding: 4px; background: var(--pc-tabs, #161b22); }
+.dark .pc-tabs { background: #161b22; border: 1px solid #30363d; }
+.pc-tab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; border-radius: 9px; padding: 9px 16px; font-size: 14px; font-weight: 600; color: var(--text-secondary, #64748B); transition: color .15s, background .15s; }
+.pc-tab:hover:not(:disabled):not([aria-pressed=true]) { color: var(--text-primary, #0F172A); }
+.pc-tab[aria-pressed=true] { background: var(--surface, #fff); color: var(--primary, #2F6F73); font-weight: 700; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
+.dark .pc-tab[aria-pressed=true] { background: #21262d; color: #fff; }
+.pc-count { display: inline-flex; height: 20px; min-width: 20px; align-items: center; justify-content: center; border-radius: 10px; background: #B45309; padding: 0 6px; font-size: 11px; font-weight: 700; color: #fff; }
+.pc-hbtn { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 10px; font-size: 15px; font-weight: 700; border: 1px solid var(--border, #E2E8F0); background: var(--surface, #fff); color: var(--text-primary, #0F172A); transition: background .15s; }
+.pc-hbtn:hover:not(:disabled) { background: var(--surface-elevated, #F8FAFC); }
+.pc-hbtn.pc-hbtn-primary { background: var(--primary, #2F6F73); border-color: var(--primary, #2F6F73); color: #fff; }
+.pc-hbtn.pc-hbtn-primary:hover:not(:disabled) { background: var(--primary-dark, #1F4F52); }
+.dark .pc-hbtn:not(.pc-hbtn-primary) { background: #161b22; border-color: #30363d; color: #f0f6fc; }
+.pc-tile { padding: 16px 20px; }
+.pc-tile .pc-tile-l { font-size: 12px; font-weight: 500; color: var(--text-secondary, #64748B); margin: 0; }
+.pc-tile .pc-tile-v { font-size: 26px; line-height: 1.2; font-weight: 700; margin: 6px 0 0; color: var(--text-primary, #0F172A); font-variant-numeric: tabular-nums; }
+.pc-tile .pc-tile-s { font-size: 12px; color: var(--pc-quiet, #94A3B8); margin: 6px 0 0; }
+html:not(.dark) .pc-tile.pc-tile-hero { background: #2F6F73; border-color: #2F6F73; }
+html:not(.dark) .pc-tile.pc-tile-hero .pc-tile-l, html:not(.dark) .pc-tile.pc-tile-hero .pc-tile-s { color: #CDE5E6; }
+html:not(.dark) .pc-tile.pc-tile-hero .pc-tile-v { color: #fff; }
+.pc-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--pc-divider, #30363d); }
+.pc-list-head h2 { font-size: 17px !important; margin: 0; }
+.pc-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; background: var(--pc-soft, rgba(47,111,115,.15)); border-bottom: 1px solid #D5E6E7; font-size: 13px; }
+.dark .pc-bulk { border-color: #30363d; }
+.pc-bulk .pc-input { margin-top: 0; min-height: 36px; padding: 6px 12px; width: auto; }
+.pc-bulk .pc-button { min-height: 32px; padding: 6px 12px; font-size: 13px; }
+.pc-sm-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 96px; height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12px; font-weight: 700; white-space: nowrap; background: #059669; border: 1px solid #059669; color: #fff; }
+.pc-sm-btn:hover:not(:disabled) { background: #047857; }
+.pc-tlink { border: 0; background: none; padding: 0 3px; font-size: 12.5px; font-weight: 700; color: var(--primary, #2F6F73); white-space: nowrap; }
+.pc-tlink:hover:not(:disabled) { text-decoration: underline; }
+.pc-tlink.pc-warn { color: #B45309; }
+.pc-tlink.pc-bad { color: #BE123C; }
+.pc-l2 { display: block; font-size: 12px; color: var(--text-secondary, #64748B); margin-top: 2px; }
+.pc-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pc-list-table th { white-space: normal !important; line-height: 1.3; vertical-align: bottom; }
+.pc-list-table.pc-list-tight th, .pc-list-table.pc-list-tight td { padding-left: 9px !important; padding-right: 9px !important; }
+.pc-list-table.pc-list-tight th:first-child, .pc-list-table.pc-list-tight td:first-child { padding-left: 16px !important; }
+.pc-pager > span { white-space: nowrap; }
+.pc-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--pc-divider, #30363d); font-size: 13px; color: var(--text-secondary, #64748B); }
+.pc-pager button { white-space: nowrap; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--border, #E2E8F0); background: var(--surface, #fff); font-size: 13px; font-weight: 600; color: var(--text-primary, #0F172A); }
+.dark .pc-pager button { background: #161b22; border-color: #30363d; }
+.pc-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--border, #E2E8F0); background: var(--surface, #fff); color: var(--text-secondary, #64748B); }
+.pc-icon-btn:hover:not(:disabled) { color: var(--text-primary, #0F172A); background: var(--surface-elevated, #F8FAFC); }
+.dark .pc-icon-btn { background: #161b22; border-color: #30363d; }
+.pc-steps { list-style: none; margin: 0; padding: 0; }
+.pc-steps li { position: relative; padding: 0 0 18px 34px; }
+.pc-steps li::before { content: ""; position: absolute; left: 11px; top: 24px; bottom: 0; width: 2px; background: var(--border, #30363d); }
+.pc-steps li:last-child { padding-bottom: 0; }
+.pc-steps li:last-child::before { display: none; }
+.pc-dot { position: absolute; left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; border: 2px solid var(--border, #30363d); background: var(--surface, #161b22); color: var(--text-secondary, #8b949e); }
+.pc-steps li[data-state=done] .pc-dot { background: #059669; border-color: #059669; color: #fff; }
+.pc-steps li[data-state=current] .pc-dot { background: #FFFBEB; border-color: #D97706; color: #D97706; }
+.pc-steps li[data-state=failed] .pc-dot { background: #BE123C; border-color: #BE123C; color: #fff; }
+.pc-step-t { font-size: 14px; font-weight: 700; color: var(--text-primary, #f0f6fc); }
+.pc-step-m { font-size: 12px; color: var(--text-secondary, #8b949e); margin-top: 2px; overflow-wrap: anywhere; }
+.pc-step-tag { font-size: 11px; font-weight: 600; border: 1px solid var(--border, #30363d); border-radius: 999px; padding: 1px 7px; margin-left: 6px; color: var(--text-secondary, #8b949e); }
+/* Stages 2-4: soften the older heavy utility look inside petty cash (light mode only). */
+html:not(.dark) .petty-cash-workflow .pc-button-danger { background: #FFFFFF; color: #BE123C; border: 1px solid #FECDD3; }
+html:not(.dark) .petty-cash-workflow .pc-button-danger:hover:not(:disabled) { background: #FFF1F2; }
+html:not(.dark) .petty-cash-workflow .rounded-3xl, html:not(.dark) .petty-cash-workflow .rounded-2xl, html:not(.dark) .petty-cash-workflow.rounded-3xl { border-radius: 12px; }
+/* The app-wide stylesheet doubles p-* and gap-*; petty cash uses the normal Tailwind sizes, as in the mockup. */
+html:not(.dark) .petty-cash-workflow .p-1, html:not(.dark) .petty-cash-workflow.p-1 { padding: 4px; }
+html:not(.dark) .petty-cash-workflow .gap-1 { gap: 4px; }
+html:not(.dark) .petty-cash-workflow .p-2, html:not(.dark) .petty-cash-workflow.p-2 { padding: 8px; }
+html:not(.dark) .petty-cash-workflow .gap-2 { gap: 8px; }
+html:not(.dark) .petty-cash-workflow .p-3, html:not(.dark) .petty-cash-workflow.p-3 { padding: 12px; }
+html:not(.dark) .petty-cash-workflow .gap-3 { gap: 12px; }
+html:not(.dark) .petty-cash-workflow .p-4, html:not(.dark) .petty-cash-workflow.p-4 { padding: 16px; }
+html:not(.dark) .petty-cash-workflow .gap-4 { gap: 16px; }
+html:not(.dark) .petty-cash-workflow .p-5, html:not(.dark) .petty-cash-workflow.p-5 { padding: 20px; }
+html:not(.dark) .petty-cash-workflow .gap-5 { gap: 20px; }
+html:not(.dark) .petty-cash-workflow .p-6, html:not(.dark) .petty-cash-workflow.p-6 { padding: 24px; }
+html:not(.dark) .petty-cash-workflow .gap-6 { gap: 24px; }
+html:not(.dark) .petty-cash-workflow .font-black { font-weight: 700; }
+html:not(.dark) .petty-cash-workflow .uppercase { text-transform: none; }
+html:not(.dark) .petty-cash-workflow .tracking-widest, html:not(.dark) .petty-cash-workflow .tracking-wider, html:not(.dark) .petty-cash-workflow .tracking-wide { letter-spacing: 0; }
+html:not(.dark) .petty-cash-workflow .text-\\[9px\\], html:not(.dark) .petty-cash-workflow .text-\\[10px\\], html:not(.dark) .petty-cash-workflow .text-\\[11px\\] { font-size: 12px; }
+html:not(.dark) .petty-cash-workflow .shadow-md, html:not(.dark) .petty-cash-workflow .shadow-lg, html:not(.dark) .petty-cash-workflow .shadow-xl { box-shadow: 0 1px 2px rgb(16 24 40 / 6%); }
+html:not(.dark) .petty-cash-workflow.shadow-2xl { box-shadow: 0 20px 40px rgb(15 23 42 / 18%); }
+
+/* Brand teal instead of green (light mode only): greens in petty cash now use the app teal #2F6F73. */
+html:not(.dark) .petty-cash-workflow .text-emerald-500, html:not(.dark) .petty-cash-workflow .text-emerald-600, html:not(.dark) .petty-cash-workflow .text-emerald-700 { color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .text-emerald-800, html:not(.dark) .petty-cash-workflow .text-emerald-900, html:not(.dark) .petty-cash-workflow .text-\\[\\#064E3B\\] { color: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .hover\\:text-emerald-700:hover { color: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .bg-emerald-500, html:not(.dark) .petty-cash-workflow .bg-emerald-600 { background-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .hover\\:bg-emerald-700:hover { background-color: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .bg-emerald-50, html:not(.dark) .petty-cash-workflow .bg-emerald-50\\/60, html:not(.dark) .petty-cash-workflow .bg-emerald-50\\/80, html:not(.dark) .petty-cash-workflow .bg-\\[\\#ECFDF5\\] { background-color: #EEF5F5; }
+html:not(.dark) .petty-cash-workflow .bg-emerald-500\\/10, html:not(.dark) .petty-cash-workflow .bg-emerald-500\\/15 { background-color: rgba(47, 111, 115, 0.1); }
+html:not(.dark) .petty-cash-workflow .hover\\:bg-emerald-500\\/10:hover { background-color: rgba(47, 111, 115, 0.1); }
+html:not(.dark) .petty-cash-workflow .border-emerald-100, html:not(.dark) .petty-cash-workflow .border-emerald-200, html:not(.dark) .petty-cash-workflow .border-emerald-500\\/20, html:not(.dark) .petty-cash-workflow .border-emerald-500\\/40, html:not(.dark) .petty-cash-workflow .border-\\[\\#6EE7B7\\] { border-color: #C9DEDF; }
+html:not(.dark) .petty-cash-workflow .border-emerald-600 { border-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .ring-emerald-500 { --tw-ring-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .pc-sm-btn { background: #2F6F73; border-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .pc-sm-btn:hover:not(:disabled) { background: #1F4F52; }
+html:not(.dark) .petty-cash-workflow .pc-steps li[data-state=done] .pc-dot { background: #2F6F73; border-color: #2F6F73; }
+html:not(.dark) .petty-cash-workflow .pc-success, html:not(.dark) .pc-success { background: #EEF5F5; border-color: #C9DEDF; color: #1F4F52; }
+html:not(.dark) .pc-status[data-status=closed], html:not(.dark) .pc-status[data-status=settled], html:not(.dark) .pc-status[data-status=accepted] { background: #E3EFEF; color: #1F4F52; border-color: #C9DEDF; }
 `}</style>;
 }

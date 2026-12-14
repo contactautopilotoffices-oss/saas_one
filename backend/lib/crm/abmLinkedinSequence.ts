@@ -25,14 +25,25 @@ export const LINKEDIN_INVITE_MAX = 300;
 
 export interface SequenceNode {
     id: string;
-    action_type: 'send_connection' | 'send_message' | 'send_follow_up';
+    action_type: 'send_connection' | 'send_message' | 'send_follow_up' | 'condition';
     label: string;
     order: number;
     delay_value: number;
     delay_unit: 'days';
     content: string;
     next_id: string | null;
+    /** The No side of a condition; null ends the flow for that person. */
+    fallback_id?: string | null;
+    meta?: Record<string, unknown>;
 }
+
+/**
+ * How long a connection request may sit unanswered before that person
+ * leaves the LinkedIn sequence. Messages are only ever sent to people who
+ * accepted: LinkedIn will not deliver a message to anyone else, and trying
+ * is exactly what makes outreach look automated.
+ */
+export const ACCEPT_WAIT_DAYS = 4;
 
 /** Keep an area usable inside a sentence: no line breaks, no braces, sane length. */
 export function cleanArea(area: string | null | undefined): string {
@@ -41,8 +52,9 @@ export function cleanArea(area: string | null | undefined): string {
 }
 
 const NODE_SHAPE: { key: LinkedinKey; id: string; action_type: SequenceNode['action_type']; delay: number; next: string | null }[] = [
-    { key: 'li_connect', id: 'n1', action_type: 'send_connection', delay: 0, next: 'n2' },
-    { key: 'li_message', id: 'n2', action_type: 'send_message', delay: 2, next: 'n3' },
+    { key: 'li_connect', id: 'n1', action_type: 'send_connection', delay: 0, next: 'c1' },
+    // c1, the accepted check, sits here: see buildLinkedinNodes.
+    { key: 'li_message', id: 'n2', action_type: 'send_message', delay: 1, next: 'n3' },
     { key: 'li_followup', id: 'n3', action_type: 'send_follow_up', delay: 3, next: 'n4' },
     { key: 'li_final', id: 'n4', action_type: 'send_follow_up', delay: 2, next: null },
 ];
@@ -64,7 +76,7 @@ export function buildLinkedinNodes(
     const line = icebreakerFor(null, icebreaker);
     const templates = linkedinTemplates(overrides);
 
-    return NODE_SHAPE.map((shape, i) => {
+    const steps: SequenceNode[] = NODE_SHAPE.map((shape, i) => {
         const t = templates.find((x) => x.key === shape.key)!;
         let content = render(t.body, { area: where, icebreaker: line });
         // A saved edit was validated when it was saved, but the area differs
@@ -78,6 +90,17 @@ export function buildLinkedinNodes(
             delay_value: shape.delay, delay_unit: 'days' as const, content, next_id: shape.next,
         };
     });
+
+    // Invite → wait up to ACCEPT_WAIT_DAYS for acceptance → message the day
+    // after they accept. Anyone who never accepts simply leaves the LinkedIn
+    // sequence; WhatsApp and the call carry on regardless.
+    const accepted: SequenceNode = {
+        id: 'c1', action_type: 'condition', label: 'Accepted the invite?', order: 1,
+        delay_value: 0, delay_unit: 'days', content: '',
+        meta: { kind: 'linkedin_connected', wait_value: ACCEPT_WAIT_DAYS, wait_unit: 'days' },
+        next_id: 'n2', fallback_id: null,
+    };
+    return [steps[0], accepted, ...steps.slice(1)].map((n, i) => ({ ...n, order: i }));
 }
 
 /** Read `key: 123` out of a TOON reply. */
@@ -119,13 +142,77 @@ export function usableLinkedinAccountIds(text: string): number[] {
     return ids;
 }
 
-/** One recipient row from get_sequence_recipients, reduced to what ABM tracks. */
-export interface LinkedinProgress {
+/** Split one TOON table row on commas that are not inside double quotes. */
+export function toonCells(line: string): string[] {
+    const out: string[] = [];
+    let cur = '';
+    let quoted = false;
+    const t = line.trim();
+    for (let i = 0; i < t.length; i++) {
+        const ch = t[i];
+        if (quoted) {
+            if (ch === '"' && t[i + 1] === '"') { cur += '"'; i++; }
+            else if (ch === '"') quoted = false;
+            else if (ch === '\\' && t[i + 1] === '"') { cur += '"'; i++; }
+            else cur += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ',') { out.push(cur); cur = ''; }
+        else cur += ch;
+    }
+    out.push(cur);
+    return out.map((c) => c.trim());
+}
+
+/** One person's LinkedIn record in an Oppora sequence, from get_sequence_recipients. */
+export interface SequenceRecipient {
     linkedin_url: string;
-    invited: boolean;
-    connected: boolean;
-    messaged: boolean;
-    replied: boolean;
+    status: string | null;
+    stopped_reason: string | null;
+    current_step: string | null;
+    next_action_at: string | null;
+    actions: string[];
+    connection: string | null;
+    has_replied: boolean;
+    reply_status: string | null;
+}
+
+/**
+ * Read the recipients table out of a get_sequence_recipients reply. Columns
+ * are found by name in the header, so a column added upstream does not shift
+ * the others. linkedin_actions is a bracketed list such as
+ * "[send_connection,send_message]"; "null" cells become null.
+ */
+export function parseSequenceRecipients(text: string): SequenceRecipient[] {
+    const lines = text.split('\n');
+    const at = lines.findIndex((l) => /^recipients\[\d+\]\{[^}]*\}:\s*$/.test(l));
+    if (at === -1) return [];
+    const cols = lines[at].slice(lines[at].indexOf('{') + 1, lines[at].indexOf('}')).split(',').map((c) => c.trim());
+    const col = (cells: string[], name: string): string | null => {
+        const i = cols.indexOf(name);
+        if (i === -1) return null;
+        const v = cells[i];
+        return v === undefined || v === '' || v === 'null' ? null : v;
+    };
+    const out: SequenceRecipient[] = [];
+    for (const line of lines.slice(at + 1)) {
+        if (!/^\s+\S/.test(line)) break; // the table ends at the first unindented line
+        const cells = toonCells(line);
+        const url = col(cells, 'linkedin_url');
+        if (!url) continue;
+        const acts = (col(cells, 'linkedin_actions') || '').replace(/^\[|\]$/g, '');
+        out.push({
+            linkedin_url: url,
+            status: col(cells, 'status'),
+            stopped_reason: col(cells, 'stopped_reason'),
+            current_step: col(cells, 'current_step'),
+            next_action_at: col(cells, 'next_action_at'),
+            actions: acts.split(',').map((a) => a.trim()).filter(Boolean),
+            connection: col(cells, 'connection_status'),
+            has_replied: col(cells, 'has_replied') === 'true',
+            reply_status: col(cells, 'reply_status'),
+        });
+    }
+    return out;
 }
 
 /** Normalise a LinkedIn profile URL for matching: lower-case, no query, no trailing slash. */

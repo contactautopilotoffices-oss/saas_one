@@ -1327,7 +1327,7 @@ function ModulePropertyRanking({ scoreKey, label, properties, comparative, onPic
 // ── report ───────────────────────────────────────────────────────────────────
 
 interface Props {
-    /** One property. Leave out and pass `orgId` for the cumulative report across every property. */
+    /** One property, or 'all' for the signed-in user's assigned properties. */
     propertyId?: string;
     /** Organisation scope: every active property, with a property comparison. */
     orgId?: string;
@@ -1355,48 +1355,56 @@ export default function PropertyOverviewReport({ propertyId, orgId, propertyName
     const closeRecords = useCallback(() => setRecords(null), []);
     const [focus, setFocus] = useState<FocusKey>('all');
     const [focusProperty, setFocusProperty] = useState('');
-    useEffect(() => { setFocusProperty(''); }, [focus]);
+    useEffect(() => { setFocusProperty(''); }, [focus, propertyId, orgId]);
     const reportRef = useRef<HTMLDivElement>(null);
 
     const range = useMemo(() => preset === 'custom' ? custom : presetRange(preset), [preset, custom]);
 
-    // Fast path: the last result for this scope and range is shown at once from the app cache,
-    // then refreshed quietly in the background. The Refresh button forces a fresh server read.
-    // "dashboard-" keys are the ones the app cache also keeps in localStorage, so the last report survives a page reload.
-    const cacheKey = `dashboard-property-overview:${propertyId ? `p:${propertyId}` : `o:${orgId}`}:${range.from}:${range.to}`;
+    // Portfolio membership can change between reads. Only reuse a portfolio after the server checks its scope.
+    const cacheKey = propertyId && propertyId !== 'all' ? `dashboard-property-overview:p:${propertyId}:${range.from}:${range.to}` : null;
+    const query = propertyId ? `propertyId=${propertyId}` : `orgId=${orgId}`;
+    const pending = useRef<AbortController | null>(null);
     const load = useCallback(async (fresh = false) => {
         if (!propertyId && !orgId) return;
-        const cached = !fresh ? (cacheRef.current.getCachedData(cacheKey) as Report | null) : null;
+        pending.current?.abort();
+        const controller = new AbortController();
+        pending.current = controller;
+        const cached = !fresh && cacheKey ? (cacheRef.current.getCachedData(cacheKey) as Report | null) : null;
         if (cached) { setReport(cached); setIsLoading(false); setIsRefreshing(true); }
-        else setIsLoading(true);
+        else { setReport(null); setIsLoading(true); }
         setError(null);
         try {
-            const scope = propertyId ? `propertyId=${propertyId}` : `orgId=${orgId}`;
-            const res = await fetch(`/api/reports/property-overview?${scope}&from=${range.from}&to=${range.to}${fresh ? '&fresh=1' : ''}`);
+            const res = await fetch(`/api/reports/property-overview?${query}&from=${range.from}&to=${range.to}${fresh ? '&fresh=1' : ''}`, {
+                signal: controller.signal, cache: cacheKey ? 'default' : 'no-store',
+            });
             const data = await res.json();
+            if (controller.signal.aborted) return;
             if (!res.ok) throw new Error(data?.error || 'Failed to load the property report');
             setReport(data as Report);
-            cacheRef.current.setCachedData(cacheKey, data, 10 * 60 * 1000);
+            if (cacheKey) cacheRef.current.setCachedData(cacheKey, data, 10 * 60 * 1000);
         } catch (e) {
-            if (!cached) setError(e instanceof Error ? e.message : 'Failed to load the property report');
+            if (!controller.signal.aborted && !cached) setError(e instanceof Error ? e.message : 'Failed to load the property report');
         } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
+            if (!controller.signal.aborted) {
+                setIsLoading(false);
+                setIsRefreshing(false);
+            }
         }
-    }, [propertyId, orgId, range.from, range.to, cacheKey]);
+    }, [propertyId, orgId, query, range.from, range.to, cacheKey]);
 
     useEffect(() => {
         if (preset === 'custom' && custom.from > custom.to) return;
         load();
+        return () => pending.current?.abort();
     }, [load, preset, custom.from, custom.to]);
 
     const scorecard = useMemo(() => (report ? buildScorecard(report) : []), [report]);
     const recordScope = useMemo<RecordScope | null>(() => report ? {
-        query: propertyId ? `propertyId=${propertyId}` : `orgId=${orgId}`,
+        query,
         from: report.range.from, to: report.range.to,
-        properties: report.properties, multi: !propertyId && report.properties.length > 1,
+        properties: report.properties, multi: report.properties.length > 1,
         label: report.property.name,
-    } : null, [report, propertyId, orgId]);
+    } : null, [report, query]);
     const show = (k: FocusKey) => focus === 'all' || focus === k;
     const focusTab = FOCUS_TABS.find(t => t.id === focus)!;
 

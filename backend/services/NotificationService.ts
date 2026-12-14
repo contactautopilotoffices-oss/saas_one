@@ -1,3 +1,4 @@
+import { allowsChannel } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { firebaseAdmin } from '@/backend/lib/firebase';
 import { WhatsAppService } from './WhatsAppService';
@@ -1204,8 +1205,22 @@ export class NotificationService {
         return {};
     }
 
+    private static async hrTicketAppEnabled(payload: Omit<NotificationPayload, 'userId'>) {
+        if (!payload.organizationId || !payload.type.startsWith('HR_TICKET_')) return true;
+        const key = payload.type.toLowerCase();
+        const aliases: Record<string,string> = {
+            hr_ticket_created:'hr_ticket_created_submitter_v2', hr_ticket_assigned:'hr_ticket_assigned_handler_v2',
+            hr_ticket_escalated:'hr_ticket_escalated_handler', hr_ticket_resolved:'hr_ticket_resolved_ack',
+            hr_ticket_acknowledged:'hr_ticket_acknowledged_closed', hr_ticket_reportee_assigned:'hr_ticket_reportee_alert',
+        };
+        const {data,error} = await supabaseAdmin.from('organization_settings').select('hrms_disabled_notifications').eq('organization_id',payload.organizationId).maybeSingle();
+        if (error) throw error;
+        return allowsChannel(data?.hrms_disabled_notifications,aliases[key] ?? key,'app');
+    }
+
     static async send(payload: NotificationPayload) {
         try {
+            if (!await this.hrTicketAppEnabled(payload)) return;
             let propertyId = (payload.propertyId && payload.propertyId.trim()) ? payload.propertyId.trim() : null;
             if (!propertyId && payload.organizationId) {
                 const { data: defaultProp } = await supabaseAdmin
@@ -1296,7 +1311,7 @@ export class NotificationService {
     }
 
     static async sendToMany(userIds: string[], payload: Omit<NotificationPayload, 'userId'>) {
-        if (!userIds.length) return;
+        if (!userIds.length || !await this.hrTicketAppEnabled(payload)) return;
         const unique = [...new Set(userIds)];
 
         // Check Omnichannel Matrix for push channel enablement

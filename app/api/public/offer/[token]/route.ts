@@ -11,8 +11,8 @@ export const dynamic = "force-dynamic";
 
 /*
  * The letter of intent's public side (owner 2026-11-24): /offer/<token>, no sign-in. GET: the letter and the salary
- * breakup. POST { response: "accepted" | "declined", reason? }: the candidate's answer, once. An acceptance is handed
- * to onboarding and the HR team is told.
+ * breakup. POST { response: "accepted" | "declined", reason?, joiner? }: the candidate's answer, once. An acceptance
+ * carries the joiner's date of birth, gender and address, is handed to onboarding, and the HR team is told.
  */
 
 const ipOf = (request: NextRequest) => request.headers.get("x-forwarded-for")?.split(",")[0].trim() || request.headers.get("x-real-ip") || "unknown";
@@ -41,11 +41,11 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const limited = rateLimited("offer-answer", ipOf(request), { maxRequests: 10, windowMs: 10 * 60_000 });
   if (limited) return limited;
   const { token } = await params;
-  const body = await request.json().catch(() => ({})) as { response?: unknown; reason?: unknown };
+  const body = await request.json().catch(() => ({})) as { response?: unknown; reason?: unknown; joiner?: unknown };
   try {
     const mailScope=await getCandidatesAdmin().from("recruitment_offers").select("organization_id").eq("public_token",token).maybeSingle();
     if(mailScope.error)throw new CandidateActionError(503,"Could not load the recruitment mail settings.");
-    const result = await respondOnPage(getCandidatesAdmin(), token, { response: body.response, reason: body.reason }, defaultFlowDeps(mailScope.data?.organization_id));
+    const result = await respondOnPage(getCandidatesAdmin(), token, { response: body.response, reason: body.reason, joiner: body.joiner }, defaultFlowDeps(mailScope.data?.organization_id));
     return NextResponse.json(result, { headers: noStore });
   } catch (error) {
     if (error instanceof CandidateActionError) return NextResponse.json({ error: error.status >= 500 ? "Your answer could not be saved. Please try again." : error.message }, { status: error.status });

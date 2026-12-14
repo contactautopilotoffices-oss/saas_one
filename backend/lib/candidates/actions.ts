@@ -148,13 +148,19 @@ export async function changeRecordWithHistory(client: SupabaseClient, orgId: str
     throw new CandidateActionError(400, `Say what "${STATUS_LABELS[nextStatus]}" means for this candidate: a remark is required.`);
   }
 
-  const saved = await updateRecord(client, orgId, by.id, id, fields);
+  if (nextStatus === 'rejected') delete fields.status;
+  const saved = Object.keys(fields).length ? await updateRecord(client, orgId, by.id, id, fields) : before;
 
   const changed = Object.keys(fields).filter((k) => k !== "status" && k !== "orgId");
   const common = { candidateId: before.candidateId, applicationId: before.id };
   // The field edit first, so the status change (the one with the remark) is the newest entry in the timeline.
   if (changed.length) {
     await recordAction(client, orgId, by, { ...common, action: "field_edit", meta: { fields: changed } });
+  }
+  if (nextStatus === 'rejected') {
+    const result = await client.rpc('recruitment_reject_application', { p_org: orgId, p_id: id, p_by: by.id, p_name: by.name, p_reason: reason });
+    if (result.error) throw new CandidateActionError(500, 'Could not save the rejection and its reason.');
+    return getRecord(client, orgId, id);
   }
   if (nextStatus) {
     await recordAction(client, orgId, by, { ...common, action: "status_change", fromValue: before.status, toValue: nextStatus, remark: reason });

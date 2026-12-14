@@ -1,12 +1,16 @@
 import { after, NextResponse } from "next/server";
 
+import { inviteSettings } from '@/backend/lib/candidates/interview-invite';
+import { loadRecruitmentConfig } from '@/backend/lib/candidates/requisitions';
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
+import { canApproveOrganizationAccess } from "@/backend/lib/users/managementRoles";
 import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/candidates/interview-analysis";
 import { listScorecardInterviews } from "@/backend/lib/candidates/hiring";
 import { defaultInterviewDeps, interviewPanelPeople, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
 import { interviewsBetween } from "@/backend/lib/candidates/recruitment-dashboard";
 import { suggestInterviewSlots } from "@/backend/lib/candidates/interview-availability";
+import { directoryInterviewers } from "@/backend/lib/candidates/interviewer-directory";
 import { getRecord } from "@/backend/lib/candidates/records";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../_lib/auth";
@@ -33,13 +37,21 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "Choose the position, candidate, panel and a valid starting time." }, { status: 400 });
       }
       await requirePositionOwner(auth, positionId);
-      const people = panel.length ? await defaultInterviewDeps(url.origin, auth.orgId).people() : [];
+      const people = panel.length ? await directoryInterviewers(auth.admin, auth.orgId, panel) : [];
       if (panel.some(id => !people.some(p => p.id === id))) return NextResponse.json({ error: "Choose panel members from the interviewer list." }, { status: 400 });
       const record = await getRecord(auth.admin, auth.orgId, applicationId);
       return NextResponse.json({ slots: await suggestInterviewSlots(auth.admin, auth.orgId, panel, record.candidateId, from) });
     }
-    if (params.get("people") === "1") return NextResponse.json({ people: await defaultInterviewDeps(url.origin, auth.orgId).people() });
-    if (params.get("people") === "organization") return NextResponse.json({ people: await interviewPanelPeople(auth.admin, auth.orgId, defaultInterviewDeps(url.origin, auth.orgId)) });
+    if (["1", "organization"].includes(params.get("people") ?? "")) {
+      const includeInactive = params.get("includeInactive") === "1";
+      const canReactivate = auth.roles.isMasterAdmin || auth.roles.orgRoles.some(canApproveOrganizationAccess);
+      const people = await interviewPanelPeople(auth.admin, auth.orgId, includeInactive, canReactivate);
+      if (params.get('invitePreview') === '1') {
+        const [{outreach}, by] = await Promise.all([loadRecruitmentConfig(auth.admin, auth.orgId), actorFor(auth.admin, auth.user)]);
+        return NextResponse.json({ people, settings: inviteSettings(outreach, by.name) });
+      }
+      return NextResponse.json({ people });
+    }
     const from = params.get("from");
     const to = params.get("to");
     if (from || to) {
@@ -52,7 +64,10 @@ export async function GET(request: Request) {
     if (params.get("view") === "scorecards") {
       return NextResponse.json({ interviews: await listScorecardInterviews(auth.admin, auth.orgId, candidateId.toLowerCase()) });
     }
+    const {lockedInterviewAnalysis}=await import('@/backend/lib/candidates/interview-feedback');
+    const locked=new Set((await lockedInterviewAnalysis(auth.admin,auth.orgId,auth.user.id,candidateId.toLowerCase())).map(i=>i.meeting_id));
     const interviews = await listInterviews(auth.admin, auth.orgId, candidateId.toLowerCase(), defaultInterviewDeps(url.origin, auth.orgId).appUrl);
+    for(const iv of interviews) if(iv.meetingId && locked.has(iv.meetingId)) delete iv.analysis;
     if (!meetingLinkKnownMissing()) {
       const pending = [...new Set(interviews.flatMap(i => i.meetingId && i.meeting?.status === "ready" && (!i.analysis || i.analysis.status === "uploaded") ? [i.meetingId] : []))].slice(0, 3);
       if (pending.length) {

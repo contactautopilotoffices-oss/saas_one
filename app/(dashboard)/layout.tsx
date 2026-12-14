@@ -86,7 +86,7 @@ export default function DashboardLayout({
     }
 
     const isFullDashboard = pathname?.endsWith('/dashboard');
-    const isPettyCashWorkspace = !!pathname && /\/petty-cash(\/|$)/.test(pathname);
+    const isPettyCashWorkspace = !!pathname && /\/(petty-cash|reimbursements)(\/|$)/.test(pathname);
     // The Accounts (Finance) workspace renders its OWN chrome via its nested
     // layout — same pattern as the FMS dashboard — so skip the shared sidebar.
     // Owner 2026-11-25: so does the Recruitment workspace (its own rail and the way back to the app).
@@ -113,11 +113,8 @@ export default function DashboardLayout({
     // Owner 2026-11-30: the unified app shell collapses to the icon rail for every login, not only HR.
     const hasSidebarRail = true;
 
-    // Owner 2026-11-09: on the HR console page (/hr-tickets) the content scrolls inside <main>, not the page, so the
-    // header bar stays put and Candidate Search's filters can stick. <body> has overflow-x: hidden app-wide, which stops
-    // position: sticky working against the page (the Tech console does the same for the same reason). Desktop only:
-    // phones keep the page scroll under the fixed mobile header. Other pages of this layout are unchanged.
-    const containedScroll = !!pathname && /\/hr-tickets$/.test(pathname);
+    // On desktop the HR console and Forms scroll inside <main> so the shared header stays in place.
+    const containedScroll = !!pathname && /\/hr-(tickets|forms)$/.test(pathname);
 
     return (
         <div className={`flex min-h-screen ${containedScroll ? 'lg:h-[calc(100dvh/var(--app-zoom,1))] lg:overflow-hidden' : ''} ${wallpaperActive ? '' : 'bg-[#fafbfc]'}`} style={tintStyle}>

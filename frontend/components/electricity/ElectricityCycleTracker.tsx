@@ -25,7 +25,7 @@ import {
  * first thing on screen is the money still winnable today.
  *
  * Every token here is an existing app CSS variable (--error/--warning/--success/--primary,
- * surface/border/text-*) — no new colours invented (EVAL.md REQ-10, "bounded by the design
+ * surface/border/text-*) — no new colours invented (docs/EVAL.md REQ-10, "bounded by the design
  * md file").
  */
 

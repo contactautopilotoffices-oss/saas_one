@@ -25,7 +25,7 @@ export const DEFAULT_APPROVAL_FORM: ApprovalFormField[] = (Object.keys(APPROVAL_
 export const APPROVAL_MONEY_FIELDS = ['previousSalary', 'proposedSalary', 'previousCtc', 'proposedCtc', 'budgetMin', 'budgetMax', 'vendorFee',
   'joiningCtcMonthly', 'joiningGrossMonthly', 'billingAmount', ...Object.keys(CTC_BONUSES)];
 export const APPROVAL_PERCENT_FIELDS = ['percentageHike', 'consultantFees'];
-export type ApprovalDetails = Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
+export type ApprovalDetails = { hodNote?: string } & Record<keyof typeof APPROVAL_FIELDS, string> & Partial<Record<ApprovalFormKey | keyof typeof CTC_BONUSES, string>>;
 export type ApprovalTarget = 'raiser' | 'route' | 'hr' | 'tech';
 export type ApprovalDecision = 'approved' | 'rejected' | 'changes';
 export type SalaryResponse = 'agreed' | 'changes';

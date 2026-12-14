@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useId, useState } from 'react';
-import { DoorOpen, Plus, X } from 'lucide-react';
+import { DoorOpen, X } from 'lucide-react';
 import type { ExitConfig, ExitDetail, ExitInput, ExitPerson, ExitStatus, ExitTask, ExitTaskKind, ExitWorkspace } from '@/backend/lib/hr-exit/workflow';
 import { api, qs } from '@/frontend/components/candidates/api';
 import { formatDate } from '@/frontend/components/candidates/format';
@@ -51,7 +51,7 @@ export default function ExitManagement({ orgId, initialTab, initialCase }: { org
     const [detail, setDetail] = useState<Detail | null>(null);
     const [query, setQuery] = useState('');
     const [filter, setFilter] = useState('all');
-    const [start, setStart] = useState(false);
+
     const [reload, setReload] = useState(0);
     const [busy, setBusy] = useState(false);
     const [loadError, setLoadError] = useState('');
@@ -92,14 +92,7 @@ export default function ExitManagement({ orgId, initialTab, initialCase }: { org
             if (result.status === 409) setReload(n => n + 1);
             return false;
         }
-        if (input.action === 'start' || input.action === 'resign') {
-            setStart(false);
-            setPane('manage');
-            setFilter('all');
-            setQuery('');
-            setSelected(result.data.caseId);
-        }
-        setNotice({ text: input.action === 'resign' ? 'Resignation recorded and sent to the manager for review.' : 'Exit management updated.' });
+        setNotice({ text: 'Exit management updated.' });
         setReload(n => n + 1);
         return true;
     };
@@ -120,9 +113,7 @@ export default function ExitManagement({ orgId, initialTab, initialCase }: { org
                 <Segmented label="Exit management views" options={[...tabs]} value={view} onChange={tab => {
                     setPane(tab); setSelected(null); setDetailError(''); setQuery(''); setFilter('all');
                 }} />
-                {view === 'manage' && <button type="button" className={K_BTN_PRIMARY} disabled={busy} onClick={() => setStart(true)}>
-                    <Plus className="h-4 w-4" aria-hidden />Initiate exit
-                </button>}
+                {view === 'manage' && <a className={K_BTN_PRIMARY} href={`/${orgId}/exit-management`}>Open employee exit workspace</a>}
             </div>
             {view === 'setup' ? <ExitSetup key={JSON.stringify(workspace!.config)} config={workspace!.config} busy={busy} save={save} /> :
                 openDetail ? <div key={openDetail.row.id} className={`${K_CARD} space-y-4 px-4 py-4 sm:px-5`}>
@@ -167,7 +158,7 @@ export default function ExitManagement({ orgId, initialTab, initialCase }: { org
                             </table></div> : <EmptyBlock icon={DoorOpen} title={view === 'approvals' ? 'No matching approvals' : 'No matching exits'} />}
                         </div>
                     </>}
-            {start && <Initiate ui={ui} close={() => setStart(false)} />}
+
         </> : !loadError && <Loading>Loading Exit Management</Loading>}
         <span aria-live="polite" className="sr-only">{busy ? 'Saving' : ''}</span>
     </div>;
@@ -194,44 +185,7 @@ function ExitSetup({ config, busy, save }: { config: ExitConfig; busy: boolean; 
     </form>;
 }
 
-function Initiate({ ui, close }: { ui: Ui; close: () => void }) {
-    const [source, setSource] = useState<'resignation' | 'administrative'>('resignation');
-    const [fullNotice, setFullNotice] = useState('yes');
-    const { config, people, userId } = ui.workspace;
-    return <Dialog open onClose={() => { if (!ui.busy) close(); }} title="Initiate exit" labelId="exit-initiate-title" size="lg"
-        footer={<button type="submit" form="exit-initiate" className={K_BTN_PRIMARY} disabled={ui.busy}>{ui.busy && <Spinner />}
-            {source === 'resignation' ? 'Send for manager approval' : 'Start administrative exit'}</button>}>
-        <form id="exit-initiate" className="space-y-3" onSubmit={e => {
-            e.preventDefault();
-            const form = new FormData(e.currentTarget);
-            const profileId = text(form, 'employee');
-            void ui.save(source === 'administrative' ? { action: 'start', profileId } : {
-                action: 'resign', profileId, letter: text(form, 'letter'), fullNotice: fullNotice === 'yes',
-                answers: config.questions.map((_, i) => text(form, `answer-${i}`)),
-                shortAnswers: fullNotice === 'no' ? config.shortNoticeQuestions.map((_, i) => text(form, `short-${i}`)) : [],
-            });
-        }}>
-            <Field label="Employee"><select name="employee" defaultValue="" required className={K_FIELD} disabled={ui.busy}>
-                <option value="" disabled>Choose an employee</option>
-                {people.filter(p => p.user_id !== userId).map(p => <option key={p.id} value={p.id}>{personName(p)} · {p.employee_code}</option>)}
-            </select></Field>
-            <Field label="Exit type"><select className={K_FIELD} value={source} disabled={ui.busy}
-                onChange={e => setSource(e.target.value as typeof source)}>
-                <option value="resignation">Record employee resignation</option><option value="administrative">Administrative exit</option>
-            </select></Field>
-            {source === 'resignation' ? <>
-                <Field label="Resignation letter"><textarea name="letter" className={K_AREA} rows={4} required maxLength={10000} disabled={ui.busy} /></Field>
-                <Field label="Will the employee serve the full notice period?"><select className={K_FIELD} value={fullNotice} onChange={e => setFullNotice(e.target.value)} disabled={ui.busy}>
-                    <option value="yes">Yes</option><option value="no">No</option>
-                </select></Field>
-                {config.questions.map((question, i) => <Field key={question} label={question}><textarea name={`answer-${i}`} required rows={2} maxLength={2000} className={K_AREA} /></Field>)}
-                {fullNotice === 'no' && config.shortNoticeQuestions.map((question, i) => <Field key={question} label={question}>
-                    <textarea name={`short-${i}`} required rows={2} maxLength={2000} className={K_AREA} />
-                </Field>)}
-            </> : <p className="text-sm text-text-secondary">Use this for an exit initiated by HR. Employee resignations go to the reporting manager.</p>}
-        </form>
-    </Dialog>;
-}
+
 
 function CasePanel({ ui, detail, view }: { ui: Ui; detail: Detail; view: Pane }) {
     const { row, tasks } = detail;

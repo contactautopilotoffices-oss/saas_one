@@ -25,7 +25,7 @@ export type AiJob =
     // Owner 2026-11-15: "every AI model configurable" (Brain → AI models). The rest of the application's model calls.
     // Each of these can only be pointed at models its own code can call, and each keeps today's model as its fallback.
     | 'assistant_interpret'
-    | 'hr_plan' | 'hr_answer'
+    | 'hr_plan' | 'hr_answer' | 'hr_form_overview' | 'hr_form_report'
     | 'wiki_answer' | 'document_ocr'
     | 'invoice_text' | 'ocr_vision'
     | 'bill_ocr' | 'meter_ocr' | 'electricity_explain' | 'sop_photo' | 'sop_layout'
@@ -47,7 +47,9 @@ export type AiJob =
     // Owner 2026-11-30: ECHO, the Recruitment assistant (backend/lib/candidates/assistant.ts): picking the tool, then interview questions
     | 'candidate_assistant_route' | 'candidate_assistant_answer'
     // 2026-12-01: ABM tracker writing help (app/api/crm/abm/assist/route.ts): the campaign brief and icebreaker suggestions
-    | 'abm_assist';
+    | 'abm_assist'
+    // Owner 2026-12-11: Meeting Assistant extraction (summary + tasks from transcript)
+    | 'meeting_extract' | 'meeting_ask';
 
 export type Capability = 'chat' | 'vision' | 'speech';
 export type Provider = 'anthropic' | 'engy' | 'groq' | 'gemini' | 'groq_speech' | 'openai' | 'sarvam';
@@ -185,6 +187,8 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'assistant_interpret', label: 'Reading the message', hint: 'The older WhatsApp assistant (meeting rooms and tickets): works out what the person wants', group: 'WhatsApp assistant', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true, defaultEnv: 'GROQ_TASK_CHAT_MODEL', defaultPrefix: 'groq:' },
     { key: 'hr_plan', label: 'Otto — Working out the question', hint: 'Decides what to look up in the HR policies. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
     { key: 'hr_answer', label: 'Otto — Writing the answer', hint: 'Writes the answer from the HR policies it found. The first model that answers is used; the rest are backups', group: 'HR', needs: 'chat', providers: ['groq', 'engy'], defaults: ['groq:openai/gpt-oss-20b', 'qwen3.8-27b', 'glm-5.3-flash'] },
+    { key: 'hr_form_overview', label: 'HR Forms', hint: 'Turns pasted questions into forms and summarises responses with supporting comments.', group: 'HR', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
+    { key: 'hr_form_report', label: 'HR Forms reports', hint: 'Writes reports on form responses from a request, and edits only the parts HR asks to change.', group: 'HR', needs: 'chat', providers: CHAT_PROVIDERS, defaults: CANDIDATE_SUGGEST_DEFAULT },
     { key: 'wiki_answer', label: 'Wiki answers', hint: 'Answers a question from the organisation wiki (also what the brain\'s knowledge skill uses)', group: 'Documents', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'WIKI_MODEL' },
     { key: 'document_ocr', label: 'Reading uploaded documents', hint: 'Document Bank: reads the details out of an uploaded document or picture', group: 'Documents', needs: 'vision', providers: ['groq'], defaults: ['groq:qwen/qwen3.8-27b'], single: true },
     { key: 'invoice_text', label: 'Reading invoices from text', hint: 'Reads supplier, amounts and line items out of an invoice PDF that has text in it', group: 'Finance', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'INVOICE_EXTRACT_MODEL' },
@@ -206,7 +210,10 @@ export const AI_JOBS: readonly JobInfo[] = [
     { key: 'admin_chatbot', label: 'Master admin chatbot', hint: 'Turns a master admin\'s question into a read-only database query and words the result', group: 'Admin', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
     { key: 'coaching_feedback', label: 'Call coaching feedback', hint: 'Scores a recorded sales call and writes the coaching notes', group: 'CRM', needs: 'chat', providers: ['groq'], defaults: ['groq:llama-3.3-70b-versatile'], single: true },
     // 2026-12-01: only when a CRM admin presses "Write it for me" or "Suggest icebreakers" on the ABM tracker. A person reads and picks; nothing is sent by this job.
-    { key: 'abm_assist', label: 'ABM writing help', hint: 'Drafts the one-line campaign brief and suggests icebreakers on the ABM tracker. A person picks or edits the result; this job sends nothing', group: 'CRM', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-haiku-5-5'], single: true },
+    { key: 'abm_assist', label: 'ABM writing help', hint: 'Turns an ABM campaign prompt into an ICP (company size, seniority, industries, location, exclusions), drafts the brief and suggests icebreakers. A person edits the result and another approves it; this job sends nothing', group: 'CRM', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-haiku-5-5'], single: true },
+    // Owner 2026-12-11: Meeting Assistant extraction (summary + tasks from transcript)
+    { key: 'meeting_extract', label: 'Meeting notes + tasks', hint: 'Reads the full meeting transcript and writes the summary, notes, decisions, open questions and draft tasks. One call per meeting; a person reviews and sends each task', group: 'Other', needs: 'chat', providers: ['anthropic', 'groq'], defaults: ['anthropic:claude-sonnet-5-5', 'groq:openai/gpt-oss-120b'] },
+    { key: 'meeting_ask', label: 'Ask your meetings', hint: 'Answers a question from accessible meeting transcript excerpts and returns the cited transcript locations', group: 'Other', needs: 'chat', providers: ['anthropic'], defaults: ['anthropic:claude-sonnet-5-5'], single: true },
     { key: 'mailbox_digest', label: 'Purchase mailbox digest', hint: 'Sorts purchase mailbox threads for the daily digest (only when the digest\'s AI step is switched on)', group: 'Procurement', needs: 'chat', providers: ['openai'], defaults: ['openai:gpt-5.6-terra'], single: true, defaultEnv: 'MAILBOX_DIGEST_MODEL', defaultPrefix: 'openai:' },
     { key: 'satej_fast', label: 'Satej: quick steps', hint: 'Procurement assistant: the short, frequent steps (reading replies, small decisions)', group: 'Procurement', needs: 'chat', providers: ['engy'], defaults: ['deepseek-v4-flash-0731'], single: true, defaultEnv: 'SATEJ_MODEL_FAST' },
     // `defaults` is empty on purpose: with nothing saved these two use the shared model (COUNCIL_MODEL), which is only known at run time.

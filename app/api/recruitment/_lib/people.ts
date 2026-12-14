@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { canApproveRequisitionAtLevel } from "@/backend/lib/candidates/access";
-import { activeRoles, approverPools, hierarchyFromEmployees, resolveHierarchy, type PickablePerson } from "@/backend/lib/candidates/requisitions";
+import { resolveCandidateAccess, type CandidateRoleFacts, canApproveRequisitionAtLevel } from "@/backend/lib/candidates/access";
+import { requisitionAccess, activeRoles, approverPools, hierarchyFromEmployees, resolveHierarchy, type PickablePerson } from "@/backend/lib/candidates/requisitions";
 import type { RecruitmentConfig, RequisitionHierarchy } from "@/backend/lib/candidates/types";
 
 /** Owner 2026-11-24: the employee master's departments and designations (the active employee profiles of the organisation). */
@@ -54,5 +54,21 @@ export async function taskManagerPeople(): Promise<{ id: string; name: string; d
 /** The HR Head and Director pools (approverPools), from the Task Manager's people and the organisation's roles. */
 export async function loadApproverPools(client: SupabaseClient, orgId: string, eligibleRole = canApproveRequisitionAtLevel): Promise<{ hr: PickablePerson[]; directors: PickablePerson[] }> {
   const [people, { roles, names }] = await Promise.all([taskManagerPeople(), activeRoles(client, orgId)]);
-  return approverPools(people, roles, names, eligibleRole);
+  const pools = approverPools(people, roles, names, eligibleRole);
+  if (eligibleRole === canApproveRequisitionAtLevel) {
+    const {data,error} = await client.rpc("requisition_management_reviewers",{p_org:orgId,p_user:null});
+    if(error) throw error;
+    const ids=new Set(pools.directors.map(p=>p.id));
+    for(const person of data ?? []) if(!ids.has(person.id)) pools.directors.push({...person,role:null});
+    pools.directors.sort((a,b)=>a.name.localeCompare(b.name));
+  }
+  return pools;
+}
+
+export async function recruiterChoices(client: SupabaseClient, orgId: string, userId: string, roles: CandidateRoleFacts) {
+  const permitted = resolveCandidateAccess(roles, 'configure') || (await requisitionAccess(client, userId, orgId, Promise.resolve(roles))).approverLevels.includes('hr_head');
+  if (!permitted) return { permitted, people: [] };
+  const { data, error } = await client.rpc('position_recruiters', { p_org: orgId });
+  if (error) throw error;
+  return { permitted, people: (data ?? []) as {id: string; name: string}[] };
 }

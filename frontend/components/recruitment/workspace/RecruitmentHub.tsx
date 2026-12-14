@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, BadgeIndianRupee, CalendarDays, Check, ClipboardList, FolderKanban, Lock, RefreshCw, Users } from 'lucide-react';
 import { RequisitionDrawer } from '@/frontend/components/recruitment/RequisitionsView';
@@ -101,6 +101,8 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     const [error, setError] = useState('');
     const [noAccess, setNoAccess] = useState(false);
     const [nonce, setNonce] = useState(0);
+    // True while the dashboard is loading, so the timer and tab-focus refreshes don't start a second, overlapping load.
+    const loadingDashboard = useRef(false);
     const [asOf, setAsOf] = useState(Date.now);
     const [deckAt, setDeckAt] = useState(0);
     const [request, setRequest] = useState<{ id: string; decision: 'hold' | 'approve' | null } | null>(null);
@@ -131,8 +133,10 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     useEffect(() => {
         const ctrl = new AbortController();
         const options = { signal: ctrl.signal, timeoutMs: 15_000 };
+        loadingDashboard.current = true;
         void api<RecruitmentDashboard>(`/api/candidates/dashboard${qs({ orgId, hub: 1 })}`, options).then(dash => {
             if (ctrl.signal.aborted) return;
+            loadingDashboard.current = false;
             if (!dash.ok) {
                 if (dash.aborted) return;
                 if (dash.noAccess) { setNoAccess(true); return; }
@@ -165,7 +169,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     }), [orgId]);
 
     useEffect(()=>{
-        const refresh=()=>{if(document.visibilityState==='visible')setNonce(n=>n+1);};
+        const refresh=()=>{if(document.visibilityState==='visible'&&!loadingDashboard.current)setNonce(n=>n+1);};
         const timer=setInterval(refresh,60_000);
         window.addEventListener('focus',refresh);window.addEventListener('pageshow',refresh);document.addEventListener('visibilitychange',refresh);
         return()=>{clearInterval(timer);window.removeEventListener('focus',refresh);window.removeEventListener('pageshow',refresh);document.removeEventListener('visibilitychange',refresh);};
@@ -173,11 +177,7 @@ export default function RecruitmentHub({ orgId, onOpen, tab, setTab }: {
     const work=data?(scope==='mine'?data.myWork??EMPTY_WORK:data.today):EMPTY_WORK;
 
     const waitingOnMe = useMemo(
-        () => reqs?.requisitions.filter(r => {
-            if (r.status !== 'submitted' || r.raisedBy === reqs.access.userId || !r.currentLevel) return false;
-            if (r.currentLevel === 'hod' || r.currentLevel === 'manager') return r.currentApproverId === reqs.access.userId;
-            return reqs.access.approverLevels.includes(r.currentLevel) || hrDirectorFallback(r, reqs.access.userId, reqs.access);
-        }) ?? [],
+        () => (reqs?.requisitions ?? []).filter(r => r.status === 'submitted' && r.canDecide === true),
         [reqs],
     );
 

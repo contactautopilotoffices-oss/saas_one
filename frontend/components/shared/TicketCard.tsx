@@ -181,7 +181,7 @@ function TicketActionsMenu({ actions, open, setOpen, ticketNumber, title }: {
  * This is the ONLY ticket card component allowed in the application.
  * Any ticket appearing in a list MUST use this component.
  * 
- * Contract: See TICKET_CARD_CONTRACT.md
+ * Contract: See docs/TICKET_CARD_CONTRACT.md
  */
 
 export interface TicketCardProps {

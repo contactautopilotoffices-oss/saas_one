@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   const candidateId = params.get("candidateId");
   try {
     // Owner 2026-11-24: accepted offers handed to onboarding.
-    if (params.get("handovers") === "1") return NextResponse.json({ handovers: await listHandovers(auth.admin, auth.orgId) });
+    if (params.get("handovers") === "1") return NextResponse.json({ handovers: await listHandovers(auth.admin, auth.orgId,auth.user.id) },{headers:{"Cache-Control":"private, no-store"}});
     const canManageOffers = resolveCandidateAccess(auth.roles, "hr");
     const offers = await listOffers(auth.admin, auth.orgId, { userId: auth.user.id },
       { assignedOnly: !canManageOffers, ...(candidateId && UUID.test(candidateId) ? { candidateId } : {}) });

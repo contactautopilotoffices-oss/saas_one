@@ -964,11 +964,13 @@ const SuperTenantDashboard = () => {
                         /* Property dropdown — always visible in header */
                         <div className="relative">
                             <button
+                                type="button"
+                                aria-expanded={showPropDropdown}
                                 onClick={() => setShowPropDropdown(v => !v)}
                                 className="flex items-center gap-2 px-3 py-2 bg-surface border border-border rounded-xl text-sm font-semibold text-text-primary hover:bg-muted transition-colors shadow-sm"
                             >
                                 <Building2 className="w-4 h-4 text-primary" />
-                                <span className="max-w-[140px] truncate hidden sm:block">{selectedPropertyName}</span>
+                                <span className="min-w-0 flex-1 truncate text-left lg:max-w-[140px]">{selectedPropertyName}</span>
                                 <ChevronDown className={`w-3.5 h-3.5 text-text-secondary transition-transform ${showPropDropdown ? 'rotate-180' : ''}`} />
                             </button>
 

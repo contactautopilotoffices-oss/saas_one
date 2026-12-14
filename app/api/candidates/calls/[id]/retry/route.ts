@@ -23,7 +23,7 @@ export async function POST(request: Request, { params }: Params) {
   const limited = rateLimited("calls", auth.user.id, CALL_RATE_LIMIT);
   if (limited) return limited;
   try {
-    const call = await retryCall(auth.admin, auth.orgId, id);
+    const call = await retryCall(auth.admin, auth.orgId, id, undefined, auth.user.id);
     after(() => runCallAnalysis(auth.admin, callStorage(auth.admin), auth.orgId, id));
     return NextResponse.json({ call });
   } catch (error) {

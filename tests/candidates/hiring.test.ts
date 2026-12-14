@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, describe, it } from "node:test";
 
-import type { PGlite } from "@electric-sql/pglite";
+import { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { resetHistoryCheck } from "../../backend/lib/candidates/actions";
@@ -22,7 +22,7 @@ import { DEFAULT_OUTREACH } from "../../backend/lib/candidates/outreach-settings
 import { loadRecruitmentConfig, saveDepartmentHeads, saveOutreachSettings, saveRecruitmentConfig } from "../../backend/lib/candidates/requisitions";
 import { addWorkingDays, DAY, indiaWeekday } from "../../backend/lib/candidates/workdays";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -51,6 +51,7 @@ describe("the hiring flow after booking", () => {
 
   before(async () => {
     db = await freshDb();
+    await installScreeningWorkflow(db);
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     for (const [id, name, email, role] of [[RECRUITER, "Roohi", "roohi@example.com", "hr"], [HR_HEAD, "Anita Verma", "anita@example.com", "hr_head"], [DIRECTOR, "Sunil Mehta", "sunil@example.com", "director"], [PANEL, "Priya Shah", "priya@example.com", "manager"], [PANEL2, "Kunal Rao", "kunal@example.com", "manager"]] as const) {
       await db.query("insert into auth.users (id) values ($1)", [id]);
@@ -63,6 +64,7 @@ describe("the hiring flow after booking", () => {
     const { record } = await createRecord(client, ORG, RECRUITER, { fullName: "Farah Naik", phone: "9876500002", email: "farah@example.com", role: "Accounts Executive" });
     farah = { id: record.id, candidateId: record.candidateId };
     await addMembers(client, ORG, ME, positionId, [farah.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,farah.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", farah.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     // The position came from a hiring request with a budget band of 3 to 4 LPA.
     await db.query("insert into public.recruitment_requisitions (organization_id, role_title, status, budget_min_ctc, budget_max_ctc, position_id, requisition_no) values ($1, 'Accounts Executive', 'approved', 300000, 400000, $2, 'REQ-2026-0009')", [ORG, positionId]);
@@ -89,7 +91,63 @@ describe("the hiring flow after booking", () => {
     assert.equal((await run(1.5)).reminders, 1, "the 2 h reminder");
     sent.length = 0;
     assert.equal((await run(-2)).nudges, 1);
-    assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Mark the interview/.test(s.subject)), "the person who booked it is asked to mark it");
+    assert.ok(sent.some((s) => s.to === "roohi@example.com" && /Interview outcome requested/.test(s.subject)), "the person who booked it is asked to mark it");
+  });
+
+  it("logs a refused candidate WhatsApp reminder, retries once, and delivers panel updates and scorecard chasers", async () => {
+    const copy = new PGlite({loadDataDir: await db.dumpDataDir()});
+    const client = pgliteSupabase(copy);
+    const q = async <T>(sql: string, params: unknown[] = []) => (await copy.query<T>(sql,params)).rows;
+    try {
+      const id = '33333333-3333-4333-8333-333333333333';
+      const at = '2026-12-02T11:00';
+      await fileInterview(client, ORG, ME, { id, candidateId: farah.candidateId, applicationId: farah.id, positionId,
+        round: 'Panel', atLocal: at, mode: 'in_person', venue: 'Main office',
+        interviewers: [{id:PANEL,name:'Priya Shah'}, {id:PANEL2,name:'Kunal Rao'}], publicToken:'a'.repeat(48), joinPath:null });
+      await q("update users set phone='9876500044' where id=$1",[PANEL]);
+      await q("update users set phone='9876500045' where id=$1",[PANEL2]);
+      const panelNames = new Map([['919876500044','Priya Shah'], ['919876500045','Kunal Rao']]);
+      const panel: {phone:string; params:string[]}[] = [], app: string[] = [];
+      let attempts = 0;
+      const delivery: FlowDeps = {...deps, now: () => istToInstant('2026-12-01T12:00'),
+        async sendWhatsApp(o) {
+          if (panelNames.has(o.phone)) { panel.push({phone:o.phone, params:o.templateParams}); return {success:true}; }
+          return {success: ++attempts > 1, error:'Provider refusal'};
+        }, async notifyInApp(ids) { app.push(...ids); }};
+      await runInterviewJobs(client,ORG,delivery);
+      await runInterviewJobs(client,ORG,delivery);
+      await runInterviewJobs(client,ORG,delivery);
+      assert.equal(attempts,2);
+      assert.deepEqual((await q<{status:string}>("select status from recruitment_message_log where channel='whatsapp' and kind='interview_reminder' order by source_ref")).map(r=>r.status),['failed','sent']);
+      await rescheduleInterview(client,ORG,ME,id,{at:'2026-12-03T11:00'},delivery);
+      let uncertainAttempts = 0;
+      const uncertain: FlowDeps = { ...delivery, now: () => istToInstant('2026-12-02T12:00'), async sendWhatsApp(o) {
+        if (panelNames.has(o.phone)) return delivery.sendWhatsApp!(o);
+        uncertainAttempts++;
+        return {success:false, ambiguous:true, error:'Connection lost after sending'};
+      }};
+      await runInterviewJobs(client,ORG,uncertain);
+      await runInterviewJobs(client,ORG,uncertain);
+      assert.equal(uncertainAttempts,1);
+      assert.equal((await q("select id from recruitment_message_log where status='unknown' and channel='whatsapp'")).length,1);
+      await setInterviewStatus(client,ORG,ME,id,{status:'cancelled',reason:'Panel unavailable'},delivery);
+      for (const [phone,name] of panelNames) {
+        const messages = panel.filter(message => message.phone === phone).map(message => message.params);
+        assert.deepEqual(messages.map(params => params[1]), ['Reminder','Rescheduled','Reminder','Cancelled']);
+        for (const params of messages) {
+          assert.equal(params.length,6);
+          assert.equal(params[0],name);
+          assert.deepEqual(params.slice(2,4),['Farah Naik','Accounts Executive']);
+          assert.match(params[4],/IST/);
+          assert.ok(params[5]);
+        }
+        assert.equal(messages.at(-1)?.[5],'Panel unavailable');
+      }
+      await q("update recruitment_interviews set status='done' where id=$1",[id]);
+      await runInterviewJobs(client,ORG,delivery,istToInstant('2026-12-04T12:00'));
+      assert.ok(app.includes(PANEL));
+      assert.ok(sent.some(m => m.to==='priya@example.com' && /scorecard/i.test(m.subject)));
+    } finally { await copy.close(); }
   });
 
   it("moves an interview (everyone told, reminders again) and marks it done", async () => {
@@ -98,6 +156,19 @@ describe("the hiring flow after booking", () => {
     assert.equal(moved.told, 3, "the candidate and two interviewers");
     const [row] = await q<{ at_local: string; reminded_24_at: string | null }>("select at_local, reminded_24_at from public.recruitment_interviews where id = $1", [interviewId]);
     assert.deepEqual(row, { at_local: "2026-11-23T15:00", reminded_24_at: null });
+    // Owner 2026-12-08: an interview can move into its own current hour (15:00–16:00 → 15:30–16:30).
+    await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps);
+    assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T15:30");
+    // Owner 2026-12-09: a clash never blocks a reschedule; it is saved with a warning.
+    const other = "22222222-2222-4222-8222-222222222229";
+    await fileInterview(client, ORG, ME, { id: other, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: "Extra", atLocal: "2026-11-23T17:00",
+      mode: "in_person", venue: null, interviewers: [{ id: PANEL, name: "Priya Shah" }], joinPath: null });
+    const clash = await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T17:30", notify: false }, deps);
+    assert.match(clash.warning ?? "", /moved anyway/);
+    assert.equal((await q<{ at_local: string }>("select at_local from public.recruitment_interviews where id = $1", [interviewId]))[0].at_local, "2026-11-23T17:30");
+    assert.equal((await rescheduleInterview(client, ORG, ME, interviewId, { at: "2026-11-23T15:30", notify: false }, deps)).warning, undefined);
+    await q("delete from public.recruitment_scorecards where interview_id = $1", [other]);
+    await q("delete from public.recruitment_interviews where id = $1", [other]);
     sent.length = 0;
     assert.deepEqual(await setInterviewStatus(client, ORG, ME, interviewId, { status: "done" }, deps), { status: "done", told: 2 });
     assert.deepEqual(sent.map(mail => mail.to).sort(), ['kunal@example.com', 'priya@example.com']);
@@ -125,7 +196,7 @@ describe("the hiring flow after booking", () => {
     await db.exec("begin");
     try {
       // A missing optional column would abort this transaction before the offer read could fall back.
-      await db.exec("alter table recruitment_offers add column candidate_approval_id uuid");
+      await db.exec("alter table recruitment_offers add column candidate_approval_id uuid, add column onboarding_removed_at timestamptz");
       const offer = await createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 400000 }, deps);
       assert.equal(offer.status, "pending", "a completed interview can proceed to approval without any panel feedback");
     } finally { await db.exec("rollback"); }
@@ -172,6 +243,37 @@ describe("the hiring flow after booking", () => {
     assert.equal(await scorecardContext(client, token), null);
   });
 
+  it("tells HR by email and WhatsApp for each Director decision, including the reason",async () => {
+    for (const decision of ['approve','revise','reject'] as const) {
+      const copy = new PGlite({loadDataDir: await db.dumpDataDir()});
+      const client = pgliteSupabase(copy);
+      const q = (sql: string, params: unknown[]) => copy.query(sql,params);
+      try {
+        await q("update users set phone=case when id=$1 then '9876500042' else '9876500043' end where id in ($1,$2)",[HR_HEAD,RECRUITER]);
+        if (decision === 'reject') await q("update users set full_name=' ' where id=$1",[RECRUITER]);
+        const messages: {phone:string; campaignName:string; templateParams:string[]}[] = [];
+        const channels: FlowDeps = {...deps, sendWhatsApp: async o => { messages.push(o); return {success:true}; }};
+        const offer = await createOffer(client,ORG,ME,{applicationId:farah.id,positionId,proposedCtc:460000},channels);
+        await decideOffer(client,ORG,by(HR_HEAD,'HR Head'),offer.id,{decision:'approve'},channels);
+        sent.length=0;
+        await decideOffer(client,ORG,by(DIRECTOR,'Director'),offer.id,{decision,reason:decision==='approve' ? undefined : 'Check the allowance'},channels);
+        const notices=sent.filter(m=>m.subject==='Director decision on recruitment offer');
+        assert.deepEqual(notices.map(m=>m.to).sort(),['anita@example.com','roohi@example.com']);
+        assert.deepEqual(messages.map(m=>[m.phone,m.templateParams[0]]).sort(),[
+          ['919876500042','Anita Verma'], ['919876500043',decision==='reject'?'there':'Roohi'],
+        ]);
+        for (const message of messages) {
+          assert.equal(message.campaignName,process.env.AISENSY_DIRECTOR_OFFER_DECISION_CAMPAIGN || 'hr_director_offer_decision_v2');
+          assert.equal(message.templateParams.length,2);
+        }
+        for (const content of [...messages.map(m=>m.templateParams[1]),...notices.map(m=>m.html)]) {
+          assert.match(content,/Farah Naik/);
+          assert.match(content, decision==='approve' ? /approved/ : /Check the allowance/);
+        }
+      } finally { await copy.close(); }
+    }
+  });
+
   it("routes an offer above the band to the HR Head then the Director; never the proposer; the letter's blanks block release", async () => {
     await assert.rejects(createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 0 }, deps), /CTC/);
     const offer = await createOffer(client, ORG, ME, { applicationId: farah.id, positionId, proposedCtc: 450_000, joiningDate: "2026-12-15", note: "Best of three." }, deps);
@@ -185,6 +287,8 @@ describe("the hiring flow after booking", () => {
     await db.query("update public.candidate_positions set recruiter_id = null where id = $1", [positionId]);
     const toDirector = await decideOffer(client, ORG, by(HR_HEAD, "Anita Verma"), offer.id, { decision: "approve" }, deps);
     assert.deepEqual([toDirector.status, toDirector.currentLevel], ["pending", "director"]);
+    await q("update organization_memberships set role='org_super_admin' where organization_id=$1 and user_id in ($2,$3)", [ORG,DIRECTOR,PANEL2]);
+    await assert.rejects(decideOffer(client, ORG, by(PANEL2, "Unassigned director"), offer.id, {decision:"approve"}, deps), {status:403});
     const approved = await decideOffer(client, ORG, by(DIRECTOR, "Sunil Mehta"), offer.id, { decision: "approve" }, deps);
     assert.equal(approved.status, "approved");
     assert.match(approved.letter ?? "", /Dear Farah Naik,[\s\S]*Accounts Executive[\s\S]*Vadodara[\s\S]*₹4.5 LPA[\s\S]*2026-12-15/);
@@ -226,6 +330,7 @@ describe("the hiring flow after booking", () => {
     await db.query("update public.candidate_positions set status = 'open', openings=2, closed_at = null where id = $1", [positionId]);
     const { record } = await createRecord(client, ORG, RECRUITER, { fullName: "Imran Shaikh", phone: "9876500003", email: "imran@example.com", role: "Accounts Executive" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     await completeScreeningReview(client, ORG, ME, (await client.from("candidate_position_members").select("id").eq("organization_id", ORG).eq("position_id", positionId).eq("application_id", record.id).single()).data!.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     // Within-band offers use the HR Head only by default.
     await saveOutreachSettings(client, ORG, DEFAULT_OUTREACH);
@@ -291,6 +396,30 @@ describe("the hiring flow after booking", () => {
     });
     await db.query('update recruitment_scorecards set submitted_at=now() where id=$1', [cards.get(PANEL2)]);
     await db.query('update users set phone=$1 where id=$2', ['9876500024', PANEL]);
+    // Owner 2026-12-09 (migration 20261209000001): the invite link does not count as a sent scorecard; Done with no channel sends none.
+    await db.query('alter table recruitment_scorecards add column if not exists requested_at timestamptz');
+    const requestedAt = async (card: string | undefined) => (await q<{ requested_at: Date | null }>('select requested_at from recruitment_scorecards where id=$1', [card]))[0].requested_at;
+    assert.equal(await requestedAt(cards.get(PANEL)), null);
+    const quiet = '22222222-2222-4222-8222-222222222226';
+    const quietCards = await fileInterview(client, ORG, ME, {
+      id: quiet, candidateId: farah.candidateId, applicationId: farah.id, positionId, round: 'L2', atLocal: '2026-11-24T16:00', mode: 'in_person', venue: null,
+      interviewers: [{ id: PANEL, name: 'Priya Shah' }], joinPath: null,
+    });
+    assert.deepEqual(await setInterviewStatus(client, ORG, ME, quiet, { status: 'done', scorecardChannels: [] }, deps), { status: 'done', told: 0 });
+    assert.equal(await requestedAt(quietCards.get(PANEL)), null);
+    await shareScorecard(client, ORG, quietCards.get(PANEL), 'copy', deps);
+    assert.equal(await requestedAt(quietCards.get(PANEL)), null);
+    // An unsent scorecard is never chased or escalated, however late it is.
+    await runInterviewJobs(client, ORG, { ...deps, now: () => new Date(istToInstant('2026-11-24T16:00').getTime() + 10 * 24 * 3_600_000) });
+    assert.deepEqual((await q<{ chased_24_at: Date | null; chased_48_at: Date | null; escalated_at: Date | null }>('select chased_24_at, chased_48_at, escalated_at from recruitment_scorecards where id=$1', [quietCards.get(PANEL)]))[0],
+      { chased_24_at: null, chased_48_at: null, escalated_at: null });
+    await db.query('update recruitment_scorecards set requested_at=now() where id=$1', [quietCards.get(PANEL)]);
+    const sentBeforeChase = sent.length;
+    await runInterviewJobs(client, ORG, { ...deps, now: () => new Date(istToInstant('2026-11-24T16:00').getTime() + 10 * 24 * 3_600_000) });
+    const chased = (await q<{ chased_24_at: Date | null; chased_48_at: Date | null; escalated_at: Date | null }>('select chased_24_at, chased_48_at, escalated_at from recruitment_scorecards where id=$1', [quietCards.get(PANEL)]))[0];
+    assert.ok(chased.chased_24_at || chased.chased_48_at || chased.escalated_at, 'a sent scorecard is chased');
+    sent.length = sentBeforeChase;
+    await db.query('update recruitment_scorecards set requested_at=null, chased_24_at=null, chased_48_at=null, escalated_at=null where id=$1', [quietCards.get(PANEL)]);
     const messages: string[][] = [];
     const whatsapp: FlowDeps = { ...deps, async sendWhatsApp({ phone, campaignName, templateParams }) {
       messages.push([phone, campaignName, ...templateParams]);
@@ -312,9 +441,10 @@ describe("the hiring flow after booking", () => {
       interview: { ...outreach.interview, scorecardTemplateId: templateId },
     });
     await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), /Mark the interview Done/);
-    assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, status, whatsapp), { status: 'done', told: 1 });
+    assert.deepEqual(await setInterviewStatus(client, ORG, ME, id, { status:'done', scorecardChannels:['email','whatsapp'] }, whatsapp), { status: 'done', told: 2 });
     const sentScorecard = ['919876500024', 'hr_interview_scorecard_v1', 'Priya', 'L1', 'Accounts Executive', `https://app.test/score/${cards.get(PANEL)}`];
     assert.deepEqual(messages, [sentScorecard]);
+    assert.ok(await requestedAt(cards.get(PANEL)));
     await assert.rejects(shareScorecard(client, PANEL, cards.get(PANEL), 'whatsapp', whatsapp), /no longer there/);
     await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL2), 'whatsapp', whatsapp), /already submitted/);
     assert.deepEqual(await shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), { sentByWhatsApp: true });
@@ -322,7 +452,7 @@ describe("the hiring flow after booking", () => {
     await db.query('update users set phone=null where id=$1', [PANEL]);
     await assert.rejects(shareScorecard(client, ORG, cards.get(PANEL), 'whatsapp', whatsapp), /no valid mobile number/);
     assert.equal(messages.length, 2);
-    assert.equal(sent.length, 0);
+    assert.deepEqual(sent.map(message=>message.to),['priya@example.com']);
   });
 });
 import { completeScreeningReview } from "../../backend/lib/candidates/screening-review";

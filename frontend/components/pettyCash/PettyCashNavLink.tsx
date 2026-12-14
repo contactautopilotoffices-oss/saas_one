@@ -1,10 +1,10 @@
 'use client';
 import Link from 'next/link';
 import { useParams, usePathname, useSearchParams } from 'next/navigation';
-import { Wallet } from 'lucide-react';
+import { Wallet, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
-import { pushDashboardNavigation } from '@/frontend/lib/dashboard/orgTabs';
+import { pushDashboardNavigation, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
 // shell / rail: drawn as a row of the unified app shell (AppSidebar), owner 2026-11-30.
@@ -22,7 +22,7 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     const isPathActive = !!pathname && /\/petty-cash(\/|$)/.test(pathname);
     const active = isPathActive || isTabActive;
 
-    const inCrm = fromCrm || (!!pathname && pathname.includes('/crm'));
+    const inCrm = fromCrm || searchParams?.get('from') === 'crm' || (!!pathname && pathname.includes('/crm'));
     const href = typeof params?.orgId === 'string'
         ? (inCrm ? `/${org}/petty-cash?from=crm` : `/${org}/petty-cash`)
         : (inCrm ? `/petty-cash?from=crm` : `/petty-cash`);
@@ -39,17 +39,44 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
         }
     };
 
+    const reimbHref = `/${org}/reimbursements${inCrm ? '?from=crm' : ''}`;
+    // Only /dashboard and /<org>/dashboard swap the screen in place (app/(dashboard)/layout.tsx wraps them in PettyCashShell).
+    // Consoles under /property/<id>/… have no such layout, so there the link opens /<org>/reimbursements instead.
+    const reimbursementsTab = !!pathname && /^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/') && !inCrm;
+    const reimbActive = !!pathname && (/\/reimbursements(\/|$)/.test(pathname) ||
+        (reimbursementsTab && searchParams?.get('tab') === 'reimbursements'));
+
     return (
-        <Link
-            onClick={handleClick}
-            aria-current={active ? 'page' : undefined}
-            title="Petty Cash"
-            href={href}
-            className={shell ? shellItemClass(active, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
-        >
-            <Wallet className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
-            <span className={shell ? shellLabelClass(rail) : undefined}>Petty Cash</span>
-        </Link>
+        <>
+            <Link
+                onClick={handleClick}
+                aria-current={active ? 'page' : undefined}
+                title="Petty Cash"
+                href={href}
+                className={shell ? shellItemClass(active, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${active ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+            >
+                <Wallet className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
+                <span className={shell ? shellLabelClass(rail) : undefined}>Petty Cash</span>
+            </Link>
+            <Link
+                onClick={event => {
+                    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    onNavigate?.();
+                    if (reimbursementsTab) {
+                        event.preventDefault();
+                        pushDashboardTab('reimbursements');
+                    }
+                }}
+                scroll={false}
+                aria-current={reimbActive ? 'page' : undefined}
+                title="Reimbursements"
+                href={reimbHref}
+                className={shell ? shellItemClass(reimbActive, rail) : `flex items-center ${compact ? 'gap-2.5 px-2.5 rounded-lg' : 'gap-3 px-4 rounded-xl'} py-2.5 font-bold text-sm ${reimbActive ? 'bg-primary text-text-inverse shadow-sm' : 'text-text-secondary hover:bg-muted hover:text-text-primary'}`}
+            >
+                <Receipt className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
+                <span className={shell ? shellLabelClass(rail) : undefined}>Reimbursements</span>
+            </Link>
+        </>
     );
 }
 

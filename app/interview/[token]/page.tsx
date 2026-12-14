@@ -2,7 +2,7 @@
 
 import React, { use, useEffect, useRef, useState } from 'react';
 import type { PublicInterview } from '@/backend/lib/candidates/interview-page';
-import { ArrowUpRight, BookOpen, BriefcaseBusiness, Building2, CalendarCheck, Check, ClipboardList, Clock3, Coins, FileText, Globe2, MapPin, Network, Star, Video, X } from 'lucide-react';
+import { ArrowUpRight, BookOpen, BriefcaseBusiness, CalendarCheck, Check, ClipboardList, Download, FileText, MapPin, Video, X } from 'lucide-react';
 import { FormDocument, PublicFormPage, readFormDocumentFact } from '@/frontend/components/recruitment/PublicFormPage';
 
 /**
@@ -57,26 +57,36 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
                 {page && (
                     <>
                         <section className="rf-card rf-invite-hero">
-                            <div className="rf-invite-intro">
-                                <div>
-                                    <p className="rf-kicker">{[page.round ? `${page.round} interview` : 'Interview', page.online ? 'Video call' : 'In person'].join(' · ')}</p>
-                                    <h1>{page.role || 'Your interview'}</h1>
-                                    {page.firstName && <p className="rf-sub">Hello {page.firstName}.</p>}
-                                </div>
-                                {page.joinUrl && <div className="rf-invite-join">
-                                    <a href={page.joinUrl} className="rf-primary"><Video size={18} aria-hidden />Join the video call</a>
-                                    <p>Join a few minutes early. The call is recorded.</p>
-                                </div>}
-                            </div>
+                            <p className="rf-kicker">{[page.round, page.online ? 'Video interview' : 'In-person interview'].filter(Boolean).join(' · ')}</p>
+                            <h1>{page.role || 'Your interview'}</h1>
+                            {page.firstName && <p className="rf-sub">Hello {page.firstName}{open ? ', we look forward to meeting you.' : '.'}</p>}
                             {page.status === 'cancelled' && <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-900">This interview was cancelled. The recruiter will be in touch.</p>}
                             <div className="rf-invite-meta">
                                 <span><CalendarCheck size={17} aria-hidden />{page.when}</span>
                                 {!page.online && page.venue && <span className="whitespace-pre-wrap"><MapPin size={17} aria-hidden />{page.venue}</span>}
                             </div>
+                            {page.joinUrl && <div className="rf-invite-join">
+                                <a href={page.joinUrl} className="rf-primary"><Video size={18} aria-hidden />Join the video call</a>
+                                <p>Join a few minutes early. The call is recorded.</p>
+                            </div>}
                         </section>
 
                         <div className={open || showGuidelines ? 'rf-columns' : 'rf-column'}>
+                            <div className="rf-column">
+                                <InterviewRole page={page} token={token} />
+                                {(page.companyAbout || page.companyProfileUrl) && <section className="rf-card">
+                                    <h2 className="rf-invite-heading">About the company</h2>
+                                    {page.companyAbout && <p className="rf-sub whitespace-pre-line">{page.companyAbout}</p>}
+                                    {page.companyProfileUrl && <a href={page.companyProfileUrl} target="_blank" rel="noopener noreferrer" className="rf-link rf-invite-company">Our company profile <ArrowUpRight size={16} aria-hidden /></a>}
+                                </section>}
+                            </div>
                             {(open || showGuidelines) && <div className="rf-column rf-invite-aside">
+                                {showGuidelines && (
+                                    <section className="rf-card rf-invite-preparation">
+                                        <h2 className="rf-invite-heading"><span className="rf-invite-icon"><ClipboardList size={21} aria-hidden /></span>Before the interview</h2>
+                                        <ul className="rf-invite-checklist">{page.guidelines.map((g, i) => <li key={i}><Check size={15} aria-hidden />{g}</li>)}</ul>
+                                    </section>
+                                )}
                                 {open && (
                                     <section className="rf-card" aria-labelledby="interview-rsvp-heading">
                                         <h2 id="interview-rsvp-heading" className="rf-invite-heading"><span className="rf-invite-icon"><CalendarCheck size={21} aria-hidden /></span>Will you attend?</h2>
@@ -100,14 +110,7 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
                                         {error && <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
                                     </section>
                                 )}
-                                {showGuidelines && (
-                                    <section className="rf-card rf-invite-preparation">
-                                        <h2 className="rf-invite-heading"><span className="rf-invite-icon"><ClipboardList size={21} aria-hidden /></span>Before the interview</h2>
-                                        <ul className="rf-invite-checklist">{page.guidelines.map((g, i) => <li key={i}><Check size={15} aria-hidden />{g}</li>)}</ul>
-                                    </section>
-                                )}
                             </div>}
-                            <InterviewRole page={page} />
                         </div>
                     </>
                 )}
@@ -116,41 +119,62 @@ export default function InterviewPage({ params }: { params: Promise<{ token: str
     );
 }
 
-const ROLE_FACTS = [
-    ['Company', Building2], ['Website', Globe2], ['Job Title', BriefcaseBusiness], ['Location', MapPin],
-    ['Reporting To', Network], ['Employment Type', Clock3], ['Experience', Star], ['Industry', Building2], ['Compensation', Coins],
-] as const;
-
-function InterviewRole({ page }: { page: PublicInterview }) {
+function InterviewRole({ page, token }: { page: PublicInterview; token: string }) {
     const dialog = useRef<HTMLDialogElement>(null);
+    const [downloading, setDownloading] = useState(false);
+    const [downloadError, setDownloadError] = useState(false);
+    async function downloadPdf() {
+        setDownloading(true);
+        setDownloadError(false);
+        try {
+            const response = await fetch(`/api/public/interview/${encodeURIComponent(token)}/jd`, { cache: 'no-store' });
+            if (!response.ok || !response.headers.get('content-type')?.startsWith('application/pdf')) throw new Error('PDF unavailable');
+            const url = URL.createObjectURL(await response.blob());
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `${(page.role || 'Job description').replace(/[<>:"/\\|?*]/g, '-')} - JD.pdf`;
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        } catch {
+            setDownloadError(true);
+        } finally {
+            setDownloading(false);
+        }
+    }
     const facts = new Map<string, string>();
     for (const line of page.jd?.split(/\r?\n/) ?? []) {
         const match = readFormDocumentFact(line);
         if (match && !facts.has(match[1].toLowerCase())) facts.set(match[1].toLowerCase(), match[2]);
     }
-    const fallback: Record<string, string | null> = { Company: page.companyName, 'Job Title': page.role, Location: page.location };
-    const fullText = [page.summary, page.jd].filter(Boolean).join('\n\n');
+    const location = page.location || facts.get('location');
+    const department = page.department || facts.get('department');
     return <section className="rf-card" aria-labelledby="interview-role-heading">
         <h2 id="interview-role-heading" className="rf-invite-heading"><span className="rf-invite-icon"><FileText size={21} aria-hidden /></span>About the role</h2>
+        {page.role && <p className="rf-role-title">{page.role}</p>}
+        {(department || location) && <p className="rf-sub">{[department, location].filter(Boolean).join(' · ')}</p>}
         {(page.summary || page.jd) && <div className="rf-invite-preview">
-            <button type="button" onClick={() => dialog.current?.showModal()} className="rf-invite-jd" aria-haspopup="dialog"><BookOpen size={19} aria-hidden />Read the job description<ArrowUpRight size={17} aria-hidden /></button>
-            {page.summary && <div className="rf-invite-summary"><p>{page.summary}</p></div>}
+            <button type="button" onClick={() => dialog.current?.showModal()} className="rf-secondary" aria-haspopup="dialog"><BookOpen size={18} aria-hidden />View job description</button>
             <dialog ref={dialog} className="rf-invite-dialog" aria-labelledby="interview-jd-heading">
-                <header><h2 id="interview-jd-heading">Job description</h2><button type="button" className="rf-secondary" aria-label="Close job description" onClick={() => dialog.current?.close()}><X size={19} aria-hidden /></button></header>
-                <div className="rf-invite-dialog-body"><FormDocument text={fullText} /></div>
+                <header>
+                    <h2 id="interview-jd-heading"><FileText size={20} aria-hidden />Job description</h2>
+                    <button type="button" className="rf-secondary" disabled={downloading} onClick={downloadPdf}><Download size={17} aria-hidden />{downloading ? 'Downloading…' : 'Download PDF'}</button>
+                    <button type="button" className="rf-close" aria-label="Close job description" onClick={() => dialog.current?.close()}><X size={20} aria-hidden /></button>
+                </header>
+                {downloadError && <p className="rf-download-error" role="alert">The PDF could not be downloaded. Please try again.</p>}
+                <div className="rf-invite-dialog-body">
+                    <div className="rf-jd-intro">
+                        {page.role && <h3>{page.role}</h3>}
+                        <div className="rf-jd-meta">
+                            {location && <span><MapPin size={17} aria-label="Location" />{location}</span>}
+                            {department && <span><BriefcaseBusiness size={17} aria-label="Department" />{department}</span>}
+                        </div>
+                    </div>
+                    <div className="rf-jd-copy">
+                        {page.summary && <><h3>Role overview</h3><FormDocument text={page.summary} /></>}
+                        {page.jd && <FormDocument text={page.jd} />}
+                    </div>
+                </div>
             </dialog>
         </div>}
-        <dl className="rf-invite-facts">
-            {ROLE_FACTS.map(([label, Icon]) => {
-                const value = facts.get(label.toLowerCase()) || fallback[label];
-                if (!value) return null;
-                return <div key={label} className={label === 'Compensation' ? 'rf-wide' : undefined}>
-                    <dt><span className="rf-invite-icon"><Icon size={18} aria-hidden /></span>{label}</dt>
-                    <dd>{label === 'Website' && /^https?:\/\/[^\s]+$/i.test(value)
-                        ? <a href={value} target="_blank" rel="noopener noreferrer" className="rf-link">{value}</a> : value}</dd>
-                </div>;
-            })}
-        </dl>
-        {page.companyProfileUrl && <a href={page.companyProfileUrl} target="_blank" rel="noopener noreferrer" className="rf-link rf-invite-company">Our company profile <ArrowUpRight size={16} aria-hidden /></a>}
     </section>;
 }

@@ -14,13 +14,14 @@ import { completeScreeningReview } from "../../backend/lib/candidates/screening-
 import { publicForm, submitApplication } from "../../backend/lib/candidates/applications";
 import { fileInterview } from "../../backend/lib/candidates/hiring";
 import { publicInterview, rsvpInterview } from "../../backend/lib/candidates/interview-page";
+import { splitInterviewJd } from "../../backend/lib/candidates/interview-jd";
 import { DEFAULT_OUTREACH, FLOW_TEMPLATES, toOutreachSettings } from "../../backend/lib/candidates/outreach-settings";
 import { addMembers, createPosition, listMembers, moveMember } from "../../backend/lib/candidates/positions";
 import { createRecord, getRecord } from "../../backend/lib/candidates/records";
 import { loadRecruitmentConfig, saveOutreachSettings } from "../../backend/lib/candidates/requisitions";
 import { onStageMove, runScreeningJobs, screeningViews, startScreening, type ScreeningSender } from "../../backend/lib/candidates/screening";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -47,11 +48,19 @@ describe("screening and interview pages", () => {
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Shweta', 'shweta@example.com') on conflict do nothing", [USER]);
+    await installScreeningWorkflow(db);
     client = pgliteSupabase(db);
     await saveOutreachSettings(client, ORG, { ...DEFAULT_OUTREACH, screening: { ...DEFAULT_OUTREACH.screening, enabled: true } });
     positionId = (await createPosition(client, ORG, ME, { title: "AI Intern", location: "Mumbai" })).id;
   });
   after(async () => { await db.close(); });
+
+  it("separates labelled company copy in pasted JDs and retains unlabelled role content", () => {
+    assert.deepEqual(splitInterviewJd("Designer\nAbout Autopilot Offices\nFirst paragraph.\n\nSecond paragraph.\nResponsibilities\n- Design signs.", "Autopilot Offices", "Designer"),
+      { about: "First paragraph.\n\nSecond paragraph.", jd: "## Responsibilities\n- Design signs." });
+    assert.deepEqual(splitInterviewJd("About us: Enterprise offices.\n\nDesign signage.", "Autopilot Offices", null),
+      { about: "Enterprise offices.", jd: "Design signage." });
+  });
 
   it("keeps HR's older saved settings and adds the screening, interview and rejection templates", () => {
     assert.equal(DEFAULT_OUTREACH.screening.enabled, false, "automatic sends require HR to opt in");
@@ -75,9 +84,14 @@ describe("screening and interview pages", () => {
     assert.match(sent[0].templateParams[5], /\/apply\/[A-Za-z0-9_-]{32}$/, "their own link to the questions");
     assert.equal((await onStageMove(client, ORG, ME, positionId, moved, send))?.status, "skipped", "once per person and position");
     assert.equal(sent.length, 1);
+    assert.equal((await startScreening(client,ORG,ME,{positionId,candidateId:record.candidateId,applicationId:record.id,memberId:member.id,resend:true},send)).status,'sent');
+    assert.equal(sent[1].templateParams[5],sent[0].templateParams[5]);
     const sourced = await moveMember(client, ORG, ME, positionId, member.id, "sourced", "Back for a recheck");
     assert.equal(await onStageMove(client, ORG, ME, positionId, sourced, send), null, "other stages send nothing");
 
+    await assert.rejects(startScreening(client,ORG,ME,{positionId,candidateId:record.candidateId,applicationId:record.id},send),/Screening Pending/);
+    assert.equal(await publicForm(client,sent[0].templateParams[5].split('/apply/')[1]),null);
+    await moveMember(client,ORG,ME,positionId,member.id,'screening_pending',null);
     // The questions page and the answers.
     const token = sent[0].templateParams[5].split("/apply/")[1];
     const form = await publicForm(client, token);
@@ -86,12 +100,15 @@ describe("screening and interview pages", () => {
     await assert.rejects(submitApplication(client, token, { answers: { total_exp: "2", city: "Pune", notice: "15", expected_salary: "40000" }, consent: true, resume: null, ip: null, userAgent: null }), /Why are you looking/);
     await submitApplication(client, token, { answers: { total_exp: "2", city: "Pune", notice: "15", expected_salary: "40000", reason: "Growth" }, consent: true, resume: null, ip: null, userAgent: null });
     const after = await getRecord(client, ORG, record.id);
-    assert.deepEqual([after.totalExpMonths, after.location, after.noticePeriodDays, after.expectedInhand], [24, "Pune", 15, 40000], "the answers fill the record");
+    assert.deepEqual([after.totalExpMonths, after.location, after.noticePeriodDays, after.expectedInhand], [record.totalExpMonths, record.location, record.noticePeriodDays, record.expectedInhand], "screening preserves the candidate profile");
     assert.equal(await publicForm(client, token), null, "answered: the link closes");
     const { views, questions } = await screeningViews(client, ORG, record.candidateId);
     assert.equal(views[0].screening?.status, "answered");
     assert.equal(views[0].screening?.answers?.reason, "Growth");
     assert.ok(questions.length >= 5);
+    await assert.rejects(moveMember(client,ORG,ME,positionId,member.id,'l1_pending',null),/Mark screening complete/);
+    await completeScreeningReview(client,ORG,ME,member.id,{note:''});
+    assert.equal((await moveMember(client,ORG,ME,positionId,member.id,'l1_pending',null)).stage,'l1_pending');
     assert.ok((await listActions(client, ORG, record.candidateId)).some((a) => a.meta.kind === "screening_answered"));
   });
 
@@ -187,10 +204,15 @@ describe("screening and interview pages", () => {
 
   it("gives each interview a page with the job, the guidelines and Yes / No, and tells the booker about a No", async () => {
     const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
-    await saveOutreachSettings(client, ORG, { ...settings, companyProfileUrl: "https://autopilotoffices.com/profile" });
+    const updated = await saveOutreachSettings(client, ORG, { ...settings, companyAbout: "We manage enterprise offices.", companyProfileUrl: "https://autopilotoffices.com/profile",
+      interview: { ...settings.interview, guidelinesOnline: ["Join early.", "", "Use earphones. ", ""] } });
+    assert.deepEqual(updated.interview.guidelinesOnline, ["Join early.", "Use earphones."]);
+    const olderClient: Partial<typeof updated> = { ...updated };
+    delete olderClient.companyAbout;
+    assert.equal((await saveOutreachSettings(client, ORG, olderClient)).companyAbout, updated.companyAbout);
     const summary = "Help the operations team with data.";
     const jd = "## Key Performance Indicators\nResolve reported issues within two days.\n\n## Candidate Profile\nExperience with dashboards.";
-    await db.query("update public.candidate_positions set summary = $1, jd_text = $2 where id = $3", [summary, jd, positionId]);
+    await db.query("update public.candidate_positions set department = 'Operations', summary = $1, jd_text = $2 where id = $3", [summary, "About Autopilot Offices\nOriginal company introduction.\n" + jd, positionId]);
     const { record } = await memberFor({ fullName: "Asha Rao", phone: "9876512348" });
     const id = "00000000-0000-0000-0000-0000000000f1";
     const token = "t".repeat(32);
@@ -201,15 +223,17 @@ describe("screening and interview pages", () => {
     assert.deepEqual([page?.firstName, page?.role, page?.round, page?.online, page?.venue, page?.companyProfileUrl, page?.rsvp], ["Asha", "AI Intern", "L1", false, "3rd floor, Thane", "https://autopilotoffices.com/profile", null]);
     assert.ok(page?.guidelines.some((g) => /Dress formally/.test(g)), "the in-person guidelines");
     assert.equal(page?.summary, summary);
+    assert.equal(page?.companyAbout, "We manage enterprise offices.");
+    assert.equal(page?.department, "Operations");
     assert.equal(page?.jd, jd);
     assert.equal(await publicInterview(client, "x".repeat(32)), null);
 
     const mails: { to: string; subject: string }[] = [];
     const sendEmail = async (to: string, subject: string) => { mails.push({ to, subject }); };
     await assert.rejects(rsvpInterview(client, token, { answer: "maybe" }), /Yes or No/);
-    assert.equal(await rsvpInterview(client, token, { answer: "yes" }, { sendEmail }), "yes");
+    assert.equal(await rsvpInterview(client, token, { answer: "yes" }, { sendEmail, appUrl: "https://app.test" }), "yes");
     assert.equal(mails.length, 0);
-    assert.equal(await rsvpInterview(client, token, { answer: "no", note: "Travelling that day" }, { sendEmail }), "no");
+    assert.equal(await rsvpInterview(client, token, { answer: "no", note: "Travelling that day" }, { sendEmail, appUrl: "https://app.test" }), "no");
     assert.equal(mails.length, 1, "the booker is told");
     assert.equal(mails[0].to, "shweta@example.com");
     assert.equal((await publicInterview(client, token))?.rsvp, "no");

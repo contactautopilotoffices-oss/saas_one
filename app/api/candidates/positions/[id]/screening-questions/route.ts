@@ -39,7 +39,7 @@ export async function POST(request: Request, { params }: Params) {
   const limited = rateLimited("screening-ai", auth.user.id, AI_FIX_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ questions: await suggestScreeningQuestions(auth.admin, auth.orgId, id, { count: body.count, existing: body.existing }) });
+    return NextResponse.json({ questions: await suggestScreeningQuestions(auth.admin, auth.orgId, id, { count: body.count, existing: body.existing, fullList: body.fullList === true }) });
   } catch (error) {
     return errorResponse(error, "Couldn't draft the questions");
   }
@@ -55,7 +55,7 @@ export async function PUT(request: Request, { params }: Params) {
   const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
   if (limited) return limited;
   try {
-    return NextResponse.json({ own: await savePositionQuestions(auth.admin, auth.orgId, id, body.fields) });
+    return NextResponse.json({ own: await savePositionQuestions(auth.admin, auth.orgId, id, body.fields, body.fullList === true) });
   } catch (error) {
     return errorResponse(error, "Couldn't save the questions");
   }

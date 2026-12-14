@@ -1,4 +1,6 @@
 import { usesBulkApprovalSummary, siteVendorQuotation } from '@/backend/lib/procurement/requisition-approval.mjs';
+import { approverIdsOf, evidenceDetails, payerIdsFor, REIMBURSEMENT_FEATURES, reimbursementText, reimbursementVariables, type ReimbursementPayload } from '@/backend/services/ReimbursementNotificationService';
+import { REIMB_WHATSAPP_TEMPLATES } from '@/frontend/lib/notifications/reimbursementTemplates';
 import { requisitionNotes, batchWhatsAppOptions, reapprovalWhatsAppOptions } from '@/backend/lib/procurement/requisition-approval.mjs';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { WhatsAppRecipientResolver, type ResolvedWhatsAppUser } from '@/backend/services/WhatsAppRecipientResolver';
@@ -30,7 +32,9 @@ interface DispatchOptions {
         assigneeId?: string | null;
         requesterId?: string | null;
         approverId?: string | null;
+        approverIds?: string[];
         extraUserIds?: string[];
+        alwaysUserIds?: string[];
     };
     excludeUserIds?: string[];
     excludePhones?: string[];
@@ -103,6 +107,11 @@ export const WhatsAppEventProcessor = {
         if(event_type?.startsWith('PETTY_CASH_')) {
             if(!event.id||!event.entity_id)throw new Error('Petty Cash outbox identity required');
             await PettyCashNotificationService.dispatch({...event,id:event.id,entity_id:event.entity_id},'whatsapp');
+            return;
+        }
+
+        if (event_type?.startsWith('REIMBURSEMENT_CLAIM_')) {
+            await this.handleReimbursementClaim(event_type, payload, event.id);
             return;
         }
 
@@ -293,6 +302,27 @@ export const WhatsAppEventProcessor = {
         }
     },
 
+    /** Monthly reimbursement claims: recipients and the template come from Settings -> Notifications -> Reimbursements. */
+    async handleReimbursementClaim(eventType: string, payload: ReimbursementPayload, eventId?: string): Promise<void> {
+        const feature = REIMBURSEMENT_FEATURES[eventType];
+        if (!feature || !payload?.organization_id) return;
+        const text = reimbursementText(feature, payload);
+        await this.dispatch({
+            featureKey: feature,
+            templateEventKey: feature,
+            organizationId: payload.organization_id,
+            propertyId: payload.property_id,
+            // Queue once per outbox event. The template link still uses the claim ID.
+            entityId: eventId ?? payload.claim_id,
+            durableBatch: Boolean(eventId),
+            // Document requests and uploads fill item/status/remarks from the claim (owner 2026-12-11).
+            paramValues: { ...reimbursementVariables(feature, payload, 'Team'), ...await evidenceDetails(feature, payload) },
+            summaryMessage: text.message,
+            // Approved claims also go to whoever pays them: the flow's payers, else Accounts (owner 2026-12-11).
+            contextualUserIds: { requesterId: payload.requester_id, approverId: payload.manager_id ?? null, approverIds: approverIdsOf(payload), alwaysUserIds: await payerIdsFor(feature, payload) },
+        });
+    },
+
     /**
      * Shared dispatch: resolve recipients → read template → map ordered params → enqueue.
      */
@@ -313,7 +343,9 @@ export const WhatsAppEventProcessor = {
                 assigneeId: contextualUserIds.assigneeId,
                 requesterId: contextualUserIds.requesterId,
                 approverId: contextualUserIds.approverId,
-                extraUserIds: contextualUserIds.extraUserIds
+                approverIds: contextualUserIds.approverIds,
+                extraUserIds: contextualUserIds.extraUserIds,
+                alwaysUserIds: contextualUserIds.alwaysUserIds
             } : undefined
         });
 
@@ -397,6 +429,7 @@ export const WhatsAppEventProcessor = {
         const templatesMap = (orgData as any)?.whatsapp_templates || {};
 
         const DEFAULT_TEMPLATES: Record<string, { campaign_name: string; params: string[] }> = {
+            ...REIMB_WHATSAPP_TEMPLATES,
             monthly_requisition_uploaded: { campaign_name: 'requisition_submitted_v1', params: ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'] },
             requisition_submitted: { campaign_name: 'requisition_submitted_v1', params: ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'] },
             requisition_approval_requested: { campaign_name: 'requisition_approval_requested_v1', params: ['approver_name', 'property', 'month', 'year', 'vendor_name', 'total_amount', 'notes'] },
@@ -425,9 +458,9 @@ export const WhatsAppEventProcessor = {
             daily_property_report: { campaign_name: 'ai_property_report_v1', params: ['user_name', 'org_name', 'date', 'critical_count', 'open_count', 'resolved_count', 'electricity_kwh', 'dg_liters', 'ppm_completed', 'ppm_missed', 'sop_compliance', 'property_summary', 'ai_insights'] },
             ai_property_report: { campaign_name: 'ai_property_report_v1', params: ['user_name', 'org_name', 'date', 'critical_count', 'open_count', 'resolved_count', 'electricity_kwh', 'dg_liters', 'ppm_completed', 'ppm_missed', 'sop_compliance', 'property_summary', 'ai_insights'] },
             material_request_created: { campaign_name: 'material_request_created_v4', params: ['user_name', 'ticket_number', 'property', 'requested_by', 'requester_phone', 'items_summary', 'ticket_id'] },
-            comparative_uploaded: { campaign_name: 'comparative_approval_requested_v1', params: ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes', 'ticket_id'] },
-            comparative_approval_requested: { campaign_name: 'comparative_approval_requested_v1', params: ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes', 'ticket_id'] },
-            comparative_uploaded_info: { campaign_name: 'comparative_uploaded_info_v1', params: ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'approver_name', 'notes', 'ticket_id'] },
+            comparative_uploaded: { campaign_name: 'comparative_approval_requested_v1', params: ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes'] },
+            comparative_approval_requested: { campaign_name: 'comparative_approval_requested_v1', params: ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes'] },
+            comparative_uploaded_info: { campaign_name: 'comparative_uploaded_info_v1', params: ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'approver_name', 'notes'] },
             comparative_approved: { campaign_name: 'comparative_approved_v1', params: ['user_name', 'ticket_number', 'title', 'property', 'approved_by', 'total_cost', 'approver_comment', 'ticket_id'] },
             comparative_rejected: { campaign_name: 'comparative_rejected_v1', params: ['user_name', 'ticket_number', 'title', 'property', 'total_cost', 'action_by', 'rejection_reason', 'ticket_id'] },
             material_delivered: { campaign_name: 'material_delivered_v1', params: ['user_name', 'ticket_number', 'title', 'property', 'delivered_items', 'verified_by', 'ticket_id'] },
@@ -492,6 +525,7 @@ export const WhatsAppEventProcessor = {
 
         // Canonical parameter signatures for Meta / AiSensy approved templates
         const CANONICAL_CAMPAIGN_PARAMS: Record<string, string[]> = {
+            ...Object.fromEntries(Object.values(REIMB_WHATSAPP_TEMPLATES).filter(template => template.campaign_name).map(template => [template.campaign_name, template.params])),
             'requisition_submitted_v1': ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'],
             'monthly_requisition_uploaded': ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'],
 
@@ -550,13 +584,13 @@ export const WhatsAppEventProcessor = {
             'material_request_created_v3': ['user_name', 'ticket_number', 'property', 'requested_by', 'requester_phone', 'items_summary', 'ticket_id'],
             'material_request_created': ['user_name', 'ticket_number', 'property', 'requested_by', 'requester_phone', 'items_summary', 'ticket_id'],
 
-            'comparative_approval_requested_v1': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes', 'ticket_id'],
-            'comparative_approval_requested': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes', 'ticket_id'],
-            'comparative_uploaded_v1': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes', 'ticket_id'],
-            'comparative_uploaded': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes', 'ticket_id'],
+            'comparative_approval_requested_v1': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes'],
+            'comparative_approval_requested': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes'],
+            'comparative_uploaded_v1': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes'],
+            'comparative_uploaded': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'notes'],
 
-            'comparative_uploaded_info_v1': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'approver_name', 'notes', 'ticket_id'],
-            'comparative_uploaded_info': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'approver_name', 'notes', 'ticket_id'],
+            'comparative_uploaded_info_v1': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'approver_name', 'notes'],
+            'comparative_uploaded_info': ['user_name', 'uploaded_by', 'ticket_number', 'title', 'property', 'total_cost', 'approver_name', 'notes'],
 
             'comparative_approved_v1': ['user_name', 'ticket_number', 'title', 'property', 'approved_by', 'total_cost', 'approver_comment', 'ticket_id'],
             'comparative_approved': ['user_name', 'ticket_number', 'title', 'property', 'approved_by', 'total_cost', 'approver_comment', 'ticket_id'],
@@ -679,7 +713,10 @@ export const WhatsAppEventProcessor = {
             const recipientParamValues: Record<string, string> = {
                 ...paramValues,
                 user_name: recipientName,
-                approver_name: recipient.name?.trim() || paramValues['approver_name'] || 'Approver'
+                // Only personalize approver_name when it is the leading greeting param; otherwise keep the actual approver.
+                approver_name: currentParamKeys[0] === 'approver_name'
+                    ? (recipient.name?.trim() || paramValues['approver_name'] || 'Approver')
+                    : (paramValues['approver_name']?.trim() || recipient.name?.trim() || 'Approver')
             };
 
             const orderedParams: string[] = currentParamKeys.map((key: string) => {
@@ -1814,18 +1851,6 @@ export const WhatsAppEventProcessor = {
 
         const leadData = lead || payload;
 
-        // Check if this is a test lead / test campaign
-        const isTestLead =
-            (leadData.campaign || '').toLowerCase().includes('test') ||
-            (leadData.company_name || '').toLowerCase().includes('test sandbox') ||
-            leadData.email === 'test@autopilotoffices.com' ||
-            (leadData.contact_number && String(leadData.contact_number).includes('7028232515'));
-
-        if (isTestLead) {
-            console.info(`[WhatsAppEventProcessor] Suppressing sales team WhatsApp broadcast for test lead ${leadId}`);
-            return;
-        }
-
         const sourceName = lead?.source_info?.name || leadData.lead_source || await this.getLeadSourceName(payload.lead_source);
         const propName = lead?.property?.name || await this.getPropertyName(payload.property_interest);
         
@@ -1899,18 +1924,6 @@ export const WhatsAppEventProcessor = {
         if (!organizationId) return;
 
         const leadData = lead || payload;
-
-        // Check if this is a test lead / test campaign
-        const isTestLead =
-            (leadData.campaign || '').toLowerCase().includes('test') ||
-            (leadData.company_name || '').toLowerCase().includes('test sandbox') ||
-            leadData.email === 'test@autopilotoffices.com' ||
-            (leadData.contact_number && String(leadData.contact_number).includes('7028232515'));
-
-        if (isTestLead) {
-            console.info(`[WhatsAppEventProcessor] Suppressing sales team WhatsApp assignment broadcast for test lead ${leadId}`);
-            return;
-        }
 
         const assigneeId = lead?.assigned_to || payload.assigned_to;
         const assignee = lead?.assignee?.full_name 
@@ -2919,7 +2932,7 @@ export const WhatsAppEventProcessor = {
         const ticketNo = effectiveTicket?.ticket_number || payload.ticket_number;
 
         await this.dispatch({
-            featureKey: 'hr_ticket_sla_warning',
+            featureKey: 'hr_grievance_sla_breached',
             templateEventKey: 'hr_ticket_sla_warning',
             organizationId: orgId,
             entityId: ticketId,

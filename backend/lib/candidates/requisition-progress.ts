@@ -12,7 +12,7 @@ export function hrDirectorFallback(request: Requisition, userId: string | undefi
 
 export function requisitionProgress(request: Requisition, approvals: RequisitionApproval[]) {
   const history = approvals.filter(a => !request.submittedAt || Date.parse(a.at) >= Date.parse(request.submittedAt));
-  const steps: { level: RequisitionLevel; name: string }[] = request.approvalRoute?.steps.slice() ?? [];
+  const steps: { level: RequisitionLevel; name: string }[] = request.approvalRoute?.steps?.slice() ?? [];
   for (const level of ['hod', 'hr_head', 'director'] as const) {
     if (steps.some(s => s.level === level)) continue;
     const past = history.find(a => a.level === level && a.action !== 'submitted');

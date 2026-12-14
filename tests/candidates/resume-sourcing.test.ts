@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
 import type { PGlite } from '@electric-sql/pglite';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { sourceFromResumeName } from '../../backend/lib/candidates/resume-source';
+import { resumeReferrers } from '../../backend/lib/candidates/resume-referrals';
+import { countSearchMatches, filterOptions, filterRecords, topOptions } from '../../backend/lib/candidates/filter-search';
+import { EMPTY_FILTERS } from '../../backend/lib/candidates/filters';
 import { listResumeFiles, parseResumeQuery, prepareResumeUploads, resumeManifest, resumeWorkbook, updateResumeMetadata, type ResumeStorage } from '../../backend/lib/candidates/resumes';
 import { freshDb, RESUME_SOURCING_MIGRATION } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
@@ -16,6 +20,42 @@ const storage = {
 } as ResumeStorage;
 const file = (index: number, name: string, extra = {}) => ({ index, name, size: 1000, sha256: createHash('sha256').update(name).digest('hex'), ...extra });
 const query = (params = {}) => parseResumeQuery(new URLSearchParams(params));
+
+it('finds 700 previously tagged candidates and follows later links and tag edits', async () => {
+    const db = await freshDb();
+    try {
+        const client = pgliteSupabase(db);
+        await db.query('insert into organizations(id) values ($1), ($2)', [ORG, OTHER]);
+        await db.exec('create role service_role');
+        await db.exec(readFileSync('supabase/migrations/20261130000003_recruitment_search_performance.sql', 'utf8'));
+        await db.query(`insert into candidates(id, organization_id, full_name, email, email_key)
+            select md5(n::text)::uuid, case when n=701 then $2::uuid else $1::uuid end, 'Applicant ' || n,
+                   n || '@example.test', n || '@example.test' from generate_series(1,701) n`, [ORG, OTHER]);
+        await db.exec(`insert into candidate_applications(organization_id,candidate_id,role,status)
+            select organization_id,id,'Legacy role','new' from candidates;
+            insert into candidate_resume_files(organization_id,candidate_id,sha256,file_name,file_type,file_size,storage_path,status,sourced_role)
+            select organization_id,id,md5(id::text)||md5(id::text),'Profile.pdf','application/pdf',123,id::text,'ready','Facility Manager' from candidates`);
+        const migration = readFileSync('supabase/migrations/20261210000002_recruitment_resume_role_search.sql', 'utf8');
+        await db.exec(migration);
+        await db.exec(migration);
+        const filters = { ...EMPTY_FILTERS, roles: ['facility manager'] };
+        assert.equal(await countSearchMatches(client, ORG, filters), 700);
+        assert.equal((await filterRecords(client, ORG, filters, 7, 100, undefined, true)).records.length, 100);
+        assert.equal((await filterRecords(client, ORG, filters, 1, 10)).total, 700);
+        assert.deepEqual(await filterOptions(client, ORG, 'role', 'Facility'), [{text:'Facility Manager', kind:'Role', count:700}]);
+        assert.ok((await topOptions(client, ORG, 'role')).some(o => o.text === 'Facility Manager'));
+        const pick = await db.query<{id:string; candidate_id:string}>(`select id,candidate_id from candidate_resume_files where organization_id=$1 limit 1`, [ORG]);
+        const {id, candidate_id} = pick.rows[0];
+        await db.query('update candidate_resume_files set candidate_id=null where id=$1', [id]);
+        assert.equal(await countSearchMatches(client, ORG, filters), 699);
+        await db.query('update candidate_resume_files set candidate_id=$2, sourced_role=$3 where id=$1', [id, candidate_id, 'Building Manager']);
+        assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, role:'Building Manager' }), 1);
+        assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, roles:['Legacy role','Building Manager'] }), 700);
+        assert.equal(await countSearchMatches(client, ORG, filters), 699);
+    } finally {
+        await db.close();
+    }
+});
 
 it('detects filename sources case-insensitively and leaves conflicting markers unknown', () => {
     assert.deepEqual(sourceFromResumeName('NAUKRI_Asha.pdf'), { kind: 'naukri', name: null });
@@ -87,6 +127,37 @@ describe('resume sourcing and assigned designations', () => {
         assert.equal(person.rows[0].current_designation, 'Executive');
         await assert.rejects(updateResumeMetadata(client, ORG, f.id, { ...metadata, sourcedRole: 'x'.repeat(201) }), /Check/);
         await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { device: 'HR user', files: [file(0, 'Bad.pdf', { source: { kind: 'invalid', name: null } })] }), /configured source category/);
+    });
+
+    it('attributes a referral to the selected directory employee across upload, linking and correction', async () => {
+        await db.exec(`create role service_role;
+            create view hr_directory_profiles as select *, organization_id as directory_org_id from employee_profiles;`);
+        for (const migration of ['20261128000004_recruitment_followups', '20261128000005_recruitment_sourcing_reports', '20261129000002_recruitment_configurable_sources', '20261205000004_recruitment_resume_referrals'])
+            await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
+        const employee = '10000000-0000-4000-8000-000000000001';
+        const outsider = '10000000-0000-4000-8000-000000000002';
+        const candidateId = '10000000-0000-4000-8000-000000000003';
+        await db.query("insert into employee_profiles(id,organization_id,first_name,last_name,department,employee_code) values ($1,$2,'Dev','Shah','Engineering','E12'),($3,$4,'Dev','Shah','Sales','S01')", [employee, ORG, outsider, OTHER]);
+        assert.deepEqual((await resumeReferrers(client, ORG)).map(p => p.id), [employee]);
+        const source = { kind: 'employee_referral', referrerId: employee, name: 'Unverified name' };
+        const input = { device: 'HR user', source, files: [file(0, 'Referred.pdf'), file(1, 'Other CV.pdf', { source: { kind: null, name: null } })] };
+        await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { ...input, source: { ...source, referrerId: outsider } }), { status: 400 });
+        await assert.rejects(prepareResumeUploads(client, storage, ORG, USER, { ...input, source: { ...source, referrerId: null } }), { status: 400 });
+        const { files } = await prepareResumeUploads(client, storage, ORG, USER, input);
+        const id = files[0].id!;
+        await db.query("insert into candidates (id,organization_id,full_name) values ($1,$2,'Candidate')", [candidateId, ORG]);
+        await db.query("update candidate_resume_files set status='ready',candidate_id=$1 where id=any($2::uuid[])", [candidateId, files.map(f => f.id)]);
+        await db.query("update candidate_resume_files set created_at='2020-01-01' where id=$1", [id]);
+        const profile = () => listResumeFiles(client, ORG, query({ candidateId, pageSize: '1' }));
+        assert.equal((await profile()).referralName, 'Dev Shah', 'an older linked referral appears on the first profile page');
+        const saved = (await listResumeFiles(client, ORG, query({ source: 'employee_referral' }))).files[0];
+        assert.deepEqual([saved.referrerId, saved.sourceName], [employee, 'Dev Shah']);
+        await assert.rejects(updateResumeMetadata(client, ORG, id, { source: { ...source, referrerId: outsider }, sourcedRole: null }), { status: 400 });
+        await updateResumeMetadata(client, ORG, id, { source: { kind: 'own', name: null }, sourcedRole: null });
+        assert.equal((await profile()).referralName, null);
+        assert.equal((await db.query<{ referrer_id: string | null }>('select referrer_id from candidate_resume_files where id=$1', [id])).rows[0].referrer_id, null);
+        await updateResumeMetadata(client, ORG, id, { source, sourcedRole: null });
+        assert.equal((await profile()).referralName, 'Dev Shah');
     });
 });
 

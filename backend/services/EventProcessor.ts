@@ -2,6 +2,7 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { EmailService } from '@/backend/services/EmailService';
 import { EmailRecipientResolver } from '@/backend/services/EmailRecipientResolver';
 import { PettyCashNotificationService } from '@/backend/services/PettyCashNotificationService';
+import { ReimbursementNotificationService } from '@/backend/services/ReimbursementNotificationService';
 import {
     isCriticalPriority,
     isInternalTicket,
@@ -13,6 +14,11 @@ import { resolveTicketReplyContext } from '@/backend/lib/ticketing/ticketReplyCo
 export const EventProcessor = {
     async processEvent(event: any) {
         const { event_type, payload } = event;
+
+        if (event_type?.startsWith('REIMBURSEMENT_CLAIM_')) {
+            await ReimbursementNotificationService.dispatch(event);
+            return;
+        }
 
         if(event_type?.startsWith('PETTY_CASH_')) {
             await PettyCashNotificationService.dispatch(event,'email');
@@ -1520,33 +1526,18 @@ export const EventProcessor = {
 
         const leadData = lead || payload;
 
-        // Check if this is a test lead / test campaign
-        const isTestLead =
-            (leadData.campaign || '').toLowerCase().includes('test') ||
-            (leadData.company_name || '').toLowerCase().includes('test sandbox') ||
-            leadData.email === 'test@autopilotoffices.com' ||
-            (leadData.contact_number && String(leadData.contact_number).includes('7028232515'));
-
-        let emails: string[] = [];
-        if (isTestLead) {
-            // For test campaigns / simulator leads, route email exclusively to harshrp2309@gmail.com
-            emails = ['harshrp2309@gmail.com'];
-        } else {
-            const propertyId = lead?.property_interest || payload.property_interest;
-            const resolved = await EmailRecipientResolver.resolveRecipients({
-                organizationId: orgId,
-                propertyId: propertyId,
-                featureKey: 'lead_created'
-            });
-            if (!resolved.enabled || resolved.emails.length === 0) return;
-            emails = resolved.emails;
-        }
+        const propertyId = lead?.property_interest || payload.property_interest;
+        const resolved = await EmailRecipientResolver.resolveRecipients({
+            organizationId: orgId,
+            propertyId: propertyId,
+            featureKey: 'lead_created'
+        });
+        if (!resolved.enabled || resolved.emails.length === 0) return;
+        const emails = resolved.emails;
 
         const sourceName = lead?.source_info?.name || leadData.lead_source || 'Direct';
         const contactName = leadData.contact_person || leadData.company_name || 'New Lead';
-        const subject = isTestLead
-            ? `[TEST CRM Lead] ${contactName} - ${leadData.company_name || 'Autopilot CRM'}`
-            : `[New CRM Lead] ${contactName} - ${leadData.company_name || 'Autopilot CRM'}`;
+        const subject = `[New CRM Lead] ${contactName} - ${leadData.company_name || 'Autopilot CRM'}`;
         const html = `
             <div style="font-family: 'Segoe UI', Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1e293b; background-color: #ffffff; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
                 <div style="text-align: center; margin-bottom: 20px;">
@@ -1586,16 +1577,6 @@ export const EventProcessor = {
         if (!orgId) return;
 
         const leadData = lead || payload;
-        const isTestLead =
-            (leadData.campaign || '').toLowerCase().includes('test') ||
-            (leadData.company_name || '').toLowerCase().includes('test sandbox') ||
-            leadData.email === 'test@autopilotoffices.com' ||
-            (leadData.contact_number && String(leadData.contact_number).includes('7028232515'));
-
-        if (isTestLead) {
-            // Suppress broadcast assignment emails for simulator leads
-            return;
-        }
 
         const assigneeId = lead?.assigned_to || payload.assigned_to;
         const assignee = lead?.assignee || (assigneeId ? (await supabaseAdmin

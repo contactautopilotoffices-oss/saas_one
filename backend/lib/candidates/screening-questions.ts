@@ -33,16 +33,6 @@ export const standardQuestions = (s: OutreachSettings): ApplicationField[] => s.
 export const questionsFor = (s: OutreachSettings, own: ApplicationField[] | null): ApplicationField[] =>
   own?.length ? [...standardQuestions(s), ...own] : s.screening.fields;
 
-/** A position's own questions, or null (none saved, the position is gone, or the migration is not run yet). */
-export async function ownQuestions(client: SupabaseClient, orgId: string, positionId: string | null): Promise<ApplicationField[] | null> {
-  if (!positionId) return null;
-  const { data, error } = await client.from("candidate_positions").select("screening_fields").eq("organization_id", orgId).eq("id", positionId).maybeSingle();
-  if (error || !data) return null;
-  const list = (data as { screening_fields: unknown }).screening_fields;
-  const parsed = z.array(FieldInput).safeParse(list);
-  return parsed.success && parsed.data.length ? (parsed.data as ApplicationField[]) : null;
-}
-
 export interface PositionScreening {
   standard: ApplicationField[];
   /** HR's whole standard list, used when the position has none of its own. */
@@ -50,33 +40,35 @@ export interface PositionScreening {
   own: ApplicationField[];
   max: number;
   hasJd: boolean;
+  fields: ApplicationField[];
 }
 
 async function position(client: SupabaseClient, orgId: string, positionId: unknown) {
   if (typeof positionId !== "string" || !UUID.test(positionId)) throw new CandidateActionError(404, "That position no longer exists.");
-  const { data, error } = await client.from("candidate_positions").select("id, title, department, designation, location, jd_text, summary, deleted_at").eq("organization_id", orgId).eq("id", positionId).maybeSingle();
+  const { data, error } = await client.from("candidate_positions").select("id, title, department, designation, location, jd_text, summary, deleted_at, screening_fields, screening_questionnaire").eq("organization_id", orgId).eq("id", positionId).maybeSingle();
   if (error) throw new CandidateActionError(500, "Couldn't load the position.");
-  const p = data as { id: string; title: string; department: string | null; designation: string | null; location: string | null; jd_text: string | null; summary: string | null; deleted_at: string | null } | null;
+  const p = data as { id: string; title: string; department: string | null; designation: string | null; location: string | null; jd_text: string | null; summary: string | null; screening_fields: ApplicationField[] | null; screening_questionnaire: ApplicationField[] | null; deleted_at: string | null } | null;
   if (!p || p.deleted_at) throw new CandidateActionError(404, "That position no longer exists.");
   return p;
 }
 
 export async function positionScreening(client: SupabaseClient, orgId: string, positionId: unknown): Promise<PositionScreening> {
-  const p = await position(client, orgId, positionId);
-  const s = (await loadRecruitmentConfig(client, orgId)).outreach;
-  return { standard: standardQuestions(s), fallback: s.screening.fields, own: (await ownQuestions(client, orgId, p.id)) ?? [], max: s.screening.maxQuestions, hasJd: Boolean((p.jd_text || p.summary || "").trim()) };
+  const [p, config] = await Promise.all([position(client, orgId, positionId), loadRecruitmentConfig(client, orgId)]);
+  const s = config.outreach;
+  return { standard: standardQuestions(s), fallback: s.screening.fields, own: p.screening_fields ?? [], fields: p.screening_questionnaire ?? questionsFor(s,p.screening_fields), max: s.screening.maxQuestions, hasJd: Boolean((p.jd_text || p.summary || "").trim()) };
 }
 
-const OWN_TYPES = ["text", "textarea", "number", "select", "date"] as const;
+const OWN_TYPES = ["text", "textarea", "number", "select", "date", "radio", "checkbox"] as const;
 
 /** Saves the position's own questions (an empty list: the position goes back to the standard list). */
-export async function savePositionQuestions(client: SupabaseClient, orgId: string, positionId: unknown, input: unknown): Promise<ApplicationField[]> {
+export async function savePositionQuestions(client: SupabaseClient, orgId: string, positionId: unknown, input: unknown, fullList = false): Promise<ApplicationField[]> {
   const p = await position(client, orgId, positionId);
   const s = (await loadRecruitmentConfig(client, orgId)).outreach;
   const parsed = z.array(FieldInput).max(40).safeParse(input ?? []);
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Check the questions.");
-  const standard = standardQuestions(s);
+  const standard = fullList ? [] : standardQuestions(s);
   const fields = parsed.data.map((f) => ({ ...f, target: null })) as ApplicationField[];
+  if (fullList && !fields.length) throw new CandidateActionError(400,"Keep at least one screening question.");
   for (const f of fields) {
     if (!(OWN_TYPES as readonly string[]).includes(f.type)) throw new CandidateActionError(400, `"${f.label}": use a short answer, paragraph, number, choice or date.`);
     if (hasApplicationChoices(f.type) && new Set(f.options ?? []).size < 2) throw new CandidateActionError(400, `"${f.label}": add at least two options with different values.`);
@@ -87,7 +79,7 @@ export async function savePositionQuestions(client: SupabaseClient, orgId: strin
   if (standard.length + fields.length > s.screening.maxQuestions) {
     throw new CandidateActionError(400, `That is ${standard.length + fields.length} questions with the ${standard.length} standard ones; the most is ${s.screening.maxQuestions} (Recruitment → Outreach → Screening & interviews).`);
   }
-  const { error } = await client.from("candidate_positions").update({ screening_fields: fields.length ? fields : null, updated_at: new Date().toISOString() }).eq("organization_id", orgId).eq("id", p.id);
+  const { error } = await client.from("candidate_positions").update({ ...(fullList ? {screening_questionnaire:fields} : {screening_fields: fields.length ? fields : null, screening_questionnaire:null}), updated_at: new Date().toISOString() }).eq("organization_id", orgId).eq("id", p.id);
   if (error) {
     if (missing(error)) throw new CandidateActionError(503, POSITION_SCREENING_MIGRATION_MESSAGE);
     throw new CandidateActionError(500, "The questions could not be saved. Try again.");
@@ -140,7 +132,7 @@ const slug = (s: string) => norm(s).split(" ").filter((w) => w.length > 2).slice
  */
 export async function suggestScreeningQuestions(
   client: SupabaseClient, orgId: string, positionId: unknown,
-  opts: { count: unknown; existing?: unknown },
+  opts: { count: unknown; existing?: unknown; fullList?: boolean },
   caller: JsonCaller = jobCaller("candidate_screening_questions"),
 ): Promise<ApplicationField[]> {
   const p = await position(client, orgId, positionId);
@@ -150,7 +142,7 @@ export async function suggestScreeningQuestions(
   const standard = standardQuestions(s);
   const existing = z.array(FieldInput).max(40).safeParse(opts.existing ?? []);
   const current = existing.success ? (existing.data as ApplicationField[]) : [];
-  const room = s.screening.maxQuestions - standard.length - current.length;
+  const room = s.screening.maxQuestions - (opts.fullList ? 0 : standard.length) - current.length;
   if (room <= 0) throw new CandidateActionError(400, `The list is at the most allowed (${s.screening.maxQuestions} with the standard ones). Remove some, or raise the limit in Recruitment → Outreach → Screening & interviews.`);
   const asked = Math.round(Number(opts.count));
   const count = Math.max(1, Math.min(Number.isFinite(asked) ? asked : 8, 20, room));

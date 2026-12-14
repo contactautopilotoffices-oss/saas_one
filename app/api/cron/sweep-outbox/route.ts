@@ -78,8 +78,8 @@ export async function GET(request: NextRequest) {
                 continue;
             }
 
-            // Deduplication Check: if an identical event (same entity_id and event_type) was completed in the last 2 minutes, skip re-execution
-            if (claimData.entity_id && claimData.event_type) {
+            // Reimbursement steps can share an event type. The outbox claim above already guards the event ID.
+            if (claimData.entity_id && claimData.event_type && !claimData.event_type.startsWith('REIMBURSEMENT_CLAIM_')) {
                 const twoMinsAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
                 const { data: duplicateCompleted } = await supabaseAdmin
                     .from('event_outbox')

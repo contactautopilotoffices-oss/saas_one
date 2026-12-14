@@ -73,7 +73,7 @@ const MAX_PER_RUN = 50;
 async function alertCallsDue(abm: NonNullable<ReturnType<typeof getAbmClient>>) {
     const { data, error } = await abm
         .from('abm_leads')
-        .select('id, first_name, last_name, company, designation, phone, campaign, score, stage, sequence_start, replied_at, called_at')
+        .select('id, first_name, last_name, company, designation, phone, campaign, score, stage, sequence_start, replied_at, called_at, stopped_reason')
         .is('called_at', null)
         .not('phone', 'is', null)
         .or('replied_at.not.is.null,score.eq.HOT')
@@ -84,6 +84,7 @@ async function alertCallsDue(abm: NonNullable<ReturnType<typeof getAbmClient>>) 
         id: string; first_name: string | null; last_name: string | null; company: string | null;
         designation: string | null; phone: string | null; campaign: string | null; score: string | null;
         stage: string | null; sequence_start: string | null; replied_at: string | null; called_at: string | null;
+        stopped_reason: string | null;
     };
 
     const due: CallForNotify[] = [];
@@ -93,6 +94,7 @@ async function alertCallsDue(abm: NonNullable<ReturnType<typeof getAbmClient>>) 
         const status = callStatus({
             score: l.score, stage: l.stage, day: sequenceDay(l.sequence_start),
             has_phone: Boolean(l.phone), replied_at: l.replied_at, called_at: l.called_at,
+            stopped_reason: l.stopped_reason,
         });
         if (status?.state !== 'due') continue;
         due.push({
@@ -127,6 +129,8 @@ export async function GET(request: NextRequest) {
     const summary = {
         expired: 0,
         sent: 0,
+        /** What AiSensy answered on the first accepted send of this run. */
+        aisensy_said: null as string | null,
         failed: 0,
         skipped_no_phone: 0,
         by_touch: {} as Record<string, number>,
@@ -194,6 +198,7 @@ export async function GET(request: NextRequest) {
             }
 
             summary.sent++;
+            summary.aisensy_said ??= sent.response ?? null;
             summary.by_touch[t.touch]++;
             budget--;
         }

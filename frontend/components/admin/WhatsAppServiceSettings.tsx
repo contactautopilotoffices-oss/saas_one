@@ -9,6 +9,8 @@ import {
 } from 'lucide-react';
 import PettyCashTemplateDrafts from './PettyCashTemplateDrafts';
 import PettyCashEmailTemplates from './PettyCashEmailTemplates';
+import ReimbursementEmailTemplates from './ReimbursementEmailTemplates';
+import { REIMB_EVENTS, REIMB_WHATSAPP_TEMPLATES } from '@/frontend/lib/notifications/reimbursementTemplates';
 import { PC_NOTIFICATION_EVENTS, PC_EMPTY_CAMPAIGNS, importPcCampaigns } from '@/frontend/lib/notifications/pettyCashTemplates';
 import { createClient } from '@/frontend/utils/supabase/client';
 
@@ -21,14 +23,15 @@ interface WhatsAppTemplate {
 
 const DEFAULT_WHATSAPP_TEMPLATES: Record<string, WhatsAppTemplate> = {
     ...PC_EMPTY_CAMPAIGNS,
+    ...REIMB_WHATSAPP_TEMPLATES,
     // Requisitions & Procurement
     monthly_requisition_uploaded: { campaign_name: 'requisition_submitted_v1', params: ['user_name', 'property', 'month', 'year', 'items_count', 'total_amount', 'requested_by'] },
     requisition_approval_requested: { campaign_name: 'requisition_approval_requested_v1', params: ['approver_name', 'property', 'month', 'year', 'vendor_name', 'total_amount', 'notes'] },
     requisition_status_updated: { campaign_name: 'requisition_status_updated_v1', params: ['user_name', 'property', 'month', 'year', 'status', 'approver_name', 'total_amount', 'remarks'] },
     requisition_po_issued: { campaign_name: 'requisition_po_issued_v1', params: ['user_name', 'month', 'year', 'property', 'vendor_name', 'po_number', 'total_amount'] },
     material_request_created: { campaign_name: 'material_request_created_v3', params: ['user_name', 'ticket_number', 'property', 'requested_by', 'requester_phone', 'items_summary', 'ticket_id'] },
-    comparative_approval_requested: { campaign_name: 'comparative_approval_requested_v1', params: ['user_name', 'total_cost', 'uploaded_by', 'ticket_number', 'title', 'property', 'notes', 'ticket_id'] },
-    comparative_uploaded_info: { campaign_name: 'comparative_uploaded_info_v1', params: ['user_name', 'total_cost', 'uploaded_by', 'ticket_number', 'title', 'property', 'approver_name', 'notes', 'ticket_id'] },
+    comparative_approval_requested: { campaign_name: 'comparative_approval_requested_v1', params: ['user_name', 'total_cost', 'uploaded_by', 'ticket_number', 'title', 'property', 'notes'] },
+    comparative_uploaded_info: { campaign_name: 'comparative_uploaded_info_v1', params: ['user_name', 'total_cost', 'uploaded_by', 'ticket_number', 'title', 'property', 'approver_name', 'notes'] },
     comparative_approved: { campaign_name: 'comparative_approved_v1', params: ['user_name', 'total_cost', 'ticket_number', 'title', 'property', 'approved_by', 'approver_comment', 'ticket_id'] },
     comparative_rejected: { campaign_name: 'comparative_rejected_v1', params: ['user_name', 'total_cost', 'ticket_number', 'title', 'property', 'action_by', 'rejection_reason', 'ticket_id'] },
     material_delivered: { campaign_name: 'material_delivered_v1', params: ['user_name', 'ticket_number', 'title', 'property', 'delivered_items', 'verified_by', 'ticket_id'] },
@@ -75,6 +78,7 @@ const DEFAULT_WHATSAPP_TEMPLATES: Record<string, WhatsAppTemplate> = {
 
 const TEMPLATE_CATEGORIES = [
     {title:'Petty Cash',icon:MessageSquare,color:'text-teal-600 bg-teal-50',events:PC_NOTIFICATION_EVENTS.map(event=>({key:event.key,label:event.name}))},
+    {title:'Reimbursements',icon:MessageSquare,color:'text-indigo-600 bg-indigo-50',events:REIMB_EVENTS.map(event=>({key:event.key,label:event.name}))},
     {
         title: 'User Onboarding & Approvals',
         icon: UserCheck,
@@ -214,7 +218,9 @@ export default function WhatsAppServiceSettings({ organizationId, moduleId, feat
             if (res.ok) {
                 showToast('WhatsApp template campaign names saved successfully!');
             } else {
-                showToast('Failed to save templates.', 'error');
+                const result = await res.json().catch(() => null);
+                const message = typeof result?.error === 'string' ? result.error : `Failed to save templates (HTTP ${res.status}).`;
+                showToast(message, 'error');
             }
         } catch (err: any) {
             console.error('Error saving templates:', err);
@@ -311,6 +317,7 @@ export default function WhatsAppServiceSettings({ organizationId, moduleId, feat
 
             {!moduleId && <nav aria-label="Template modules" className="flex gap-2"><button type="button" aria-pressed={selectedModule==='tickets'} onClick={()=>setLocalModule('tickets')} className="rounded-lg border px-3 py-2 text-xs">Tickets & other modules</button><button type="button" aria-pressed={selectedModule==='petty_cash'} onClick={()=>setLocalModule('petty_cash')} className="rounded-lg border px-3 py-2 text-xs">Petty Cash</button></nav>}
             {selectedModule==='petty_cash' && <><PettyCashTemplateDrafts /><button type="button" className="rounded-lg bg-teal-700 px-4 py-2 text-xs text-white" onClick={()=>setTemplatesMap(current=>Object.fromEntries(Object.entries(importPcCampaigns(current)).map(([key,value])=>[key,key.startsWith('petty_cash_')?{...value,confirmed_live:!!value.campaign_name}:value])))}>Import seven live Petty Cash campaign names</button><p className="text-xs text-slate-600">Import assumes API campaign names match the seven template names. Edit any differing names, then Save Campaign Templates. Existing mappings are retained; channels and recipients remain unchanged.</p><PettyCashEmailTemplates organizationId={organizationId} /></>}
+            {selectedModule==='reimbursements' && <ReimbursementEmailTemplates organizationId={organizationId} />}
             {/* Meta Templates Manager by Category */}
             <div className="space-y-5">
                 <div className="flex items-center justify-between">

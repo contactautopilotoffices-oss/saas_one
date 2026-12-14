@@ -1,22 +1,30 @@
-/**
- * AiSensy WhatsApp sender for the ABM cadence.
- *
- * Mirrors exactly what Make scenario 7121711 does in its HTTP modules: POST
- * the campaign name, destination and template parameters to AiSensy's v2
- * campaign endpoint. Moving it here is what lets the cadence run without a
- * third Make scenario, which that account's plan does not allow.
- *
- * Env, server-side only:
- *   AISENSY_API_KEY   the key from AiSensy, Manage, API Key
- *   AISENSY_ENDPOINT  override, defaults to the documented v2 endpoint
- *
- * NOTE: the three templates (abm_intro_v1, abm_followup_v1, abm_final_v1)
- * must exist in AiSensy and be approved by Meta, and have a live API campaign
- * of the same name. Until then AiSensy rejects the send and this reports it
- * rather than marking the touch as delivered.
- */
+import { AiSensyService } from '@/backend/services/AiSensyService';
 
-const DEFAULT_ENDPOINT = 'https://backend.aisensy.com/campaign/t1/api/v2';
+/**
+ * WhatsApp for the ABM cadence.
+ *
+ * This is a thin adapter over AiSensyService, the sender the rest of this
+ * application already uses for every other template. The first version of
+ * this file posted to AiSensy itself, which meant ABM quietly missed what
+ * that service does and what Meta requires:
+ *
+ *   - template parameters are sanitised. Meta rejects a parameter containing
+ *     a newline, a tab, repeated spaces or an empty string, and a lead's
+ *     company name comes out of a CSV, so any of those can arrive;
+ *   - a phone is normalised the same way for every message the app sends;
+ *   - "campaign inactive", "template not approved" and the like are told
+ *     apart from a network blip, so a permanent fault is not retried forever;
+ *   - the provider's message ids come back, which is how a message that was
+ *     accepted but never delivered is traced in AiSensy.
+ *
+ * Env, server-side only: AISENSY_API_KEY, and AISENSY_API_URL to override the
+ * endpoint. Both are already used by the rest of the app.
+ *
+ * NOTE: the three campaigns (abm_intro_v1, abm_followup_v1, abm_final_v1)
+ * must exist in AiSensy, point at a Meta-approved template, and be set Live.
+ * AiSensy accepting a message is not the same as Meta delivering it, so the
+ * response is passed back for whoever is diagnosing a silent failure.
+ */
 
 export function isAisensyConfigured(): boolean {
     return Boolean(process.env.AISENSY_API_KEY);
@@ -26,6 +34,12 @@ export interface SendResult {
     ok: boolean;
     error?: string;
     detail?: string;
+    /** What AiSensy answered, kept on success as well as on failure. */
+    response?: string;
+    /** AiSensy's own id for the message, for tracing a silent non-delivery. */
+    messageId?: string;
+    /** False when the fault is permanent: an inactive campaign, say. */
+    retryable?: boolean;
 }
 
 /**
@@ -42,35 +56,33 @@ export async function sendWhatsapp(opts: {
     source?: string;
     templateParams: string[];
 }): Promise<SendResult> {
-    const apiKey = process.env.AISENSY_API_KEY;
-    if (!apiKey) return { ok: false, error: 'AISENSY_API_KEY is not set on this deployment' };
-
-    try {
-        const res = await fetch(process.env.AISENSY_ENDPOINT || DEFAULT_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                apiKey,
-                campaignName: opts.campaignName,
-                destination: opts.destination,
-                userName: opts.userName,
-                source: opts.source || 'abm',
-                templateParams: opts.templateParams,
-            }),
-            signal: AbortSignal.timeout(20_000),
-        });
-
-        const text = await res.text().catch(() => '');
-        if (!res.ok) {
-            return { ok: false, error: `AiSensy returned ${res.status}`, detail: text.slice(0, 300) };
-        }
-        // AiSensy answers 200 with a body that can still describe a failure,
-        // so a success string is required rather than assumed.
-        if (/error|failed|invalid/i.test(text) && !/success/i.test(text)) {
-            return { ok: false, error: 'AiSensy rejected the send', detail: text.slice(0, 300) };
-        }
-        return { ok: true };
-    } catch (e) {
-        return { ok: false, error: e instanceof Error ? e.message : 'Could not reach AiSensy' };
+    if (!process.env.AISENSY_API_KEY) {
+        return { ok: false, error: 'AISENSY_API_KEY is not set on this deployment', retryable: false };
     }
+
+    const res = await AiSensyService.sendTemplate({
+        phone: opts.destination,
+        campaignName: opts.campaignName,
+        templateParams: opts.templateParams,
+        userName: opts.userName,
+    });
+
+    if (!res.success) {
+        return {
+            ok: false,
+            error: res.error || 'AiSensy rejected the send',
+            detail: res.error,
+            response: res.error,
+            retryable: res.retryable !== false,
+        };
+    }
+
+    return {
+        ok: true,
+        messageId: res.providerReference,
+        response: res.messageIds?.length
+            ? `accepted, message id ${res.messageIds.join(', ')}`
+            : 'accepted',
+        retryable: true,
+    };
 }

@@ -6,7 +6,7 @@ import {
     LayoutDashboard, Users, Ticket, Package, Settings, Menu, GitMerge, Calendar, ShoppingCart, UsersRound, BarChart3,
     FileUp, Bot, CalendarDays, Droplets, Coffee, Sparkles, ClipboardList, ListTodo, Target, TrendingUp,
     BellRing, HelpCircle, Megaphone, Radio, BookOpen, Smartphone, MessageSquarePlus,
-    ShieldCheck, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch, Wallet, Briefcase,
+    ShieldCheck, Zap, Gauge, UserCheck, Plus, UserCircle, FileText, DoorOpen, Mic, ClipboardCheck, UserSearch, Wallet,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { CapabilityDomain } from '@/frontend/types/rbac';
@@ -84,7 +84,7 @@ export default function DashboardSidebar({
         rawRole && (
             rawRole.includes('tenant') ||
             rawRole.includes('vendor') ||
-            ['tenant', 'super_tenant', 'tenant_admin', 'vendor', 'maintenance_vendor', 'food_vendor', 'pantry_vendor', 'cafeteria_vendor', 'external_vendor'].includes(rawRole)
+            ['tenant', 'super_tenant', 'tenant_admin', 'client', 'resident', 'vendor', 'maintenance_vendor', 'food_vendor', 'pantry_vendor', 'cafeteria_vendor', 'external_vendor'].includes(rawRole)
         )
     );
     const isHrRole = HR_SIDEBAR_ROLES.includes(userRole);
@@ -110,6 +110,7 @@ export default function DashboardSidebar({
                 { label: 'Task Manager', href: '/hr-tickets?tab=tasks', icon: ClipboardList, domain: 'tickets' as const, group: 'work' },
                 // Owner 2026-10-29: the HR team's own Meeting Assistant (separate from Tech's and the Super Admin's)
                 { label: 'Meeting Assistant', href: '/hr-tickets?tab=meeting_assistant', icon: Mic, domain: 'tickets' as const, group: 'work' },
+                { label: 'Forms', href: '/hr-forms', icon: ClipboardList, domain: 'tickets' as const, group: 'work' },
                 { label: 'Assessments', href: '/hr-tickets?tab=assessments', icon: ClipboardCheck, domain: 'tickets' as const, group: 'people' },
                 // Owner 2026-11-07: Candidate Search (sourcing sheets, filters, resumes) for every HR login, marked beta
                 // The badge (phase 3) reminds this laptop when its resumes have not been uploaded for a week.
@@ -253,15 +254,15 @@ export default function DashboardSidebar({
         CRM_NAV_ITEMS.forEach(item => add({ id: `crm-${item.href}`, label: item.label, group: item.group, icon: item.icon, href: item.href, active: isCrmItemActive(item.href) }));
     }
 
-    // 4. Personal modules (internal roles): Petty Cash, Hiring requests, Book Meeting Room, Grievances, Task Manager, AI
+    // 4. Personal modules for internal roles
     if (!isExternalRole) {
-        // These two links decide on their own whether to show (capabilities / HR Configs).
         add({ id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> });
-        // Owner 2026-11-20: shown only to the roles and people the Tech team picked (Tech dashboard -> HR Configs)
-        add({ id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         if (orgId && (isOrgSuperAdmin || EXIT_MANAGEMENT_SIDEBAR_ROLES.includes(userRole))) {
+            const director = ['director', 'org_super_admin'].includes(membership?.org_role || userRole);
             add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch,
-                href: `/${orgId}/recruitment?view=exit-management`, active: !!pathname?.endsWith('/recruitment') });
+                href: `/${orgId}/recruitment?view=${director ? 'director' : 'exit-management'}`, beta: director, active: !!pathname?.endsWith('/recruitment') });
+        } else if (!isHrRole && userRole !== 'client' && userRole !== 'resident') {
+            add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         }
 
         // HR and CRM teams book meeting rooms here, without credits

@@ -3,6 +3,8 @@ import { MessagePreviewEditor } from './MessagePreviewEditor';
 import type { MessageEdits } from '@/backend/lib/candidates/message-edits';
 import { positionDesignation } from '@/backend/lib/candidates/position-designation';
 import { guidelinesLine, type OutreachSettings } from '@/backend/lib/candidates/outreach-settings';
+import ScorecardChannels from './ScorecardChannels';
+import { useReviewerAccess, type ReviewerOption as Person } from './useReviewerAccess';
 import {ProviderActions} from './ProviderConnections';
 
 import { useDraftState } from './useDraftState';
@@ -10,7 +12,7 @@ import LastChanged from './LastChanged';
 import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { CalendarClock, Check, Copy, Mic, Search, Video, X } from 'lucide-react';
-import { boardColumns, columnIndexOf, findStage, stageGroups, type StageDef } from '@/backend/lib/candidates/stage-list';
+import { defaultInterviewRound, findStage, interviewRoundOptions, stageGroups, type StageDef } from '@/backend/lib/candidates/stage-list';
 import { INTERVIEW_MODE_LABELS, INTERVIEW_MODES, INTERVIEW_STATUS_LABELS, RECOMMENDATION_LABELS, type CandidateRecord, type Interview, type InterviewMode, type InterviewSend, type Position, type PositionMember } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { updateInterview } from './interview-updates';
@@ -36,19 +38,10 @@ const MeetingReview = dynamic(() => import('@/frontend/components/task-manager/m
  * notes after; HR never goes to the Meeting Assistant, where these meetings are not listed.
  */
 
-interface Person { id: string; name: string; department?: string | null }
-
 /** Tomorrow at 11:00, local, as a datetime-local input wants it. */
 function tomorrowAt11(): string {
     const d = new Date(Date.now() + 86_400_000);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T11:00`;
-}
-
-/** "L1 · Hiring Manager" -> "L1": the round's short name, from the column the person is in. */
-function roundFor(stages: StageDef[], stageKey: string): string {
-    const at = columnIndexOf(stages, stageKey);
-    const column = at >= 0 ? boardColumns(stages, s => s.key === stageKey)[at]?.name : null;
-    return (column ?? 'Interview').split(' · ')[0].trim().slice(0, 60);
 }
 
 /** "Fri, 21 Nov, 11:00 am": the form's India time, shown back. */
@@ -75,35 +68,40 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     orgId: string; record: CandidateRecord; position: Position; member: PositionMember; stages: StageDef[]; workflowRounds?: string[];
     onCancel: () => void;
     /** The interview was made (the history and the board refetch). `moved` is the stage's name when they were moved too. */
-    onSaved: (moved: string | null, screeningNoteMissing: boolean) => void;
+    onSaved: (moved: string | null) => void;
 }) {
     const { notify, reportError } = useUi();
-    const roundOptions = workflowRounds ?? position.interviewRounds ?? [];
+    const roundOptions = workflowRounds ?? interviewRoundOptions(position.interviewRounds);
     const roundListId = React.useId();
-    const [draftRound,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => position.interviewRounds?.[0] ?? roundFor(stages, member.stage));
+    const [draftRound,setRound,clearround]=useDraftState(`${orgId}:interview:${member.id}:${member.stage}:round`,() => position.interviewRounds?.[0] ?? defaultInterviewRound(stages, member.stage,position.interviewRounds));
     const round=workflowRounds && !workflowRounds.includes(draftRound) ? workflowRounds[0]??'' : draftRound;
     const [at,setAt,clearat]=useDraftState(`${orgId}:interview:${member.id}:at`,tomorrowAt11);
-    const [slots, setSlots] = useState<string[]>([]);
-    const [findingSlots, setFindingSlots] = useState(false);
     const [mode,setMode,clearmode]=useDraftState<InterviewMode>(`${orgId}:interview:${member.id}:mode`,'online');
     const [venue,setVenue,clearvenue]=useDraftState(`${orgId}:interview:${member.id}:venue`,'');
-    const [picked, setPicked] = useState<Set<string>>(new Set());
+    const [picked, setPicked, clearPicked] = useDraftState<string[]>(`${orgId}:interview:${member.id}:panel`, []);
     const [query, setQuery] = useState('');
+    const [showDirectory, setShowDirectory] = useState(false);
+    const [directoryError, setDirectoryError] = useState('');
+    const [directoryRevision, setDirectoryRevision] = useState(0);
     const [note,setNote,clearnote]=useDraftState(`${orgId}:interview:${member.id}:note`,'');
     const [moveTo,setMoveTo,clearmoveTo]=useDraftState(`${orgId}:interview:${member.id}:moveTo`,'');
     const canWhatsApp = !!record.phone && !record.blacklisted;
     const canEmail = !!record.email && !record.blacklisted;
-    const [toWhatsApp, setToWhatsApp] = useState(canWhatsApp);
-    const [toEmail, setToEmail] = useState(canEmail);
-    const [toInterviewers, setToInterviewers] = useState(true);
-    const [busy, setBusy] = useState(false);
-    const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null; screeningNoteMissing: boolean } | null>(null);
+    const [toWhatsApp, setToWhatsApp, clearToWhatsApp] = useDraftState(`${orgId}:interview:${member.id}:toWhatsApp`, canWhatsApp);
+    const [toEmail, setToEmail, clearToEmail] = useDraftState(`${orgId}:interview:${member.id}:toEmail`, canEmail);
+    const [panelWhatsApp, setPanelWhatsApp, clearPanelWhatsApp] = useDraftState(`${orgId}:interview:${member.id}:panelWhatsApp`, true);
+    const [managerEmail, setManagerEmail, clearManagerEmail] = useDraftState(`${orgId}:interview:${member.id}:managerEmail`, true);
+    const [managerWhatsApp, setManagerWhatsApp, clearManagerWhatsApp] = useDraftState(`${orgId}:interview:${member.id}:managerWhatsApp`, true);
+    const [toInterviewers, setToInterviewers, clearToInterviewers] = useDraftState(`${orgId}:interview:${member.id}:toInterviewers`, true);
+    const [saving, setBusy] = useState(false);
+    const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null } | null>(null);
 
     const [settings,setSettings]=useState<OutreachSettings|null>(null);
     const [edits,setEdits]=useState<MessageEdits>({});
     const invite=settings?.templates.find(t=>t.id===settings.interview.inviteTemplateId && t.channel==='whatsapp');
     const emailInvite=settings?.templates.find(t=>t.id==='email_interview_invite' && t.channel==='email');
-    const [people, setPeople] = useState<Person[] | null>(null);
+    const { people, setPeople, choose, activating } = useReviewerAccess(orgId);
+    const busy = saving || activating;
     useEffect(() => {
         const ctrl = new AbortController();
         void api<{settings:OutreachSettings}>('/api/candidates/outreach/settings'+qs({orgId}),{signal:ctrl.signal}).then(res=>{
@@ -113,41 +111,31 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             if (!ctrl.signal.aborted) setPeople(res.ok ? res.data.people : []);
         });
         return () => ctrl.abort();
-    }, [orgId]);
+    }, [orgId, directoryRevision, setPeople]);
     const shown = useMemo(() => {
         const q = query.trim().toLowerCase();
         const list = people ?? [];
-        return (q ? list.filter(p => p.name.toLowerCase().includes(q) || (p.department ?? '').toLowerCase().includes(q)) : list).slice(0, 50);
+        return q ? list.filter(p => p.name.toLowerCase().includes(q) || (p.department ?? '').toLowerCase().includes(q)) : list;
     }, [people, query]);
     const choices = stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && !x.needsRemark) })).filter(g => g.stages.length);
     const first = record.fullName.split(' ')[0];
-    const findSlots = async () => {
-        const from = new Date(`${at}:00+05:30`);
-        if (!Number.isFinite(+from)) { notify('Choose a valid starting time.', 'error'); return; }
-        setFindingSlots(true);
-        const res = await api<{ slots: string[] }>(`/api/candidates/interviews${qs({ orgId, slots: '1', positionId: position.id, applicationId: record.id, panel: [...picked].join(','), from: from.toISOString() })}`);
-        setFindingSlots(false);
-        if (!res.ok) { notify(res.error, 'error'); return; }
-        setSlots(res.data.slots);
-        if (!res.data.slots.length) notify('No free slots found in the next 14 days.', 'info');
-    };
-
     const save = async () => {
         if (!at || !round.trim() || busy) return;
         setBusy(true);
-        const res = await api<{ interview: Interview; sent: InterviewSend[]; screeningNoteMissing: boolean }>('/api/candidates/interviews', {
+        const res = await api<{ interview: Interview; sent: InterviewSend[] }>('/api/candidates/interviews', {
             json: {
                 orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode, edits,
                 ...(venue.trim() ? { venue: venue.trim() } : {}), interviewerIds: [...picked], ...(note.trim() ? { note: note.trim() } : {}),
-                ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers },
+                ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers, panelWhatsApp, managerEmail, managerWhatsApp },
             },
         });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         const moved = moveTo ? findStage(stages, moveTo)?.name ?? null : null;
+        clearPicked(); clearToWhatsApp(); clearToEmail(); clearPanelWhatsApp(); clearManagerEmail(); clearManagerWhatsApp(); clearToInterviewers();
         clearround();clearat();clearmode();clearvenue();clearnote();clearmoveTo();
         setDone({ ...res.data, moved });
-        onSaved(moved, res.data.screeningNoteMissing);
+        onSaved(moved);
     };
 
     if (done) {
@@ -155,7 +143,6 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         return (
             <div className={`${WELL} mt-3 space-y-3 px-3 py-3`}>
                 <p className="flex items-center gap-x-2 text-sm font-semibold text-text-primary"><Check className="h-4 w-4 text-green-700" aria-hidden />Interview scheduled: {done.interview?.round ?? round}, {interviewWhen(at)}{done.moved ? ` · moved to ${done.moved}` : ''}</p>
-                {done.screeningNoteMissing && <Tag tone="warn">Screening note missing</Tag>}
                 {done.interview?.joinUrl && (
                     <div>
                         <p className={LABEL}>The link, for everyone: interviewers go straight in, {first} waits to be let in</p>
@@ -205,7 +192,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             </div>
             <p className="mt-1 text-xs text-text-tertiary">
                 {mode === 'online'
-                    ? 'Makes a video call with one link. Join it from the candidate’s Interviews tab; interviewers go straight in, the candidate waits until someone in the call lets them in. Recorded, and the notes show in the Interviews tab.'
+                    ? 'Join the video call from the candidate’s Interviews tab. Signed-in panel members can admit the candidate and guests. The recording and notes appear in Interviews.'
                     : 'No video call. When it starts, press “Record interview” in the candidate’s Interviews tab; the notes show there after.'}
             </p>
             {mode === 'in_person' && (
@@ -215,51 +202,47 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
             )}
             </FormGroup>
 
-            <FormGroup step={2} title="Who" hint={picked.size > 0 ? `${picked.size} picked` : 'up to 10 interviewers'}>
+            <FormGroup step={2} title="Who" hint={picked.length > 0 ? `${picked.length} picked` : 'up to 10 interviewers'}>
             <div>
                 <p className={K_FORM_LABEL}>Interviewers</p>
-                {picked.size > 0 && (
+                {picked.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1.5">
                         {[...picked].map(id => {
                             const p = people?.find(x => x.id === id);
-                            return <button key={id} type="button" onClick={() => setPicked(s => { const n = new Set(s); n.delete(id); return n; })} className="inline-flex h-7 items-center gap-x-1 rounded-full bg-surface px-2.5 text-xs font-semibold text-text-primary ring-1 ring-inset ring-border-subtle hover:ring-error" aria-label={`Remove ${p?.name ?? 'interviewer'}`}>{p?.name ?? '…'}<X className="h-3 w-3" aria-hidden /></button>;
+                            return <button key={id} type="button" onClick={() => setPicked(ids => ids.filter(value => value !== id))} className="inline-flex h-7 items-center gap-x-1 rounded-full bg-surface px-2.5 text-xs font-semibold text-text-primary ring-1 ring-inset ring-border-subtle hover:ring-error" aria-label={`Remove ${p?.name ?? 'interviewer'}`}>{p?.name ?? '…'}<X className="h-3 w-3" aria-hidden /></button>;
                         })}
                     </div>
                 )}
                 <div className="relative mt-1.5">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" aria-hidden />
-                    <input value={query} onChange={e => setQuery(e.target.value)} placeholder={people === null ? 'Loading the people…' : 'Search by name or department'} aria-label="Search the interviewers" className={`${INPUT} pl-9`} />
+                    <input value={query} onFocus={() => setShowDirectory(true)} onKeyDown={e => { if (e.key === 'Escape') setShowDirectory(false); }}
+                        onChange={e => { setQuery(e.target.value); setShowDirectory(true); }} placeholder="Search by name or department" aria-label="Search the interviewers" className={`${INPUT} pl-9`} />
                 </div>
-                {query.trim() && (
+                {directoryError && <div role="alert">{directoryError} <button type="button" className={BTN_GHOST} onClick={() => setDirectoryRevision(n => n + 1)}>Retry</button></div>}
+                {showDirectory && !directoryError && (
                     <ul className="mt-1 max-h-48 overflow-y-auto rounded-xl bg-surface ring-1 ring-inset ring-border">
                         {shown.map(p => {
-                            const on = picked.has(p.id);
+                            const on = picked.includes(p.id);
                             return (
                                 <li key={p.id}>
-                                    <button type="button" onClick={() => { setPicked(s => { const n = new Set(s); if (on) n.delete(p.id); else if (n.size < 10) n.add(p.id); return n; }); setQuery(''); }}
+                                    <button type="button" disabled={busy || (!on && picked.length >= 10)} onClick={() => void choose(p, () => { setPicked(ids => on ? ids.filter(id => id !== p.id) : [...ids, p.id]); setQuery(''); setShowDirectory(false); })}
                                         className="flex w-full items-center gap-x-2 px-3 py-2 text-left text-sm hover:bg-surface-elevated">
                                         <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-primary bg-primary text-white' : 'border-border'}`}>{on && <Check className="h-3 w-3" />}</span>
-                                        <span className="min-w-0 flex-1 truncate font-medium text-text-primary">{p.name}</span>
+                                        <span className="min-w-0 flex-1 break-words font-medium text-text-primary">{p.name}{p.guest ? ' · Guest scorecard link' : p.inactiveRole && ' · Inactive'}</span>
                                         {p.department && <span className="shrink-0 text-xs text-text-tertiary">{p.department}</span>}
                                     </button>
                                 </li>
                             );
                         })}
-                        {!shown.length && <li className="px-3 py-2 text-sm text-text-tertiary">Nobody by that name in the Task Manager.</li>}
+                        {!shown.length && <li className="px-3 py-2 text-sm text-text-tertiary">{people === null ? 'Loading Employee Directory…' : 'No matching employees found in the Employee Directory.'}</li>}
                     </ul>
                 )}
-            </div>
-
-            <div className="mt-3 space-y-2">
-                <button type="button" className={BTN_SECONDARY} disabled={findingSlots} onClick={() => void findSlots()}>{findingSlots ? 'Finding slots…' : 'Find available 60-minute slots'}</button>
-                <p className="text-xs text-text-tertiary">Checks the candidate and selected panel against bookings in this application, during working days, 9 am–7 pm IST. External calendars are not connected.</p>
-                <div className="flex flex-wrap gap-2">{slots.map(slot => <button key={slot} type="button" className={BTN_GHOST} onClick={() => { setAt(slot); setSlots([]); }}>{interviewWhen(slot)}</button>)}</div>
             </div>
             </FormGroup>
 
             <FormGroup step={3} title="The invite">
             <label className="block"><span className={K_FORM_LABEL}>Note <span className="font-medium normal-case tracking-normal text-text-tertiary">· optional, for the interviewers and the history</span></span>
-                <input value={note} onChange={e => setNote(e.target.value)} maxLength={REMARK_MAX} placeholder="What this round should check" className={`${INPUT} mt-1`} />
+                <textarea rows={4} value={note} onChange={e => setNote(e.target.value)} maxLength={REMARK_MAX} placeholder="What this round should check" className={`${INPUT} mt-1`} />
             </label>
             {choices.length > 0 && (
                 <label className="mt-2 block"><span className={K_FORM_LABEL}>Also move to <span className="font-medium normal-case tracking-normal text-text-tertiary">· optional</span></span>
@@ -281,10 +264,14 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                         <input type="checkbox" checked={toEmail && canEmail} disabled={!canEmail} onChange={e => setToEmail(e.target.checked)} className="h-4 w-4 accent-primary" />
                         {first} by email{!canEmail && <span className="text-xs">· {record.blacklisted ? 'blacklisted' : 'no email address'}</span>}
                     </label>
-                    <label className={`flex items-center gap-x-2 text-sm ${picked.size ? 'text-text-primary' : 'text-text-tertiary'}`}>
-                        <input type="checkbox" checked={toInterviewers && picked.size > 0} disabled={!picked.size} onChange={e => setToInterviewers(e.target.checked)} className="h-4 w-4 accent-primary" />
-                        The interviewers by email{!picked.size && <span className="text-xs">· pick them above</span>}
+                    <label className={`flex items-center gap-x-2 text-sm ${picked.length ? 'text-text-primary' : 'text-text-tertiary'}`}>
+                        <input type="checkbox" checked={toInterviewers && picked.length > 0} disabled={!picked.length} onChange={e => setToInterviewers(e.target.checked)} className="h-4 w-4 accent-primary" />
+                        The interviewers by email{!picked.length && <span className="text-xs">· pick them above</span>}
                     </label>
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={panelWhatsApp && !!picked.length} disabled={!picked.length} onChange={e=>setPanelWhatsApp(e.target.checked)}/>The interviewers on WhatsApp</label>
+                    <p className="pt-2 text-sm font-semibold">Hiring manager · when outside the panel</p>
+                    <label className="inline-flex items-center gap-2 pr-4 text-sm"><input type="checkbox" checked={managerEmail} onChange={e=>setManagerEmail(e.target.checked)}/>Email</label>
+                    <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={managerWhatsApp} onChange={e=>setManagerWhatsApp(e.target.checked)}/>WhatsApp</label>
                 </div>
                 <p className="mt-1 text-xs text-text-tertiary">You also get the link to copy or share on WhatsApp once it is scheduled.</p>
                 {settings && ((toWhatsApp && canWhatsApp) || (toEmail && canEmail)) && <details className="mt-3">
@@ -395,6 +382,11 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
         <ul className="space-y-2.5">
             {list.map(i => {
                 const ahead = Date.parse(`${i.at}:00+05:30`) > (state?.at ?? 0) - 3 * 3_600_000;
+                if (i.kind === 'salary') return <li key={i.id} className={`${CARD} px-4 py-3`}>
+                    <strong className="text-sm">Salary discussion · {interviewWhen(i.at)}</strong>
+                    <p className="text-sm text-text-secondary">{i.positionTitle}</p>
+                    {ahead && i.joinUrl && <a href={i.joinUrl} className={`${BTN_PRIMARY} mt-2`} target="_blank" rel="noreferrer">Join salary discussion</a>}
+                </li>;
                 const summary = i.meeting?.summary;
                 const analysis = i.analysis ?? null;
                 const analysisWorking = analysis && ['uploaded', 'transcribing', 'analysing'].includes(analysis.status);
@@ -507,15 +499,17 @@ export function InterviewsList({ orgId, record, nonce, onRecord }: { orgId: stri
  */
 function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; interview: Interview; onChanged: (change: Partial<Pick<Interview, 'status' | 'statusReason'>>) => void }) {
     const { notify } = useUi();
-    const [busy, setBusy] = useState(false);
+    const [saving, setBusy] = useState(false);
     const [moving, setMoving] = useState(false);
     const [at, setAt] = useState(i.at);
     const [reason, setReason] = useState('');
     const [manualCopy, setManualCopy] = useState<{ id: string; url: string } | null>(null);
     const [adding, setAdding] = useState(false);
-    const [people, setPeople] = useState<Person[] | null>(null);
+    const { people, setPeople, choose, activating } = useReviewerAccess(orgId);
+    const busy = saving || activating;
     const [selected, setSelected] = useState('');
-    const [scorecardChannel, setScorecardChannel] = useState('email');
+    const [scorecardChannels, setScorecardChannels] = useState<('email' | 'whatsapp')[]>(['email']);
+    const [sentNow, setSentNow] = useState<Set<string>>(() => new Set());
     if (!i.followUpId) return null;
     const status = i.status ?? 'scheduled';
     const share = async (scorecardId: string, action: 'copy' | 'email' | 'invite' | 'whatsapp') => {
@@ -537,8 +531,10 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                     setManualCopy({ id: scorecardId, url: res.data.url });
                     notify('Select and copy the scorecard link below.', 'info');
                 }
-            } else if (res.data.email) notify(`Scorecard link emailed to ${res.data.email}`, 'success');
-            else if (res.data.sentByWhatsApp) notify('Scorecard link sent by WhatsApp', 'success');
+            } else if (res.data.email || res.data.sentByWhatsApp) {
+                setSentNow(prev => new Set(prev).add(scorecardId));
+                notify(res.data.email ? `Scorecard link emailed to ${res.data.email}` : 'Scorecard link sent by WhatsApp', 'success');
+            }
         } finally { setBusy(false); }
     };
     const patch = async (json: Record<string, unknown>, done: string) => {
@@ -546,8 +542,9 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
         const res = await updateInterview(orgId, i.followUpId!, json);
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); return; }
-        const delivery = res.data.told ? ` · ${res.data.told} sent by ${json.status === 'done' && json.scorecardChannel === 'whatsapp' ? 'WhatsApp' : 'email'}` : '';
-        notify(`${done}${delivery}${res.data.scorecardWarning ? ` · ${res.data.scorecardWarning}` : ''}`, res.data.scorecardWarning ? 'error' : 'success');
+        const delivery = res.data.told ? ` · ${res.data.told} sent` : '';
+        const warning = res.data.scorecardWarning ?? res.data.warning;
+        notify(`${done}${delivery}${warning ? ` · ${warning}` : ''}`, res.data.scorecardWarning ? 'error' : res.data.warning ? 'info' : 'success');
         setMoving(false); setReason('');
         onChanged(res.data.status ? { status: res.data.status, statusReason: typeof json.reason === 'string' ? json.reason : null } : {});
     };
@@ -556,7 +553,7 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
         setMoving(false);
         setSelected('');
         if (people) return;
-        const res = await api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization' })}`);
+        const res = await api<{ people: Person[] }>(`/api/candidates/interviews${qs({ orgId, people: 'organization', includeInactive: '1' })}`);
         if (res.ok) setPeople(res.data.people);
         else { setAdding(false); notify(res.error, 'error'); }
     };
@@ -585,10 +582,8 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
                 {status === 'scheduled' && i.rsvp && <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${i.rsvp === 'yes' ? 'bg-green-50 text-green-800' : 'bg-rose-50 text-rose-800'}`} title={i.rsvpNote ?? undefined}>{i.rsvp === 'yes' ? 'Confirmed' : `Cannot attend${i.rsvpNote ? `: ${i.rsvpNote}` : ''}`}</span>}
                 {status === 'scheduled' && (
                     <span className="ml-auto flex flex-wrap gap-1">
-                        <select aria-label="Scorecard delivery" value={scorecardChannel} disabled={busy} onChange={e => setScorecardChannel(e.target.value)} className={`${BTN_GHOST} h-8`}>
-                            <option value="email">Scorecard by email</option><option value="whatsapp">Scorecard by WhatsApp</option>
-                        </select>
-                        <button type="button" onClick={() => void patch({ status: 'done', scorecardChannel }, 'Marked done')} disabled={busy} className={`${BTN_GHOST} h-8`}><Check className="h-4 w-4" />Done</button>
+                        <ScorecardChannels selected={scorecardChannels} onChange={setScorecardChannels} disabled={busy} />
+                        <button type="button" onClick={() => void patch({ status: 'done', scorecardChannels }, 'Marked done')} disabled={busy} title={scorecardChannels.length ? undefined : 'Marks the interview Done without sending scorecards; they are not mandatory unless sent later'} className={`${BTN_GHOST} h-8`}><Check className="h-4 w-4" />{scorecardChannels.length ? 'Done' : 'Done, no scorecard'}</button>
                         <button type="button" onClick={() => void patch({ status: 'no_show' }, 'Marked no-show')} disabled={busy} className={`${BTN_GHOST} h-8`}>No-show</button>
                         <button type="button" onClick={() => { setAdding(false); setMoving(m => !m); }} disabled={busy} className={`${BTN_GHOST} h-8`}><CalendarClock className="h-4 w-4" />Reschedule</button>
                         <button type="button" onClick={() => adding ? setAdding(false) : void openAdd()} disabled={busy} aria-expanded={adding} className={`${BTN_GHOST} h-8`}>Add interviewer</button>
@@ -599,16 +594,16 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
             {moving && (
                 <div className={`${WELL} mt-2 flex flex-wrap items-end gap-2 px-3 py-2.5`}>
                     <label className="text-xs text-text-secondary">New time (IST)<input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1 h-9`} /></label>
-                    <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Why (optional)<input value={reason} onChange={e => setReason(e.target.value)} maxLength={300} className={`${INPUT} mt-1 h-9`} /></label>
+                    <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Why (optional)<textarea rows={4} value={reason} onChange={e => setReason(e.target.value)} maxLength={300} className={`${INPUT} mt-1 h-9`} /></label>
                     <button type="button" onClick={() => void patch({ reschedule: at, reason: reason || undefined }, 'Moved')} disabled={busy || !at} className={BTN_PRIMARY}>{busy && <Spinner />}Move and tell everyone</button>
                 </div>
             )}
             {status === 'scheduled' && adding && (
                 <div className={`${WELL} mt-2 flex flex-wrap items-end gap-2 px-3 py-2.5`}>
                     <label className="min-w-[160px] flex-1 text-xs text-text-secondary">Interviewer
-                        <select aria-label="Interviewer" value={selected} onChange={e => setSelected(e.target.value)} disabled={busy || !available?.length} className={`${INPUT} mt-1 h-9`}>
+                        <select aria-label="Interviewer" value={selected} onChange={e => { const person = available?.find(p => p.id === e.target.value); if (person) void choose(person, () => setSelected(person.id)); else setSelected(''); }} disabled={busy || !available?.length} className={`${INPUT} mt-1 h-9`}>
                             <option value="">{!available ? 'Loading interviewers…' : available.length ? 'Choose an interviewer' : 'No additional interviewers'}</option>
-                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.department ? ` · ${person.department}` : ''}</option>)}
+                            {available?.map(person => <option key={person.id} value={person.id}>{person.name}{person.guest ? ' · Guest scorecard link' : person.inactiveRole ? ' · Inactive' : person.department ? ` · ${person.department}` : ''}</option>)}
                         </select>
                     </label>
                     <button type="button" onClick={() => void add()} disabled={busy || !selected} className={BTN_PRIMARY}>{busy && <Spinner />}Add and send invite</button>
@@ -616,17 +611,17 @@ function InterviewFollowUp({ orgId, interview: i, onChanged }: { orgId: string; 
             )}
             {cards.length > 0 && (
                 <div className="mt-2">
-                    <p className={LABEL}>Optional scorecards · {submitted.length} of {cards.length} in</p>
+                    <p className={LABEL}>Scorecards · {submitted.length} of {cards.length} in · only sent scorecards are required</p>
                     <ul className="mt-1 space-y-1">
                         {cards.map(c => (
                             <li key={c.id} className="text-xs text-text-primary">
                                 <span className="font-semibold">{c.panelName ?? 'Interviewer'}</span>{' · '}
                                 {c.submittedAt ? <>{c.overall}/5 · {c.recommendation ? RECOMMENDATION_LABELS[c.recommendation] : '—'}{Object.keys(c.ratings).length > 0 && <span className="text-text-secondary"> ({Object.entries(c.ratings).map(([k, v]) => `${k} ${v}`).join(', ')})</span>}{c.comments && <span className="block italic text-text-secondary">“{c.comments}”</span>}</> : <>
-                                    <span className="text-text-tertiary">Awaiting feedback</span>
+                                    <span className="text-text-tertiary">{(c.requestedAt || sentNow.has(c.id)) ? 'Sent · awaiting feedback' : 'Not sent · not required'}</span>
                                     {(status === 'scheduled' || status === 'done') && <span className="ml-2 inline-flex flex-wrap gap-1">
                                         <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'copy')}>Copy scorecard link</button>
-                                        <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'email')}>Resend by email</button>
-                                        {status === 'done' && <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'whatsapp')}>Resend by WhatsApp</button>}
+                                        <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'email')}>{(c.requestedAt || sentNow.has(c.id)) ? 'Resend by email' : 'Send by email'}</button>
+                                        {status === 'done' && <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'whatsapp')}>{(c.requestedAt || sentNow.has(c.id)) ? 'Resend by WhatsApp' : 'Send by WhatsApp'}</button>}
                                         {status === 'scheduled' && <button type="button" disabled={busy} className={BTN_GHOST} onClick={() => void share(c.id, 'invite')}>Resend invite</button>}
                                     </span>}
                                     {manualCopy?.id === c.id && <input readOnly value={manualCopy.url} aria-label={`Scorecard link for ${c.panelName ?? 'interviewer'}`} onFocus={e => e.currentTarget.select()} className={`${INPUT} mt-1 w-full`} />}

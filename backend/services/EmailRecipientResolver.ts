@@ -1,3 +1,4 @@
+import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 export interface FeatureEmailConfig {
@@ -110,6 +111,12 @@ export const DEFAULT_EMAIL_SERVICE_CONFIG: Record<string, FeatureEmailConfig> = 
     comparative_approved: { enabled: true, roles: ['procurement'], user_ids: [], notify_requester: true },
     comparative_rejected: { enabled: true, roles: ['procurement'], user_ids: [] },
     material_delivered: { enabled: true, roles: ['property_admin', 'procurement'], user_ids: [], notify_requester: true },
+    reimbursement_claim_submitted: { enabled: true, roles: [], user_ids: [], notify_approver: true, notify_requester: false, notify_assignee: false },
+    reimbursement_claim_approved: { enabled: true, roles: [], user_ids: [], notify_requester: true, notify_approver: false, notify_assignee: false },
+    reimbursement_claim_rejected: { enabled: true, roles: [], user_ids: [], notify_requester: true, notify_approver: false, notify_assignee: false },
+    reimbursement_claim_paid: { enabled: true, roles: [], user_ids: [], notify_requester: true, notify_approver: false, notify_assignee: false },
+    reimbursement_claim_evidence_requested: { enabled: true, roles: [], user_ids: [], notify_requester: true, notify_approver: false, notify_assignee: false },
+    reimbursement_claim_evidence_provided: { enabled: true, roles: [], user_ids: [], notify_requester: false, notify_approver: true, notify_assignee: false },
     material_delivery: { enabled: true, roles: ['property_admin', 'procurement'], user_ids: [], notify_requester: true },
     monthly_requisition_uploaded: { enabled: true, roles: ['procurement', 'org_super_admin'], user_ids: [], notify_requester: true },
     monthly_requisitions: { enabled: true, roles: ['procurement', 'org_super_admin'], user_ids: [] },
@@ -173,6 +180,8 @@ export interface ResolveRecipientsOptions {
         assigneeEmail?: string | null;
         requesterEmail?: string | null;
         approverEmail?: string | null;
+        /** Several approvers at once (e.g. every person on a reimbursement approval step). */
+        approverEmails?: string[];
         extraEmails?: string[];
     };
 }
@@ -203,9 +212,9 @@ export const EmailRecipientResolver = {
         }
 
         // 1. Fetch organization settings
-        const { data: orgData } = await supabaseAdmin
+        const { data: orgData, error: settingsError } = await supabaseAdmin
             .from('organization_settings')
-            .select('notification_matrix, email_service_config, email_preferences')
+            .select('notification_matrix, email_service_config, email_preferences, hrms_disabled_notifications')
             .eq('organization_id', organizationId)
             .maybeSingle();
 
@@ -214,6 +223,11 @@ export const EmailRecipientResolver = {
 
         // Find matrix rule for this featureKey across all modules, prioritizing canonical v2 key
         const canonicalKey = ALIAS_MAP[featureKey] || featureKey;
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            if (settingsError) throw settingsError;
+            if (!allowsChannel((orgData as {hrms_disabled_notifications?: DisabledNotifications} | null)?.hrms_disabled_notifications,canonicalKey,'email'))
+                return { enabled: false, emails: [], config: {enabled:false} };
+        }
         const searchKeys = Array.from(new Set([canonicalKey, featureKey].filter(Boolean)));
         let matrixRule: any = null;
         for (const key of searchKeys) {
@@ -296,10 +310,11 @@ export const EmailRecipientResolver = {
 
         // Include contextual emails strictly according to each individual flag in the Omnichannel matrix
         if (options.contextualRecipients) {
-            const { assigneeEmail, requesterEmail, approverEmail, extraEmails } = options.contextualRecipients;
+            const { assigneeEmail, requesterEmail, approverEmail, approverEmails, extraEmails } = options.contextualRecipients;
             if (featureConfig.notify_assignee && assigneeEmail) recipientEmails.add(assigneeEmail.trim().toLowerCase());
             if (featureConfig.notify_requester && requesterEmail) recipientEmails.add(requesterEmail.trim().toLowerCase());
             if (featureConfig.notify_approver && approverEmail) recipientEmails.add(approverEmail.trim().toLowerCase());
+            if (featureConfig.notify_approver) approverEmails?.forEach(e => { if (e?.trim()) recipientEmails.add(e.trim().toLowerCase()); });
             if ((featureConfig.notify_assignee || featureConfig.notify_requester) && extraEmails) {
                 extraEmails.forEach(e => { if (e?.trim()) recipientEmails.add(e.trim().toLowerCase()); });
             }

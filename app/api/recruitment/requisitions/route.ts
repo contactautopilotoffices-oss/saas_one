@@ -1,3 +1,4 @@
+import { loadFormContext } from '@/backend/lib/candidates/request-form-data';
 import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
@@ -33,6 +34,7 @@ export async function GET(request: Request) {
       departments: auth.access.config.departmentHeads.map((h) => h.department),
       ...(hierarchy ? { hierarchy } : {}),
       requesterDepartment,
+      ...(access.canRaise && {formContext:await loadFormContext(auth.admin,auth.orgId,requesterDepartment ?? null)}),
     };
     if (access.canRaise) {
       try {
@@ -68,8 +70,9 @@ export async function POST(request: Request) {
       employeeDepartment(auth.admin, auth.orgId, auth.user.id),
       readRequisitionJd(input.file),
     ]);
+    const formContext = await loadFormContext(auth.admin,auth.orgId,requesterDepartment);
     const notify = requisitionNotifier(auth.admin, auth.orgId, { ...defaultNotifyDeps(auth.orgId), deferDelivery: after });
-    return NextResponse.json({ requisition: await createRequisition(auth.admin, auth.orgId, by, fields, { notify, hierarchy, requesterDepartment, jd }) });
+    return NextResponse.json({ requisition: await createRequisition(auth.admin, auth.orgId, by, fields, { notify, hierarchy, requesterDepartment, jd, formContext }) });
   } catch (error) {
     return errorResponse(error, "Couldn't save the hiring request");
   }

@@ -20,7 +20,12 @@ test('candidate invite stays compact and shows the saved job description on dema
     });
     const utilities = (await postcss([tailwind()]).process('@import "tailwindcss" source(none);\n@source "./interview";', { from: resolve('app/globals.css') })).css;
     const forms = await readFile('public/apply/assets/recruitment-forms.css', 'utf8');
+    const wordmark = await readFile('public/apply/assets/autopilot-wordmark.png');
     const server = createServer((request, response) => {
+        if (request.url === '/apply/assets/autopilot-wordmark.png') {
+            response.writeHead(200, { 'Content-Type': 'image/png' }).end(wordmark);
+            return;
+        }
         if (request.url === '/apply/assets/recruitment-forms.css') {
             response.writeHead(200, { 'Content-Type': 'text/css' }).end(forms);
             return;
@@ -30,14 +35,14 @@ test('candidate invite stays compact and shows the saved job description on dema
     await new Promise(done => server.listen(0, '127.0.0.1', done));
 
     const invite = {
-        companyName: 'Autopilot Offices', companyProfileUrl: 'https://example.test/company', firstName: 'Asha',
+        companyName: 'Autopilot Offices', companyAbout: 'We manage enterprise workspaces.', companyProfileUrl: 'https://example.test/company', firstName: 'Asha',
         role: 'Assistant Manager – Operations', location: 'Noida', round: 'L1', when: 'Fri, 4 Dec 2026 at 11:00 am (IST)',
         online: true, joinUrl: 'https://example.test/guest/meeting', venue: null, status: 'scheduled', past: false, rsvp: null, analysisConsent: false,
         guidelines: ['Use earphones', 'Join five minutes early'], summary: 'Lead facilities operations at the Noida workspace.',
         jd: ['Company: Autopilot Offices (ParsvaTech Workspaces Pvt. Ltd.)', 'Website: https://example.test',
             'Reporting To: Director of Operations', 'Experience: 4–8 years', 'Compensation: Commensurate with experience',
             '', '## Key Performance Indicators (KPIs)', 'Client Satisfaction (CSAT): ≥ 90% on quarterly survey',
-            '', '## Candidate Profile', '- Graduate degree preferred', '', 'Additional responsibilities. '.repeat(250)].join('\n'),
+            '', '## Candidate Profile', '- Graduate degree preferred', '## Skills', '- Project planning', '', 'Additional responsibilities. '.repeat(250)].join('\n'),
     };
     let browser;
     try {
@@ -54,9 +59,9 @@ test('candidate invite stays compact and shows the saved job description on dema
             });
             await page.goto(`http://127.0.0.1:${server.address().port}/interview/invite`);
             await page.getByRole('heading', { name: invite.role }).waitFor();
-            const jdButton = page.getByRole('button', { name: 'Read the job description' });
-            await page.getByRole('definition').filter({ hasText: /^Director of Operations$/ }).waitFor();
-            assert.equal(await page.getByRole('definition').filter({ hasText: /^4–8 years$/ }).isVisible(), true);
+            const jdButton = page.getByRole('button', { name: 'View job description' });
+            await page.getByRole('heading', { name: 'About the company' }).waitFor();
+            assert.equal(await page.getByRole('img', { name: invite.companyName }).getAttribute('src'), '/apply/assets/autopilot-wordmark.png');
             assert.equal(await page.getByText('I agree to AI analysis', { exact: false }).count(), 0);
             assert.equal(await page.getByRole('link', { name: 'Join the video call' }).getAttribute('href'), invite.joinUrl);
             assert.equal(await page.getByRole('heading', { name: 'Candidate Profile' }).isVisible(), false);
@@ -66,6 +71,21 @@ test('candidate invite stays compact and shows the saved job description on dema
             await jdButton.click();
             const dialog = page.getByRole('dialog', { name: 'Job description' });
             await dialog.getByRole('heading', { name: 'Candidate Profile' }).waitFor();
+            assert.equal(await dialog.getByRole('definition').filter({ hasText: /^Director of Operations$/ }).isVisible(), true);
+            assert.equal(await dialog.getByRole('definition').filter({ hasText: /^4–8 years$/ }).isVisible(), true);
+            assert.equal(await dialog.getByText(invite.companyAbout).count(), 0);
+            const download = dialog.getByRole('button', { name: 'Download PDF' });
+            assert.equal(await download.evaluate(el => getComputedStyle(el).borderTopColor), 'rgb(8, 127, 156)');
+            assert.equal(await dialog.getByRole('heading', {name:'Skills'}).evaluate(el => getComputedStyle(el).color), 'rgb(8, 127, 156)');
+            assert.equal(await dialog.getByText('Project planning', {exact:true}).evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(232, 245, 248)');
+            assert.ok(await download.evaluate(el => el.getBoundingClientRect().right <= window.innerWidth));
+            await page.route('**/api/public/interview/invite/jd', route => route.fulfill({ status: 503 }));
+            await download.click();
+            await dialog.getByRole('alert').waitFor();
+            await page.route('**/api/public/interview/invite/jd', route => route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.7\n' }));
+            const [file] = await Promise.all([page.waitForEvent('download'), download.click()]);
+            assert.equal(file.suggestedFilename(), invite.role + ' - JD.pdf');
+            assert.equal(await dialog.isVisible(), true);
             assert.equal(await dialog.getByText('≥ 90% on quarterly survey', { exact: true }).count(), 1);
             assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), height);
             await page.keyboard.press('Escape');

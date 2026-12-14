@@ -5,7 +5,7 @@ import { Briefcase, Calculator, ChartColumnIncreasing, ChevronDown, MapPin } fro
 import type { ApprovalDetails, ApprovalPacket } from '@/backend/lib/candidates/candidate-approval-types';
 import {
     calculateCompensation, CTC_BONUSES, CTC_MODES, CTC_REVIEW_ROWS, CTC_ROWS, CTC_SKILLS, CTC_STATES, CTC_WAGES,
-    ctcRound, ctcStateFor, ctcTargetMonthly, ctcTotals, ctcWageSource, DEFAULT_CTC_FORM,
+    approvedPayIssue, ctcRound, ctcStateFor, ctcTargetMonthly, ctcTotals, ctcWageSource, DEFAULT_CTC_FORM,
     type CtcBreakup, type CtcField, type CtcInputs, type CtcScenario, type CtcSkill, type CtcState,
 } from '@/backend/lib/candidates/ctc-calculator';
 import { INPUT } from './ui';
@@ -55,7 +55,7 @@ export function salaryCalculation(draft: SalaryDraft) {
         employeePfOverride: employeePfOverride ? Number(employeePfOverride) : undefined,
         employeeEsiOverride: employeeEsiOverride ? Number(employeeEsiOverride) : undefined,
         ptOverride: ptOverride ? Number(ptOverride) : undefined };
-    const calculation = calculateCompensation(scenario, inputs);
+    const calculation = calculateCompensation(scenario, inputs, true);
     return calculation ? { ...calculation, compensation: { inputs, skill, scenario: { ...scenario, target: Number.isFinite(scenario.target) ? scenario.target : 0 } } } : null;
 }
 
@@ -64,7 +64,7 @@ export const salaryMoney = (amount: number) => `₹${ctcRound(amount).toLocaleSt
 export function SalaryTotals({ lines }: { lines: CtcBreakup }) {
     const t = ctcTotals(lines);
     const hasBonuses = Object.values(CTC_BONUSES).some(label => lines[label] > 0);
-    return <dl aria-live="polite" className="grid grid-cols-2 gap-2 rounded-xl bg-indigo-50/60 p-3 text-sm sm:grid-cols-4 dark:bg-indigo-500/10">
+    return <dl aria-live="polite" className="grid grid-cols-2 gap-2 rounded-xl bg-primary/5 p-3 text-sm sm:grid-cols-4">
         {([[lines[CTC_BONUSES.joiningBonus] > 0 ? 'First-year annual CTC' : 'Annual CTC', t.annual],
             [hasBonuses ? 'Monthly CTC (average)' : 'Monthly CTC', t.annual / 12], ['Monthly gross', t.gross], ['Monthly in-hand', t.net]] as const)
             .map(([label, value]) => <div key={label}><dt className="text-text-secondary">{label}</dt><dd className="font-semibold">{salaryMoney(value)}</dd></div>)}
@@ -92,12 +92,13 @@ const employer = [
     ['Medical Insurance', CTC_ROWS.benefits[3], 'Monthly company cost'],
 ] as const;
 const rowClass = '[&>*]:px-2.5 [&>*]:py-0.5!';
-const headerClass = 'bg-indigo-50/70 text-text-primary dark:bg-indigo-400/10';
+const headerClass = 'bg-primary/5 text-text-primary';
 const editClass = `${INPUT} sm:h-8 sm:px-2.5 sm:text-[13px]`;
-const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-indigo-100 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200';
+const iconClass = 'grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-dark';
 
-export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_CTC_FORM }: {
-    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: Partial<ApprovalDetails>; fields?: CtcField[];
+export function SalaryCalculator({ draft, onChange, approved, checkApproved = true, fields = DEFAULT_CTC_FORM }: {
+    /** checkApproved: compare with approved amounts; off before the HOD approval (owner 2026-12-08: salary comes first). */
+    draft: SalaryDraft; onChange: (draft: SalaryDraft) => void; approved: Partial<ApprovalDetails>; checkApproved?: boolean; fields?: CtcField[];
 }) {
     const { state, skill, scenario } = draft;
     const inputId = useId();
@@ -107,11 +108,7 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
     const hasBonuses = Number(draft.performanceBonus) > 0 || Number(draft.joiningBonus) > 0;
     const issue = calculation?.issue;
     const paySource = state && skill ? ctcWageSource(state, skill) : 'Choose state and wage skill category';
-    const warnings = totals ? ([['Annual CTC', totals.annual, approved.proposedCtc], ['Monthly gross', totals.gross, approved.joiningGrossMonthly],
-        ['Monthly in-hand', totals.net, approved.proposedSalary]] as const).flatMap(([label, actual, baseline]) => {
-            const diff = ctcRound(actual - Number(baseline));
-            return Number(baseline) > 0 && Math.abs(diff) > 0.05 ? [`${label} is ${salaryMoney(Math.abs(diff))} ${diff > 0 ? 'above' : 'below'} the approved amount.`] : [];
-        }) : [];
+    const mismatch = totals && checkApproved ? approvedPayIssue(approved, totals) : '';
     const change = (patch: Partial<SalaryDraft>) => onChange({ ...draft, ...patch });
     const updateScenario = (patch: Partial<CtcScenario>) => change({ scenario: { ...scenario, ...patch } });
     const selectWage = (nextState: SalaryDraft['state'], nextSkill: SalaryDraft['skill']) => {
@@ -228,27 +225,25 @@ export function SalaryCalculator({ draft, onChange, approved, fields = DEFAULT_C
                     </label>)}
                 </div>
             </div>
-            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-indigo-100 bg-indigo-50/75 p-[12px] dark:border-indigo-400/20 dark:bg-indigo-400/10">
+            <aside aria-label="CTC summary" className="min-w-0 rounded-xl border border-primary/20 bg-primary/5 p-[12px]">
                 <h4 className="flex items-center gap-2 text-sm font-semibold">
                     <span className={iconClass}><Calculator className="size-4" aria-hidden /></span>CTC summary
                 </h4>
                 <dl aria-live="polite" className="mt-1.5 text-sm">
                     {summary.map(([label, value], index) => <div key={label}
-                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-0.5 ${index === 3 ? 'mt-1 border-t border-indigo-200/70 pt-1.5 dark:border-indigo-400/25' : ''}`}>
+                        className={`flex flex-wrap items-baseline justify-between gap-x-2 py-0.5 ${index === 3 ? 'mt-1 border-t border-primary/20 pt-1.5' : ''}`}>
                         <dt className="text-xs text-text-secondary">{label}</dt>
                         <dd className={`font-semibold tabular-nums ${index === 0 || index === 3 ? 'text-base' : ''}`}>{value === undefined ? '—' : salaryMoney(value)}</dd>
                     </div>)}
                 </dl>
-                {!!approved.proposedCtc && <p className="mt-1.5 border-t border-indigo-200/70 pt-1.5 text-xs text-text-secondary dark:border-indigo-400/25">
+                {checkApproved && <p className="mt-1.5 border-t border-primary/20 pt-1.5 text-xs text-text-secondary">
                     Approved annual CTC <strong className="text-text-primary">{salaryMoney(Number(approved.proposedCtc))}</strong>
                     {Number(approved.joiningGrossMonthly) > 0 && <span className="mt-1 block">Monthly gross {salaryMoney(Number(approved.joiningGrossMonthly))}</span>}
                     {Number(approved.proposedSalary) > 0 && <span className="mt-1 block">Monthly in-hand {salaryMoney(Number(approved.proposedSalary))}</span>}
                 </p>}
                 {issue ? <p role="alert" className="mt-2 text-xs font-medium text-error">{issue}</p>
                     : !totals && <p className="mt-2 text-xs text-text-secondary">Enter the pay target, work state, and wage category to calculate compensation.</p>}
-                {warnings.length > 0 && <ul role="status" className="mt-1.5 space-y-0.5 rounded-lg bg-amber-100/70 px-2.5 py-1.5 text-xs text-amber-950 dark:bg-amber-400/15 dark:text-amber-200">
-                    {warnings.map(warning => <li key={warning}>{warning}</li>)}
-                </ul>}
+                {mismatch && <p role="alert" className="mt-1.5 rounded-lg bg-error/10 px-2.5 py-1.5 text-sm text-error">{mismatch} Correct the calculator before sharing the annexure or sending the LOI.</p>}
             </aside>
         </div>
         <section aria-label="Salary breakdown" className="rounded-2xl border border-border bg-surface p-[12px]">

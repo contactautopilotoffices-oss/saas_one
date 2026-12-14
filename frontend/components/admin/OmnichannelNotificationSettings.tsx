@@ -8,7 +8,7 @@ import {
     UserCheck, X, Building, Search, UserPlus, ChevronDown,
     User, Ticket, Wrench, Clock, FileText, Truck, Layers,
     ClipboardCheck, BarChart3, ShoppingBag, Eye, Copy,
-    Phone, PhoneCall, Volume2, Sparkles, Play, ShieldAlert, Activity, QrCode, Briefcase
+    Phone, PhoneCall, Volume2, Sparkles, Play, ShieldAlert, Activity, QrCode, Briefcase, Receipt
 } from 'lucide-react';
 import { createClient } from '@/frontend/utils/supabase/client';
 import WhatsAppServiceSettings from './WhatsAppServiceSettings';
@@ -683,6 +683,51 @@ const MODULES_META: ModuleMeta[] = [
         ]
     },
     {
+        id: 'reimbursements',
+        name: 'Reimbursements',
+        description: 'Monthly expense claims: submitted to a manager, approved or rejected, and marked paid by Accounts.',
+        icon: Receipt,
+        color: 'text-indigo-600 bg-indigo-50 border-indigo-100',
+        events: [
+            {
+                key: 'reimbursement_claim_submitted',
+                name: 'Claim submitted (to the approving manager)',
+                description: 'Sent when an employee submits a monthly claim. The approver is the manager the employee chose. Add Accounts or others who should know.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_approved',
+                name: 'Claim approved',
+                description: 'Sent when the manager approves a claim. Add the Accounts role here so they know a claim is ready to pay.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_rejected',
+                name: 'Claim rejected',
+                description: 'Sent when the manager rejects a claim, with the reason.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_paid',
+                name: 'Claim paid',
+                description: 'Sent when Accounts marks an approved claim paid.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_evidence_requested',
+                name: 'Expense evidence requested',
+                description: 'Sent when an approver requests bills or supporting documents for selected expenses.',
+                hasContextual: { approver: true, requester: true }
+            },
+            {
+                key: 'reimbursement_claim_evidence_provided',
+                name: 'Expense evidence uploaded',
+                description: 'Sent when the submitter shares the requested documents for review.',
+                hasContextual: { approver: true, requester: true }
+            }
+        ]
+    },
+    {
         id: 'visitor_management',
         name: 'Visitor Management & Host Approvals',
         description: 'Omnichannel alerts for visitor check-in, host approval requests, and entry confirmations.',
@@ -790,6 +835,14 @@ const DEFAULT_NOTIFICATION_MATRIX: NotificationMatrix = {
     user_management: {
         user_pending_approval: { channels: { email: true, whatsapp: true, push: true }, roles: ['org_super_admin', 'property_admin'], user_ids: [] },
         user_approved: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_requester: true }
+    },
+    reimbursements: {
+        reimbursement_claim_submitted: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false },
+        reimbursement_claim_approved: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_rejected: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_paid: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_evidence_requested: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: false, notify_requester: true },
+        reimbursement_claim_evidence_provided: { channels: { email: true, whatsapp: true, push: true }, roles: [], user_ids: [], notify_approver: true, notify_requester: false }
     },
     facility_requests: {
         facility_request_created: { channels: { email: true, whatsapp: true, push: true }, roles: ['property_admin', 'mst', 'staff', 'soft_service_staff'], user_ids: [], notify_assignee: true },
@@ -1580,7 +1633,7 @@ export default function OmnichannelNotificationSettings({ organizationId }: Omni
             {(mainTab === 'rules' || mainTab === 'templates') && <><nav aria-label="Notification modules" className="flex gap-2 overflow-x-auto py-2">{[...MODULES_META].sort((a,b)=>a.id==='tickets'?-1:b.id==='tickets'?1:0).map(module=><button type="button" key={module.id} aria-pressed={activeModuleTab===module.id} onClick={()=>setActiveModuleTab(module.id)} className={`shrink-0 rounded-lg border px-3 py-2 text-xs ${activeModuleTab===module.id?'bg-primary text-white':'bg-white text-slate-700'}`}>{module.id==='tickets'?'Tickets':module.name}</button>)}</nav><div className="flex gap-2"><button type="button" onClick={()=>setMainTab('rules')} aria-pressed={mainTab==='rules'} className="rounded-lg border px-3 py-2 text-xs">Channel & recipient rules</button><button type="button" onClick={()=>setMainTab('templates')} aria-pressed={mainTab==='templates'} className="rounded-lg border px-3 py-2 text-xs">Templates</button></div></>}
             {mainTab === 'templates' && <WhatsAppServiceSettings organizationId={organizationId} moduleId={activeModuleTab} featureKeys={MODULES_META.find(module => module.id === activeModuleTab)?.events.map(event => event.key)} />}
             {/* Owner 2026-11-20: not in Settings any more — who raises is in the Tech sidebar's HR Configs, who approves in Recruitment -> Configurations */}
-            {mainTab === 'rules' && activeModuleTab === 'recruitment' && <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">Who can raise hiring requests and who approves them (with the CTC level and the target days) are set in <span className="font-semibold">HR Configs</span> in the Tech dashboard sidebar.</p>}
+            {mainTab === 'rules' && activeModuleTab === 'recruitment' && <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">Manage employee permissions in <strong>HR Configs → Organisation</strong>. Set approval limits and notification channels in <strong>HR Configs → Notifications</strong>. Saving the recruitment notification rules there replaces this module’s extra recipients.</p>}
             {mainTab === 'rules' && activeModuleTab === 'petty_cash' && <><p className="rounded-lg bg-teal-50 p-3 text-xs text-teal-900">Select Email, WhatsApp or Push and choose roles, specific internal users, or the assigned allocator/approver/requester. Only eligible users with current request access receive notifications. Save your choices; campaign import does not enable channels.</p><PettyCashDeliveryStatus organizationId={organizationId} /></>}
             {mainTab === 'voice_analytics' && (
                 <VoiceAnomalyDashboard

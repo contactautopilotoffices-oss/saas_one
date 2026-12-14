@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { approvalAction, approvalLetter, approvalTeams, candidateApprovalOverview } from '@/backend/lib/candidates/candidate-approval';
+import { approvalAction, approvalLetter, candidateApprovalOverview } from '@/backend/lib/candidates/candidate-approval';
 import { DEFAULT_APPROVAL_FORM } from '@/backend/lib/candidates/candidate-approval-types';
 import { DEFAULT_CTC_FORM } from '@/backend/lib/candidates/ctc-calculator';
 import { WRITE_RATE_LIMIT } from '@/backend/lib/candidates/config';
@@ -14,11 +14,6 @@ export async function GET(request: Request) {
   const auth = await requireCandidateAccess(query.get('orgId'), 'hr');
   if (auth.error) return auth.error;
   try {
-    if (query.get('view') === 'teams') {
-      const teams = await approvalTeams(auth.admin, auth.orgId);
-      const choices = (users: typeof teams.hr) => users.map(({ id, name }) => ({ id, name }));
-      return NextResponse.json({ hr: choices(teams.hr), tech: choices(teams.tech) }, { headers });
-    }
     const memberId = query.get('memberId') ?? '';
     if (query.get('view') === 'letter' && UUID.test(memberId)) {
       return NextResponse.json(await approvalLetter(auth.admin, auth.orgId, memberId, await actorFor(auth.admin, auth.user)), { headers });
@@ -28,7 +23,8 @@ export async function GET(request: Request) {
     const [positions, config] = await Promise.all([
       candidateApprovalOverview(auth.admin, auth.orgId, candidateId), loadRecruitmentConfig(auth.admin, auth.orgId),
     ]);
-    return NextResponse.json({ positions, fields: config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM, ctcFields: config.ctcForm ?? DEFAULT_CTC_FORM }, { headers });
+    const offerEmail = config.outreach.templates.find(t => t.id === 'email_final_offer');
+    return NextResponse.json({ positions, offerEmail, company: config.outreach.companyName, fields: config.candidateApprovalForm ?? DEFAULT_APPROVAL_FORM, ctcFields: config.ctcForm ?? DEFAULT_CTC_FORM }, { headers });
   } catch (error) { return errorResponse(error, 'Could not load candidate approvals.'); }
 }
 
@@ -44,13 +40,14 @@ export async function POST(request: Request) {
   }
   try {
     const deps = defaultFlowDeps(auth.orgId);
-    return NextResponse.json(await approvalAction(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body, {
+    const result = await approvalAction(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), body, {
       ...deps,
       createMeeting: defaultInterviewDeps(new URL(request.url).origin, auth.orgId).createMeeting,
       async discardMeeting(userId, meetingId) {
         const { MeetingService } = await import('@/task-manager/meetings/MeetingService');
         await MeetingService.discard(userId, meetingId);
       },
-    }), { headers });
+    });
+    return NextResponse.json(result, { headers });
   } catch (error) { return errorResponse(error, 'Could not save this recruitment step.'); }
 }

@@ -18,7 +18,7 @@ import { saveOutreachSettings } from "../../backend/lib/candidates/requisitions"
 import { screeningViews } from "../../backend/lib/candidates/screening";
 import { positionScreening, savePositionQuestions, suggestScreeningQuestions } from "../../backend/lib/candidates/screening-questions";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -38,6 +38,7 @@ describe("screening questions drafted from the JD", () => {
     db = await freshDb();
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
+    await installScreeningWorkflow(db);
     client = pgliteSupabase(db);
     positionId = (await createPosition(client, ORG, ME, { title: "Accounts Executive", location: "Vadodara" })).id;
     await db.query("update public.candidate_positions set jd_text = 'Day-to-day accounting in Tally Prime, GST returns (GSTR-1, 3B), TDS, bank reconciliation.' where id = $1", [positionId]);
@@ -97,6 +98,7 @@ describe("screening questions drafted from the JD", () => {
 
     const { record } = await createRecord(client, ORG, USER, { fullName: "Farah Naik", phone: "9876500777" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where position_id=$1",[positionId]);
     const link = await screeningLink(client, ORG, { candidateId: record.candidateId, applicationId: record.id, positionId, createdBy: USER });
     await db.query("insert into public.recruitment_screenings (organization_id, candidate_id, application_id, position_id, link_id, status, sent_at) values ($1, $2, $3, $4, $5, 'sent', now())", [ORG, record.candidateId, record.id, positionId, link.id]);
     const form = await publicForm(client, link.token);

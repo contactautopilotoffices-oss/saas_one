@@ -19,8 +19,7 @@ interface Person { id: string; name: string; department: string | null; role: st
 interface Pools { hr: Person[]; directors: Person[] }
 type Slot = 'hrHead' | 'director';
 const SLOTS: { id: Slot; label: string; hint: string; pool: keyof Pools; from: string }[] = [
-    { id: 'hrHead', label: 'HR Head', hint: 'Reviews the request and checks whether the role is in the approved plan.', pool: 'hr', from: 'active HR or Tech users' },
-    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level.', pool: 'directors', from: 'active Directors, HR or Tech users' },
+    { id: 'director', label: 'Director', hint: 'Approves roles out of plan or above the CTC level.', pool: 'directors', from: 'authorised Directors' },
 ];
 const EMPTY: RecruitmentConfig = { hrHead: { userId: null, backupUserId: null }, director: { userId: null, backupUserId: null }, directorCtcLevel: null, targetDays: 21, raisers: { roles: [], userIds: [] }, departmentHeads: [], rejectionReasons: [], offerLetter: "", hierarchy: [], outreach: DEFAULT_OUTREACH };
 
@@ -69,7 +68,7 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
         setBusy(true);
         setError('');
         const res = await api<{ config: RecruitmentConfig }>('/api/recruitment/settings', {
-            method: 'PATCH', json: { orgId, hrHead: next.hrHead, director: next.director, directorCtcLevel: next.directorCtcLevel, targetDays: next.targetDays },
+            method: 'PATCH', json: { orgId, director: next.director, directorCtcLevel: next.directorCtcLevel, targetDays: next.targetDays },
         });
         setBusy(false);
         if (!res.ok) { setError(res.error); return; }
@@ -124,6 +123,10 @@ export default function ApprovalSettings({ orgId }: { orgId: string }) {
             {error && <p role="alert" className="mt-3 text-sm font-medium text-error">{error}</p>}
 
             <div className="mt-4 grid gap-3 md:grid-cols-2">
+                <div className={`${WELL} px-4 py-3`}>
+                    <h3 className="text-sm font-semibold text-text-primary">HR review</h3>
+                    <p className="mt-2 text-sm text-text-secondary">Select employees under Organisation and enable HR requisition approver. Every selected reviewer can act on a company requisition at the HR stage. The first decision completes that review.</p>
+                </div>
                 {SLOTS.map(s => (
                     <div key={s.id} className={`${WELL} px-4 py-3`}>
                         <p className="text-sm font-semibold text-text-primary">{s.label}</p>

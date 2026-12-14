@@ -49,6 +49,23 @@ export function ctcTotals(lines: CtcBreakup) {
     return { gross, deductions, benefits, net: ctcRound(gross - deductions), annual: ctcRound(gross * 12 + benefits + total(Object.values(CTC_BONUSES), lines)) };
 }
 
+export function approvedPayIssue(approved: { proposedCtc?: string; joiningGrossMonthly?: string; proposedSalary?: string },
+    totals: { annual: number; gross: number; net: number }): string {
+    const amounts = [
+        ['Annual CTC', totals.annual, approved.proposedCtc],
+        ['Monthly gross', totals.gross, approved.joiningGrossMonthly],
+        ['Monthly in-hand', totals.net, approved.proposedSalary],
+    ] as const;
+    if (!(Number(approved.proposedCtc) > 0)) return 'Record a positive approved annual CTC first.';
+    return amounts.flatMap(([label, actual, baseline]) => {
+        const target = Number(baseline);
+        if (baseline == null || String(baseline).trim()==='') return [];
+        if (!Number.isFinite(target) || !Number.isFinite(actual)) return [label+' needs a valid amount.'];
+        const difference = ctcRound(actual - target);
+        return difference ? [`${label} is ₹${Math.abs(difference).toLocaleString('en-IN')} ${difference > 0 ? 'above' : 'below'} the approved amount.`] : [];
+    }).join(' ');
+}
+
 export function balancePersonalAllowance(lines: CtcBreakup, annual: number): CtcBreakup | null {
     const gap = Math.round((annual - ctcTotals(lines).annual + (lines[ADJUSTMENT] ?? 0)) * 100);
     const cents = Math.round(lines[PERSONAL] * 100) + Math.floor(gap / 12);
@@ -149,7 +166,7 @@ function salaryLines(gross: number, input: CtcInputs): CtcBreakup {
     };
 }
 
-export function calculateCompensation({ mode, target, previousAnnual = 0, previousGross = 0, hikePercent, ctcIncrease }: CtcScenario, input: CtcInputs) {
+export function calculateCompensation({ mode, target, previousAnnual = 0, previousGross = 0, hikePercent, ctcIncrease }: CtcScenario, input: CtcInputs, exactAnnual=false) {
     const amount = mode === 'grossHike' || mode === 'ctcHike' ? hikePercent ?? target : mode === 'ctcIncrease' ? ctcIncrease ?? target : target;
     if (!Number.isFinite(amount) || input.basicFloor <= 0) return null;
     const result = (gross: number) => {
@@ -183,7 +200,7 @@ export function calculateCompensation({ mode, target, previousAnnual = 0, previo
     }
     const calculated = result(Math.round(gross));
     const annual = ctcRound(targetMonthly * 12);
-    if (bonusMonthly && !calculated.issue && Math.abs(annual - ctcTotals(calculated.lines).annual) <= CTC_MAX_ROUNDING) {
+    if ((bonusMonthly>0 || exactAnnual) && mode !== 'net' && !calculated.issue && annual!==ctcTotals(calculated.lines).annual && Math.abs(annual - ctcTotals(calculated.lines).annual) <= CTC_MAX_ROUNDING) {
         const lines = balancePersonalAllowance(calculated.lines, annual);
         if (lines) {
             const totals = ctcTotals(lines);
@@ -208,7 +225,7 @@ export function calculateCtc(annual: number, input: CtcInputs) {
 export function ctcReviewIssue(lines: CtcBreakup, annual: number, basicFloor: number, vdaFloor: number) {
     const sums = ctcTotals(lines);
     if (basicFloor <= 0 || (lines[BASIC] ?? 0) < basicFloor || (lines[VDA] ?? -1) < vdaFloor) return 'Basic pay and VDA must meet the confirmed wage floors.';
-    if (Math.abs(sums.annual - annual) > 0.05 || sums.net < 0 || (lines[ADJUSTMENT] ?? 0) > CTC_MAX_ROUNDING) {
+    if (ctcRound(sums.annual - annual) !== 0 || sums.net < 0 || (lines[ADJUSTMENT] ?? 0) > CTC_MAX_ROUNDING) {
         return 'The annual calculator total must match the approved CTC and take-home must be zero or higher.';
     }
     return '';

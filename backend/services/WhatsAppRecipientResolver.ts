@@ -1,3 +1,4 @@
+import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
 export interface FeatureWhatsAppConfig {
@@ -59,7 +60,11 @@ export interface ResolveWhatsAppRecipientsOptions {
         assigneeId?: string | null;
         requesterId?: string | null;
         approverId?: string | null;
+        /** Several approvers at once (e.g. every person on a reimbursement approval step). */
+        approverIds?: string[];
         extraUserIds?: string[];
+        /** Always included while the event's WhatsApp is on, whatever the tick boxes say (e.g. who pays an approved reimbursement). */
+        alwaysUserIds?: string[];
     };
 }
 
@@ -194,7 +199,14 @@ export const DEFAULT_WHATSAPP_SERVICE_CONFIG: Record<string, FeatureWhatsAppConf
     visitor_approved: { enabled: true, roles: [], user_ids: [], notify_requester: true },
     visitor_rejected: { enabled: true, roles: [], user_ids: [], notify_requester: true },
     facility_request_created: { enabled: true, roles: ['property_admin', 'mst', 'staff', 'soft_service_staff'], user_ids: [], notify_assignee: true },
-    facility_request_resolved: { enabled: true, roles: ['property_admin'], user_ids: [] }
+    facility_request_resolved: { enabled: true, roles: ['property_admin'], user_ids: [] },
+    // Reimbursement claims use the live reimb_* AiSensy campaigns (frontend/lib/notifications/reimbursementTemplates.ts).
+    reimbursement_claim_submitted: { enabled: true, roles: [], user_ids: [], notify_approver: true },
+    reimbursement_claim_approved: { enabled: true, roles: [], user_ids: [], notify_requester: true },
+    reimbursement_claim_rejected: { enabled: true, roles: [], user_ids: [], notify_requester: true },
+    reimbursement_claim_paid: { enabled: true, roles: [], user_ids: [], notify_requester: true },
+    reimbursement_claim_evidence_requested: { enabled: true, roles: [], user_ids: [], notify_requester: true, notify_approver: false },
+    reimbursement_claim_evidence_provided: { enabled: true, roles: [], user_ids: [], notify_requester: false, notify_approver: true }
 };
 
 const OPT_IN_CONTEXTUAL_FEATURES = new Set(['client_ticket_created', 'critical_ticket_created']);
@@ -220,7 +232,7 @@ export const WhatsAppRecipientResolver = {
         // 1. Fetch organization settings
         const { data: orgData, error: settingsError } = await supabaseAdmin
             .from('organization_settings')
-            .select('notification_matrix, whatsapp_service_config')
+            .select('notification_matrix, whatsapp_service_config, hrms_disabled_notifications')
             .eq('organization_id', organizationId)
             .maybeSingle();
 
@@ -230,6 +242,12 @@ export const WhatsAppRecipientResolver = {
 
         // Find matrix rule for this featureKey across all modules, prioritizing canonical v2 key
         const canonicalKey = ALIAS_MAP[featureKey] || featureKey;
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            const settingsKey = featureKey === 'hr_grievance_sla_breached' ? 'hr_ticket_sla_breached' : canonicalKey;
+            if (settingsError) throw settingsError;
+            if (!allowsChannel((orgData as {hrms_disabled_notifications?: DisabledNotifications} | null)?.hrms_disabled_notifications,settingsKey,'whatsapp'))
+                return { enabled: false, users: [], config: {enabled:false} };
+        }
         const searchKeys = Array.from(new Set([canonicalKey, featureKey].filter(Boolean)));
         let matrixRule: any = null;
         for (const key of searchKeys) {
@@ -319,10 +337,12 @@ export const WhatsAppRecipientResolver = {
 
         // Include contextual users strictly according to each individual flag in the Omnichannel matrix
         if (options.contextualUsers) {
-            const { assigneeId, requesterId, approverId, extraUserIds } = options.contextualUsers;
+            const { assigneeId, requesterId, approverId, approverIds, extraUserIds, alwaysUserIds } = options.contextualUsers;
+            alwaysUserIds?.forEach(id => { if (id?.trim()) recipientIds.add(id.trim()); });
             if (featureConfig.notify_assignee && assigneeId) recipientIds.add(assigneeId.trim());
             if (featureConfig.notify_requester && requesterId) recipientIds.add(requesterId.trim());
             if (featureConfig.notify_approver && approverId) recipientIds.add(approverId.trim());
+            if (featureConfig.notify_approver) approverIds?.forEach(id => { if (id?.trim()) recipientIds.add(id.trim()); });
             if ((featureConfig.notify_assignee || featureConfig.notify_requester) && extraUserIds) {
                 extraUserIds.forEach(id => { if (id?.trim()) recipientIds.add(id.trim()); });
             }

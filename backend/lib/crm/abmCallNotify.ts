@@ -28,6 +28,8 @@ export interface CallForNotify {
     reason: 'replied' | 'hot_window';
     /** Days left in the day 4–5 window, null for a reply. */
     daysLeft: number | null;
+    /** Who launched the campaign, named in the alert so accountability is clear. */
+    ownerName?: string | null;
 }
 
 export interface CampaignOwner {
@@ -102,6 +104,7 @@ export function callBody(c: CallForNotify): string {
     if (c.company) bits.push(c.designation ? `${c.designation} at ${c.company}` : c.company);
     if (c.phone) bits.push(c.phone);
     if (c.campaign) bits.push(c.campaign);
+    if (c.ownerName) bits.push(`campaign run by ${c.ownerName}`);
     bits.push(c.reason === 'replied' ? 'Log the call in the ABM tracker when done' : 'HOT lead, call on day 4 or 5 and log it');
     return bits.join(' · ');
 }
@@ -132,7 +135,9 @@ export async function notifyAbmCallsDue(calls: CallForNotify[]): Promise<{
 
     const owners = await loadCampaignOwners();
 
-    // Only fetched if some call has no traceable owner.
+    // The whole BD team is told a call is due: one person's notification is
+    // one person's holiday away from nobody calling. The owner is still named
+    // in the body, so it is clear who is accountable for it.
     let admins: { user_id: string; organization_id: string }[] | null = null;
     const loadAdmins = async () => {
         if (admins) return admins;
@@ -140,7 +145,7 @@ export async function notifyAbmCallsDue(calls: CallForNotify[]): Promise<{
             .from('organization_memberships')
             .select('user_id, organization_id, role')
             .eq('is_active', true)
-            .in('role', ['bd_admin', 'bd_super_admin', 'org_admin', 'org_super_admin']);
+            .in('role', ['bd_rep', 'bd_admin', 'bd_super_admin', 'org_admin', 'org_super_admin']);
         admins = (data || []) as { user_id: string; organization_id: string }[];
         return admins;
     };
@@ -155,25 +160,24 @@ export async function notifyAbmCallsDue(calls: CallForNotify[]): Promise<{
             is_read: false,
         };
         const owner = ownerFor(owners, c.campaign);
-        if (owner) {
+        const team = await loadAdmins();
+        const recipients = new Map<string, { user_id: string; organization_id: string }>();
+        if (owner) recipients.set(owner.user_id, owner);
+        for (const a of team) {
+            // Only the organization that owns the campaign, when it is known.
+            if (owner && a.organization_id !== owner.organization_id) continue;
+            if (!recipients.has(a.user_id)) recipients.set(a.user_id, a);
+        }
+
+        for (const r of recipients.values()) {
             rows.push({
                 ...base,
-                user_id: owner.user_id,
-                organization_id: owner.organization_id,
-                property_id: await notificationPropertyId(owner.organization_id),
+                user_id: r.user_id,
+                organization_id: r.organization_id,
+                property_id: await notificationPropertyId(r.organization_id),
             });
-            out.to_owner++;
-        } else {
-            for (const a of await loadAdmins()) {
-                rows.push({
-                    ...base,
-                    user_id: a.user_id,
-                    organization_id: a.organization_id,
-                    property_id: await notificationPropertyId(a.organization_id),
-                });
-            }
-            out.to_admins++;
         }
+        if (owner) out.to_owner++; else out.to_admins++;
     }
 
     if (rows.length === 0) return out;

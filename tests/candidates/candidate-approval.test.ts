@@ -30,7 +30,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await db.exec(readFileSync('supabase/migrations/20261201000005_recruitment_offer_letter_email.sql', 'utf8'));
     await db.exec(readFileSync('supabase/migrations/20261202000001_recruitment_approval_test_reviews.sql', 'utf8'));
     await db.exec('create table if not exists task_assignments (id uuid primary key)');
-    for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates','20261214000004_generated_offer_letters']) {
+    for (const migration of ['20261029100001_meeting_notes', '20261029100005_meeting_notes_spaces', '20261118000001_meeting_notes_online', '20261201000007_recruitment_salary_meetings', '20261203000001_recruitment_salary_drafts', '20261203000002_recruitment_testing_stage_progression', '20261203000003_recruitment_restore_live_stage_gates','20261214000004_generated_offer_letters','20261214000005_recruitment_approval_before_salary']) {
       await db.exec(readFileSync(`supabase/migrations/${migration}.sql`, 'utf8'));
     }
     const stages = (await db.query<{ key: string }>('select key from recruitment_stages where organization_id=$1 order by sort_order', [org])).rows;
@@ -41,8 +41,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await db.query('insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)', [org, user.id, role]);
     }
     await db.exec('create table if not exists departments (id uuid primary key default gen_random_uuid(), code text, is_active boolean default true)');
-    await db.exec('create table if not exists employee_profiles (organization_id uuid, user_id uuid, department text, department_id uuid, reporting_manager_id uuid, is_active boolean default true)');
-    await db.query("insert into employee_profiles(organization_id,user_id,department) values ($1,$2,'Tech')", [org, tech2.id]);
+    await db.query("insert into employee_profiles(organization_id,user_id,department,employee_code,first_name,last_name) values ($1,$2,'Tech','STAFF','Test','Reviewer')", [org, tech2.id]);
     const client = pgliteSupabase(db);
     assert.deepEqual((await approvalTeams(client, org)).tech.map(person => person.id), [tech2.id, tech.id]);
     assert.equal(DEFAULT_APPROVAL_FORM.length, 20);
@@ -81,8 +80,8 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     };
     const overview = async () => (await candidateApprovalOverview(client, org, record.candidateId))[0];
     const details = { ...Object.fromEntries(Object.keys(APPROVAL_FIELDS).map(key => [key, ''])), candidateName: record.fullName,
-      profile: position.title, location: 'Noida', previousSalary: '22000', proposedSalary: '29500', previousCtc: '480000', proposedCtc: '600000',
-      joiningCtcMonthly: '50000', joiningGrossMonthly: '31467', performanceBonus: '15000', joiningBonus: '5004',
+      profile: position.title, location: 'Noida', previousSalary: '22000', proposedSalary: '45120', previousCtc: '480000', proposedCtc: '638340',
+      joiningCtcMonthly: '53195', joiningGrossMonthly: '48000', performanceBonus: '15000', joiningBonus: '5004',
       reason: 'Growth', budgetMax: '650000', joiningDate: '2026-12-15', remarks: 'Internal note' } as ApprovalDetails;
     const request = { action: 'request', target: 'raiser', memberId: member.id, details, channels: { email: true, whatsapp: false } };
     assert.equal((await overview()).raiser, manager.name);
@@ -92,7 +91,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await move('pending_approval');
     {
       await db.query("update users set email='rushabh@worksquare.in' where id=$1", [tech.id]);
-      await db.query('insert into employee_profiles(organization_id,user_id,reporting_manager_id) values ($1,$2,$3)', [org, manager.id, tech.id]);
+      await db.query("insert into employee_profiles(organization_id,user_id,reporting_manager_id,employee_code,first_name,last_name) values ($1,$2,$3,cast($2 as uuid)::text,'Test','Employee')", [org, manager.id, tech.id]);
       await db.query("update recruitment_requisitions set department='Operations' where position_id=$1", [position.id]);
       const withoutHead = (await overview()).routing!;
       assert.equal(withoutHead.missingHod, true);
@@ -125,7 +124,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.deepEqual(wa.shift(), ['Hiring', record.fullName, position.title, `https://app.test/api/recruitment/candidate-approval/${reviewToken}`]);
     const review = (await openApprovalLink(client, reviewToken, 'review'))!;
     assert.deepEqual([review.row.details.performanceBonus, review.row.details.joiningBonus], ['15000', '5004']);
-    assert.equal(review.row.details.percentageHike, '34');
+    assert.equal(review.row.details.percentageHike, '105');
     assert.deepEqual(review.row.details._form, fields);
     const countBeforeTest = email.length;
     await assert.rejects(approvalAction(client, org, hr, { ...request, target: 'tech', latestId: review.row.id }, deps), /individual/);
@@ -137,8 +136,8 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     assert.deepEqual(wa.shift(), ['Second', record.fullName, position.title, `https://app.test/api/recruitment/candidate-approval/${testToken}`]);
     const testLink = (await openApprovalLink(client, testToken, 'review'))!;
     assert.equal(testLink.test, true);
-    assert.equal(testLink.row.details.joiningCtcMonthly, '50000');
-    assert.equal(testLink.row.details.proposedCtc, '600000');
+    assert.equal(testLink.row.details.joiningCtcMonthly, '53195');
+    assert.equal(testLink.row.details.proposedCtc, '638340');
     assert.equal(await openApprovalLink(client, testToken, 'salary'), null);
     await assert.rejects(respondToApprovalLink(client, testLink, testToken, 'review', tech, { decision: 'approved', reason: '' }, deps), /assigned account/);
     await respondToApprovalLink(client, testLink, testToken, 'review', tech2, { decision: 'changes', reason: 'Confirm <test> budget' }, deps);
@@ -160,7 +159,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await respondToApprovalLink(client, review, reviewToken, 'review', manager, { decision: 'changes', reason: 'Explain the joining date' }, deps);
     assert.equal((await overview()).packet?.reviewReason, 'Explain the joining date');
     assert.equal((await overview()).packet?.details.remarks, 'Internal note');
-    assert.equal((await overview()).packet?.details.joiningGrossMonthly, '31467');
+    assert.equal((await overview()).packet?.details.joiningGrossMonthly, '48000');
     assert.deepEqual(notified, [hr.id]);
     assert.equal(email.at(-1)?.to, 'hr@example.test');
     assert.match(email.at(-1)!.html, /Explain the joining date/);
@@ -184,7 +183,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
     await assert.rejects(save(45000, undefined, { employeePfOverride: -1 }), { status: 400 });
     const overrides = { employeePfOverride: 0, employeeEsiOverride: 50 };
     const firstDraft = (await save(45000, undefined, overrides)).draft!;
-    assert.equal((await overview()).packet?.details.proposedCtc, '600000');
+    assert.equal((await overview()).packet?.details.proposedCtc, '638340');
     assert.equal(ctcTotals(firstDraft.lines).annual, 600000);
     assert.equal(ctcTotals(firstDraft.lines).net, 44950);
     assert.deepEqual((await overview()).packet?.salaryDraft?.inputs, { ...inputs, ...overrides });
@@ -252,7 +251,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await db.query("update recruitment_offers set status='declined', response_reason='Accepted another position' where id=$1", [offer.id]);
       assert.equal((await db.query<{ stage: string }>('select stage from candidate_position_members where id=$1', [member.id])).rows[0].stage, 'backout');
     } finally { await db.exec('rollback'); }
-    await respondOnPage(client, loiToken, { response: 'accepted' }, deps);
+    await respondOnPage(client, loiToken, { response: 'accepted', joiner: { dateOfBirth: '1995-01-20', gender: 'Male', currentAddress: '4 Hill View, Bandra West, Mumbai', phone: '9820011224', noticePeriodDays: 15 } }, deps);
     assert.equal((await overview()).stageName, 'Offer Letter');
     assert.deepEqual((await overview()).offerLetter, { offerId: offer.id, fileName: null, generatedRevision: null, uploadedRevision: null, emailState: null, emailedAt: null });
     const mail = { email: 'candidate@example.test', subject: 'Your Engineer offer letter', message: 'Please review the attached offer letter.' };

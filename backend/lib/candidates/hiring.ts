@@ -1,9 +1,11 @@
 import { positionDesignation } from "./position-designation";
 import { messageEditsSchema, type MessageEdits } from "./message-edits";
-import { fillTemplate } from "./outreach-settings";
+import { channelEnabled } from "./hrms-notifications";
+import { assignedRecruiters } from "./assigned-recruiters";
+import { workflowEmail, emailLayout, textHtml } from './workflow-email';
 import { candidateFlowMessage,interviewCalendar } from "./flow-message";
 import { allRows } from "./paged-rows";
-import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "./ctc-calculator";
+import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, approvedPayIssue, ctcSnapshot, ctcTotals } from "./ctc-calculator";
 /**
  * The hiring flow after an interview is booked (owner 2026-11-21, "go on with all the steps"; migration
  * 20261121000003). The Recruitment Module spec, followed as written where the owner did not decide otherwise:
@@ -26,25 +28,28 @@ import { CTC_BONUSES, CTC_REVIEW_ROWS, CTC_ROWS, ctcSnapshot, ctcTotals } from "
  *
  * Nothing here decides who is hired: people do.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { directoryInterviewers } from "./interviewer-directory";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
 import { recordAction, type Actor } from "./actions";
+import { systemActor } from "./applications";
 import { audit, logMessage, markContacted } from "./audit";
 import { parsePhone } from "./normalize";
 import { withinSendingHours } from "./outreach";
-import { guidelinesLine, isScorecardWhatsAppTemplate, whatsappParams, type OfferConfig } from "./outreach-settings";
+import { fillTemplate, guidelinesLine, isScorecardWhatsAppTemplate, whatsappParams, type OfferConfig, type PlaceholderValues } from "./outreach-settings";
 import { CandidateActionError } from "./records";
 import { activeRoles, headOfDepartment, HR_ROLES, loadRecruitmentConfig } from "./requisitions";
 import { findStage } from "./stage-list";
 import { loadStages } from "./stages";
 import { moveMember } from "./positions";
-import { requireInterviewSlot } from "./interview-availability";
+import { interviewSlotWarning } from "./interview-availability";
 import { addWorkingDays, workingHoursBetween } from "./workdays";
 import { canContactCandidate, canUseCandidate, candidateConsent } from "./candidate-consent";
 import { candidateIdentityIds } from "./identity";
+import { joinerSchema, phoneDigits, type JoinerField } from "./joiner-details";
 import type { DeliveryChannels } from "./candidate-approval-types";
 import { canActAtApprovalLevel, candidateRoleFacts } from "./access";
 import {
@@ -101,7 +106,7 @@ export interface FlowDeps {
   appUrl: string;
   now?: () => Date;
   /** Owner 2026-11-24: the WhatsApp interview reminder (AiSensy); none in tests unless a fake is passed. */
-  sendWhatsApp?: (o: { phone: string; campaignName: string; templateParams: string[]; userName?: string }) => Promise<{ success: boolean; error?: string }>;
+  sendWhatsApp?: (o: { phone: string; campaignName: string; templateParams: string[]; userName?: string }) => Promise<{ success: boolean; error?: string; ambiguous?: boolean }>;
   /** Owner 2026-11-24: an offer approver's one-time decision link (no login: the hiring manager approves from email). */
   offerDecisionLink?: (orgId: string, offerId: string, approverId: string, level: OfferLevel, summary: OfferLinkSummary) => Promise<string | null>;
   /** Stops the unused decision links of an offer (before the next level's link goes out). */
@@ -126,7 +131,8 @@ export interface OfferLinkSummary {
 const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL || "").replace(/\/$/, "");
 export const SCORECARD_ENTITY = "recruitment_scorecard";
 
-export function defaultFlowDeps(mailOrgId?: string): FlowDeps {
+export function defaultFlowDeps(mailOrgId?: string, requestOrigin = ""): FlowDeps {
+  const appUrl = APP_URL || requestOrigin;
   return {
     async sendEmail(to, subject, html, attachments) {
       if(mailOrgId){const {companyEmail}=await import('./company-email');const {getCandidatesAdmin}=await import('./access');return companyEmail(getCandidatesAdmin(),mailOrgId,to,subject,html,attachments);}
@@ -134,13 +140,13 @@ export function defaultFlowDeps(mailOrgId?: string): FlowDeps {
       if (!await EmailService.sendEmail({ to, subject, html, attachments })) throw new Error("Email delivery failed.");
     },
     async scorecardLink(orgId, card, payload) {
-      if (!APP_URL) return null;
+      if (!appUrl) return null;
       const { issueEmailActionToken } = await import("@/backend/lib/emailActions/tokens");
       const ttlHours = Math.max(24, Math.ceil((card.expiresAt.getTime() - Date.now()) / HOUR));
       const raw = await issueEmailActionToken({ organizationId: orgId, userId: card.userId, entityType: SCORECARD_ENTITY, entityId: card.id, action: "submit", payload, ttlHours });
-      return raw ? `${APP_URL}/api/candidates/scorecards/${raw}` : null;
+      return raw ? `${appUrl}/api/candidates/scorecards/${raw}` : null;
     },
-    appUrl: APP_URL,
+    appUrl,
     async sendWhatsApp(o) {
       const { AiSensyService } = await import("@/backend/services/AiSensyService");
       return AiSensyService.sendTemplate(o);
@@ -169,19 +175,29 @@ function mail(heading: string, rows: [string, string][], button: { href: string;
     ${button ? `<p style="margin-top:16px"><a href="${esc(button.href)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">${esc(button.label)}</a></p>` : ""}
     ${footer ? `<p style="color:#64748b;font-size:13px">${esc(footer)}</p>` : ""}</div>`;
 }
-async function send(deps: FlowDeps, to: (string | null | undefined)[], subject: string, html: string, attachments?: OfferEmailAttachment[]): Promise<number> {
+async function send(client: SupabaseClient, orgId: string, deps: FlowDeps, event: string, values: PlaceholderValues, to: (string | null | undefined)[], subject: string, html: string, attachments?: OfferEmailAttachment[]): Promise<number> {
+  if (!to.some(email => email?.trim())) return 0;
+  let rendered: ReturnType<typeof workflowEmail>;
+  try {
+    const { outreach } = await loadRecruitmentConfig(client, orgId);
+    if (!channelEnabled(outreach, event, "email")) return 0;
+    rendered = workflowEmail(outreach, event, subject, html, { url: `${deps.appUrl}/${orgId}/recruitment`, label: 'Open recruitment' }, values);
+  } catch (error) {
+    console.error('[candidates] could not prepare the hiring email', error);
+    return 0;
+  }
   let sent = 0;
   for (const email of [...new Set(to.map((e) => (e ?? "").trim().toLowerCase()).filter(Boolean))]) {
-    try { await deps.sendEmail(email, subject, html, attachments); sent += 1; } catch (error) { console.error("[candidates] hiring email failed", error); }
+    try { await deps.sendEmail(email, rendered.subject, rendered.html, attachments); sent += 1; } catch (error) { console.error("[candidates] hiring email failed", error); }
   }
   return sent;
 }
-async function emailsOf(client: SupabaseClient, ids: (string | null | undefined)[]): Promise<Map<string, { name: string | null; email: string | null }>> {
+async function emailsOf(client: SupabaseClient, ids: (string | null | undefined)[]): Promise<Map<string, { name: string | null; phone: string | null; email: string | null }>> {
   const wanted = [...new Set(ids.filter((id): id is string => Boolean(id)))];
-  const out = new Map<string, { name: string | null; email: string | null }>();
+  const out = new Map<string, { name: string | null; phone: string | null; email: string | null }>();
   if (!wanted.length) return out;
-  const { data } = await client.from("users").select("id, full_name, email").in("id", wanted);
-  for (const u of (data ?? []) as { id: string; full_name: string | null; email: string | null }[]) out.set(u.id, { name: u.full_name, email: u.email });
+  const { data } = await client.from("users").select("id, full_name, email, phone").in("id", wanted);
+  for (const u of (data ?? []) as { id: string; full_name: string | null; phone: string | null; email: string | null }[]) out.set(u.id, { name: u.full_name, email: u.email, phone: u.phone });
   return out;
 }
 const hrHeads = (c: RecruitmentConfig) => [c.hrHead.userId, c.hrHead.backupUserId].filter((id): id is string => Boolean(id));
@@ -199,7 +215,7 @@ const INTERVIEW_COLUMNS = "id, organization_id, candidate_id, application_id, po
 /** Files a booked interview (scheduleInterview) and makes a scorecard per interviewer. Before the migration: nothing, quietly. */
 export async function fileInterview(client: SupabaseClient, orgId: string, by: Actor, row: {
   id: string; candidateId: string; applicationId: string | null; positionId: string; round: string; atLocal: string; mode: string; venue: string | null;
-  interviewers: { id: string; name: string }[]; joinPath: string | null;
+  interviewers: { id: string; name: string; guest?: boolean }[]; joinPath: string | null;
   /** Owner 2026-11-24 (migration 20261124000003): the interview page's key; left out before the migration. */
   publicToken?: string | null;
 }): Promise<Map<string, string>> {
@@ -216,7 +232,8 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
     return cards;
   }
   for (const p of row.interviewers) {
-    const { data, error: cardError } = await client.from(CARDS).insert({ organization_id: orgId, interview_id: row.id, panel_user_id: p.id, panel_name: p.name }).select("id").single();
+    const { data, error: cardError } = await client.from(CARDS).insert({ organization_id: orgId, interview_id: row.id,
+      ...(p.guest ? { panel_profile_id: p.id } : { panel_user_id: p.id }), panel_name: p.name }).select("id").single();
     if (cardError) console.error("[candidates] hiring: a scorecard was not made", cardError);
     else cards.set(p.id, (data as { id: string }).id);
   }
@@ -227,10 +244,12 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
 export interface ScorecardPayload { scorecardId: string; interviewId: string; candidate: string; role: string | null; round: string | null; when: string; panelName: string | null; designation: string | null }
 
 /** The scorecard links for an interview's interviewers, for their invite (one per person; userId -> link). */
-export async function scorecardLinks(client: SupabaseClient, orgId: string, deps: FlowDeps, interviewId: string, cards: Map<string, string>, context: Omit<ScorecardPayload, "scorecardId" | "interviewId" | "panelName">, names: Map<string, string>, at: Date): Promise<Map<string, string>> {
+export async function scorecardLinks(client: SupabaseClient, orgId: string, deps: FlowDeps, interviewId: string, cards: Map<string, string>, context: Omit<ScorecardPayload, "scorecardId" | "interviewId" | "panelName">, names: Map<string, string>, at: Date, guests: string[] = []): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (const [userId, cardId] of cards) {
-    const link = await deps.scorecardLink(orgId, { id: cardId, userId, interviewId, expiresAt: new Date(at.getTime() + 7 * DAY) }, { scorecardId: cardId, interviewId, panelName: names.get(userId) ?? null, ...context });
+    const expiresAt = new Date(at.getTime() + 7 * DAY);
+    const link = guests.includes(userId) ? await guestScorecardLink(client, deps.appUrl, cardId, expiresAt)
+      : await deps.scorecardLink(orgId, { id: cardId, userId, interviewId, expiresAt }, { scorecardId: cardId, interviewId, panelName: names.get(userId) ?? null, ...context });
     if (link) out.set(userId, link);
   }
   return out;
@@ -250,6 +269,14 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
     row.position_id ? client.from("candidate_positions").select("title, designation, department").eq("organization_id", orgId).eq("id", row.position_id).maybeSingle() : Promise.resolve({ data: null }),
   ]);
   const people = await emailsOf(client, [...row.interviewer_ids, row.created_by]);
+  const incomplete = row.interviewer_ids.filter(id => !people.get(id)?.phone || !people.get(id)?.email || !people.get(id)?.name?.trim());
+  if (incomplete.length) {
+    try {
+      for (const p of await directoryInterviewers(client, orgId, incomplete)) people.set(p.id, p);
+    } catch (error) {
+      if (!['42P01','PGRST205'].includes((error as {code?:string}).code ?? '')) throw error;
+    }
+  }
   return {
     // A blacklisted person gets nothing (spec: "do not contact" receives no messages): no email address, so reminders,
     // reschedules and cancellations go to the panel only.
@@ -258,17 +285,38 @@ async function interviewContext(client: SupabaseClient, orgId: string, row: Inte
       email: await canContactCandidate(client, orgId, row.candidate_id) ? ((person as { email?: string | null } | null)?.email ?? null) : null,
     },
     role: positionDesignation(pos),
-    panel: row.interviewer_ids.map((id) => people.get(id)).filter(Boolean) as { name: string | null; email: string | null }[],
+    panel: row.interviewer_ids.flatMap(id => people.get(id) ?? []),
     booker: row.created_by ? people.get(row.created_by) ?? null : null,
   };
 }
 
+async function panelWhatsApp(client: SupabaseClient, orgId: string, deps: FlowDeps, ctx: Awaited<ReturnType<typeof interviewContext>>,
+  event: 'panel_cancelled' | 'panel_rescheduled' | 'panel_reminder', at: string, detail: string) {
+  if (!deps.sendWhatsApp || !channelEnabled((await loadRecruitmentConfig(client, orgId)).outreach, event, 'whatsapp')) return 0;
+  const action = { panel_cancelled: 'Cancelled', panel_rescheduled: 'Rescheduled', panel_reminder: 'Reminder' }[event];
+  let count = 0;
+  for (const person of ctx.panel) {
+    const phone = parsePhone(person.phone ?? '').key;
+    if (!phone) continue;
+    try {
+      const result = await deps.sendWhatsApp({ phone: '91' + phone, userName: person.name ?? undefined,
+        campaignName: process.env.AISENSY_STAFF_INTERVIEW_UPDATE_CAMPAIGN || 'hr_staff_interview_update_v1',
+        templateParams: [person.name?.trim() || 'Interviewer', action, ctx.candidate.name, ctx.role ?? 'Interview', at, detail || 'See interview details'].map(s => s.replace(/\s+/g, ' ')) });
+      if (result.success) count++;
+      else console.error('[recruitment] Panel WhatsApp refused', event);
+    } catch { console.error('[recruitment] Panel WhatsApp delivery unknown', event); }
+  }
+  return count;
+}
+
 const StatusInput = z.object({ status: z.enum(["done", "no_show", "cancelled"]), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional(),
-  scorecardChannel: z.enum(["email", "whatsapp"]).default("email") });
+  scorecardChannel: z.enum(["email", "whatsapp"]).default("email"),
+  scorecardChannels: z.array(z.enum(["email", "whatsapp"])).max(2).optional() });
 
 async function scorecardWhatsAppDelivery(client: SupabaseClient, orgId: string, deps: FlowDeps) {
   const { outreach } = await loadRecruitmentConfig(client, orgId);
   const template = outreach.templates.filter(isScorecardWhatsAppTemplate).find(t => t.id === outreach.interview.scorecardTemplateId);
+  if (!channelEnabled(outreach, 'scorecard_request','whatsapp')) throw new CandidateActionError(409, 'Scorecard WhatsApp notifications are disabled in HR Configs.');
   if (!template || !deps.sendWhatsApp) throw new CandidateActionError(409, "Set up the scorecard WhatsApp template in Outreach, or choose Email.");
   return { template, companyName: outreach.companyName, send: deps.sendWhatsApp };
 }
@@ -280,10 +328,11 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
   const parsed = StatusInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, "Pick done, no-show or cancelled.");
   const row = await loadInterview(client, orgId, id);
-  const { status, scorecardChannel } = parsed.data;
+  const { status } = parsed.data;
+  const channels = [...new Set(parsed.data.scorecardChannels ?? [parsed.data.scorecardChannel])];
   if (row.status === status) return { status, told: 0 };
   if (row.status !== "scheduled") throw new CandidateActionError(409, "This interview is already closed. Refresh to see its status.");
-  const whatsapp = status === "done" && scorecardChannel === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
+  const whatsapp = status === "done" && channels.length === 1 && channels[0] === "whatsapp" ? await scorecardWhatsAppDelivery(client, orgId, deps) : undefined;
   const reason = parsed.data.reason || null;
   const now = (deps.now?.() ?? new Date()).toISOString();
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id, status, status_reason: reason, status_at: now, status_by_name: by.name, updated_at: now })
@@ -301,7 +350,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
       console.error("[candidates] completed interview scorecards could not be loaded", { code: cardsError.code });
       return { status, told: 0, scorecardWarning: "Scorecards could not be loaded for delivery. Reopen the interview to send them manually." };
     }
-    const delivered = await Promise.allSettled((cards ?? []).map(card => shareScorecard(client, orgId, card.id, scorecardChannel, deps, whatsapp)));
+    const delivered = await Promise.allSettled((cards ?? []).flatMap(card => channels.map(channel => shareScorecard(client, orgId, card.id, channel, deps, whatsapp))));
     const told = delivered.filter(delivery => delivery.status === "fulfilled").length;
     const failed = delivered.length - told;
     return { status, told, ...(failed ? { scorecardWarning: `${failed} scorecard message${failed === 1 ? "" : "s"} could not be sent. Use the resend buttons next to the pending scorecards.` } : {}) };
@@ -311,8 +360,9 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
     const ctx = await interviewContext(client, orgId, row);
     const when = istText(new Date(row.at));
     const html = mail(`The ${row.round ?? ""} interview for ${ctx.role ?? "the role"} on ${when} is cancelled`.replace(/\s+/g, " "), [["Candidate", ctx.candidate.name], ...(reason ? [["Reason", reason] as [string, string]] : [])], null, "The recruiter will be in touch about a new time.");
-    const candidateTold=await candidateFlowMessage(client,orgId,deps,'interview_cancelled',row.candidate_id,{round:row.round,role:ctx.role},[interviewCalendar(row.id,row.at,`Interview: ${ctx.role??''}`,row.venue??'',true)]);
-    told = candidateTold + await send(deps, ctx.panel.map(p=>p.email), `Interview cancelled · ${ctx.role ?? ""} · ${when}`, html,[interviewCalendar(row.id,row.at,`Interview: ${ctx.role??''}`,row.venue??'',true)]);
+    const cancelPage = await pageToken(client, row.id);
+    const candidateTold=await candidateFlowMessage(client,orgId,deps,'interview_cancelled',row.candidate_id,{round:row.round,role:ctx.role,interview_time:when,interview_page:cancelPage ? `${deps.appUrl}/interview/${cancelPage}` : null, recruiter_contact:ctx.booker?.email},[interviewCalendar(row.id,row.at,`Interview: ${ctx.role??''}`,row.venue??'',true)]);
+    told = candidateTold + await panelWhatsApp(client, orgId, deps, ctx, 'panel_cancelled', when, reason ?? 'Interview cancelled') + await send(client, orgId, deps, 'panel_cancelled', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, ctx.panel.map(p=>p.email), `Interview cancelled · ${ctx.role ?? ""} · ${when}`, html,[interviewCalendar(row.id,row.at,`Interview: ${ctx.role??''}`,row.venue??'',true)]);
   }
   return { status, told };
 }
@@ -320,7 +370,7 @@ export async function setInterviewStatus(client: SupabaseClient, orgId: string, 
 const RescheduleInput = z.object({ at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Pick the new date and time."), reason: z.string().trim().max(500).optional(), notify: z.boolean().optional() });
 
 /** Moves an interview to a new time: the reminders start again, and the candidate and the panel are told (T07). */
-export async function rescheduleInterview(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ at: string; told: number }> {
+export async function rescheduleInterview(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps: FlowDeps): Promise<{ at: string; told: number; warning?: string }> {
   const parsed = RescheduleInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Pick the new date and time.");
   const row = await loadInterview(client, orgId, id);
@@ -331,9 +381,9 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
   const original = await client.from("candidate_actions").select("meta").eq("organization_id", orgId)
     .contains("meta", { kind: "interview", interviewId: id }).limit(1).maybeSingle();
   if (original.error) throw original.error;
-  await requireInterviewSlot(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
+  const warning = await interviewSlotWarning(client, orgId, row.interviewer_ids, row.candidate_id, when, { interviewId: id, meetingId: original.data?.meta?.meetingId ?? null });
   const { data, error } = await client.from(INTERVIEWS).update({ updated_by: by.id,
-    at: when.toISOString(), at_local: parsed.data.at, status: "scheduled", status_reason: null, reminded_24_at: null, reminded_2_at: null, nudged_at: null, escalated_at: null, updated_at: now.toISOString(),
+    at: when.toISOString(), at_local: parsed.data.at, wa_reminded_at: null, rsvp: null, status: "scheduled", status_reason: null, reminded_24_at: null, reminded_2_at: null, nudged_at: null, escalated_at: null, updated_at: now.toISOString(),
   }).eq("organization_id", orgId).eq("id", row.id).eq("at", row.at).eq("status", row.status)
     .eq("interviewer_ids", `{${row.interviewer_ids.join(",")}}`).select("id").maybeSingle();
   if (error) fail("move the interview", error);
@@ -350,9 +400,9 @@ export async function rescheduleInterview(client: SupabaseClient, orgId: string,
       [["Candidate", ctx.candidate.name], ["Was", istText(new Date(row.at))], ["Now", istText(when)], ...(row.mode === "online" ? [] : [["Where", row.venue ?? "Our office"] as [string, string]]), ...(parsed.data.reason ? [["Why", parsed.data.reason] as [string, string]] : [])],
       link ? { href: link, label: "Join the video call" } : null, null);
     const candidateTold=await candidateFlowMessage(client,orgId,deps,'interview_rescheduled',row.candidate_id,{round:row.round,role:ctx.role,interview_time:istText(when),interview_page:(await pageToken(client,row.id))?`${deps.appUrl}/interview/${await pageToken(client,row.id)}`:link??deps.appUrl},[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
-    told = candidateTold + await send(deps, ctx.panel.map(p=>p.email), `Interview moved · ${ctx.role ?? ""} · ${istText(when)}`, html,[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
+    told = candidateTold + await panelWhatsApp(client, orgId, deps, ctx, 'panel_rescheduled', istText(when), [row.venue || link, parsed.data.reason].filter(Boolean).join(' · ')) + await send(client, orgId, deps, 'panel_rescheduled', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, ctx.panel.map(p=>p.email), `Interview moved · ${ctx.role ?? ""} · ${istText(when)}`, html,[interviewCalendar(row.id,when.toISOString(),`Interview: ${ctx.role??''}`,row.venue??link??'')]);
   }
-  return { at: parsed.data.at, told };
+  return { at: parsed.data.at, told, ...(warning ? { warning } : {}) };
 }
 
 /** Each interview's status and scorecards, for the Interviews tab (HR sees every scorecard). */
@@ -362,7 +412,7 @@ export async function interviewExtras(client: SupabaseClient, orgId: string, ids
   const read = (columns: string) => client.from(INTERVIEWS).select(columns).eq("organization_id", orgId).in("id", ids);
   const [first, cards] = await Promise.all([
     read("id, status, status_reason, interviewer_ids, rsvp, rsvp_note"),
-    client.from(CARDS).select("id, interview_id, panel_user_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("organization_id", orgId).in("interview_id", ids),
+    client.from(CARDS).select("*").eq("organization_id", orgId).in("interview_id", ids),
   ]);
   // Before migration 20261124000003 there is no RSVP: read without it.
   const rows = first.error && /rsvp/.test(first.error.message ?? "") ? await read("id, status, status_reason, interviewer_ids") : first;
@@ -373,7 +423,7 @@ export async function interviewExtras(client: SupabaseClient, orgId: string, ids
   const panelNames = new Map<string, string>();
   for (const c of cards.error ? [] : cards.data ?? []) {
     out.get(c.interview_id)?.scorecards.push(toScorecard(c));
-    if (c.panel_name) panelNames.set(`${c.interview_id}:${c.panel_user_id}`, c.panel_name);
+    if (c.panel_name) panelNames.set(`${c.interview_id}:${c.panel_user_id ?? c.panel_profile_id}`, c.panel_name);
   }
   for (const [id, entry] of out) {
     const names = entry.interviewerIds.map(person => panelNames.get(`${id}:${person}`));
@@ -387,6 +437,7 @@ export async function interviewExtras(client: SupabaseClient, orgId: string, ids
 const toScorecard = (c: Record<string, unknown>): Scorecard => ({
   id: c.id as string, interviewId: c.interview_id as string, panelName: (c.panel_name as string | null) ?? null, ratings: (c.ratings as Record<string, number>) ?? {},
   overall: num(c.overall), recommendation: (c.recommendation as Scorecard["recommendation"]) ?? null, comments: (c.comments as string | null) ?? null, submittedAt: iso(c.submitted_at),
+  requestedAt: iso(c.requested_at),
 });
 
 export async function listScorecardInterviews(client: SupabaseClient, orgId: string, candidateId: string): Promise<ScorecardInterview[]> {
@@ -419,21 +470,42 @@ export async function listScorecardInterviews(client: SupabaseClient, orgId: str
     round: row.round, at: row.at_local, status: row.status, scorecards: cardsByInterview.get(row.id) ?? [] }));
 }
 
-export async function getScorecard(client: SupabaseClient, id: string): Promise<Scorecard & { organizationId: string; panelUserId: string | null }> {
-  const { data, error } = await client.from(CARDS).select("id, organization_id, interview_id, panel_user_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("id", id).maybeSingle();
+export async function getScorecard(client: SupabaseClient, id: string): Promise<Scorecard & { organizationId: string; panelUserId: string | null; panelProfileId: string | null }> {
+  const { data, error } = await client.from(CARDS).select("*").eq("id", id).maybeSingle();
   if (error) fail("load the scorecard", error);
   if (!data) throw new CandidateActionError(404, "That scorecard is no longer there.");
   const d = data as { organization_id: string; panel_user_id: string | null };
-  return { ...toScorecard(data as Record<string, unknown>), organizationId: d.organization_id, panelUserId: d.panel_user_id };
+  return { ...toScorecard(data as Record<string, unknown>), organizationId: d.organization_id, panelUserId: d.panel_user_id, panelProfileId: data.panel_profile_id ?? null };
+}
+
+const guestHash = (raw: string) => createHash("sha256").update(raw).digest("hex");
+
+async function guestScorecardLink(client: SupabaseClient, base: string, cardId: string, expiresAt: Date) {
+  if (!base) return null;
+  const raw = "guest." + randomBytes(32).toString("base64url");
+  const { error } = await client.from("recruitment_guest_scorecard_links").insert({ token_hash: guestHash(raw), scorecard_id: cardId, expires_at: expiresAt.toISOString() });
+  if (error) fail("create the guest scorecard link", error);
+  return `${base}/api/candidates/scorecards/${raw}`;
+}
+
+export async function guestScorecardContext(client: SupabaseClient, raw: string) {
+  if (!/^guest\.[A-Za-z0-9_-]{43}$/.test(raw)) return null;
+  const { data, error } = await client.from("recruitment_open_guest_scorecards").select("organization_id,scorecard_id,panel_profile_id")
+    .eq("token_hash", guestHash(raw)).maybeSingle();
+  if (error || !data) return null;
+  const context = await scorecardContext(client, { organizationId: data.organization_id, entityId: data.scorecard_id, profileId: data.panel_profile_id });
+  return context ? { context, cardId: data.scorecard_id as string } : null;
 }
 
 /** Context for the recipient of a valid, unused scorecard link. */
-export async function scorecardContext(client: SupabaseClient, token: { entityId: string; organizationId: string; userId: string }) {
-  const { entityId, organizationId: orgId, userId } = token;
+export async function scorecardContext(client: SupabaseClient, token: { entityId: string; organizationId: string } & ({userId: string} | {profileId: string})) {
+  const { entityId, organizationId: orgId } = token;
   const card = await getScorecard(client, entityId);
-  if (card.organizationId !== orgId || card.panelUserId !== userId || card.submittedAt) return null;
+  const assignedId = "profileId" in token ? token.profileId : token.userId;
+  if (!assignedId || card.organizationId !== orgId || card.submittedAt ||
+    ("profileId" in token ? card.panelProfileId : card.panelUserId) !== assignedId) return null;
   const interview = await loadInterview(client, orgId, card.interviewId);
-  if (!interview.interviewer_ids.includes(userId) || interview.status === "cancelled" || interview.status === "no_show") return null;
+  if (!interview.interviewer_ids.includes(assignedId) || interview.status === "cancelled" || interview.status === "no_show") return null;
   if (!canUseCandidate(await candidateConsent(client, orgId, interview.candidate_id))) return null;
   const { data: candidate, error } = await client.from("candidates").select("full_name")
     .eq("organization_id", orgId).eq("id", interview.candidate_id).is("removed_at", null).maybeSingle();
@@ -441,7 +513,10 @@ export async function scorecardContext(client: SupabaseClient, token: { entityId
   if (!candidate) return null;
   const position = interview.position_id ? await client.from("candidate_positions").select("title, designation, department").eq("organization_id", orgId)
     .eq("id", interview.position_id).is("deleted_at", null).maybeSingle() : null;
+  const {interviewFeedback}=await import('./interview-feedback');
+  const {notes}=await interviewFeedback(client,orgId,interview.candidate_id,card.interviewId,false);
   return {
+    notes, positionId:interview.position_id, interviewId:card.interviewId, candidateId:interview.candidate_id, orgId, reviewer:{userId:card.panelUserId,profileId:card.panelProfileId},
     candidate: candidate.full_name as string, role: positionDesignation(position?.data),
     round: interview.round, when: istText(new Date(interview.at)), panelName: card.panelName,
   };
@@ -455,22 +530,25 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
   if (card.submittedAt) throw new CandidateActionError(409, "This scorecard was already submitted.");
   const row = await loadInterview(client, orgId, card.interviewId);
   if (row.status === "cancelled" || row.status === "no_show") throw new CandidateActionError(409, "This interview did not take place.");
-  if (!card.panelUserId || !row.interviewer_ids.includes(card.panelUserId)) throw new CandidateActionError(409, "This interviewer is no longer assigned.");
+  const panelId = card.panelUserId ?? card.panelProfileId;
+  if (!panelId || !row.interviewer_ids.includes(panelId)) throw new CandidateActionError(409, "This interviewer is no longer assigned.");
+  const guest = card.panelProfileId ? (await directoryInterviewers(client, orgId, [panelId])).find(p => p.guest) : null;
+  if (card.panelProfileId && !guest) throw new CandidateActionError(409, "This employee's directory access changed. Refresh the interview.");
   if (action === "whatsapp" && row.status !== "done") throw new CandidateActionError(409, "Mark the interview Done before resending the scorecard by WhatsApp.");
   const whatsapp = action === "whatsapp" ? (whatsappDelivery ?? await scorecardWhatsAppDelivery(client, orgId, deps)) : null;
   let phone: string | null = null;
   if (whatsapp) {
-    const { data: person, error } = await client.from("users").select("phone").eq("id", card.panelUserId).maybeSingle();
+    const { data: person, error } = guest ? {data: guest, error: null} : await client.from("users").select("phone").eq("id", panelId).maybeSingle();
     if (error) fail("load the interviewer’s phone number", error);
     phone = parsePhone(person?.phone).key;
     if (!phone) throw new CandidateActionError(409, "This interviewer has no valid mobile number. Use Resend by email or Copy scorecard link.");
   }
-  const email = action === "email" ? (await emailsOf(client, [card.panelUserId])).get(card.panelUserId)?.email : null;
+  const email = action === "email" ? (guest ? guest.email : (await emailsOf(client, [panelId])).get(panelId)?.email) : null;
   if (action === "email" && !email) throw new CandidateActionError(409, "This interviewer has no email address. Use Copy link instead.");
   const ctx = await interviewContext(client, orgId, row);
   const when = istText(new Date(row.at));
   const expiresAt = new Date(Math.max(new Date(row.at).getTime(), (deps.now?.() ?? new Date()).getTime()) + 7 * DAY);
-  const link = await deps.scorecardLink(orgId, { id, userId: card.panelUserId, interviewId: row.id, expiresAt }, {
+  const link = guest ? await guestScorecardLink(client, deps.appUrl, id, expiresAt) : await deps.scorecardLink(orgId, { id, userId: panelId, interviewId: row.id, expiresAt }, {
     scorecardId: id, interviewId: row.id, candidate: ctx.candidate.name, role: ctx.role, round: row.round, when, panelName: card.panelName, designation: null,
   });
   if (!link) throw new CandidateActionError(503, "Could not create the scorecard link. Please try again.");
@@ -480,13 +558,22 @@ export async function shareScorecard(client: SupabaseClient, orgId: string, id: 
     if (gaps.length) throw new CandidateActionError(409, "The scorecard is missing details required by the WhatsApp template. Use Resend by email or Copy scorecard link.");
     const result = await whatsapp.send({ phone: `91${phone}`, campaignName: whatsapp.template.campaign, templateParams: params, userName: card.panelName ?? undefined });
     if (!result.success) throw new CandidateActionError(502, "Could not send the scorecard by WhatsApp. Retry or copy the link.");
+    await markScorecardRequested(client, id, deps);
     return { sentByWhatsApp: true };
   }
   if (!email) return { url: link };
-  const sent = await send(deps, [email], `Interview scorecard: ${ctx.candidate.name} · ${row.round ?? "Interview"} · ${when}`,
-    mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Feedback is optional. This link is personal to you."));
+  const sent = await send(client, orgId, deps, 'scorecard_request', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [email], `Interview scorecard: ${ctx.candidate.name} · ${row.round ?? "Interview"} · ${when}`,
+    mail(`Your interview feedback for ${ctx.candidate.name}`, [["Role", ctx.role ?? "—"], ["Interview", when]], { href: link, label: "Open your scorecard" }, "Submit your feedback so HR can move the candidate forward. This link is personal to you."));
   if (!sent) throw new CandidateActionError(502, "Could not send the scorecard email. Retry or copy the link.");
+  await markScorecardRequested(client, id, deps);
   return { email };
+}
+
+/** Owner 2026-12-09: a scorecard becomes mandatory once HR sends its request (email or WhatsApp); the invite link and a
+ * copied link do not count. Migration 20261209000001 adds the column; before it, sending still works. */
+async function markScorecardRequested(client: SupabaseClient, id: string, deps: FlowDeps) {
+  const { error } = await client.from(CARDS).update({ requested_at: (deps.now?.() ?? new Date()).toISOString() }).eq("id", id);
+  if (error && error.code !== "42703" && error.code !== "PGRST204") console.error("[candidates] scorecard request time not saved", { code: error.code });
 }
 
 /** A dashboard shortcut to the same assigned-reviewer form; no notification or submission happens here. */
@@ -508,7 +595,7 @@ const ScoreInput = z.object({
 });
 
 /** One interviewer's scorecard, once. Comments are required to reject. Returns the others' submitted cards (now visible). */
-export async function submitScorecard(client: SupabaseClient, id: string, body: unknown, now = new Date()): Promise<{ card: Scorecard; others: Scorecard[] }> {
+export async function submitScorecard(client: SupabaseClient, id: string, body: unknown, now = new Date(), guestToken?: string): Promise<{ card: Scorecard; others: Scorecard[] }> {
   const parsed = ScoreInput.safeParse(body ?? {});
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Fill in the ratings.");
   const s = parsed.data;
@@ -517,18 +604,21 @@ export async function submitScorecard(client: SupabaseClient, id: string, body: 
   if (s.recommendation === "reject" && !s.comments) throw new CandidateActionError(400, "Comments are required to reject.");
   const card = await getScorecard(client, id);
   if (card.submittedAt) throw new CandidateActionError(409, "This scorecard was already submitted.");
-  const { data: saved, error } = await client.from(CARDS).update({ ratings: s.ratings, overall: s.overall, recommendation: s.recommendation, comments: s.comments || null, submitted_at: now.toISOString() }).eq("id", id).is("submitted_at", null).select("id").maybeSingle();
+  if (card.panelProfileId && !guestToken) throw new CandidateActionError(403, "Open the link issued for this scorecard.");
+  const { data: saved, error } = guestToken
+    ? await client.rpc("recruitment_submit_guest_scorecard", { p_hash: guestHash(guestToken), p_card: id, p_values: s })
+    : await client.from(CARDS).update({ ratings: s.ratings, overall: s.overall, recommendation: s.recommendation, comments: s.comments || null, submitted_at: now.toISOString() }).eq("id", id).is("submitted_at", null).select("id").maybeSingle();
   if (error) fail("save the scorecard", error);
   if (!saved) throw new CandidateActionError(409, "This scorecard was already submitted.");
   const { data: row } = await client.from(INTERVIEWS).select("candidate_id, application_id, position_id, round").eq("id", card.interviewId).maybeSingle();
-  if (row && card.panelUserId) {
+  if (row && (card.panelUserId || guestToken)) {
     const r = row as { candidate_id: string; application_id: string | null; position_id: string | null; round: string | null };
-    await recordAction(client, card.organizationId, { id: card.panelUserId, name: card.panelName }, {
+    await recordAction(client, card.organizationId, systemActor(guestToken ? "Guest scorecard link" : card.panelName ?? "Interviewer", card.panelUserId), {
       candidateId: r.candidate_id, applicationId: r.application_id, positionId: r.position_id, action: "remark",
       toValue: `Scorecard ${r.round ?? ""}: ${s.overall}/5, ${s.recommendation}`.replace(/\s+:/, ":"), remark: s.comments || null, meta: { kind: "scorecard", interviewId: card.interviewId, scorecardId: id, round: r.round, rating: s.overall, recommendation: s.recommendation },
     }).catch((e) => console.error("[candidates] scorecard history not written", e));
   }
-  const { data: others } = await client.from(CARDS).select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("interview_id", card.interviewId).neq("id", id).not("submitted_at", "is", null);
+  const { data: others } = guestToken ? { data: [] } : await client.from(CARDS).select("id, interview_id, panel_name, ratings, overall, recommendation, comments, submitted_at").eq("interview_id", card.interviewId).neq("id", id).not("submitted_at", "is", null);
   return { card: { ...card, ...toScorecard({ ...s, id, interview_id: card.interviewId, panel_name: card.panelName, submitted_at: now.toISOString() }) }, others: ((others ?? []) as Record<string, unknown>[]).map(toScorecard) };
 }
 
@@ -551,39 +641,57 @@ export async function runInterviewJobs(client: SupabaseClient, orgId: string, de
       await remind(client, orgId, deps, row, "tomorrow"); await stamp("reminded_24_at"); reminders += 1;
     } else if (until < -config.outreach.requisitionTiming.interviewMarkHours*HOUR && !row.nudged_at) {
       const ctx = await interviewContext(client, orgId, row);
-      await send(deps, [ctx.booker?.email], `Mark the interview: ${ctx.candidate.name} · ${row.round ?? ""}`, mail(`Did the interview with ${ctx.candidate.name} happen?`, [["Round", row.round ?? "—"], ["Was at", istText(new Date(at))], ["Role", ctx.role ?? "—"]], { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment" }, "Open the candidate's Interviews tab and mark it done, no-show or cancelled."));
+      await send(client, orgId, deps, 'interview_outcome', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [ctx.booker?.email], `Interview outcome requested for ${ctx.candidate.name} · ${row.round ?? ""}`, mail(`Did the interview with ${ctx.candidate.name} happen?`, [["Round", row.round ?? "—"], ["Was at", istText(new Date(at))], ["Role", ctx.role ?? "—"]], { href: `${deps.appUrl}/${orgId}/recruitment?view=interviews`, label: "Open interviews" }, "Open the candidate's Interviews tab and mark it done, no-show or cancelled."));
       await stamp("nudged_at"); nudges += 1;
     } else if (workingHoursBetween(new Date(at), now, config.outreach.holidays) >= config.outreach.requisitionTiming.interviewMarkEscalationHours && !row.escalated_at) {
       const ctx = await interviewContext(client, orgId, row);
       const heads = await emailsOf(client, hrHeads(config));
-      await send(deps, [...heads.values()].map((p) => p.email), `Not marked for a day: interview with ${ctx.candidate.name}`, mail(`The ${row.round ?? ""} interview with ${ctx.candidate.name} is still not marked done, no-show or cancelled.`, [["Was at", istText(new Date(at))], ["Booked by", ctx.booker?.name ?? "—"], ["Role", ctx.role ?? "—"]], null, null));
+      await send(client, orgId, deps, 'interview_escalation', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [...heads.values()].map((p) => p.email), `Interview outcome overdue for ${ctx.candidate.name}`, mail(`The ${row.round ?? ""} interview with ${ctx.candidate.name} is still not marked done, no-show or cancelled.`, [["Was at", istText(new Date(at))], ["Booked by", ctx.booker?.name ?? "—"], ["Role", ctx.role ?? "—"]], null, null));
       await stamp("escalated_at"); nudges += 1;
     }
   }
   reminders += await whatsappReminders(client, orgId, deps, (data ?? []) as unknown as InterviewRow[], now);
   // Scorecard chasers: past interviews with cards still empty: 24 h, 48 h, then the HR Head at 72 h.
-  const { data: cards } = await client.from(CARDS).select("id, interview_id, panel_user_id, panel_name, chased_24_at, chased_48_at, escalated_at").eq("organization_id", orgId).is("submitted_at", null);
-  const pending = (cards ?? []) as { id: string; interview_id: string; panel_user_id: string | null; panel_name: string | null; chased_24_at: string | null; chased_48_at: string | null; escalated_at: string | null }[];
+  // Owner 2026-12-09: only scorecards HR sent are chased or escalated. Before migration 20261209000001 every open card is.
+  const cardColumns = "id, interview_id, panel_user_id, panel_profile_id, panel_name, chased_24_at, chased_48_at, escalated_at";
+  const sentCards = await client.from(CARDS).select(cardColumns).eq("organization_id", orgId).is("submitted_at", null).not("requested_at", "is", null);
+  const { data: cards } = sentCards.error && (sentCards.error.code === "42703" || sentCards.error.code === "PGRST204")
+    ? await client.from(CARDS).select(cardColumns).eq("organization_id", orgId).is("submitted_at", null) : sentCards;
+  const pending = cards ?? [];
   if (pending.length) {
     const { data: ivs } = await client.from(INTERVIEWS).select(INTERVIEW_COLUMNS).in("id", [...new Set(pending.map((c) => c.interview_id))]).neq("status", "cancelled").neq("status", "no_show");
     const byId = new Map(((ivs ?? []) as unknown as InterviewRow[]).map((r) => [r.id, r]));
     for (const card of pending) {
       const row = byId.get(card.interview_id);
-      if (!row) continue;
+      if (!row || !row.interviewer_ids.includes(card.panel_user_id ?? card.panel_profile_id)) continue;
       const since = workingHoursBetween(new Date(row.at), now, config.outreach.holidays);
       const deadline = config.outreach.deadlines.feedback * 24;
       const step = since >= config.outreach.requisitionTiming.scorecardEscalationHours ? "escalated_at" : since >= deadline ? "chased_48_at" : since >= config.outreach.requisitionTiming.scorecardFirstReminderHours ? "chased_24_at" : null;
       if (!step || card[step]) continue;
       const ctx = await interviewContext(client, orgId, row);
       if (step === "escalated_at") {
-        const membership=await client.from("employee_profiles").select("department").eq("user_id",card.panel_user_id).maybeSingle();
+        const membership=await client.from("employee_profiles").select("department")
+          .eq(card.panel_profile_id ? "id" : "user_id", card.panel_profile_id ?? card.panel_user_id).maybeSingle();
         const head=membership.data?.department ? headOfDepartment(config,membership.data.department) : null;
         const heads = await emailsOf(client, head?[head]:hrHeads(config));
-        await send(deps, [...heads.values()].map((p) => p.email), `Scorecard overdue: ${card.panel_name ?? "an interviewer"} · ${ctx.candidate.name}`, mail(`${card.panel_name ?? "An interviewer"} has not filled the scorecard for ${ctx.candidate.name} (${row.round ?? "interview"}, ${istText(new Date(row.at))}).`, [], null, null));
+        await send(client, orgId, deps, 'scorecard_overdue', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [...heads.values()].map((p) => p.email), `Scorecard overdue: ${card.panel_name ?? "an interviewer"} · ${ctx.candidate.name}`, mail(`${card.panel_name ?? "An interviewer"} has not filled the scorecard for ${ctx.candidate.name} (${row.round ?? "interview"}, ${istText(new Date(row.at))}).`, [], null, null));
+      } else if (card.panel_profile_id) {
+        const [guest] = await directoryInterviewers(client, orgId, [card.panel_profile_id]);
+        if (!guest?.guest || !guest.email) continue;
+        const url = await guestScorecardLink(client, deps.appUrl, card.id, new Date(+now + 7 * DAY));
+        if (!url) continue;
+        await send(client, orgId, deps, 'scorecard_reminder', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round },
+          [guest.email], `Reminder: your scorecard for ${ctx.candidate.name}`, mail("Interview feedback requested",
+            [["Candidate",ctx.candidate.name],["Role",ctx.role ?? "—"]], {href:url,label:"Fill the scorecard"}, "Anyone with this link can submit this scorecard once."));
       } else if (card.panel_user_id) {
         const person = (await emailsOf(client, [card.panel_user_id])).get(card.panel_user_id);
         const link = await deps.scorecardLink(orgId, { id: card.id, userId: card.panel_user_id, interviewId: row.id, expiresAt: new Date(now.getTime() + 7 * DAY) }, { scorecardId: card.id, interviewId: row.id, candidate: ctx.candidate.name, role: ctx.role, round: row.round, when: istText(new Date(row.at)), panelName: card.panel_name, designation: null });
-        await send(deps, [person?.email], `Reminder: your scorecard for ${ctx.candidate.name}`, mail(`Please fill in your scorecard for ${ctx.candidate.name}`, [["Round", row.round ?? "—"], ["Interview", istText(new Date(row.at))], ["Role", ctx.role ?? "—"]], link ? { href: link, label: "Fill the scorecard" } : null, "It takes two minutes. You see the other interviewers' ratings after you submit yours."));
+        if (channelEnabled(config.outreach, 'scorecard_reminder', 'app')) {
+          await deps.notifyInApp?.([card.panel_user_id], { organizationId: orgId, title: 'Interview scorecard overdue',
+            message: `Please complete your ${row.round ?? 'interview'} scorecard for ${ctx.candidate.name}.`,
+            deepLink: link || `/${orgId}/recruitment?view=interviews` });
+        }
+        await send(client, orgId, deps, 'scorecard_reminder', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, [person?.email], `Reminder: your scorecard for ${ctx.candidate.name}`, mail(`Please fill in your scorecard for ${ctx.candidate.name}`, [["Round", row.round ?? "—"], ["Interview", istText(new Date(row.at))], ["Role", ctx.role ?? "—"]], link ? { href: link, label: "Fill the scorecard" } : null, "After submitting your scorecard, you can review the other interviewers’ feedback."));
       }
       await client.from(CARDS).update({ [step]: now.toISOString() }).eq("id", card.id);
       chasers += 1;
@@ -606,18 +714,20 @@ async function remind(client: SupabaseClient, orgId: string, deps: FlowDeps, row
   const page = token ? `${deps.appUrl}/interview/${token}` : null;
   const rows: [string, string][] = [["When", istText(new Date(row.at))], ["Round", row.round ?? "—"], ["Role", ctx.role ?? "—"], ...(row.mode === "online" ? [] : [["Where", row.venue ?? "Our office"] as [string, string]])];
   await candidateFlowMessage(client,orgId,{sendEmail:deps.sendEmail},'interview_reminder',row.candidate_id,{round:row.round,role:ctx.role,interview_time:istText(new Date(row.at)),interview_page:page??link??deps.appUrl});
-  await send(deps, ctx.panel.map((p) => p.email), `Reminder: interview with ${ctx.candidate.name} ${when}`, mail(`Interview with ${ctx.candidate.name} ${when}`, rows, link ? { href: link, label: "Join the video call" } : null, null));
+  await panelWhatsApp(client, orgId, deps, ctx, 'panel_reminder', istText(new Date(row.at)), row.venue || link || 'Online');
+  await send(client, orgId, deps, 'panel_reminder', { candidate_name: ctx.candidate.name, role: ctx.role, round: row.round }, ctx.panel.map((p) => p.email), `Reminder: interview with ${ctx.candidate.name} ${when}`, mail(`Interview with ${ctx.candidate.name} ${when}`, rows, link ? { href: link, label: "Join the video call" } : null, null));
 }
 
 /**
  * Owner 2026-11-24: the WhatsApp reminder (HR's reminder template: the guidelines and the page with Yes / No), once, in
- * the day before the interview and in working hours. Stamped before sending, so it never goes twice.
+ * the day before the interview and in working hours. Only an explicit refusal permits one retry.
  */
 async function whatsappReminders(client: SupabaseClient, orgId: string, deps: FlowDeps, rows: InterviewRow[], now: Date): Promise<number> {
   if (!deps.sendWhatsApp || !withinSendingHours(now)) return 0;
   const soon = rows.filter((r) => { const until = new Date(r.at).getTime() - now.getTime(); return until > HOUR && until <= DAY; });
   if (!soon.length) return 0;
   const settings = (await loadRecruitmentConfig(client, orgId)).outreach;
+  if (!channelEnabled(settings,'interview_reminder','whatsapp')) return 0;
   const t = settings.interview.reminderTemplateId ? settings.templates.find((x) => x.id === settings.interview.reminderTemplateId && x.channel === "whatsapp") : undefined;
   if (!t) return 0;
   const { data, error } = await client.from(INTERVIEWS).select("id, public_token, wa_reminded_at, rsvp").in("id", soon.map((r) => r.id));
@@ -632,22 +742,33 @@ async function whatsappReminders(client: SupabaseClient, orgId: string, deps: Fl
     const p = person as { full_name?: string | null; phone?: string | null; blacklisted_at?: string | null } | null;
     const phone = parsePhone(p?.phone ?? "").key;
     if (!p || p.blacklisted_at || !phone || !await canContactCandidate(client, orgId, row.candidate_id)) continue;
-    const { data: stamped } = await client.from(INTERVIEWS).update({ wa_reminded_at: now.toISOString() }).eq("id", row.id).is("wa_reminded_at", null).select("id");
-    if (!(stamped ?? []).length) continue;
     const { data: pos } = row.position_id ? await client.from("candidate_positions").select("title, designation, department, location").eq("id", row.position_id).maybeSingle() : { data: null };
     const guidelines = row.mode === "online" ? settings.interview.guidelinesOnline : settings.interview.guidelinesInPerson;
-    const { params, gaps } = whatsappParams(t, {
+    const values = {
       first_name: firstName(p.full_name ?? ""), full_name: p.full_name ?? null, round: row.round, role: positionDesignation(pos),
       location: row.mode === "online" ? null : row.venue, company: settings.companyName, company_profile: settings.companyProfileUrl || null,
       interview_time: istText(new Date(row.at)), interview_page: `${deps.appUrl}/interview/${x.public_token}`, guidelines: guidelinesLine(guidelines) || null,
-    });
-    if (gaps.length) continue;
+    };
+    const { params, gaps } = whatsappParams(t, values);
+    if (gaps.length || !t.campaign) continue;
+    const recipient = `91${phone}`;
+    const claimed = await client.rpc('recruitment_claim_interview_reminder', { p_org: orgId, p_id: row.id, p_at: row.at, p_phone: recipient,
+      p_template: t.id, p_content: fillTemplate(t.body, values).text });
+    if (claimed.error) throw claimed.error;
+    if (!claimed.data) continue;
+    let status = 'unknown', error: string | null = null;
     try {
-      const r = await deps.sendWhatsApp({ phone: `91${phone}`, campaignName: t.campaign ?? "", templateParams: params, userName: p.full_name ?? undefined });
-      if (r.success) sent += 1;
-      else console.error("[candidates] interview WhatsApp reminder refused", r.error);
-    } catch (e) {
-      console.error("[candidates] interview WhatsApp reminder failed", e);
+      const result = await deps.sendWhatsApp({ phone: recipient, campaignName: t.campaign, templateParams: params, userName: p.full_name ?? undefined });
+      status = result.success ? 'sent' : result.ambiguous ? 'unknown' : 'failed';
+      error = result.error ?? null;
+    } catch { error = 'Delivery could not be confirmed'; }
+    const saved = await client.from('recruitment_message_log').update({ status, error }).eq('organization_id', orgId).eq('id', claimed.data);
+    if (saved.error) throw saved.error;
+    if (status === 'sent') {
+      const stamp = await client.from(INTERVIEWS).update({ wa_reminded_at: now.toISOString() }).eq('id', row.id).eq('at', row.at);
+      if (stamp.error) throw stamp.error;
+      await markContacted(client, orgId, row.candidate_id);
+      sent++;
     }
   }
   return sent;
@@ -655,12 +776,13 @@ async function whatsappReminders(client: SupabaseClient, orgId: string, deps: Fl
 
 /** Organisations with interviews or offers the hourly job looks at. */
 export async function organisationsWithFlow(client: SupabaseClient, now = new Date()): Promise<string[]> {
-  const [ivs, offers, cards] = await Promise.all([
+  const [ivs, offers, cards, notices] = await Promise.all([
     allRows<{ organization_id: string }>((from, to) => client.from(INTERVIEWS).select("organization_id").eq("status", "scheduled").lte("at", new Date(now.getTime() + DAY).toISOString()).order("id").range(from, to)),
     client.from(OFFERS).select("organization_id").in("status", ["pending", "approved", "released", "accepted"]).limit(2000),
     client.from(CARDS).select("organization_id").is("submitted_at", null).limit(2000),
+    client.from("recruitment_director_notices").select("organization_id").in("status", ["queued","failed"]).limit(2000),
   ]);
-  const rows = [...ivs, ...((offers.error ? [] : offers.data) ?? []), ...((cards.error ? [] : cards.data) ?? [])] as { organization_id: string }[];
+  const rows = [...ivs, ...(notices.data ?? []), ...((offers.error ? [] : offers.data) ?? []), ...((cards.error ? [] : cards.data) ?? [])] as { organization_id: string }[];
   return [...new Set(rows.map((r) => r.organization_id))];
 }
 
@@ -684,11 +806,11 @@ const OFFER_COLUMNS = "id, candidate_id, application_id, position_id, requisitio
 const OFFER_EXTRA = ", public_token, responded_via";
 const OFFER_FILES = ", letter_file_name, letter_release_started_at, approval_submitted_by";
 const OFFER_JOINING = ", approval_started_at, last_response_at, unanswered_since";
-const OFFER_WORKFLOW = ", candidate_approval_id";
+const OFFER_WORKFLOW = ", candidate_approval_id, profile_approved_revision";
 const joiningFieldsMissing = (error: { message?: string } | null | undefined) => /approval_started_at|last_response_at|unanswered_since/.test(error?.message ?? "");
 const filesMissing = (error: { message?: string } | null | undefined) => /letter_file_name|letter_pdf_base64|letter_release_started_at|approval_submitted_by/.test(error?.message ?? "");
 const OFFER_FILE_MIGRATION = "Apply the recruitment documents and offer letter migration before uploading an offer PDF.";
-const canApproveOffer = (row: Record<string, unknown>, userId: string) => row.created_by !== userId && row.approval_submitted_by !== userId;
+export const canApproveOffer = (row: Record<string, unknown>, userId: string) => row.created_by !== userId && row.approval_submitted_by !== userId;
 const extrasMissing = (error: { message?: string } | null | undefined) => /public_token|responded_via/.test(error?.message ?? "");
 async function withExtras<T extends { error: { code?: string; message?: string } | null }>(run: (columns: string) => PromiseLike<T>): Promise<T> {
   let removalColumn = ", onboarding_removed_at";
@@ -699,6 +821,7 @@ async function withExtras<T extends { error: { code?: string; message?: string }
     return await run(columns);
   };
   let result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING + OFFER_WORKFLOW);
+  if (/profile_approved_revision/.test(result.error?.message ?? "")) result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING + ", candidate_approval_id");
   if (/candidate_approval_id/.test(result.error?.message ?? "")) result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES + OFFER_JOINING);
   if (joiningFieldsMissing(result.error)) result = await read(OFFER_COLUMNS + OFFER_EXTRA + OFFER_FILES);
   if (filesMissing(result.error)) result = await read(OFFER_COLUMNS + OFFER_EXTRA);
@@ -812,6 +935,7 @@ async function event(client: SupabaseClient, orgId: string, offerId: string, by:
   if (error) fail("record the step", error);
   await audit(client, orgId, by, { action: "offer_event", entityType: "offer", entityId: offerId, after: { action, level }, detail: reason });
 }
+export { one as offerForReview };
 async function one(client: SupabaseClient, orgId: string, id: string, userId: string): Promise<Offer> {
   const row = await loadOffer(client, orgId, id);
   return (await toOffers(client, orgId, [row], { userId, config: await loadRecruitmentConfig(client, orgId) }))[0];
@@ -903,6 +1027,10 @@ function nextApprover(level: OfferLevel, row: Record<string, unknown>, config: R
   return null;
 }
 
+export async function notifyProfileOfferReviewer(client: SupabaseClient, orgId: string, deps: FlowDeps, id: string, approverId: string) {
+  await tellApprover(client, orgId, deps, await one(client, orgId, id, approverId), approverId, "hr_head");
+}
+
 async function tellApprover(client: SupabaseClient, orgId: string, deps: FlowDeps, offer: Offer, approverId: string, level: OfferLevel, reminder = false) {
   const who = (await emailsOf(client, [approverId])).get(approverId);
   const config = await loadRecruitmentConfig(client, orgId);
@@ -917,9 +1045,9 @@ async function tellApprover(client: SupabaseClient, orgId: string, deps: FlowDep
   const html = mail(
     `Hello ${firstName(who?.name)}, an offer needs your approval as ${OFFER_LEVEL_LABELS[level]}. The candidate sees nothing until every approval is in.`,
     [["Candidate", offer.candidateName], ["Role", offer.positionTitle ?? "—"], ...payRows, ["Joining", offer.joiningDate ?? "—"], ["Proposed by", offer.createdByName ?? "—"]],
-    link ? { href: link, label: "Approve or send back" } : { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment → Offers" },
+    link ? { href: link, label: "Approve or send back" } : { href: `${deps.appUrl}/${orgId}/recruitment?view=offers`, label: "Open offers" },
     link ? "Sign in with your assigned work account to use this link." : null);
-  await send(deps, [who?.email], `${reminder ? "Reminder: " : ""}Offer to approve: ${offer.candidateName} · ${offer.positionTitle ?? ""}`,
+  await send(client, orgId, deps, 'offer_approval', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [who?.email], `${reminder ? "Reminder: " : ""}Offer to approve: ${offer.candidateName} · ${offer.positionTitle ?? ""}`,
     compensation ? html.replace(/<\/table>/, `</table>${breakupHtml(offer.breakup, config.outreach.offer)}`) : html);
 }
 
@@ -935,6 +1063,7 @@ export async function decideOffer(client: SupabaseClient, orgId: string, by: Act
   if (row.status !== "pending") throw new CandidateActionError(409, "This offer is not waiting for approval.");
   const config = await loadRecruitmentConfig(client, orgId);
   const level = row.current_level as OfferLevel;
+  if (row.candidate_approval_id && row.profile_approved_revision == null) throw new CandidateActionError(409, "Submit the latest salary from the candidate profile first.");
   if (!canApproveOffer(row, by.id)) throw new CandidateActionError(403, "An offer cannot be approved by the person who proposed or revised it.");
   if ((parsed.data.approvalRevision !== undefined && parsed.data.approvalRevision !== row.approval_revision) ||
       (parsed.data.expectedLevel && parsed.data.expectedLevel !== level)) {
@@ -948,10 +1077,12 @@ export async function decideOffer(client: SupabaseClient, orgId: string, by: Act
   if (decision !== "approve" && !reason) throw new CandidateActionError(400, decision === "reject" ? "Give the reason for rejecting." : "Say what to revise.");
   const now = (deps.now?.() ?? new Date()).toISOString();
   const update = async (values: Record<string, unknown>) => {
-    const result = await client.from(OFFERS).update({ updated_by: by.id, ...values, updated_at: now })
+    const result = await client.from(OFFERS).update({ updated_by: by.id, ...values, ...(level === "director" && { director_decision: decision }), updated_at: now })
       .eq("organization_id", orgId).eq("id", id).eq("status", "pending").eq("current_level", level)
       .eq("approval_revision", row.approval_revision).select("id");
     if (!result.error && !result.data?.length) throw new CandidateActionError(409, "The offer changed. Review the latest approval step.");
+    if (!result.error && level === "director") await deliverDirectorNotices(client, orgId, deps, id)
+      .catch(error => console.error("[candidates] queued Director notices await retry", error));
     if (!result.error) await deps.revokeOfferLinks?.(id).catch((error) => console.error("[candidates] revoking decided offer links failed", error));
     return result;
   };
@@ -962,7 +1093,7 @@ export async function decideOffer(client: SupabaseClient, orgId: string, by: Act
     const offer = await one(client, orgId, row.id as string, by.id);
     const proposerId = (row.approval_submitted_by ?? row.created_by) as string;
     const proposer = (await emailsOf(client, [proposerId])).get(proposerId);
-    await send(deps, [proposer?.email], `Offer ${decision === "reject" ? "not approved" : "to revise"}: ${offer.candidateName}`, mail(`The offer for ${offer.candidateName} was ${decision === "reject" ? "not approved" : "sent back for a revision"} by ${by.name ?? OFFER_LEVEL_LABELS[level]}.`, [["Why", reason ?? "—"]], { href: `${deps.appUrl}/recruitment?view=offers`, label: "Open Recruitment → Offers" }, "Open All offers and choose Revise offer to edit and resubmit the original offer."));
+    await send(client, orgId, deps, 'offer_revision', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [proposer?.email], `Offer ${decision === "reject" ? "not approved" : "to revise"}: ${offer.candidateName}`, mail(`The offer for ${offer.candidateName} was ${decision === "reject" ? "not approved" : "sent back for a revision"} by ${by.name ?? OFFER_LEVEL_LABELS[level]}.`, [["Why", reason ?? "—"]], { href: `${deps.appUrl}/recruitment?view=offers`, label: "Open Recruitment → Offers" }, "Open All offers and choose Revise offer to edit and resubmit the original offer."));
     return offer;
   }
   const next = nextApprover(level, row, config);
@@ -977,14 +1108,14 @@ export async function decideOffer(client: SupabaseClient, orgId: string, by: Act
   }
   // Every approval is in: the letter is drafted from HR's template, held for release by HR (A16).
   const offer0 = (await toOffers(client, orgId, [row]))[0];
-  const letter = await draftLetter(client, orgId, offer0, config);
-  const { error } = await update({ status: "approved", current_level: null, current_approver_id: null, letter });
+  const letter = row.candidate_approval_id ? row.letter : await draftLetter(client, orgId, offer0, config);
+  const { error } = await update({ status: "approved", current_level: null, current_approver_id: null, letter, ...(row.candidate_approval_id ? { profile_approved_revision: row.approval_revision } : {}) });
   if (error) fail("approve the offer", error);
   await event(client, orgId, row.id as string, by, "approved", level, reason);
   const offer = await one(client, orgId, row.id as string, by.id);
   const proposerId = (row.approval_submitted_by ?? row.created_by) as string;
   const proposer = (await emailsOf(client, [proposerId])).get(proposerId);
-  await send(deps, [proposer?.email], `Offer approved: ${offer.candidateName} · release it`, mail(`The offer for ${offer.candidateName} is approved. Check the letter and release it.`, [["Offer CTC", lpa(offer.proposedCtc)], ["Joining", offer.joiningDate ?? "—"]], { href: `${deps.appUrl}/hr-tickets`, label: "Open Recruitment → Offers" }, offer.letterGaps.length ? `The letter still has blanks: ${offer.letterGaps.join(", ")}.` : null));
+  await send(client, orgId, deps, 'offer_approved', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [proposer?.email], `Approved offer ready for release — ${offer.candidateName}`, mail(`The offer for ${offer.candidateName} is approved. Check the letter and release it.`, [["Offer CTC", lpa(offer.proposedCtc)], ["Joining", offer.joiningDate ?? "—"]], { href: `${deps.appUrl}/${orgId}/recruitment?view=offers`, label: "Open offers" }, offer.letterGaps.length ? `The letter still has blanks: ${offer.letterGaps.join(", ")}.` : null));
   return offer;
 }
 
@@ -1082,10 +1213,15 @@ export async function sendFinalOfferEmail(client: SupabaseClient, orgId: string,
   const row = await loadOffer(client, orgId, id);
   const breakup = row.breakup as Record<string, number> | null;
   const annexure = breakup && ctcSnapshot(breakup) ? breakupHtml(breakup, CTC_ROWS) : '';
+  const config = await loadRecruitmentConfig(client, orgId);
+  if (!channelEnabled(config.outreach,'final_offer','email')) throw new CandidateActionError(409,'Final offer emails are disabled in HR Configs.');
+  const action = config.outreach.templates.find(t => t.id === 'email_final_offer');
+  const contact = row.public_token ? null : (await emailsOf(client, [by.id])).get(by.id)?.email;
   const claim = await client.rpc('recruitment_claim_final_offer_email', { p_org: orgId, p_offer: id, p_email: email, ...(parsed.data.source && { p_source: parsed.data.source, p_revision: parsed.data.revision ?? null }) });
   if (claim.error) fail('prepare the offer letter email', claim.error);
   const letter = claim.data as { candidateId: string; applicationId: string | null; positionId: string; fileName: string; pdf: string; source?: string; revision?: string };
-  const html = `<div style="white-space:pre-wrap">${esc(message)}</div>${(letter.source === "generated" ? "" : annexure) && `<h2>Salary annexure</h2>${annexure}`}`;
+  const html = emailLayout(config.outreach.companyName, subject, textHtml(message) + (letter.source !== 'generated' && annexure ? `<h2>Salary annexure</h2>${annexure}` : ''),
+    [{ url: row.public_token ? offerPageUrl(String(row.public_token), deps.appUrl || APP_URL) : contact ? `mailto:${contact}` : config.outreach.companyProfileUrl, label: row.public_token ? action?.buttonLabel || 'View offer' : 'Contact recruitment' }]);
   try {
     await deps.sendEmail(email, subject, html, [{ filename: letter.fileName, content: Buffer.from(letter.pdf, 'base64'), contentType: 'application/pdf' }]);
   } catch (error) {
@@ -1134,9 +1270,22 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
   if ((person as { blacklisted_at?: string | null } | null)?.blacklisted_at) throw new CandidateActionError(409, "This person is blacklisted. No message goes to them, so the letter cannot be released.");
   if (!await canContactCandidate(client, orgId, row.candidate_id as string)) throw new CandidateActionError(409, "Candidate contact is blocked. Check contact restrictions before releasing the letter.");
   const email = (person as { email?: string | null } | null)?.email;
-  if ((!channels || channels.email) && !email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
-  const offer = (await toOffers(client, orgId, [row]))[0];
   const config = await loadRecruitmentConfig(client, orgId);
+  if (row.candidate_approval_id) {
+    if (row.profile_approved_revision == null || row.profile_approved_revision !== row.approval_revision) throw new CandidateActionError(409, "Complete offer approval for this salary before sending.");
+    const packet = await client.from('recruitment_candidate_approvals').select('details,state').eq('organization_id', orgId).eq('id',row.candidate_approval_id).maybeSingle();
+    if (packet.error) fail('read the approved salary',packet.error);
+    if (packet.data?.state !== 'approved') throw new CandidateActionError(409,'Save the salary calculation before sending the LOI.');
+    const amounts = breakupGroups((row.breakup ?? {}) as Record<string,number>,config.outreach.offer);
+    const issue = packet.data.state === 'approved' ? approvedPayIssue(packet.data.details,{...amounts, annual:amounts.annualCtc}) : '';
+    const expected = packet.data.state === 'approved' ? Number(packet.data.details.proposedCtc) : amounts.annualCtc;
+    if (issue || Number(row.proposed_ctc) !== expected) throw new CandidateActionError(409,issue || 'The LOI must match the calculated annual CTC.');
+  }
+  const legacyRelease = !channels;
+  channels = {email:(channels?.email ?? true) && channelEnabled(config.outreach,'loi','email'), whatsapp:(channels?.whatsapp ?? true) && channelEnabled(config.outreach,'loi','whatsapp')};
+  if (!channels.email && !channels.whatsapp) throw new CandidateActionError(409,'The selected LOI channels are disabled in HR Configs.');
+  if (channels.email && !email) throw new CandidateActionError(400, "The candidate has no email address. Add it to their record, then release.");
+  const offer = (await toOffers(client, orgId, [row]))[0];
   if (releaseInProgress(row)) throw new CandidateActionError(409, "This offer is already being released.");
   const claim = "letter_release_started_at" in row ? new Date().toISOString() : null;
   if (claim) {
@@ -1170,15 +1319,19 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
       if (tokenError) { console.error("[candidates] offer page token not saved", tokenError); token = null; }
     }
     pageUrl = token ? offerPageUrl(token, deps.appUrl || APP_URL) : null;
-    const html = (channels?.email ? `<p style="white-space:pre-wrap">${esc(edits?.email?.body ?? "Please find your letter of intent and salary annexure below.")}</p>` : "") + `<div style="font-family:Georgia,serif;font-size:15px;line-height:1.6;color:#0f172a;white-space:pre-wrap">${esc(row.letter)}</div>${breakupHtml(offer.breakup, config.outreach.offer)}${pageUrl ? `<p style="margin-top:16px;font-family:system-ui,sans-serif"><a href="${esc(pageUrl)}" style="display:inline-block;background:#1e293b;color:#fff;padding:11px 22px;border-radius:10px;text-decoration:none;font-weight:bold">Accept or decline</a></p>` : ""}`;
-    const subject = edits?.email?.subject ?? `Letter of intent: ${offer.positionTitle ?? "your new role"} at ${config.outreach.companyName || "Autopilot Offices"}`;
     if (channels && !pageUrl) throw new CandidateActionError(503, "The candidate’s LOI link could not be created.");
     if (!channels || channels.email) {
-      delivered = (await send(deps, [email], subject, html, attachment ? [attachment] : undefined)) > 0;
+      const doc = `<div style="white-space:pre-wrap">${esc(row.letter)}</div>${breakupHtml(offer.breakup, config.outreach.offer)}`;
+      const contact = pageUrl ? null : (await emailsOf(client, [by.id])).get(by.id)?.email;
+      const action = pageUrl ? {url: pageUrl, label: 'Review letter of intent'} : {url: contact ? `mailto:${contact}` : config.outreach.companyProfileUrl, label: 'Contact recruitment'};
+      const { subject, html } = workflowEmail(config.outreach, 'loi', '', doc, action,
+        { candidate_name: offer.candidateName, role: offer.positionTitle ?? 'your new role', loi_link: pageUrl }, edits?.email);
+      try { await deps.sendEmail(email!, subject, html, attachment ? [attachment] : undefined); delivered = true; }
+      catch (error) { console.error('[candidates] LOI email delivery failed', error); }
       await logMessage(client, orgId, { candidateId: row.candidate_id as string, channel: "email", kind: "offer_letter", recipient: email!, subject,templateId:`offer_letter_revision_${row.approval_revision}`,content:html,senderId:by.id, ok: delivered, error: delivered ? null : "The email could not be sent", by: by.name });
       if (!delivered) warnings?.push("LOI email could not be sent.");
     }
-    if (channels?.whatsapp) {
+    if ((!legacyRelease || !channels.email) && channels.whatsapp) {
       if (await whatsapp()) delivered = true;
       else warnings?.push("LOI WhatsApp could not be sent. Check the configured template and the candidate’s number.");
     }
@@ -1198,7 +1351,7 @@ export async function releaseOffer(client: SupabaseClient, orgId: string, by: Ac
       if (error) console.error("[candidates] offer release claim could not be cleared", error);
     }
   }
-  if (!channels) await whatsapp();
+  if (legacyRelease && channels.email && channels.whatsapp) await whatsapp();
   await event(client, orgId, row.id as string, by, "released", null, null);
   await recordAction(client, orgId, by, { candidateId: row.candidate_id as string, applicationId: (row.application_id as string | null) ?? null, positionId: (row.position_id as string | null) ?? null, action: "remark", toValue: row.candidate_approval_id ? "LOI sent" : "Offer letter released", remark: null, meta: { kind: "offer_released", offerId: row.id } });
   if (!row.candidate_approval_id) await moveTo(client, orgId, by, row, "offer", null);
@@ -1218,7 +1371,30 @@ async function moveTo(client: SupabaseClient, orgId: string, by: Actor, row: Rec
   }
 }
 
-const ResponseInput = z.object({ response: z.enum(["accepted", "declined"]), reason: z.string().trim().max(2000).optional(), joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
+/**
+ * The handoff fields only the candidate can give that Recruitment does not hold for this offer. Mirrors the sources
+ * recruitment_open_onboarding reads: the candidate, then their application.
+ */
+async function joinerNeeds(client: SupabaseClient, orgId: string, row: Record<string, unknown>): Promise<JoinerField[]> {
+  const [person, application] = await Promise.all([
+    client.from("candidates").select("*").eq("organization_id", orgId).eq("id", row.candidate_id as string).maybeSingle(),
+    row.application_id ? client.from("candidate_applications").select("*").eq("organization_id", orgId).eq("id", row.application_id as string).maybeSingle() : Promise.resolve({ data: null, error: null }),
+  ]);
+  if (person.error) fail("load the candidate", person.error);
+  if (application.error) fail("load the application", application.error);
+  const p = (person.data ?? {}) as Record<string, unknown>, a = (application.data ?? {}) as Record<string, unknown>;
+  const has = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== "";
+  const mobile = phoneDigits(p.phone as string | null).replace(/^91(\d{10})$/, "$1").length;
+  const needs: JoinerField[] = [];
+  if (!has(p.date_of_birth) && !has(a.date_of_birth)) needs.push("dateOfBirth");
+  if (!has(p.gender)) needs.push("gender");
+  if (mobile < 7 || mobile > 15) needs.push("phone");
+  if (!has(p.current_address)) needs.push("currentAddress");
+  if (!has(a.notice_period_days) && !has(p.notice_period_days)) needs.push("noticePeriodDays");
+  return needs;
+}
+
+const ResponseInput = z.object({ response: z.enum(["accepted", "declined"]), reason: z.string().trim().max(2000).optional(), joiningDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), joiner: z.unknown().optional() });
 
 /** The candidate's answer, recorded by HR: accepted (with the joining date) or declined (with the reason). */
 export async function recordResponse(client: SupabaseClient, orgId: string, by: Actor, id: string, body: unknown, deps?: FlowDeps): Promise<Offer> {
@@ -1236,10 +1412,23 @@ async function applyResponse(client: SupabaseClient, orgId: string, by: Actor, r
   if (response === "declined" && !parsed.data.reason) throw new CandidateActionError(400, via === "candidate" ? "Please tell us why, in a line." : "Give the reason the offer was declined.");
   const joining = parsed.data.joiningDate ?? (iso(row.joining_date)?.slice(0, 10) ?? null);
   if (response === "accepted" && !joining) throw new CandidateActionError(400, "Give the joining date.");
+  // On the page the candidate fills only the MH2 handoff details Recruitment lacks; HR completes the rest in Onboarding.
+  let joiner: Record<string, unknown> | null = null;
+  if (response === "accepted" && via === "candidate") {
+    const needs = await joinerNeeds(client, orgId, row);
+    if (needs.length) {
+      const details = joinerSchema(needs).safeParse(parsed.data.joiner ?? {});
+      if (!details.success) throw new CandidateActionError(400, details.error.issues[0]?.message ?? "Fill in your personal details.");
+      joiner = details.data;
+    }
+  }
   const now = new Date().toISOString();
   const values: Record<string, unknown> = { status: response, response_at: now, response_reason: parsed.data.reason || null, ...(response === "accepted" ? { joining_date: joining, last_contact_at: now, ...("last_response_at" in row ? { last_response_at: now, unanswered_since: null } : {}) } : {}), updated_at: now };
   const write = (v: Record<string, unknown>) => client.from(OFFERS).update({ ...v, updated_by: by.id }).eq("organization_id", orgId).eq("id", row.id as string).eq("status", "released").select("id");
-  let result = await write("responded_via" in row ? { ...values, responded_via: via } : values);
+  const answered = "responded_via" in row ? { ...values, responded_via: via } : values;
+  let result = await write(joiner ? { ...answered, joiner_details: joiner } : answered);
+  // Before the joiner-details migration is applied the acceptance still saves; HR then completes the details in Onboarding.
+  if (joiner && result.error && /joiner_details/.test(result.error.message ?? "")) result = await write(answered);
   if (result.error && extrasMissing(result.error)) result = await write(values);
   if (result.error) fail("record the answer", result.error);
   if (!(result.data ?? []).length) throw new CandidateActionError(409, "This offer was already answered.");
@@ -1251,7 +1440,8 @@ async function applyResponse(client: SupabaseClient, orgId: string, by: Actor, r
   }
   else if (via === "candidate" && deps) {
     const people = await emailsOf(client, [row.created_by as string]);
-    await send(deps, [...people.values()].map((p) => p.email), `Offer declined: ${(await toOffers(client, orgId, [row]))[0].candidateName}`, mail("The candidate declined the letter of intent on its page.", [["Reason", parsed.data.reason ?? "—"]], null, null));
+    const [offer] = await toOffers(client, orgId, [row]);
+    await send(client, orgId, deps, 'offer_declined', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Offer declined: ${offer.candidateName}`, mail("The candidate declined the letter of intent on its page.", [["Reason", parsed.data.reason ?? "—"]], null, null));
   }
 }
 
@@ -1263,6 +1453,8 @@ export interface PublicOffer {
   companyName: string; firstName: string; role: string | null; location: string | null; letter: string; ctc: string; joiningDate: string | null;
   letterFileName?: string | null;
   breakup: ReturnType<typeof breakupGroups>; status: "open" | "accepted" | "declined" | "closed"; answeredAt: string | null;
+  /** While the letter is open: the personal details to ask for on acceptance. Names only, never stored values. */
+  needs?: JoinerField[];
 }
 
 async function offerByToken(client: SupabaseClient, token: string): Promise<Record<string, unknown> | null> {
@@ -1285,16 +1477,17 @@ export async function publicOffer(client: SupabaseClient, token: string): Promis
   const row = await offerByToken(client, token);
   if (!row || !PUBLIC_OFFER_STATUSES.includes(row.status as string)) return null;
   const orgId = row.organization_id as string;
-  const [config, offer, { data: pos }] = await Promise.all([
+  const [config, offer, { data: pos }, needs] = await Promise.all([
     loadRecruitmentConfig(client, orgId),
     toOffers(client, orgId, [row]).then((x) => x[0]),
     row.position_id ? client.from("candidate_positions").select("location").eq("id", row.position_id as string).maybeSingle() : Promise.resolve({ data: null }),
+    row.status === "released" ? joinerNeeds(client, orgId, row) : Promise.resolve(undefined),
   ]);
   return {
     companyName: config.outreach.companyName, firstName: firstName(offer.candidateName), role: offer.positionTitle, location: (pos as { location?: string | null } | null)?.location ?? null,
     letter: (row.letter as string | null) ?? "", letterFileName: offer.letterFileName, ctc: lpa(offer.proposedCtc), joiningDate: offer.joiningDate, breakup: breakupGroups(offer.breakup, config.outreach.offer),
     status: row.status === "released" ? "open" : row.status === "declined" ? "declined" : row.status === "accepted" || row.status === "joined" ? "accepted" : "closed",
-    answeredAt: iso(row.response_at),
+    answeredAt: iso(row.response_at), ...(needs ? { needs } : {}),
   };
 }
 
@@ -1302,13 +1495,13 @@ export async function publicOffer(client: SupabaseClient, token: string): Promis
 export async function respondOnPage(client: SupabaseClient, token: string, body: unknown, deps?: FlowDeps): Promise<{ status: "accepted" | "declined" }> {
   const row = await offerByToken(client, token);
   if (!row) throw new CandidateActionError(404, "This letter is no longer open.");
-  const b = (body ?? {}) as { response?: unknown; reason?: unknown };
+  const b = (body ?? {}) as { response?: unknown; reason?: unknown; joiner?: unknown };
   const response = b.response === "accepted" || b.response === "declined" ? b.response : null;
   if (!response) throw new CandidateActionError(400, "Accept or decline?");
   const reason = typeof b.reason === "string" ? b.reason.trim().slice(0, 1000) : "";
   const { data: person } = await client.from("candidates").select("full_name").eq("id", row.candidate_id as string).maybeSingle();
   const by: Actor = { id: null as unknown as string, name: `${(person as { full_name?: string | null } | null)?.full_name ?? "The candidate"} (letter-of-intent page)` };
-  await applyResponse(client, row.organization_id as string, by, row, { response, ...(reason ? { reason } : {}) }, "candidate", deps);
+  await applyResponse(client, row.organization_id as string, by, row, { response, ...(reason ? { reason } : {}), ...(response === "accepted" ? { joiner: b.joiner } : {}) }, "candidate", deps);
   return { status: response };
 }
 
@@ -1355,11 +1548,11 @@ async function handOver(client: SupabaseClient, orgId: string, row: Record<strin
     const { roles } = await activeRoles(client, orgId).catch(() => ({ roles: [] as { userId: string; role: string }[] }));
     const ids = [...new Set([...hrHeads(config), ...roles.filter((x) => HR_ROLES.includes(x.role.toLowerCase())).map((x) => x.userId)])];
     const people = await emailsOf(client, ids);
-    await send(deps, [...people.values()].map((x) => x.email), `Offer accepted, ready for onboarding: ${p.full_name ?? "a candidate"}`, mail(
+    await send(client, orgId, deps, 'offer_accepted', { candidate_name: p.full_name, role: q.title, joining_date: snapshot.joiningDate }, [...people.values()].map((x) => x.email), `Offer accepted, ready for onboarding: ${p.full_name ?? "a candidate"}`, mail(
       `${p.full_name ?? "The candidate"} accepted the offer for ${q.title ?? "the role"}. Their details are ready under Recruitment → Onboarding.`,
       [["Joining", snapshot.joiningDate ?? "—"], ["Department", q.department ?? "—"]], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
     try {
-      await deps.notifyInApp?.(ids, { organizationId: orgId, title: `Ready for onboarding: ${p.full_name ?? "a candidate"}`, message: `Accepted the offer for ${q.title ?? "the role"}; joining ${snapshot.joiningDate ?? "date to confirm"}.` });
+      if (channelEnabled(config.outreach,'onboarding_ready','app')) await deps.notifyInApp?.(ids, { organizationId: orgId, title: `Ready for onboarding: ${p.full_name ?? "a candidate"}`, message: `Accepted the offer for ${q.title ?? "the role"}; joining ${snapshot.joiningDate ?? "date to confirm"}.` });
     } catch (e) {
       console.error("[candidates] handover in-app alert failed", e);
     }
@@ -1384,15 +1577,18 @@ async function openOnboardingCase(client: SupabaseClient, orgId: string, offerId
   if (deps) {
     const { roles } = await activeRoles(client, orgId);
     const people = await emailsOf(client, roles.filter(r => ["hr_ops", "hr_head", "hr_manager"].includes(r.role.toLowerCase())).map(r => r.userId));
-    await send(deps, [...people.values()].map(p => p.email), "Joining date reached: onboarding case opened", mail("The candidate record is ready for HR Operations.", [], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
+    const { data: handover } = await client.from('recruitment_handovers').select('snapshot').eq('organization_id', orgId).eq('offer_id', offerId).maybeSingle();
+    const snapshot = handover?.snapshot;
+    await send(client, orgId, deps, 'onboarding_ready', { candidate_name: snapshot?.candidate?.name, role: snapshot?.role, joining_date: snapshot?.joiningDate }, [...people.values()].map(p => p.email), `Onboarding opened for ${snapshot?.candidate?.name ?? "new joiner"}`, mail("Please prepare the onboarding case for the new joiner.", [["Candidate", snapshot?.candidate?.name ?? "—"], ["Position", snapshot?.role ?? "—"], ["Joining date", snapshot?.joiningDate ?? "—"]], { href: `${deps.appUrl}/${orgId}/recruitment?view=onboarding`, label: "Open Onboarding" }, null));
   }
   return true;
 }
 
-export async function listHandovers(client: SupabaseClient, orgId: string): Promise<OfferHandover[]> {
-  const { data, error } = await client.from("recruitment_handovers").select("id, offer_id, candidate_id, joining_date, status, taken_by_name, taken_at, created_at, snapshot").eq("organization_id", orgId).order("created_at", { ascending: false }).limit(200);
+export async function listHandovers(client: SupabaseClient, orgId: string, actorId?: string): Promise<OfferHandover[]> {
+  const query = actorId ? client.rpc("mh2_handover_rows",{p_org:orgId,p_actor:actorId}) : client.from("recruitment_handovers").select("id, offer_id, candidate_id, joining_date, status, taken_by_name, taken_at, created_at, snapshot").eq("organization_id",orgId);
+  const { data, error } = await query.order("created_at", { ascending: false }).limit(200);
   if (error) fail("load the onboarding handovers", error);
-  const cases = data?.length ? await client.from("recruitment_onboarding_cases").select("id, offer_id, status, created_at").eq("organization_id", orgId).in("offer_id", data.map(r => r.offer_id)) : { data: [], error: null };
+  const cases = data?.length ? await client.from("recruitment_onboarding_cases").select("id, offer_id, status, created_at").eq("organization_id", orgId).in("offer_id", data.map((r:{offer_id:string}) => r.offer_id)) : { data: [], error: null };
   if (cases.error && !missingFlow(cases.error)) fail("load the onboarding cases", cases.error);
   return ((data ?? []) as Record<string, unknown>[]).map((r) => {
     const snap = (r.snapshot ?? {}) as { candidate?: { name?: string }; role?: string | null };
@@ -1436,6 +1632,7 @@ export async function editBreakup(client: SupabaseClient, orgId: string, by: Act
   if (!parsed.success) throw new CandidateActionError(400, parsed.error.issues[0]?.message ?? "Check the breakup.");
   if (Object.keys(parsed.data.breakup).length > 40) throw new CandidateActionError(400, "Too many rows in the breakup.");
   const row = await loadOffer(client, orgId, id);
+  if (row.candidate_approval_id) throw new CandidateActionError(409, "Revise the salary on the candidate profile.");
   const allowed = revising ? ["rejected"] : ["pending", "approved"];
   if (!allowed.includes(row.status as string)) throw new CandidateActionError(409, revising ? "Only a rejected or returned offer can be revised." : "The breakup can be changed only until the offer is released.");
   if (releaseInProgress(row) || (parsed.data.approvalRevision !== undefined && parsed.data.approvalRevision !== row.approval_revision)) {
@@ -1566,15 +1763,53 @@ export async function recordJoining(client: SupabaseClient, orgId: string, by: A
     const config = await loadRecruitmentConfig(client, orgId);
     const people = await emailsOf(client, [...hrHeads(config), ...directors(config)]);
     const offer = (await toOffers(client, orgId, [row]))[0];
-    await deps.notifyInApp?.([...people.keys()],{organizationId:orgId,title:`Candidate dropped: ${offer.candidateName}`,message:reason??"Candidate did not join"});
-    await send(deps, [...people.values()].map((p) => p.email), `Dropped before joining: ${offer.candidateName} · ${offer.positionTitle ?? ""}`, mail(`${offer.candidateName} accepted the offer for ${offer.positionTitle ?? "the role"} but will not join.`, [["Reason", reason ?? "—"], ["Was joining", offer.joiningDate ?? "—"]], null, "The position is open again."));
+    if (channelEnabled(config.outreach,'joining_dropped','app')) await deps.notifyInApp?.([...people.keys()],{organizationId:orgId,title:`Candidate dropped: ${offer.candidateName}`,message:reason??"Candidate did not join"});
+    await send(client, orgId, deps, 'joining_dropped', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Dropped before joining: ${offer.candidateName} · ${offer.positionTitle ?? ""}`, mail(`${offer.candidateName} accepted the offer for ${offer.positionTitle ?? "the role"} but will not join.`, [["Reason", reason ?? "—"], ["Was joining", offer.joiningDate ?? "—"]], null, "The position is open again."));
   }
   return one(client, orgId, row.id as string, by.id);
+}
+
+async function deliverDirectorNotices(client: SupabaseClient, orgId: string, deps: FlowDeps, offerId?: string) {
+  const table = 'recruitment_director_notices';
+  let q = client.from(table).select('id,user_id,channel,message').eq('organization_id', orgId).in('status', ['queued','failed']);
+  if (offerId) q = q.eq('offer_id', offerId);
+  const notices = await q.order('last_attempt_at', { nullsFirst: true }).order('id').limit(1000);
+  if (notices.error) throw notices.error;
+  if (!notices.data.length) return;
+  const recipients = await client.from('users').select('id,email,phone,full_name').in('id', [...new Set(notices.data.map(n => n.user_id))]);
+  if (recipients.error) throw recipients.error;
+  for (const n of notices.data) {
+    const u = recipients.data.find(u => u.id === n.user_id);
+    const claim = await client.rpc('recruitment_claim_director_notice', { p_org: orgId, p_id: n.id });
+    if (claim.error) throw claim.error;
+    if (!claim.data) continue;
+    let status = 'failed', error: string | null = null;
+    try {
+      if (n.channel === 'email' && u?.email) {
+        await deps.sendEmail(u.email, 'Director decision on recruitment offer', textHtml(n.message));
+        status = 'sent';
+      } else if (n.channel === 'whatsapp' && deps.sendWhatsApp && parsePhone(u?.phone ?? '').key) {
+        const name = u!.full_name?.trim().replace(/\s+/g,' ');
+        const result = await deps.sendWhatsApp({ phone: '91'+parsePhone(u!.phone).key, userName: name || undefined,
+          campaignName: process.env.AISENSY_DIRECTOR_OFFER_DECISION_CAMPAIGN || 'hr_director_offer_decision_v2',
+          templateParams: [name || 'there', n.message.replace(/\s+/g,' ')] });
+        status = result.success ? 'sent' : result.ambiguous ? 'unknown' : 'failed';
+        error = result.error ?? null;
+      } else error = 'Missing delivery channel or contact details';
+    } catch (e) {
+      const refused = e instanceof CandidateActionError || Boolean((e as {rejected?:boolean})?.rejected);
+      status = refused ? 'failed' : 'unknown';
+      error = refused ? 'Delivery refused' : 'Delivery could not be confirmed';
+    }
+    const saved = await client.from(table).update({status,error}).eq('id',n.id);
+    if (saved.error) throw saved.error;
+  }
 }
 
 /** The offer chasers (A14-A18): approval reminder at 24 h and escalation at 48 h; the candidate chased at 24/48/72 h after
  *  release and the recruiter and HR Head on day 4; weekly contact while joining; HR told 7 days before joining. */
 export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: FlowDeps, now = deps.now?.() ?? new Date()): Promise<number> {
+  await deliverDirectorNotices(client, orgId, deps);
   const { data, error } = await withExtras((columns) => client.from(OFFERS).select(columns).eq("organization_id", orgId).in("status", ["pending", "approved", "released", "accepted"]));
   if (error) return 0;
   const rows = (data ?? []) as unknown as Record<string, unknown>[];
@@ -1591,7 +1826,7 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
     if (row.status === "pending" && row.level_entered_at) {
       if (ageH(row.approval_started_at ?? row.created_at) >= offerApproval * 24 && !notices.approval_sla) {
         const people = await emailsOf(client, [...hrHeads(config), ...directors(config)]);
-        await send(deps, [...people.values()].map(p => p.email), `Overall offer approval overdue: ${offer.candidateName}`,
+        await send(client, orgId, deps, 'offer_approval_overdue', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map(p => p.email), `Overall offer approval overdue: ${offer.candidateName}`,
           mail(`The complete offer approval has exceeded ${offerApproval} working days. Changing approvers does not reset this target.`, [], null, null));
         await mark("approval_sla");
       }
@@ -1609,13 +1844,13 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
       const key = `release_${row.approval_revision}`;
       if(ageH(approved?.created_at??row.updated_at)>=config.outreach.requisitionTiming.releaseEscalationDays*24 && !notices[`release_escalation_${row.approval_revision}`]){
         const heads=await emailsOf(client,hrHeads(config));
-        await send(deps,[...heads.values()].map(p=>p.email),`Approved offer not released: ${offer.candidateName}`,mail('An approved offer is still waiting for HR to release it.',[],null,null));
+        await send(client, orgId, deps, 'release_escalation', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate },[...heads.values()].map(p=>p.email),`Approved offer not released: ${offer.candidateName}`,mail('An approved offer is still waiting for HR to release it.',[],null,null));
         await mark(`release_escalation_${row.approval_revision}`);
       }
       if (ageH(approved?.created_at ?? row.updated_at) >= offerRelease * 24 && !notices[key]) {
-        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).eq("organization_id", orgId).maybeSingle() : { data: null };
-        const people = await emailsOf(client, [pos?.recruiter_id ?? row.created_by as string | null]);
-        const delivered = await send(deps, [...people.values()].map(p => p.email), `Approved LOI waiting for release: ${offer.candidateName}`, mail(
+        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_ids, recruiter_id").eq("id", offer.positionId).eq("organization_id", orgId).maybeSingle() : { data: null };
+        const people = await emailsOf(client, pos?.recruiter_id ? assignedRecruiters(pos) : [row.created_by as string | null]);
+        const delivered = await send(client, orgId, deps, 'release_reminder', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map(p => p.email), `Approved LOI waiting for release: ${offer.candidateName}`, mail(
           `An approved LOI has been waiting for release for ${offerRelease} working day(s).`,
           [["Candidate", offer.candidateName], ["Role", offer.positionTitle ?? "—"]],
           { href: `${deps.appUrl}/${orgId}/recruitment?view=offers`, label: "Open offers" }, null,
@@ -1636,30 +1871,30 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
         }
       }
       if (h >= config.outreach.requisitionTiming.offerResponseEscalationDays*24 && !notices.day4) {
-        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
-        const people = await emailsOf(client, [(pos as { recruiter_id?: string | null } | null)?.recruiter_id, ...hrHeads(config)]);
-        await send(deps, [...people.values()].map((p) => p.email), `No answer for 4 days: offer to ${offer.candidateName}`, mail(`${offer.candidateName} has not answered the offer released on ${String(row.released_at).slice(0, 10)}. Please call them.`, [], null, null));
+        const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_ids, recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
+        const people = await emailsOf(client, [...assignedRecruiters(pos), ...hrHeads(config)]);
+        await send(client, orgId, deps, 'offer_unanswered', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `No answer for 4 days: offer to ${offer.candidateName}`, mail(`${offer.candidateName} has not answered the offer released on ${String(row.released_at).slice(0, 10)}. Please call them.`, [], null, null));
         await mark("day4");
       }
     } else if (row.status === "accepted") {
       try { await handOver(client, orgId, row, deps); if (await openOnboardingCase(client, orgId, row.id as string, now, deps)) sent += 1; }
       catch (error) { console.error("[candidates] onboarding handover retry failed", error); }
-      const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
-      const recruiterId = (pos as { recruiter_id?: string | null } | null)?.recruiter_id ?? (row.created_by as string | null);
+      const { data: pos } = offer.positionId ? await client.from("candidate_positions").select("recruiter_ids, recruiter_id").eq("id", offer.positionId).maybeSingle() : { data: null };
+      const recruiterIds = pos?.recruiter_id ? assignedRecruiters(pos) : [row.created_by as string | null];
       const weekKey = `week_${Math.floor(now.getTime() / (7 * DAY))}`;
       if (row.last_contact_at && +now - +new Date(iso(row.last_contact_at) ?? now) >= config.outreach.requisitionTiming.contactReminderDays * DAY && !notices[weekKey]) {
-        const people = await emailsOf(client, [recruiterId]);
-        await send(deps, [...people.values()].map((p) => p.email), `Call ${offer.candidateName} this week (joining ${offer.joiningDate ?? "soon"})`, mail(`It has been a week since anyone spoke to ${offer.candidateName}, who joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate ?? "—"}.`, [], null, "Log the call on the offer (Recruitment → Offers) so the reminder stops."));
+        const people = await emailsOf(client, recruiterIds);
+        await send(client, orgId, deps, 'joining_followup', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Pre-joining follow-up for ${offer.candidateName} (joining ${offer.joiningDate ?? "soon"})`, mail(`It has been a week since anyone spoke to ${offer.candidateName}, who joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate ?? "—"}.`, [], null, "Log the call on the offer (Recruitment → Offers) so the reminder stops."));
         await mark(weekKey);
       }
       if(row.last_contact_at && ageH(row.last_contact_at)>=config.outreach.requisitionTiming.contactEscalationDays*24 && !notices[`no_contact_${iso(row.last_contact_at)}`]){
         const heads=await emailsOf(client,hrHeads(config));
-        await send(deps,[...heads.values()].map(p=>p.email),`No contact logged: ${offer.candidateName}`,mail('No contact has been logged within the configured joining follow-up period.',[],null,null));
+        await send(client, orgId, deps, 'contact_escalation', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate },[...heads.values()].map(p=>p.email),`No contact logged: ${offer.candidateName}`,mail('No contact has been logged within the configured joining follow-up period.',[],null,null));
         await mark(`no_contact_${iso(row.last_contact_at)}`);
       }
       if (row.unanswered_since && +now - +new Date(iso(row.unanswered_since)!) >= 10 * DAY && !notices[`silent_${iso(row.unanswered_since)}`]) {
         const people = await emailsOf(client, hrHeads(config));
-        await send(deps, [...people.values()].map((p) => p.email), `Candidate silent for 10 days: ${offer.candidateName}`, mail(`${offer.candidateName} has not responded to contact attempts for 10 days (joining ${offer.joiningDate ?? "—"}). Logged attempts do not reset this alert.`, [], null, null));
+        await send(client, orgId, deps, 'contact_overdue', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Candidate response overdue — ${offer.candidateName}`, mail(`${offer.candidateName} has not responded to contact attempts for 10 days (joining ${offer.joiningDate ?? "—"}). Logged attempts do not reset this alert.`, [], null, null));
         await mark(`silent_${iso(row.unanswered_since)}`);
       }
       if (offer.joiningDate) {
@@ -1667,12 +1902,12 @@ export async function runOfferJobs(client: SupabaseClient, orgId: string, deps: 
         if (days <= 7 && days > 0 && !notices.week_before && !row.onboarding_removed_at) {
           const { roles } = await activeRoles(client, orgId).catch(() => ({ roles: [] as { userId: string; role: string }[] }));
           const people = await emailsOf(client, [...hrHeads(config), ...roles.filter((x) => HR_ROLES.includes(x.role.toLowerCase())).map((x) => x.userId)]);
-          await send(deps, [...people.values()].map((p) => p.email), `Joining in a week: ${offer.candidateName} · ${offer.joiningDate}`, mail(`${offer.candidateName} joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate}. Please get the onboarding ready.`, [], null, null));
+          await send(client, orgId, deps, 'joining_soon', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Joining in a week: ${offer.candidateName} · ${offer.joiningDate}`, mail(`${offer.candidateName} joins as ${offer.positionTitle ?? "—"} on ${offer.joiningDate}. Please get the onboarding ready.`, [], null, null));
           await mark("week_before");
         }
         if (days <= -1 && !notices.joining_passed) {
-          const people = await emailsOf(client, [recruiterId]);
-          await send(deps, [...people.values()].map((p) => p.email), `Did ${offer.candidateName} join?`, mail(`${offer.candidateName}'s joining date (${offer.joiningDate}) has passed. Mark them joined or dropped under Recruitment → Offers.`, [], null, null));
+          const people = await emailsOf(client, recruiterIds);
+          await send(client, orgId, deps, 'joining_confirm', { candidate_name: offer.candidateName, role: offer.positionTitle, joining_date: offer.joiningDate }, [...people.values()].map((p) => p.email), `Joining confirmation requested for ${offer.candidateName}`, mail(`${offer.candidateName}'s joining date (${offer.joiningDate}) has passed. Mark them joined or dropped under Recruitment → Offers.`, [], null, null));
           await mark("joining_passed");
         }
       }
@@ -1689,7 +1924,7 @@ export async function joiningMessage(client:SupabaseClient,orgId:string,by:Actor
  const event=input.data.kind==='prejoining'?'prejoining':'joining_instructions';
  const template=config.outreach.templates.find(t=>t.id===`${event==='prejoining'?'wa':'email'}_${event}`);
  if(!template)throw new CandidateActionError(400,'Configure this joining message template first.');
- const values={first_name:offer.candidateName.split(' ')[0],full_name:offer.candidateName,role:offer.positionTitle,joining_date:offer.joiningDate,joining_venue:input.data.venue,recruiter_name:by.name,recruiter_contact:input.data.contact,company:config.outreach.companyName};
+ const values={first_name:offer.candidateName.split(' ')[0],full_name:offer.candidateName,role:offer.positionTitle,joining_date:offer.joiningDate,joining_venue:input.data.venue,recruiter_name:by.name,recruiter_contact:input.data.contact,action_link:row.public_token ? offerPageUrl(String(row.public_token),deps.appUrl) : undefined,company:config.outreach.companyName};
  const filled=fillTemplate(template.body,values);if(filled.gaps.length)throw new CandidateActionError(400,`Fill these template details: ${filled.gaps.join(', ')}`);
  if(input.data.preview)return {preview:filled.text,editor:{
    values,whatsappTemplate:template.channel==='whatsapp'?{body:template.body,params:template.params}:null,

@@ -25,11 +25,14 @@ test('Search retries loading, sends to all matches, and audits selected exports'
     searchReads++;
     if (searchReads === 1 && width === 390) return route.abort('internetdisconnected');
     if (searchReads === 1) return route.fulfill({status:503,json:{error:'Search temporarily unavailable'}});
-    return route.fulfill({json:{records:[record],total:43,blankCount:0,page:1,pageSize:20,resumeFields:true}});
+    const {filters}=route.request().postDataJSON();
+    const total=43-(filters.company ? 8 : 0)-(filters.locations.length ? 2 : 0);
+    return route.fulfill({json:{records:[record],total,blankCount:0,page:1,pageSize:20,resumeFields:true}});
    }
    if(url.pathname.endsWith('/options') && url.searchParams.get('field')==='resumeSourcedRole')
     return route.fulfill({json:{options:[{text:'BMS Operator',kind:'Designation',count:43}]}});
    if(url.pathname.endsWith('/positions')) { positionReads++;return route.fulfill({json:{positions:[{id:'position-1',title:'Engineer',location:'Bengaluru'}]}}); }
+   if(url.pathname.endsWith('/positions/position-1')) return route.fulfill({json:{position:{id:'position-1',title:'Engineer',filters:{company:'Acme',locations:['Bengaluru']}}}});
    if(url.pathname.endsWith('/outreach/settings')) return route.fulfill({json:{settings:{templates:[{id:'wa_job_opening',channel:'whatsapp'}]}}});
    if(url.pathname.endsWith('/outreach/campaigns')) return route.fulfill({json:route.request().method()==='GET'?{mailboxes:[]}:
     {campaign:{id:'campaign-1',status:'done',counts:{sent:43,queued:0,sending:0,failed:0,unknown:0,skipped:0}},done:true}});

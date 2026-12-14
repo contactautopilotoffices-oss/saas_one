@@ -39,8 +39,7 @@ async function setup() {
     await db.query("insert into users(id, full_name, email) values ($1,$2,$3)", [id, role, `${role}@example.test`]);
     await db.query("insert into organization_memberships(organization_id,user_id,role) values ($1,$2,$3)", [org, id, role]);
   }
-  await db.exec("create table employee_profiles(organization_id uuid, user_id uuid, reporting_manager_id uuid, is_active boolean default true)");
-  await db.query("insert into employee_profiles values ($1,$2,$3,true)", [org, manager, director]);
+  await db.query("insert into employee_profiles(organization_id,user_id,reporting_manager_id,employee_code,first_name,last_name) values ($1,$2,$3,'MGR','Test','Manager')", [org, manager, director]);
   const client = pgliteSupabase(db);
   await saveRecruitmentConfig(client, org, { hrHead: { userId: head }, director: { userId: director } });
   return { db, client };

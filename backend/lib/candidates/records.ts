@@ -529,6 +529,7 @@ export async function createRecord(
   source: { kind: string; reference?: string; contacts?: { emails?: string[]; phones?: string[] } } = { kind: 'manual' },
 ): Promise<{ record: CandidateRecord; matchedExisting: boolean }> {
   const input = validateInput(body, false);
+  if (input.status === "rejected" && !input.remark?.trim()) throw new CandidateActionError(400, "Give a reason for rejecting this candidate.");
   const person = personColumns(input);
   const { candidateId, matchedExisting } = await saveCandidateIdentity(client, orgId, {
     ...person, _input: input, ...(source.kind==='resume'?{_fileId:source.reference}:{}), _emails: source.contacts?.emails ?? [], _phones: source.contacts?.phones ?? [],

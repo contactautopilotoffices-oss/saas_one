@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, UserCheck, Edit2, Edit3, UserCog, Check, AlertCircle, RefreshCw, UserPlus, Eye, ShieldCheck, AlertTriangle, Info, X, Trash2, ChevronDown } from 'lucide-react';
-import { formatAppRole } from '../../lib/accounts/roles';
+import { formatActualAppRole } from '../../lib/accounts/roles';
 import { hrDataCache } from './hrDataCache';
 
 interface SearchableManagerDropdownProps {
@@ -847,7 +847,7 @@ export default function HREmployeeDirectory({ orgId, organizationId, onRefresh, 
                                                             Linked in App
                                                         </span>
                                                         <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
-                                                            {emp.app_email || emp.user?.email || emp.email} • <span className="font-bold text-indigo-600 dark:text-indigo-400 uppercase">{formatAppRole(emp)}</span>
+                                                            {emp.app_email || emp.user?.email || emp.email} • <span className="font-bold text-indigo-600 dark:text-indigo-400 uppercase">{formatActualAppRole(emp)}</span>
                                                         </div>
                                                     </div>
                                                 ) : (
@@ -1058,7 +1058,7 @@ export default function HREmployeeDirectory({ orgId, organizationId, onRefresh, 
                                         <div className="min-w-0">
                                             <span className="text-slate-400 font-medium block text-[10px] uppercase tracking-wider mb-0.5">App Role</span>
                                             <span className="font-bold text-indigo-600 dark:text-indigo-400 uppercase block">
-                                                {selectedEmpForInfo.app_role || 'Staff'}
+                                                {formatActualAppRole(selectedEmpForInfo)}
                                             </span>
                                         </div>
                                         <div className="col-span-1 sm:col-span-2 min-w-0 pt-1 border-t border-slate-100 dark:border-slate-700/60">
@@ -1520,7 +1520,7 @@ export default function HREmployeeDirectory({ orgId, organizationId, onRefresh, 
                                             </div>
                                         </div>
                                         <span className="text-[10px] bg-emerald-100 dark:bg-emerald-900/60 font-bold px-2 py-0.5 rounded-full text-emerald-700 dark:text-emerald-300 uppercase">
-                                            {formatAppRole(editingEmpData)}
+                                            {formatActualAppRole(editingEmpData)}
                                         </span>
                                     </div>
                                 ) : (

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { balancePersonalAllowance, calculateCompensation, calculateCtc, CTC_STATES, CTC_WAGES, ctcReviewIssue, ctcStateFor, ctcTotals, type CtcInputs, type CtcScenario, type CtcState } from '../../backend/lib/candidates/ctc-calculator';
+import { approvedPayIssue, balancePersonalAllowance, calculateCompensation, calculateCtc, CTC_STATES, CTC_WAGES, ctcReviewIssue, ctcStateFor, ctcTotals, type CtcInputs, type CtcScenario, type CtcState } from '../../backend/lib/candidates/ctc-calculator';
 
 function inputs(state: CtcState): CtcInputs {
     const [basicFloor, vda] = CTC_WAGES[state].Skilled!;
@@ -90,4 +90,14 @@ test('counts performance and one-time joining bonuses once in first-year CTC', (
     assert.equal(ctcTotals(calculateCompensation({ mode: 'annualCtc', target: 1200000 }, bonuses)!.lines).annual, 1200000);
     assert.equal(ctcTotals(calculateCompensation({ mode: 'net', target: 42092 }, bonuses)!.lines).annual, 729996);
     assert.match(calculateCompensation({ mode: 'annualCtc', target: 150000 }, bonuses)!.issue, /bonuses must be less/);
+});
+
+test('checks each approved amount to the paise in both directions', () => {
+    const approved = { proposedCtc: '600000', joiningGrossMonthly: '45000', proposedSalary: '42000' };
+    const totals = { annual: 600000, gross: 45000, net: 42000 };
+    assert.equal(approvedPayIssue(approved, totals), '');
+    for (const key of ['annual', 'gross', 'net'] as const) {
+        assert.match(approvedPayIssue(approved, { ...totals, [key]: totals[key] + 0.01 }), /0.01 above/);
+        assert.match(approvedPayIssue(approved, { ...totals, [key]: totals[key] - 0.01 }), /0.01 below/);
+    }
 });

@@ -65,7 +65,7 @@ export async function notifyAbmReplies(replies: ReplyForNotify[]): Promise<{
         .from('organization_memberships')
         .select('user_id, organization_id, role')
         .eq('is_active', true)
-        .in('role', ['bd_admin', 'bd_super_admin', 'org_admin', 'org_super_admin']);
+        .in('role', ['bd_rep', 'bd_admin', 'bd_super_admin', 'org_admin', 'org_super_admin']);
 
     if (memberErr) return { notified: 0, recipients: 0, error: memberErr.message };
     const recipients = members || [];

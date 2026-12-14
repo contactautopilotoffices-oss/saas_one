@@ -94,6 +94,8 @@ export const STATUS_DOT: Record<RecordStatus, string> = {
     new: 'bg-info',
     in_process: 'bg-primary',
     shortlisted: 'bg-secondary',
+    offered: 'bg-secondary',
+    declined: 'bg-error',
     interview: 'bg-primary-dark',
     on_hold: 'bg-warning',
     not_responding: 'bg-text-tertiary',

@@ -217,8 +217,9 @@ const PropertySelectorDropdown = memo(function PropertySelectorDropdown({
         <div className="relative z-[300]" ref={dropdownRef}>
             <button
                 type="button"
+                aria-expanded={isSingleProperty ? undefined : isOpen}
                 onClick={() => !isSingleProperty && setIsOpen(prev => !prev)}
-                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl transition-all text-xs font-bold shadow-sm ${
+                className={`flex min-h-11 w-full items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold shadow-sm transition-all lg:min-h-0 lg:w-auto ${
                     variant === 'dark'
                         ? 'bg-white/15 hover:bg-white/25 text-white border border-white/25 backdrop-blur-md'
                         : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200'
@@ -233,7 +234,7 @@ const PropertySelectorDropdown = memo(function PropertySelectorDropdown({
                         <Building2 className="w-3.5 h-3.5" />
                     )}
                 </div>
-                <span className="max-w-[120px] sm:max-w-[160px] md:max-w-[200px] truncate leading-tight font-black">
+                <span className="min-w-0 flex-1 truncate text-left font-black leading-tight lg:max-w-[200px]">
                     {currentProperty?.name || 'Select Property'}
                 </span>
                 {!isSingleProperty && (
@@ -703,7 +704,8 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
 
     const userName = user?.user_metadata?.full_name || user?.email || (isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Admin');
     const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
-    const headerTitle = openTab === 'ppm' ? 'Planned Preventive Maintenance'
+    const headerTitle = dashboardContent !== undefined && searchParams.get('tab') === 'reimbursements' ? 'Reimbursements'
+        : openTab === 'ppm' ? 'Planned Preventive Maintenance'
         : openTab === 'rooms' ? 'Meeting Rooms'
         : openTab === 'tasks' ? 'Task Manager'
         : openTab.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -895,7 +897,12 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                                     ))}
                                 </div>
                                 {reportsView === 'overview' ? (
-                                    <PropertyOverviewReport propertyId={property.id} propertyName={property.name} />
+                                    <PropertyOverviewReport
+                                        {...(property.id === 'all' && isElevatedRole && property.organization_id
+                                            ? { orgId: property.organization_id }
+                                            : { propertyId: property.id })}
+                                        propertyName={property.name}
+                                    />
                                 ) : (
                                     <ImportReportsView
                                         propertyId={property.id}
@@ -1586,7 +1593,7 @@ const OverviewTab = memo(function OverviewTab({
                         <h1 className="text-xl md:text-3xl font-black text-white">Unified Dashboard</h1>
                     </div>
 
-                    <div className="flex items-center gap-2 md:gap-3">
+                    <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:flex-nowrap lg:gap-3">
                         {/* Notification Bell */}
                         <div className="relative z-[300] bg-white/15 hover:bg-white/25 rounded-full p-0.5 border border-white/20 shadow-inner flex items-center justify-center transition-all">
                             <NotificationBell align="right" />
@@ -1613,12 +1620,14 @@ const OverviewTab = memo(function OverviewTab({
 
                         {/* Property Indicator / Switcher — icon + name + chevron pill */}
                         {property && (
-                            <PropertySelectorDropdown
-                                currentProperty={property}
-                                assignedProperties={assignedProperties}
-                                onSelectProperty={(id) => onPropertySwitch?.(id)}
-                                variant="dark"
-                            />
+                            <div className="min-w-0 basis-full lg:basis-auto">
+                                <PropertySelectorDropdown
+                                    currentProperty={property}
+                                    assignedProperties={assignedProperties}
+                                    onSelectProperty={(id) => onPropertySwitch?.(id)}
+                                    variant="dark"
+                                />
+                            </div>
                         )}
                     </div>
                 </div>

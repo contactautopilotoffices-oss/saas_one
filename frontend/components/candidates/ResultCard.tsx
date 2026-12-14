@@ -239,7 +239,6 @@ export default function ResultCard({
     const education = highestQualification(x);
     const skills = x?.skills ?? [];
     const hits = r.keywordHits ?? [];
-    const hasFacts = r.totalExpMonths !== null || r.relevantExpMonths !== null || r.noticePeriodDays !== null || r.currentInhand !== null || r.expectedInhand !== null;
 
     const onCardClick = onFocus
         ? (e: React.MouseEvent<HTMLElement>) => {
@@ -296,11 +295,10 @@ export default function ResultCard({
                     </div>
 
                     {/* The facts on one wrapping row */}
-                    {hasFacts && (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                             {r.totalExpMonths !== null && <Fact icon={Briefcase} label="Total experience">{formatMonths(r.totalExpMonths)}{r.inferred?.includes('totalExpMonths') && <WorkedOut />}</Fact>}
                             {r.relevantExpMonths !== null && <Fact icon={Briefcase} label="Relevant experience">{formatMonths(r.relevantExpMonths)} <span className="font-normal text-text-secondary">relevant</span></Fact>}
-                            {r.noticePeriodDays !== null && <Fact icon={Clock} label="Notice period">{formatNotice(r.noticePeriodDays)}</Fact>}
+                            <Fact icon={Clock} label="Notice period">{r.noticePeriodDays === null ? 'Notice unknown' : formatNotice(r.noticePeriodDays)}</Fact>
                             {(r.currentInhand !== null || r.expectedInhand !== null) && (
                                 <Fact icon={BadgeIndianRupee} label={r.currentInhand !== null && r.expectedInhand !== null ? 'In-hand per month, current to expected' : r.expectedInhand !== null ? 'Expected in-hand per month' : 'In-hand per month'}>
                                     {r.currentInhand !== null && formatInr(r.currentInhand)}
@@ -310,8 +308,6 @@ export default function ResultCard({
                                 </Fact>
                             )}
                         </div>
-                    )}
-
                     {/* Education and the position sourced for, a grey label each */}
                     {(education || r.role) && (
                         <div className="flex flex-col gap-y-0.5 text-sm">

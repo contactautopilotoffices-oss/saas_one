@@ -44,6 +44,13 @@ export async function suggestInterviewSlots(client: SupabaseClient, orgId: strin
   return slots;
 }
 
+/** Owner 2026-12-09: a reschedule is never blocked by a clash; HR gets this warning and the move is saved. */
+export async function interviewSlotWarning(client: SupabaseClient, orgId: string, panel: string[], candidateId: string | null, at: Date, exclude?: { interviewId: string; meetingId: string | null }) {
+  const busy = await interviewBusyTimes(client, orgId, panel, candidateId, at, new Date(+at + HOUR), exclude);
+  return busy.some(b => b.start < +at + HOUR && b.end > +at)
+    ? "The candidate or a panel member may already have another booking around this time. The interview was moved anyway." : null;
+}
+
 export async function requireInterviewSlot(client: SupabaseClient, orgId: string, panel: string[], candidateId: string | null, at: Date, exclude?: { interviewId: string; meetingId: string | null }) {
   const busy = await interviewBusyTimes(client, orgId, panel, candidateId, at, new Date(+at + HOUR), exclude);
   if (busy.some(b => b.start < +at + HOUR && b.end > +at)) throw new CandidateActionError(409, candidateId

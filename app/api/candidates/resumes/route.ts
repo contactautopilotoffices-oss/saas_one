@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { RESUME_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { resumeReferrers } from "@/backend/lib/candidates/resume-referrals";
 import { listResumeFiles, parseResumeQuery, prepareResumeUploads, resumeStorage, uploaderName } from "@/backend/lib/candidates/resumes";
 
 import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../_lib/auth";
@@ -15,6 +16,7 @@ export async function GET(request: Request) {
   const limited = rateLimited("resumes", auth.user.id, RESUME_RATE_LIMIT);
   if (limited) return limited;
   try {
+    if (params.get("view") === "referrers") return NextResponse.json({ people: await resumeReferrers(auth.admin, auth.orgId) });
     return NextResponse.json(await listResumeFiles(auth.admin, auth.orgId, parseResumeQuery(params)));
   } catch (error) {
     return errorResponse(error, "Couldn't load the resumes");

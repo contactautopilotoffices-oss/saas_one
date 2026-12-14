@@ -2,12 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
-export const isInternalPettyCashRole = (role: string | null | undefined) => Boolean(role && !/tenant|vendor/i.test(role));
+export const isInternalPettyCashRole = (role: string | null | undefined) => Boolean(role && !/tenant|vendor/i.test(role) && !['client', 'resident'].includes(role.toLowerCase()));
 export interface PettyCashAccess {
     user: { id: string; email?: string };
     isMasterAdmin: boolean;
     organizationId: string;
     isAdmin: boolean;
+    isOrganizationSuperAdmin?: boolean;
     canManageRouting: boolean;
     canAllocate: boolean;
     canApprove: boolean;
@@ -49,9 +50,14 @@ export async function resolvePettyCashAccessForUser(user: { id: string; email?: 
     const roles = [...new Set(memberships.filter(m => m.organization_id === organizationId).map(m => m.role as string))];
     const canManageRouting = roles.some(r => r === 'org_super_admin' || r === 'ops_super_admin');
     const isAdmin = master || canManageRouting;
+    const isOrganizationSuperAdmin = Boolean(om.data?.some(m => m.organization_id === organizationId && m.role === 'org_super_admin'));
 
+    // Owner 2026-12-11: an org-level internal member (Tech, IT, Design, HR, BD, Procurement, Accounts…) works for the
+    // whole organization, so they may raise requests for any of its properties. Mirrors pc_eligible_properties
+    // (supabase/migrations/20261211000001_petty_cash_org_member_properties.sql). Read access is unchanged.
+    const isOrgMember = Boolean(om.data?.some(m => m.organization_id === organizationId && isInternalPettyCashRole(m.role)));
     let propertyIds: string[];
-    if (isAdmin) {
+    if (isAdmin || isOrgMember) {
         const { data: allProps } = await supabaseAdmin
             .from('properties')
             .select('id')
@@ -69,7 +75,7 @@ export async function resolvePettyCashAccessForUser(user: { id: string; email?: 
     ]);
     if (assignments.error || assigned.error) return NextResponse.json({ error: 'Petty cash workflow migration must be applied before using this module' }, { status: 503 });
     return {
-        user, organizationId, roles, propertyIds, isMasterAdmin: master, isAdmin, canManageRouting,
+        user, organizationId, roles, propertyIds, isMasterAdmin: master, isAdmin, isOrganizationSuperAdmin, canManageRouting,
         canAllocate: Boolean(assignments.data?.some(a => a.kind === 'allocator') || assigned.data?.some(a => a.assigned_allocator_id === user.id)),
         canApprove: Boolean(assignments.data?.some(a => a.kind === 'approver') || assigned.data?.some(a => a.assigned_approver_id === user.id)),
         canDisburse: roles.includes('accounts'),

@@ -45,6 +45,8 @@ export const PRIORITY_LABELS: Record<PositionPriority, string> = {
 
 export interface Position {
   workflowColumns?: { name: string; keys: string[] }[];
+  matchId?: string;
+  approvedRequisitionId?: string;
   id: string;
   title: string;
   department: string | null;
@@ -76,6 +78,7 @@ export interface Position {
   summary: string | null;
   /** Owner 2026-11-21: who recruits for it (null: nobody assigned yet; a role opened from a hiring request starts so). */
   recruiterId?: string | null;
+  recruiterIds?: string[];
   /** The recruiter's name (the person who saved it, unless changed); null when unknown. */
   recruiterName: string | null;
   createdAt: string;
@@ -207,6 +210,8 @@ export const RECORD_STATUSES = [
   "interview",
   "on_hold",
   "not_responding",
+  "offered",
+  "declined",
   "rejected",
   "joined",
   // Owner 2026-11-15: anything the list above does not cover; the app requires a remark saying what (migration 20261115000002).
@@ -221,13 +226,15 @@ export const STATUS_LABELS: Record<RecordStatus, string> = {
   interview: "Interview",
   on_hold: "On hold",
   not_responding: "Not responding",
+  offered: "Offered",
+  declined: "Declined",
   rejected: "Rejected",
   joined: "Joined",
   others: "Others",
 };
 
 /** Statuses a person must explain with a remark when they choose them. */
-export const REMARK_REQUIRED_STATUSES: readonly RecordStatus[] = ["others"];
+export const REMARK_REQUIRED_STATUSES: readonly RecordStatus[] = ["others", "rejected"];
 
 /** Why a person was blacklisted (owner 2026-11-15); the dropdown's fixed list, so reports stay usable. */
 export const BLACKLIST_REASONS = ["did_not_join", "misconduct", "false_information", "asked_not_to_contact", "other"] as const;
@@ -639,6 +646,22 @@ export interface SearchResponse {
   searchId: string | null;
 }
 
+export type MatchChannel = "whatsapp" | "email" | "both";
+export interface MatchOverview {
+  open: boolean;
+  positionId: string | null;
+  due: boolean;
+  job: { status: string; revision: string; last_error: string | null } | null;
+  progress: { reviewed: number; total: number };
+  unsent: number;
+  resendable: number;
+  total: number;
+  rows: {
+    id: string; applicationId: string; name: string; score: number; unsent: boolean; resendable: boolean;
+    deliveries: Partial<Record<"whatsapp" | "email", { status: string | null; reason: string | null }>>;
+  }[];
+}
+
 /** POST /api/candidates/reindex: the Sheets page's quiet nudge to the background worker (always 200). */
 // Resume files (owner 2026-11-07, phase 1) --------------------------------------------------------------------------------
 
@@ -705,6 +728,7 @@ export interface ResumeFile {
   /** Where the upload said it came from (owner 2026-11-16); null when it did not say. */
   sourceKind: SourceKind | null;
   sourceName: string | null;
+  referrerId?: string | null;
   /** HR-assigned role for this resume, separate from the current job title. */
   sourcedRole?: string | null;
   /** 'pending': a second CV for this person, waiting for HR (Update the CV or delete it); 'updated': HR made it the CV. */
@@ -715,6 +739,7 @@ export interface ResumeFile {
 
 export interface ResumeFilesResponse {
   files: ResumeFile[];
+  referralName?: string | null;
   total: number;
   page: number;
   pageSize: number;
@@ -1018,8 +1043,8 @@ export interface ResumeRepeat {
 /** Optional on every upload: who sent these resumes or this sheet. */
 export interface UploadSource {
   kind: SourceKind | null;
-  /** The vendor's or portal's name. */
   name: string | null;
+  referrerId?: string | null;
 }
 
 /**
@@ -1082,6 +1107,7 @@ export interface InterviewAnalysis {
 }
 
 export interface Interview {
+  kind?: "salary";
   /** The history entry's id. */
   id: string;
   positionId: string | null;
@@ -1120,7 +1146,7 @@ export type ScorecardInterview = Pick<Interview, "positionId" | "positionTitle" 
 
 /** What scheduling sent, for the form to say. */
 export interface InterviewSend {
-  to: "candidate" | "interviewer";
+  to: "candidate" | "interviewer" | "manager";
   channel: "whatsapp" | "email";
   name: string;
   ok: boolean;
@@ -1169,11 +1195,17 @@ export type RequisitionDecision = (typeof REQUISITION_DECISIONS)[number];
 export interface RecruitmentConfig {
   hrHead: { userId: string | null; backupUserId: string | null };
   director: { userId: string | null; backupUserId: string | null };
+  hrReviewerIds?: string[];
   requisitionApprovers?: Pick<RecruitmentConfig, "hrHead" | "director">;
   /** Rupees per year (CTC). A request whose top budget is above this also needs the Director. null = never on pay alone. */
   directorCtcLevel: number | null;
   /** Days to fill a role opened from an approved request. */
   targetDays: number;
+  /**
+   * Owner 2026-12-08, for moving candidates over from the old HR records: while on, HR users may move a candidate past
+   * interview rounds and scorecards that are not on the platform (migration 20261208000005). Approvals still apply.
+   */
+  freeStageMoves?: boolean;
   /**
    * Owner 2026-11-20: who may raise a hiring request (they get "Hiring requests" in their sidebar). Set by the Tech
    * team and admins in the Tech dashboard's HR Configs tab: roles, and people one by one.
@@ -1209,6 +1241,12 @@ export interface RequisitionHierarchy {
 }
 
 export interface ApprovalRoute {
+  manager?: string | null;
+  hod?: string | null;
+  reviewedBy?: Partial<Record<RequisitionLevel, string>>;
+  hrReviewerIds?: string[];
+  hrHead?: RecruitmentConfig["hrHead"];
+  director?: RecruitmentConfig["director"];
   steps: { level: RequisitionLevel; id: string; name: string }[];
   businessApprover?: { id: string; level: "manager" | "hod" };
   directorChoice: boolean;
@@ -1218,10 +1256,12 @@ export interface ApprovalRoute {
 export interface Requisition {
   approvalRoute?: ApprovalRoute | null;
   legacyUpcoming?: { level: ApprovalLevel; name: string }[];
+  formDetails?: import("./request-form").RequestDetails | null;
   fulfilmentStatus?: "open" | "filled" | "reopened";
   id: string;
   requisitionNo: string | null;
   status: RequisitionStatus;
+  canDecide?: boolean;
   currentLevel: RequisitionLevel | null;
   currentApproverId: string | null;
   currentApproverName: string | null;
@@ -1284,7 +1324,7 @@ export interface RequisitionApproval {
    * "endorsed" by a department head and "still_needed" (the raiser, while on hold) need migration 20261121000001;
    * "escalated" (the department head did not decide in 48 h, so it passed to the HR Head) needs 20261124000001.
    */
-  action: "submitted" | "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn" | "position_opened" | "endorsed" | "still_needed" | "escalated";
+  action: "edited" | "submitted" | "approved" | "rejected" | "sent_back" | "on_hold" | "resumed" | "withdrawn" | "position_opened" | "endorsed" | "still_needed" | "escalated";
   inPlan: boolean | null;
   reason: string | null;
   byName: string | null;
@@ -1296,6 +1336,7 @@ export interface RequisitionApproval {
 export interface RequisitionAccess {
   headcountPlanEnabled?: boolean;
   canOpenPosition?: boolean;
+  canContactMatches?: boolean;
   holidays?: string[];
   hodDecisionHours?: number;
   eligibleApprovalLevels?: RequisitionLevel[];
@@ -1303,6 +1344,7 @@ export interface RequisitionAccess {
   seesAll: boolean;
   /** The levels this person approves at (primary or backup; "hod" when they head a department). */
   approverLevels: RequisitionLevel[];
+  eligibleLevels?: RequisitionLevel[];
   /** The approvers are set in Recruitment -> Configurations (a request cannot be submitted until they are). */
   configured: boolean;
   /** Owner 2026-11-20: this person may raise a hiring request (set in the Tech dashboard). */
@@ -1316,6 +1358,7 @@ export interface RequisitionAccess {
 export interface RequisitionListResponse {
   routePreview?: ApprovalRoute;
   routeIssue?: string;
+  formContext?: import("./request-form").FormContext;
   requisitions: Requisition[];
   access: RequisitionAccess;
   /** Owner 2026-11-21: the departments that have a head (the form suggests them, so the head sees the request). */
@@ -1331,6 +1374,7 @@ export interface RequisitionResponse {
   /** The signed-in person may decide on it now (it waits at their level, and they did not raise it). */
   canDecide: boolean;
   canEdit: boolean;
+  departmentEditor?: {context: import("./request-form").FormContext; hierarchy:RequisitionHierarchy};
   /** Owner 2026-11-20: only the person who raised it may withdraw it, while it is still open (HR only follows it). */
   canWithdraw?: boolean;
   /** Owner 2026-11-21: the caller heads the request's department, it waits on the approvers, and they have not endorsed it. */
@@ -1463,6 +1507,8 @@ export interface Scorecard {
   recommendation: Recommendation | null;
   comments: string | null;
   submittedAt: string | null;
+  /** When HR sent the scorecard request; only sent scorecards are mandatory before moving the candidate. */
+  requestedAt?: string | null;
 }
 
 export const OFFER_STATUSES = ["pending", "approved", "rejected", "released", "accepted", "declined", "joined", "dropped", "withdrawn"] as const;

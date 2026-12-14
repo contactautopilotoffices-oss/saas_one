@@ -2,7 +2,7 @@
  * Everything Meera says to the purchase team, built by code — no LLM — so
  * nothing in a summary can be made up.
  *
- *   · *TemplateParams — the two AiSensy templates (WHATSAPP_META_TEMPLATES.md, Meera section)
+ *   · *TemplateParams — the two AiSensy templates (docs/WHATSAPP_META_TEMPLATES.md, Meera section)
  *   · fullSummary     — the complete ranked write-up, shown on the Meera page with a
  *                       copy button, formatted to paste straight into WhatsApp
  */

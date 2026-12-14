@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
     const pageSize = Math.min(100, Math.max(1, Number(q.get('page_size')) || 50));
     let query = supabaseAdmin.rpc('pc_requests', { actor: access.user.id, org: access.organizationId }, { count: 'exact' }).select(PC_SELECT);
     switch (q.get('tab')) {
-        case 'allocations': query = query.eq('assigned_allocator_id', access.user.id).eq('status', 'submitted'); break;
+        case 'allocations': query = query.eq('assigned_allocator_id', access.user.id).or('status.eq.submitted,and(status.eq.sent_back,sent_back_stage.eq.approval)'); break;
         case 'approvals': query = query.eq('assigned_approver_id', access.user.id).eq('workflow_version', 2).eq('status', 'pending_approval'); break;
         case 'disbursements':
             if (!access.canDisburse) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -26,6 +26,13 @@ export async function GET(request: NextRequest) {
     const property = q.get('property_id');
     if (property) { if (!isUuid(property)) return NextResponse.json({ error: 'Invalid property' }, { status: 400 }); query = query.eq('property_id', property); }
     if (q.get('status')) query = query.eq('status', q.get('status')!);
+    const monthParam = (q.get('month') || '').trim();
+    if (/^\d{4}-\d{2}$/.test(monthParam)) {
+        const [y, m] = monthParam.split('-').map(Number);
+        const startIso = new Date(Date.UTC(y, m - 1, 1)).toISOString();
+        const endIso = new Date(Date.UTC(y, m, 1)).toISOString();
+        query = query.gte('created_at', startIso).lt('created_at', endIso);
+    }
     const search = (q.get('search') || '').replace(/[^a-zA-Z0-9 @._-]/g, '').slice(0, 100).trim();
     if (search) {
         const [{ data: matchedUsers }, { data: matchedProps }] = await Promise.all([

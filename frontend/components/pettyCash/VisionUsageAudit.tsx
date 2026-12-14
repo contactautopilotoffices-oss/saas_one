@@ -1,10 +1,9 @@
 'use client';
 
+import { SkeletonList } from '@/frontend/components/ui/Skeleton';
 import { useEffect, useState, useMemo } from 'react';
 import {
     Sparkles,
-    Cpu,
-    Coins,
     RefreshCw,
     Search,
     ChevronDown,
@@ -13,11 +12,8 @@ import {
     ShieldCheck,
     CheckCircle2,
     Clock,
-    FileText,
-    ArrowUpRight,
-    Loader2
+    ArrowUpRight
 } from 'lucide-react';
-import { Button } from '@/frontend/components/ui/button';
 import { inr } from '@/frontend/lib/pettyCash/roles';
 import { pcFetch } from './workflowTypes';
 
@@ -114,130 +110,66 @@ export default function VisionUsageAudit({
     return (
         <div className="space-y-6">
             {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-4 p-5 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
-                <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-500 shadow-sm shrink-0">
-                        <Sparkles size={22} />
+            <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+                        <span>AI audit & token usage</span>
+                        <span className="pc-status" data-status="approved">Org Super Admin</span>
                     </div>
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                                AI AUDIT & TOKEN USAGE
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
-                                Org Super Admin
-                            </span>
-                        </div>
-                        <h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight leading-tight mt-0.5">
-                            Vision Model Tracking Per Request
-                        </h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Auditing multimodal OCR scans, token consumption, and model inference costs across all petty cash claims.
-                        </p>
-                    </div>
+                    <h2 className="!text-[17px] mt-1">
+                        Vision Model Tracking Per Request
+                    </h2>
+                    <p className="text-sm text-text-secondary mt-1">
+                        Auditing multimodal OCR scans, token consumption, and model inference costs across all petty cash claims.
+                    </p>
                 </div>
-
-                <div className="flex items-center gap-2">
-                    <Button
-                        variant="solid"
-                        size="icon"
-                        aria-label="Refresh metrics"
-                        disabled={loading}
-                        onClick={() => void loadMetrics()}
-                        className="rounded-xl border border-slate-200 dark:border-[#30363d] hover:bg-slate-100 dark:hover:bg-[#21262d]"
-                    >
-                        <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
-                    </Button>
-                </div>
+                <button
+                    type="button"
+                    aria-label="Refresh metrics"
+                    disabled={loading}
+                    onClick={() => void loadMetrics()}
+                    className="pc-icon-btn"
+                >
+                    <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
+                </button>
             </div>
 
             {error && (
-                <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 font-bold">
+                <div role="alert" className="pc-alert">
                     {error}
                 </div>
             )}
 
             {/* KPI Cards */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="p-5 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
-                    <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                            TOTAL OCR SCANS
-                        </span>
-                        <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center">
-                            <FileText size={15} />
-                        </div>
-                    </div>
-                    <div className="text-3xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">
-                        {loading ? '…' : data?.summary.total_scans || 0}
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-medium mt-1 block">
-                        Across {data?.per_request.length || 0} petty cash requests
-                    </span>
+                <div className="pc-panel pc-tile">
+                    <p className="pc-tile-l">Total OCR scans</p>
+                    <p className="pc-tile-v">{loading ? '…' : data?.summary.total_scans || 0}</p>
+                    <p className="pc-tile-s">Across {data?.per_request.length || 0} petty cash requests</p>
                 </div>
-
-                <div className="p-5 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
-                    <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                            TOKENS CONSUMED
-                        </span>
-                        <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center">
-                            <Cpu size={15} />
-                        </div>
-                    </div>
-                    <div className="text-3xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">
-                        {loading ? '…' : (data?.summary.total_tokens || 0).toLocaleString()}
-                    </div>
-                    <div className="text-[10px] text-slate-400 font-medium mt-1 flex items-center gap-1.5">
-                        <span>P: {(data?.summary.prompt_tokens || 0).toLocaleString()}</span>
-                        <span>•</span>
-                        <span>C: {(data?.summary.completion_tokens || 0).toLocaleString()}</span>
-                    </div>
+                <div className="pc-panel pc-tile">
+                    <p className="pc-tile-l">Tokens consumed</p>
+                    <p className="pc-tile-v">{loading ? '…' : (data?.summary.total_tokens || 0).toLocaleString()}</p>
+                    <p className="pc-tile-s">Prompt {(data?.summary.prompt_tokens || 0).toLocaleString()} · Completion {(data?.summary.completion_tokens || 0).toLocaleString()}</p>
                 </div>
-
-                <div className="p-5 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
-                    <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                            EST. INFERENCE COST
-                        </span>
-                        <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
-                            <Coins size={15} />
-                        </div>
-                    </div>
-                    <div className="text-3xl font-black text-slate-900 dark:text-white mt-1 tabular-nums">
-                        {loading ? '…' : `₹${(data?.summary.estimated_cost_inr || 0).toFixed(2)}`}
-                    </div>
-                    <span className="text-[10px] text-slate-400 font-medium mt-1 block">
-                        Calculated at ~₹0.04 / 1k tokens
-                    </span>
+                <div className="pc-panel pc-tile">
+                    <p className="pc-tile-l">Primary vision model</p>
+                    <p className="pc-tile-v !text-[20px] truncate">{Object.keys(data?.summary.model_breakdown || {})[0] || 'glm-5.3-flash'}</p>
+                    <p className="pc-tile-s flex items-center gap-1"><ShieldCheck size={12} /> Active multimodal endpoint</p>
                 </div>
-
-                <div className="p-5 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm">
-                    <div className="flex justify-between items-center">
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                            PRIMARY VISION MODEL
-                        </span>
-                        <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center">
-                            <Sparkles size={15} />
-                        </div>
-                    </div>
-                    <div className="text-xl font-black text-slate-900 dark:text-white mt-2 truncate">
-                        {Object.keys(data?.summary.model_breakdown || {})[0] || 'glm-5.3-flash'}
-                    </div>
-                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold mt-1 flex items-center gap-1">
-                        <ShieldCheck size={12} /> Active multimodal endpoint
-                    </span>
+                <div className="pc-panel pc-tile pc-tile-hero">
+                    <p className="pc-tile-l">Est. inference cost</p>
+                    <p className="pc-tile-v">{loading ? '…' : `₹${(data?.summary.estimated_cost_inr || 0).toFixed(2)}`}</p>
+                    <p className="pc-tile-s">Calculated at ~₹0.04 / 1k tokens</p>
                 </div>
             </div>
 
             {/* Per-Request Usage Table Card */}
-            <div className="p-6 rounded-3xl bg-white dark:bg-[#161b22] border border-slate-100 dark:border-[#30363d] shadow-sm space-y-4">
+            <div className="pc-panel p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-[#30363d]">
                     <div>
-                        <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                            PER-REQUEST BREAKDOWN
-                        </span>
-                        <h3 className="text-lg font-black text-slate-900 dark:text-white">
+                        <span className="text-xs text-text-secondary">Per-request breakdown</span>
+                        <h3 className="!text-[17px] text-slate-900 dark:text-white">
                             Vision AI Usage by Request
                         </h3>
                     </div>
@@ -249,16 +181,13 @@ export default function VisionUsageAudit({
                             placeholder="Search by Request No or Requester…"
                             value={search}
                             onChange={e => setSearch(e.target.value)}
-                            className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-[#30363d] bg-slate-50 dark:bg-[#0d1117] text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-primary"
+                            className="pc-input !mt-0 !min-h-9 !py-1.5 !pl-9"
                         />
                     </div>
                 </div>
 
                 {loading ? (
-                    <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500">
-                        <Loader2 size={18} className="animate-spin text-primary" />
-                        Loading usage breakdown per request…
-                    </div>
+                    <SkeletonList rows={5} columns={6} label="Loading usage breakdown per request…" />
                 ) : filteredRequests.length === 0 ? (
                     <div className="py-12 text-center text-slate-400 space-y-1">
                         <Sparkles size={24} className="mx-auto opacity-40" />

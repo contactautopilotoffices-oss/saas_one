@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { recruitmentDashboard } from "@/backend/lib/candidates/recruitment-dashboard";
+import { recruitmentDashboard, type DashboardTimings } from "@/backend/lib/candidates/recruitment-dashboard";
 import { recruitmentReport } from "@/backend/lib/candidates/recruitment-report";
 import { DAY } from "@/backend/lib/candidates/workdays";
 import { resolveCandidateAccess } from "@/backend/lib/candidates/access";
@@ -23,10 +23,14 @@ export async function GET(request: Request) {
       return NextResponse.json({ funnel });
     }
     const hr = resolveCandidateAccess(auth.roles, "hr");
-    const dashboard = await recruitmentDashboard(auth.admin, auth.orgId, now, hr && params.get("hub") === "1",{userId:auth.user.id,roles:auth.roles});
+    const timings: DashboardTimings = {};
+    const dashboard = await recruitmentDashboard(auth.admin, auth.orgId, now, hr && params.get("hub") === "1",{userId:auth.user.id,roles:auth.roles}, false, timings);
     dashboard.canViewAudit = resolveCandidateAccess(auth.roles, "audit");
     if (!hr) { dashboard.today = { interviews: [], scorecardsPending: [], waiting: [], offersAwaiting: [] }; dashboard.myWork=dashboard.today; dashboard.myInterviewWeek=[]; }
-    return NextResponse.json(dashboard,{headers:{"Cache-Control":"private, no-store"}});
+    // Each step's time shows in the browser's Network tab; slow loads are also written to the server log.
+    const serverTiming = Object.entries(timings).map(([step, ms]) => `${step.replace(/[^a-z0-9]+/gi, "-")};dur=${ms}`).join(", ");
+    if ((timings.total ?? 0) > 5_000) console.warn("[candidates] slow dashboard", { orgId: auth.orgId, hub: params.get("hub") === "1", timings });
+    return NextResponse.json(dashboard,{headers:{"Cache-Control":"private, no-store","Server-Timing":serverTiming}});
   } catch (error) {
     return errorResponse(error, "Couldn't load the dashboard");
   }

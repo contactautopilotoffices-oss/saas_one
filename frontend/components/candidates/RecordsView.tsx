@@ -48,6 +48,8 @@ const STATUS_PILL: Record<RecordStatus, string> = {
     new: 'bg-stone-50 text-stone-800 ring-stone-200 dark:bg-stone-950/50 dark:text-stone-300 dark:ring-stone-900',
     in_process: 'bg-stone-50 text-stone-800 ring-stone-200 dark:bg-stone-950/50 dark:text-stone-300 dark:ring-stone-900',
     shortlisted: 'bg-green-50 text-green-800 ring-green-200 dark:bg-green-950/50 dark:text-green-300 dark:ring-green-900',
+    offered: 'bg-green-50 text-green-800 ring-green-200 dark:bg-green-950/50 dark:text-green-300 dark:ring-green-900',
+    declined: 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-950/50 dark:text-red-300 dark:ring-red-900',
     interview: 'bg-stone-50 text-stone-800 ring-stone-200 dark:bg-stone-950/50 dark:text-stone-300 dark:ring-stone-900',
     on_hold: 'bg-amber-50 text-amber-800 ring-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:ring-amber-900',
     not_responding: 'bg-muted text-text-secondary ring-border',

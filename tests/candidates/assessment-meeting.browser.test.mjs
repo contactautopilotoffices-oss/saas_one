@@ -95,10 +95,14 @@ test('assessment buttons, meeting notes and hidden HR bot on desktop and phone',
       await page.getByRole('button', { name: 'Resend by email' }).click();
       assert.deepEqual(await page.evaluate(() => window.sends.map(({ action, scorecardId }) => [action, scorecardId])), [['copy', 'card'], ['email', 'card']]);
       assert.equal(await page.getByRole('button', { name: 'Resend by WhatsApp', exact: true }).count(), 0);
-      await page.getByLabel('Scorecard delivery', { exact: true }).selectOption('whatsapp');
+      await page.getByRole('checkbox', { name: 'WhatsApp', exact: true }).check();
+      if (width===1440 && process.env.RECRUITMENT_SCREENSHOTS) {
+        await mkdir(process.env.RECRUITMENT_SCREENSHOTS,{recursive:true});
+        await page.getByRole('group',{name:'Scorecard delivery'}).locator('..').screenshot({path:resolve(process.env.RECRUITMENT_SCREENSHOTS,'scorecard-channels.png')});
+      }
       await page.getByRole('button', { name: 'Done', exact: true }).click();
       await page.getByRole('button', { name: 'Done', exact: true }).waitFor({ state: 'detached' });
-      assert.deepEqual(await page.evaluate(() => window.sends.at(-1)), { orgId: 'org', id: 'follow-up', status: 'done', scorecardChannel: 'whatsapp' });
+      assert.deepEqual(await page.evaluate(() => window.sends.at(-1)), { orgId: 'org', id: 'follow-up', status: 'done', scorecardChannels: ['email', 'whatsapp'] });
       await page.getByRole('button', { name: 'Resend by WhatsApp', exact: true }).click();
       assert.deepEqual(await page.evaluate(() => window.sends.at(-1)), { orgId: 'org', scorecardId: 'card', action: 'whatsapp' });
       await page.getByText('Meeting notes', { exact: true }).click();

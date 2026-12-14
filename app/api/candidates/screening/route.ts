@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { getRecord } from "@/backend/lib/candidates/records";
-import { saveChecklist, screeningViews } from "@/backend/lib/candidates/screening";
+import { saveChecklist, screeningViews, startScreening } from "@/backend/lib/candidates/screening";
 import { completeScreeningReview } from "@/backend/lib/candidates/screening-review";
 
 import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, requirePositionOwner, UUID } from "../_lib/auth";
@@ -35,15 +35,19 @@ export async function POST(request: Request) {
   try {
     await requirePositionOwner(auth, body.positionId);
     const record = await getRecord(auth.admin, auth.orgId, body.applicationId);
-    if (body.action === "complete_review") {
       const { data: member, error: memberError } = await auth.admin.from("candidate_position_members").select("id").eq("organization_id", auth.orgId).eq("position_id", body.positionId).eq("candidate_id", record.candidateId).is("deleted_at", null).maybeSingle();
       if (memberError) throw memberError;
       if (!member) return NextResponse.json({ error: "This person is not in that position." }, { status: 400 });
+    if (body.action === "complete_review") {
       await completeScreeningReview(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), member.id, body);
       return NextResponse.json({ result: { status: "reviewed", note: null } });
     }
-    if (body.action !== "save_checklist") return NextResponse.json({error: "Unknown screening action."}, {status: 400});
-    return NextResponse.json(await saveChecklist(auth.admin, auth.orgId, auth.user.id, record.candidateId, body.positionId, body));
+    if (body.action === "save_checklist") return NextResponse.json(await saveChecklist(auth.admin, auth.orgId, auth.user.id, record.candidateId, body.positionId, body));
+    if (body.action !== undefined && body.action !== "resend") return NextResponse.json({ error: "Unknown screening action." }, { status: 400 });
+    const result = await startScreening(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), {
+      positionId: body.positionId, candidateId: record.candidateId, applicationId: record.id, memberId: member.id, manual:true, resend: body.action === "resend",
+    });
+    return NextResponse.json({ result });
   } catch (error) {
     return errorResponse(error, "Couldn't save the screening");
   }

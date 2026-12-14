@@ -31,7 +31,7 @@ describe("the stage list (pure)", () => {
   it("groups the built-in list into the tracker's rounds, in order", () => {
     assert.deepEqual(boardColumns(DEFAULT_STAGES).map((c) => [c.name, c.stages.length]), [
       ["Sourced", 1], ["Screening", 2], ["L1 · Hiring Manager", 3], ["L2 · Assignment / HOD", 2], ["L3 · Senior Mgmt / HOD", 1],
-      ["Director", 1], ["Final", 2], ["Approval", 2], ["Salary discussion", 2], ["Offer Letter", 1], ["Joined", 1],
+      ["Director", 1], ["Final", 2], ["Salary discussion", 2], ["Approval", 2], ["Offer Letter", 1], ["Joined", 1],
     ]);
     assert.equal(nextRoundStage(DEFAULT_STAGES, "l1_select")?.key, "l2_pending");
     assert.equal(rejectStageFor(DEFAULT_STAGES, "l1_pending")?.key, "l1_reject");

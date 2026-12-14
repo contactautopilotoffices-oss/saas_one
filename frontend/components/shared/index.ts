@@ -1,7 +1,7 @@
 /**
  * Shared Ticket Components
  * 
- * These components follow the Component Contract defined in COMPONENT_CONTRACT.md
+ * These components follow the Component Contract defined in docs/COMPONENT_CONTRACT.md
  * Use these standardized components across all dashboards
  */
 

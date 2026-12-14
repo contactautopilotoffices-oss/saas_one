@@ -749,12 +749,13 @@ export default function ProcurementDashboard() {
                     hideTitleOnMobile
                     onOpenMenu={() => setSidebarOpen(true)}
                     property={dropdownProperties.length > 0 ? (
-                        <div className="relative hidden lg:block">
+                        <div className={`relative ${activeTab === 'requests' ? 'hidden lg:block' : ''}`}>
                             <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
                             <select
+                                aria-label="Property"
                                 value={propertyFilter}
                                 onChange={(e) => setPropertyFilter(e.target.value)}
-                                className="pl-9 pr-8 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-[10px] font-black uppercase tracking-widest text-slate-700 outline-none focus:ring-4 focus:ring-primary/10 transition-all appearance-none cursor-pointer min-w-[180px]"
+                                className="min-h-11 w-full min-w-[180px] cursor-pointer appearance-none rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pl-9 pr-8 text-[10px] font-black uppercase tracking-widest text-slate-700 outline-none transition-all focus:ring-4 focus:ring-primary/10 lg:min-h-0 lg:w-auto"
                             >
                                 <option value="all">All Properties</option>
                                 {dropdownProperties.map((p: any) => (

@@ -15,7 +15,7 @@ import { listActions, setBlacklist } from "../../backend/lib/candidates/actions"
 import { filterOptions, filterRecords, topOptions, getFullRecord, parseFilters, resumeFieldAvailability } from "../../backend/lib/candidates/filter-search";
 import { APPLICATION_SOURCE, personalLink, openLink, publicForm, submitApplication, listApplications, FormError, recordFieldsFrom } from "../../backend/lib/candidates/applications";
 import {
-  cancelCampaign, campaignSends, createAutoCampaign, createCampaign, getCampaign, previewCampaign, processCampaign, type CampaignSenders,
+  cancelCampaign, campaignSends, createCampaign, getCampaign, previewCampaign, processCampaign, type CampaignSenders,
 } from "../../backend/lib/candidates/outreach-campaigns";
 import {
   DEFAULT_APPLICATION_FORM, DEFAULT_OUTREACH, fillTemplate, stageNotification, toOutreachSettings, validateOutreachSettings, whatsappParams, type OutreachSettings,
@@ -28,7 +28,7 @@ import { processResumeText } from "../../backend/lib/candidates/resume-text";
 import { processResumeExtraction } from "../../backend/lib/candidates/resume-extract";
 import { deleteResumeFile, type ResumeStorage } from "../../backend/lib/candidates/resumes";
 
-import { freshDb } from "./db-stub";
+import { freshDb,installScreeningWorkflow } from "./db-stub";
 import { pgliteSupabase } from "./pglite-supabase";
 
 const ORG = "00000000-0000-0000-0000-00000000000a";
@@ -53,9 +53,12 @@ describe("job application form and outreach", () => {
 
   before(async () => {
     db = await freshDb();
+    await db.exec('create role service_role');
+    await db.exec(readFileSync('supabase/migrations/20261128000005_recruitment_sourcing_reports.sql','utf8'));
     await db.query("insert into public.organizations (id) values ($1)", [ORG]);
     await db.query("insert into auth.users (id) values ($1)", [USER]);
     await db.query("insert into public.users (id, full_name, email) values ($1, 'Roohi', 'roohi@example.com') on conflict do nothing", [USER]);
+    await installScreeningWorkflow(db);
     client = pgliteSupabase(db);
     positionId = (await createPosition(client, ORG, ME, { title: "Senior Graphic Designer", location: "Mumbai" })).id;
   });
@@ -97,12 +100,18 @@ describe("job application form and outreach", () => {
     assert.notEqual(open1.token, a.token);
     const form = await publicForm(client, a.token);
     assert.deepEqual([form?.role, form?.location, form?.firstName], ["Senior Graphic Designer", "Mumbai", "Asha"], "a personal link greets by first name only");
+    assert.ok(form?.referralUrl);
+    const referralToken = new URL(form.referralUrl,'https://app.example.test').pathname.split('/').at(-1)!;
+    assert.notEqual(referralToken,a.token);
+    assert.equal((await publicForm(client, referralToken))?.firstName,null);
+    assert.equal((await publicForm(client, a.token))?.referralUrl,form.referralUrl);
     assert.equal((await publicForm(client, open1.token))?.firstName, null);
     assert.equal(await publicForm(client, "x".repeat(32)), null, "an unknown link opens nothing");
   });
 
-  it("turns a submitted form into a record in the position's pipeline, keeping the answers and the resume", async () => {
-    const link = await openLink(client, ORG, positionId, USER);
+  it("keeps a referred application and its resume for HR to review before adding the candidate", async () => {
+    const referrer = await add({fullName:"Anita Sharma",phone:"9876598122"});
+    const link = await openLink(client, ORG, positionId, USER, "Candidate referral", referrer.candidateId);
     const stored: string[] = [];
     const storage = { async upload(path: string) { stored.push(path); return { error: null }; } };
     const answers = {
@@ -124,9 +133,13 @@ describe("job application form and outreach", () => {
     assert.deepEqual([app.name, app.email, app.hasResume, app.via, app.positionTitle], ["Vikram Shah", "vikram@example.com", true, "open", "Senior Graphic Designer"]);
     const record = await getRecord(client, ORG, app.applicationId!);
     assert.deepEqual([record.fullName, record.candidateSource, record.role, record.totalExpMonths, record.expectedInhand, record.noticePeriodDays, record.location],
-      ["Vikram Shah", APPLICATION_SOURCE, "Senior Graphic Designer", 78, 85000, 30, "Mumbai"]);
+      ["Vikram Shah", "Candidate referral", "Senior Graphic Designer", 78, 85000, 30, "Mumbai"]);
     assert.equal(record.hasJobApplication, true);
-    assert.ok((await listMembers(client, ORG, positionId)).some(m => m.candidateId === record.candidateId && m.record?.hasJobApplication), "the applicant is marked in the pipeline");
+    assert.equal((await listMembers(client, ORG, positionId)).some(m => m.candidateId === record.candidateId),false,"HR explicitly adds the applicant to a position");
+    assert.equal(app.read,false);
+    assert.deepEqual([app.source,app.referrer],["Candidate referral","Anita Sharma"]);
+    await db.query("update recruitment_applications set read_at=now() where id=$1", [app.id]);
+    assert.equal((await listApplications(client, ORG, {positionId})).applications.find(a=>a.id===app.id)?.read,true);
     assert.ok((await listActions(client, ORG, record.candidateId)).some((a) => a.action === "remark" && a.meta.kind === "application_form"), "written in the history");
 
     // The same person applying again is matched (by email), not duplicated.
@@ -265,8 +278,8 @@ describe("job application form and outreach", () => {
     assert.equal(whatsapp.length, 1, "only Neha is messaged, once");
     const [first] = whatsapp;
     assert.equal(first.phone, "919876533333");
-    assert.equal(first.campaignName, "hr_candidate_job_opening_v1");
-    assert.deepEqual(first.templateParams.slice(0, 3), ["Neha", "Senior Graphic Designer", "Mumbai office"]);
+    assert.equal(first.campaignName, "hr_candidate_job_opening_v2");
+    assert.deepEqual(first.templateParams.slice(0, 3), ["Neha", "Senior Graphic Designer", "Mumbai"]);
     assert.match(first.templateParams[3], /\/apply\/[A-Za-z0-9_-]{32}$/, "her own application link");
     const after1 = await getCampaign(client, ORG, c.id);
     assert.deepEqual([after1.status, after1.counts.sent, after1.counts.skipped], ["done", 1, 2]);
@@ -279,6 +292,17 @@ describe("job application form and outreach", () => {
     // The link sent is the one her form opens.
     const token = first.templateParams[3].split("/apply/")[1];
     assert.equal((await publicForm(client, token))?.firstName, "Neha");
+    await db.exec("create table if not exists notifications(id uuid,organization_id uuid,property_id uuid,user_id uuid,notification_type text,title text,message text,deep_link text); alter table candidates add column if not exists do_not_contact_at timestamptz");
+    const due = await db.query<{three_hours:boolean}>("select l.followup_due_at=s.sent_at+interval '3 hours' as three_hours from recruitment_application_links l join recruitment_outreach_sends s on s.link_id=l.id where l.token=$1",[token]);
+    assert.equal(due.rows[0]?.three_hours,true);
+    const notify = async () => (await db.query<{count:number}>("select recruitment_notify_unanswered_applications() as count")).rows[0].count;
+    assert.equal(await notify(),0);
+    await db.query("update recruitment_application_links set followup_due_at=now()-interval '1 second' where token=$1",[token]);
+    assert.equal(await notify(),1);
+    assert.equal(await notify(),0);
+    assert.equal((await db.query<{user_id:string}>("select user_id from notifications where title='Job application awaiting a response'")).rows[0].user_id,USER);
+    await db.query("update recruitment_application_links set submitted_at=now(),followup_due_at=now()-interval '1 day' where token=$1",[token]);
+    assert.equal(await notify(),0);
   });
 
   it("offers both channels for selection and rejection and respects stage configuration", () => {
@@ -293,6 +317,7 @@ describe("job application form and outreach", () => {
   it("sends a selection email from the connected mailbox and blocks an outdated decision", async () => {
     const record = await add({ fullName: "Meera Nair", email: "meera@example.com" });
     await addMembers(client, ORG, ME, positionId, [record.id]);
+    await db.query("update candidate_position_members set stage='screening_pending' where organization_id=$1 and position_id=$2 and application_id=$3",[ORG,positionId,record.id]);
     const member = (await listMembers(client, ORG, positionId)).find(m => m.candidateId === record.candidateId)!;
     await completeScreeningReview(client, ORG, ME, member.id, { note: "Screened", currentAnnualCtc: null, expectedAnnualCtc: null });
     await moveMember(client, ORG, ME, positionId, member.id, "final_select", null);
@@ -312,34 +337,178 @@ describe("job application form and outreach", () => {
     assert.equal(sent[0], "Hi Meera, the Senior Graphic Designer interview is next.");
   });
 
-  it("stops a send, and runs automatic outreach for an approved request within working hours", async () => {
-    const a1 = await add({ fullName: "Meera Joshi", phone: "9876555555", location: "Mumbai" });
+  it("backfills approved requests, ranks above 80, and separates first sends, resends and reruns", async () => {
+    const profile = {role:'Designer', location:'Mumbai', totalExpMonths:6};
+    const filters = parseFilters({locations:['Mumbai'], expMin:0, expMax:1, keywords:[{text:'Designer',required:true}]});
+    const jd = 'Design digital assets and prepare print layouts.';
+    await db.query('update candidate_positions set filters=$2,jd_text=$3 where id=$1',[positionId,JSON.stringify(filters),jd]);
+    const a1 = await add({ ...profile, fullName: "Meera Joshi", phone: "9876555555", email:"meera@example.test" });
     const big = await createCampaign(client, ORG, ME, { applicationIds: [a1.id], positionId, whatsappTemplateId: "wa_job_opening" });
     const stopped = await cancelCampaign(client, ORG, big.id);
     assert.deepEqual([stopped.status, stopped.counts.skipped], ["cancelled", 1]);
 
-    // Off: nothing happens.
-    const req = { id: "00000000-0000-0000-0000-0000000000c1", positionId, location: "Mumbai", roleTitle: "Senior Graphic Designer" };
-    assert.equal(await createAutoCampaign(client, ORG, req, WORKING()), null);
-    const settings = (await loadRecruitmentConfig(client, ORG)).outreach;
-    await saveOutreachSettings(client, ORG, { ...settings, auto: { ...settings.auto, enabled: true, emailTemplateId: null, skipContactedDays: 30, maxPerRequest: 2 } });
-    await db.query("insert into public.recruitment_requisitions (id, organization_id, role_title, status) values ($1, $2, 'Senior Graphic Designer', 'approved')", [req.id, ORG]);
-    const auto = await createAutoCampaign(client, ORG, req, WORKING());
-    assert.ok(auto, "matches found");
-    assert.equal(auto!.source, "auto");
-    assert.ok(auto!.total <= 2, "capped per request");
-    const picked = (await campaignSends(client, ORG, auto!.id)).map((s) => s.name);
-    assert.ok(!picked.includes("Neha Kulkarni"), "messaged about a job lately: left out");
-    assert.ok(!picked.includes("Karan Mehta"), "blacklisted: left out");
-    assert.equal(await createAutoCampaign(client, ORG, req, WORKING()), null, "one automatic send per request");
-    whatsapp.length = 0;
-    assert.deepEqual(await processCampaign(client, ORG, auto!.id, { ...senders, now: NIGHT }), { processed: 0, done: false, waiting: "hours" }, "not at night");
-    assert.equal(whatsapp.length, 0);
-    await processCampaign(client, ORG, auto!.id, senders);
-    assert.equal((await getCampaign(client, ORG, auto!.id)).status, "done");
+    const req='00000000-0000-0000-0000-0000000000c1';
+    await db.query("insert into recruitment_requisitions(id,organization_id,role_title,position_id,status) values($1,$2,'Senior Graphic Designer',$3,'approved')",[req,ORG,positionId]);
+    await db.exec(readFileSync('supabase/migrations/20261206000009_recruitment_match_jobs.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261207000002_recruitment_shortlist.sql','utf8'));
+    const outside = await add({...profile,location:'Delhi',fullName:'Different City',phone:'9876555550'});
+    await add({...profile,role:'Accountant',fullName:'Different Skill',phone:'9876555551'});
+    await add({...profile,totalExpMonths:36,fullName:'Different Experience',phone:'9876555552'});
+    await db.query('insert into recruitment_match_candidates(requisition_id,candidate_id,application_id,score,reviewed) values($1,$2,$3,99,true)',[req,outside.candidateId,outside.id]);
+    await db.exec(readFileSync('supabase/migrations/20261130000003_recruitment_search_performance.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261207000004_recruitment_filtered_matches.sql','utf8'));
+    await db.exec(readFileSync('supabase/migrations/20261207000008_recruitment_position_matches.sql','utf8'));
+    const {rankMatchBatch,sendRequestMatches,matchOverview,restartRequestMatches}=await import('../../backend/lib/candidates/request-matches');
+    const overview = () => matchOverview(client, ORG, req, 0);
+    assert.equal((await overview()).job?.status, 'queued');
+    await assert.rejects(matchOverview(client, USER, req, 0), /not found/);
+    const boundary = await add({...profile,fullName:'Boundary Candidate',phone:'9876555554'});
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME),/Matching must start/);
+    const unlinked = '00000000-0000-0000-0000-0000000000c2';
+    await db.query("insert into recruitment_requisitions(id,organization_id,role_title,raised_by,status) values($1,$2,'Office Coordinator',$3,'approved')",[unlinked,ORG,USER]);
+    await db.query("update recruitment_match_jobs set next_run=now() where requisition_id=$1",[unlinked]);
+    assert.equal(await rankMatchBatch(client,unlinked),true,'opening an approved position recovers in the background');
+    assert.ok((await db.query<{position_id:string}>('select position_id from recruitment_match_jobs where requisition_id=$1',[unlinked])).rows[0].position_id);
+    const before=whatsapp.length;
+    assert.equal((await overview()).total,0,'old unfiltered scores are cleared');
+    const scored:string[]=[];
+    const rank:typeof import('../../backend/lib/candidates/rerank').rerank=async(query,_spec,records)=>{
+      assert.ok(query.includes(jd));
+      scored.push(...records.map(r=>r.id));
+      return {model:'test',aiRanked:true,results:records.map((record,i)=>({rank:i+1,record,matchPercent:record.id===a1.id?92:record.id===boundary.id?80:79,criteria:[],reasons:[],missing:[],summary:''}))};
+    };
+    const unavailable = { ...client, rpc:(name:string,args:Record<string,unknown>) => name==='recruitment_prepare_filtered_matches'
+      ? Promise.resolve({error:{message:'Test filter service unavailable'}}) : client.rpc(name,args) } as unknown as SupabaseClient;
+    assert.equal(await rankMatchBatch(unavailable,req,rank),false);
+    assert.equal((await overview()).job?.status,'queued','a failed filter read is retried, not marked complete');
+    assert.deepEqual(scored,[]);
+    await db.query('update recruitment_match_jobs set next_run=now() where requisition_id=$1',[req]);
+    assert.ok(await rankMatchBatch(client,req,rank));
+    const search = await filterRecords(client,ORG,filters,1,100,undefined,true);
+    assert.deepEqual(scored.sort(),search.records.map(r=>r.id).sort(),'AI sees only the same people as the filtered Search tab');
+    assert.deepEqual(scored,[a1.id,boundary.id].sort());
+    assert.equal(whatsapp.length,before);
+    assert.equal((await db.query('select id from recruitment_outreach_campaigns where requisition_id=$1',[req])).rows.length,0);
+    const initial = await overview();
+    assert.deepEqual(initial.progress,{reviewed:2,total:2});
+    const shared = await client.rpc('recruitment_matches_for_jd',{p_org:ORG,p_text:jd.toUpperCase().replaceAll(' ','  \n')});
+    assert.equal(shared.data[0].request_id,req);
+    assert.deepEqual((await client.rpc('recruitment_matches_for_jd',{p_org:USER,p_text:jd})).data,[]);
+    assert.equal(initial.rows[0].applicationId,a1.id);
+    assert.equal(initial.total, 1);
+    assert.equal(initial.unsent, 1);
+    assert.equal(initial.rows[0].score, 92);
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME,{candidateId:boundary.candidateId,revision:initial.job!.revision}), /No eligible/);
+    const [id,retry]=await Promise.all([sendRequestMatches(client,ORG,req,ME),sendRequestMatches(client,ORG,req,ME)]);
+    assert.equal(id,retry);
+    assert.deepEqual((await campaignSends(client,ORG,id)).map(s=>[s.candidateId,s.status]),[[a1.candidateId,'queued']]);
+    await processCampaign(client,ORG,id,senders);
+    await processCampaign(client,ORG,id,senders);
+    assert.equal(whatsapp.length,before+1);
+    const sent = await overview();
+    assert.equal(sent.rows[0].deliveries.whatsapp?.status, 'sent');
+    const resend = {resend:true,candidateId:a1.candidateId,revision:sent.job!.revision};
+    const attempts = await Promise.allSettled([sendRequestMatches(client,ORG,req,ME,resend),sendRequestMatches(client,ORG,req,ME,resend)]);
+    assert.equal(attempts.filter(r=>r.status==='fulfilled').length,1);
+    const campaign = attempts.find(r=>r.status==='fulfilled')!.value;
+    assert.equal((await overview()).resendable,0,'a queued delivery cannot be resent');
+    await processCampaign(client,ORG,campaign,senders);
+    assert.equal(whatsapp.length,before+2);
+    assert.deepEqual(whatsapp.at(-1)?.templateParams,whatsapp.at(-2)?.templateParams,'resend reuses the personal link');
+    const both = await matchOverview(client,ORG,req,0,'both');
+    assert.equal(both.unsent,1,'a WhatsApp recipient can still receive the email');
+    const mail = await sendRequestMatches(client,ORG,req,ME,{revision:both.job!.revision,channel:'both'});
+    assert.deepEqual((await campaignSends(client,ORG,mail)).map(s=>s.channel),['email']);
+    const emailBodies:string[]=[];
+    await processCampaign(client,ORG,mail,{...senders,async email(message) {
+      emailBodies.push(message.body); return {messageId:'match-email',threadId:null,from:'hr@example.com'};
+    }});
+    assert.ok(emailBodies[0].includes(whatsapp.at(-1)!.templateParams.at(-1)!),'both channels use the same application link');
+    const emailOnly = await matchOverview(client,ORG,req,0,'email');
+    assert.equal(emailOnly.rows[0].deliveries.email?.status,'sent');
+    const emailAgain = await sendRequestMatches(client,ORG,req,ME,{revision:emailOnly.job!.revision,channel:'email',resend:true,candidateId:a1.candidateId});
+    assert.deepEqual((await campaignSends(client,ORG,emailAgain)).map(s=>s.channel),['email']);
+    const added = await add({...profile,fullName:'New Applicant',phone:'9876555553'});
+    await restartRequestMatches(client,ORG,req,(await overview()).job!.revision);
+    assert.equal((await overview()).job?.status,'queued');
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME),/Matching must start/);
+    const rerank: typeof rank = async(q,spec,records,n) => {
+      const result = await rank(q,spec,records,n);
+      return {...result,results:result.results.map(hit=>({...hit,matchPercent:hit.record.id===added.id?81:hit.record.id===a1.id?95:80}))};
+    };
+    await rankMatchBatch(client,req,rerank);
+    const refreshed = await overview();
+    assert.deepEqual(refreshed.rows.map(r=>[r.id,r.score,r.deliveries.whatsapp?.status]),[[a1.candidateId,95,'sent'],[added.candidateId,81,null]]);
+    assert.equal(whatsapp.length,before+2,'reranking alone sends nothing');
+    const newCampaign = await sendRequestMatches(client,ORG,req,ME,{revision:refreshed.job!.revision});
+    assert.deepEqual((await campaignSends(client,ORG,newCampaign)).map(s=>s.candidateId),[added.candidateId]);
+    await client.from('candidates').update({do_not_contact_at:new Date().toISOString()}).eq('id',a1.candidateId);
+    assert.deepEqual((await overview()).rows.map(r=>r.id),[added.candidateId]);
+    await assert.rejects(sendRequestMatches(client,ORG,req,ME,{resend:true,revision:(await overview()).job!.revision}),/No eligible/);
+    for(let n=0;n<9;n++) await add({...profile,fullName:'Partial Match '+n,phone:'987655556'+n,email:'match'+n+'@example.test'});
+    await restartRequestMatches(client,ORG,req,(await overview()).job!.revision);
+    const strong: typeof rank = async (q,s,records,n) => {
+      const result=await rank(q,s,records,n);
+      return {...result,results:result.results.map(hit=>({...hit,matchPercent:91}))};
+    };
+    await rankMatchBatch(client,req,strong);
+    const partial=await matchOverview(client,ORG,req,0,'both');
+    assert.equal(partial.job!.status,'ranking');
+    assert.deepEqual(partial.progress,{reviewed:8,total:11});
+    const early=partial.rows.find(r=>r.unsent && !r.deliveries.whatsapp?.status)!;
+    const partialSend=await sendRequestMatches(client,ORG,req,ME,{channel:'both',candidateId:early.id,revision:partial.job!.revision});
+    assert.deepEqual((await campaignSends(client,ORG,partialSend)).map(s=>s.channel).sort(),['email','whatsapp']);
+    assert.equal((await overview()).job!.status,'ranking','sending preserves the unfinished job');
+    await rankMatchBatch(client,req,strong);
+    assert.deepEqual((await overview()).progress,{reviewed:11,total:11});
+    await db.query('update candidate_positions set filters=$2 where id=$1',[positionId,JSON.stringify({...filters,locations:['Atlantis']})]);
+    assert.equal((await overview()).job!.status,'queued','an edited JD or filter invalidates the old scores immediately');
+    assert.equal((await overview()).total,0);
+    await rankMatchBatch(client,req,async()=>{throw new Error('AI should never run for an empty pool');});
+    assert.equal((await overview()).job!.status,'ready');
+    assert.deepEqual((await overview()).progress,{reviewed:0,total:0});
+    await db.query("update candidate_positions set status='closed' where id=$1",[positionId]);
+    await assert.rejects(restartRequestMatches(client,ORG,req,(await overview()).job!.revision),/open position/);
+    await db.query("update candidate_positions set status='open' where id=$1",[positionId]);
+
+  });
+  it("ranks a standalone position on demand and sends only to selected matches above 80", async () => {
+    const { matchOverview, rankMatchBatch, restartRequestMatches, sendRequestMatches } = await import("../../backend/lib/candidates/request-matches");
+    const { id } = await createPosition(client, ORG, ME, { title: "Lighting Specialist", location: "Pune" });
+    const applicant = { role: "Lighting Specialist", location: "Pune" };
+    const pick = await add({ ...applicant, fullName: "Selected Applicant", phone: "9876523101" });
+    const boundary = await add({ ...applicant, fullName: "Boundary Applicant", phone: "9876523102" });
+    const other = await add({ ...applicant, fullName: "Other Match", phone: "9876523103" });
+    const read = () => matchOverview(client, ORG, id, 0);
+    assert.equal((await read()).job, null);
+    await assert.rejects(restartRequestMatches(client, USER, id, null), /open position/);
+    await restartRequestMatches(client, ORG, id, null);
+    const legacyClaim = await client.rpc("recruitment_claim_filtered_matches", { p_lease: USER, p_request: id });
+    assert.deepEqual(legacyClaim.data, [], "older workers only claim requisition jobs");
+    await rankMatchBatch(client, id, async (_query, _spec, records) => ({
+      aiRanked: true, model: "test", results: records.map((record, i) => ({
+        rank: i + 1, record, matchPercent: record.id === boundary.id ? 80 : 81, criteria: [], reasons: [], missing: [], summary: "",
+      })),
+    }));
+    const shortlist = await read();
+    assert.deepEqual(shortlist.rows.map(row => row.id).sort(), [pick.candidateId, other.candidateId].sort());
+    assert.equal(shortlist.unsent, 2);
+    assert.equal((await db.query("select id from recruitment_outreach_campaigns where position_id=$1", [id])).rows.length, 0);
+    const revision = shortlist.job!.revision;
+    await assert.rejects(sendRequestMatches(client, ORG, id, ME, { candidateId: boundary.candidateId, revision }), /No eligible/);
+    const campaign = await sendRequestMatches(client, ORG, id, ME, { candidateId: pick.candidateId, revision });
+    assert.deepEqual((await campaignSends(client, ORG, campaign)).map(row => [row.candidateId, row.channel]), [[pick.candidateId, "whatsapp"]]);
+    const details = await getCampaign(client, ORG, campaign);
+    assert.equal(details.positionId, id);
+    assert.equal(details.requisitionId, null);
+    await processCampaign(client, ORG, campaign, senders);
+    assert.equal((await read()).rows.find(row => row.id === pick.candidateId)?.deliveries.whatsapp?.status, "sent");
+    await assert.rejects(sendRequestMatches(client, ORG, id, ME, { candidateId: pick.candidateId }), /No eligible/);
+    await db.query("update candidate_positions set status='closed' where id=$1", [id]);
+    await assert.rejects(sendRequestMatches(client, ORG, id, ME, { candidateId: other.candidateId }), /open position/);
   });
   it("pages a large search in SQL and queues every matching person exactly once", async () => {
-    await db.exec("create role service_role");
+    await db.exec("do $$ begin if not exists(select 1 from pg_roles where rolname='service_role') then create role service_role; end if; end $$");
     await db.exec(readFileSync("supabase/migrations/20261130000003_recruitment_search_performance.sql", "utf8"));
     // Seed synthetic profiles without running identity intake for each fixture.
     await db.exec("begin; set local session_replication_role = replica");

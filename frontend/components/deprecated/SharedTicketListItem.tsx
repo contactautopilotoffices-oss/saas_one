@@ -9,7 +9,7 @@ import { motion } from 'framer-motion';
  * Standard Ticket List Item Component
  * 
  * Use this for all list views across dashboards (MST, Staff, Tenant, Property Admin)
- * Follows the Component Contract defined in COMPONENT_CONTRACT.md
+ * Follows the Component Contract defined in docs/COMPONENT_CONTRACT.md
  */
 
 export interface TicketListItemProps {

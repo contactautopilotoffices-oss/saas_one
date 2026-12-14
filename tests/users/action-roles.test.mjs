@@ -8,6 +8,31 @@ const addOtherMemberships = f => {
     f.db.organization_memberships.push({ user_id: 'pending', organization_id: 'o1', role: 'staff', is_active: false, approval_status: 'pending' }, { user_id: 'pending', organization_id: 'o2', role: 'staff', is_active: false, approval_status: 'pending' });
 };
 
+test('HR can restore existing organization access without changing roles or property grants', async () => {
+    for (const callerRole of ['hr', 'hr_head', 'hr_manager', 'hr_ops', 'hr_admin']) {
+        const f = fixture({ callerRole }); addOtherMemberships(f);
+        const input = { userId: 'pending', organizationId: 'o1', organizationAccessOnly: true, expectedRole: 'staff' };
+        assert.equal((await post(f, 'approve', { ...input, expectedRole: 'finance' })).status, 409);
+        assert.equal((await post(f, 'approve', { ...input, organizationId: 'o2' })).status, 403);
+        assert.equal((await post(f, 'approve', { ...input, role: 'admin' })).status, 400);
+        assert.equal((await post(f, 'approve', { ...input, userId: 'unassigned' })).status, 404);
+        assert.equal((await post(f, 'approve', { ...input, action: 'reject' })).status, 400);
+        assert.equal(f.writes.length, 0);
+        for (const request of [input, input, { userId: 'pending', organizationId: 'o1' }]) {
+            assert.equal((await post(f, 'approve', request)).status, 200);
+        }
+        assert.deepEqual(f.writes.map(write => write.table), ['organization_memberships']);
+        const members = f.db.organization_memberships.filter(row => row.user_id === 'pending');
+        assert.deepEqual(members.map(m => [m.role,m.is_active,m.approval_status]), [['staff',true,'approved'],['staff',false,'pending']]);
+        assert.equal(f.authCalls.length, 0);
+    }
+    for (const options of [{ callerRole: 'hr', active: false }, { callerRole: 'staff' }]) {
+        const f = fixture(options); addOtherMemberships(f);
+        assert.equal((await post(f, 'approve', {userId:'pending', organizationId:'o1', organizationAccessOnly:true})).status, 403);
+        assert.equal(f.writes.length, 0);
+    }
+});
+
 test('active ops may invite and create within its organization', async () => {
     for (const name of ['invite', 'create']) { const f = fixture(); assert.equal((await post(f, name, name === 'create' ? createBody : { email: 'created@test', organization_id: 'o1' })).status, 200); assert.equal(f.authCalls.length, 1); }
 });

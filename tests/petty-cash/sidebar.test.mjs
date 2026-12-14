@@ -19,6 +19,21 @@ test('all 42 internal/external role fixtures render exactly the intended shared-
   assert.equal(count,/tenant|vendor/.test(role)?0:1,role);
  }
 });
+test('Reimbursements links use the organization even when the current route has no org ID', () => {
+    const membership = { org_id: org, org_role: 'staff' };
+    const PettyCashNavLink = loadTs('frontend/components/pettyCash/PettyCashNavLink.tsx', {
+        'next/link': { __esModule: true, default: ({ href, children }) => React.createElement('a', { href }, children) },
+        'next/navigation': {
+            useParams: () => ({}),
+            usePathname: () => '/dashboard',
+            useSearchParams: () => new URLSearchParams(),
+        },
+        '@/frontend/context/AuthContext': { useAuth: () => ({ membership }) },
+    }).default;
+    const html = renderToStaticMarkup(React.createElement(PettyCashNavLink));
+    assert.ok(html.includes(`href="/${org}/reimbursements"`), html);
+});
+
 test('role dashboards reuse their established body and place Petty Cash in existing role navigation',()=>{
  for(const name of ['OrgDashboard','OrgAdminDashboard','MasterAdminDashboard','PropertyAdminDashboard','StaffDashboard','MstDashboard','SecurityDashboard','ProcurementDashboard','SoftServiceManagerDashboard']){
   const source=readFileSync(`frontend/components/dashboard/${name}.tsx`,'utf8');

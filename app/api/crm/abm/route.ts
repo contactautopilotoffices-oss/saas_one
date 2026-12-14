@@ -4,6 +4,7 @@ import { getAbmClient, isMissingTableError, isMissingColumnError } from '@/backe
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { callStatus, sequenceDay } from '@/frontend/lib/crm/abmCadence';
 import { loadCampaignOwners, loadOrgCampaignNames, ownerFor } from '@/backend/lib/crm/abmCallNotify';
+import { loadAbmCalls } from '@/backend/lib/crm/abmCallLog';
 
 /**
  * GET /api/crm/abm — account-based outbound, read from the ABM project.
@@ -37,6 +38,7 @@ const LEAD_COLUMNS = [
     'campaign',
     'sequence_start',
     'stopped_at',
+    'stopped_reason',
     'replied_at',
     'reply_intent',
     'li_connect_sent_at',
@@ -86,6 +88,7 @@ interface AbmLead {
     campaign: string | null;
     sequence_start: string | null;
     stopped_at: string | null;
+    stopped_reason: string | null;
     replied_at: string | null;
     reply_intent: string | null;
     li_connect_sent_at: string | null;
@@ -311,6 +314,28 @@ export async function GET(request: NextRequest) {
         }
     }
 
+    // Who made each call, for the tick on the row.
+    const callLog = await loadAbmCalls(access.organizationId, leads.filter((l) => l.called_at).map((l) => l.id));
+
+    // What each replier actually said. abm_record_reply keeps the message
+    // body on the reply_in event, so the team reads the words, not just an
+    // intent label. Newest first; the first row seen per lead wins.
+    const replyText = new Map<string, string>();
+    const repliedIds = leads.filter((l) => l.replied_at).map((l) => l.id);
+    if (repliedIds.length > 0) {
+        const { data: events } = await abm
+            .from('abm_events')
+            .select('lead_id, payload, created_at')
+            .eq('event', 'reply_in')
+            .in('lead_id', repliedIds.slice(0, 500))
+            .order('created_at', { ascending: false })
+            .limit(1000);
+        for (const e of (events || []) as { lead_id: string; payload: { body?: string } | null }[]) {
+            const body = (e.payload?.body || '').trim();
+            if (body && !replyText.has(e.lead_id)) replyText.set(e.lead_id, body.slice(0, 500));
+        }
+    }
+
     const people = leads
         .map((l) => {
             const name = [l.first_name, l.last_name].filter(Boolean).join(' ').trim();
@@ -321,6 +346,8 @@ export async function GET(request: NextRequest) {
                 // needs it on screen. This route is already CRM-admin only.
                 phone: l.phone,
                 called_at: l.called_at,
+                called_by_name: callLog.get(l.id)?.called_by_name ?? null,
+                call_outcome: callLog.get(l.id)?.outcome ?? null,
                 call: callStatus({
                     score: l.score,
                     stage: l.stage,
@@ -328,6 +355,7 @@ export async function GET(request: NextRequest) {
                     has_phone: Boolean(l.phone),
                     replied_at: l.replied_at,
                     called_at: l.called_at,
+                    stopped_reason: l.stopped_reason,
                 }),
                 owner_name: owner ? ownerNames.get(owner.user_id) ?? null : null,
                 owned_by_me: owner ? owner.user_id === access.user.id : false,
@@ -343,6 +371,12 @@ export async function GET(request: NextRequest) {
                 has_phone: Boolean(l.phone),
                 has_email: Boolean(l.email),
                 has_linkedin: Boolean(l.linkedin_url),
+                // The credentials themselves: whoever takes a reply up needs
+                // them on screen, not a boolean saying they exist. This route
+                // is already restricted to CRM admins.
+                email: l.email,
+                linkedin_url: l.linkedin_url,
+                reply_text: replyText.get(l.id) ?? null,
                 touches: {
                     li_invited: Boolean(l.li_connect_sent_at),
                     li_accepted: Boolean(l.li_connected_at),
