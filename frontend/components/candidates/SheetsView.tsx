@@ -128,6 +128,9 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     const [headerRow,setHeaderRow]=useState(0);
     const [corrections,setCorrections]=useState<Record<number,CandidateInput>>({}),[editRow,setEditRow]=useState<ImportPreview['rows'][number]|null>(null);
     const [reviewDirty,setReviewDirty]=useState(false);
+    // Owner 2026-12-15: role names for the sheet, per role in it or one for every row; sent back with the approval.
+    const [roleMap,setRoleMap]=useState<Record<string,string>>({});
+    const [roleForAll,setRoleForAll]=useState('');
     const [summary, setSummary] = useState<ImportSummary | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
     const [conflict, setConflict] = useState<UploadConflict['conflict'] | null>(null);
@@ -208,6 +211,8 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         form.set('corrections',JSON.stringify(approve || refresh ? corrections : {}));
         if(!approve&&!refresh)setCorrections({});
         form.set('headerRow',String(approve || refresh ? headerRow : 0));
+        form.set('roles',JSON.stringify(approve || refresh ? Object.fromEntries(Object.entries(roleMap).filter(([,v])=>v.trim())) : {}));
+        form.set('roleForAll',approve || refresh ? roleForAll.trim() : '');
         if(approve && review) form.set('reviewId',review.preview.reviewId);
         if (mode) form.set('mode', mode);
         // Owner 2026-11-16: where the sheet came from (optional).
@@ -242,7 +247,9 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         setPendingFile(null);
         if('preview' in res.data) {
             setReview({file,mode,preview:res.data.preview});
-            if(!refresh) {setMapping({});setHeaderRow(0);}
+            // The preview's column matches and role names (remembered, AI or HR's) become the choices approval sends back.
+            setMapping(res.data.preview.mapping);setRoleMap(res.data.preview.roleMap);setRoleForAll(res.data.preview.roleForAll??'');
+            if(!refresh) setHeaderRow(0);
             setReviewDirty(false);
             return;
         }
@@ -376,7 +383,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
             {editRow&&<RecordForm key={editRow.rowNumber} orgId={orgId} record={null} open title={`Review source row ${editRow.rowNumber}`} initialInput={editRow.cleaned??{fullName:editRow.name??''}} draftKey={`excel-review:${editRow.rowNumber}`} onClose={()=>setEditRow(null)} onSaved={()=>{}} onReview={async input=>{setCorrections(c=>({...c,[editRow.rowNumber]:input}));setReviewDirty(true);return null;}}/>}
             {review && <section className={K_CARD} aria-label="Review spreadsheet import">
                 <h3 className="font-semibold">Review {review.file.name} before importing</h3>
-                <p className="text-sm text-text-secondary">Confirm the column mappings. All columns are preserved as searchable profile fields. Nothing is live until you approve.</p>
+                <p className="text-sm text-text-secondary">Columns are matched for you{review.preview.remembered?' (remembered from your last import of this form)':''}. Change any match below. All columns are kept as searchable profile fields. Nothing is live until you approve.</p>
                 <label className={K_LABEL}>Header row (0 = automatic)
                     <input className={K_FIELD} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
                 </label>
@@ -388,11 +395,30 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                         </select>
                     </label>)}
                 </div>
+                {review.preview.roles.length>0 && <div className="mt-4">
+                    <h4 className="text-sm font-semibold">Role sourced for</h4>
+                    <p className="text-xs text-text-secondary">Each role in the sheet and what it will be saved as. Change a name once and every row with that role follows.</p>
+                    <label className={`${K_LABEL} mt-2`}>Set role for all rows (optional)
+                        <input className={K_FIELD} maxLength={200} value={roleForAll} placeholder="e.g. Marketing Intern" onChange={e=>{setRoleForAll(e.target.value);setReviewDirty(true);}} />
+                    </label>
+                    {!roleForAll.trim() && <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        {review.preview.roles.map(role=><label className={K_LABEL} key={role.value}>
+                            <span>“{role.value}” · {role.rows} {role.rows===1?'row':'rows'} · {role.open?'open position':'no open position'}</span>
+                            <input className={K_FIELD} maxLength={200} aria-label={`Role for ${role.value}`} value={roleMap[role.value]??role.title} onChange={e=>{const v=e.target.value;setRoleMap(m=>({...m,[role.value]:v}));setReviewDirty(true);}} />
+                        </label>)}
+                    </div>}
+                </div>}
                 <p className="my-3 text-sm">New: {review.preview.report.imported} · Merged: {review.preview.report.merged} · Rejected: {review.preview.report.rejected} · Flagged: {review.preview.report.flagged}</p>
                 {review.preview.warnings.map((w,i)=><p className="text-sm" key={i}>{w}</p>)}
+                {review.preview.issueGroups.length>0 && <div className="my-3 text-sm">
+                    <h4 className="font-semibold">To check ({review.preview.report.flagged} {review.preview.report.flagged===1?'row':'rows'})</h4>
+                    <p className="text-xs text-text-secondary">These rows are still imported. After approving, open the sheet’s issues to fix a whole group at once: select all, ask AI, apply.</p>
+                    <ul className="mt-1 list-disc pl-5">{review.preview.issueGroups.map(g=><li key={g.kind}>{g.kind} — {g.rows} {g.rows===1?'row':'rows'}</li>)}</ul>
+                </div>}
+                <details className="text-sm"><summary className="cursor-pointer text-xs font-semibold text-text-secondary">Show the first rows</summary>
                 <div className="max-h-48 overflow-auto text-sm">
                     {review.preview.rows.map(row=><div key={row.rowNumber} className="mb-2"><p>Row {row.rowNumber}: {row.name??'Rejected'}{row.issues.length?` — ${row.issues.join('; ')}`:''}</p><button className="text-xs text-primary underline" disabled={uploading} onClick={()=>setEditRow(row)}>Review / correct details</button></div>)}
-                </div>
+                </div></details>
                 <div className="mt-3 flex flex-wrap gap-2">
                     <button className={K_BTN} disabled={uploading} onClick={()=>void upload(review.file,review.mode,false,true)}>Refresh preview</button>
                     <button className={K_BTN_PRIMARY} disabled={uploading || reviewDirty || review.preview.report.imported+review.preview.report.merged===0} onClick={()=>void upload(review.file,review.mode,true)}>Approve import</button>

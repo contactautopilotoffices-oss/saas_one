@@ -54,6 +54,9 @@ export function collectMappedCells(fields:(SheetField|null)[],line:unknown[]) {
       else issues.push(`Conflicting columns for ${field}: "${previous}" / "${next}". Originals preserved; review before using.`);
     }
   });
+  // Owner 2026-12-15: a Google Form with no separate email question collects only the respondent's address, which is
+  // the candidate's own. With a separate email column, the form account email stays a detail (not the contact).
+  if(!fields.includes('email')&&cleanText(cells.formAccountEmail))cells.email=cells.formAccountEmail;
   return {cells,issues};
 }
 export function ingestionExperience(value:unknown,label:string):Parsed<number> {

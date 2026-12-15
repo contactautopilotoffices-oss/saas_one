@@ -1,10 +1,12 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 
-import { DANGER_RATE_LIMIT, MAX_BULK_RECORDS } from "@/backend/lib/candidates/config";
+import { DANGER_RATE_LIMIT, MAX_BULK_RECORDS, WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { setRoleForRecords } from "@/backend/lib/candidates/actions";
+import { indexPending } from "@/backend/lib/candidates/indexing";
 import { deleteRecords, matchingRecordIds, purgeRecords } from "@/backend/lib/candidates/records";
 import type { BulkResponse } from "@/backend/lib/candidates/types";
 
-import { errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
+import { actorFor, errorResponse, rateLimited, readJson, requireCandidateAccess, UUID } from "../_lib/auth";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -17,10 +19,13 @@ const MAX_IDS = 1000;
  *   { orgId, action: "delete", filter }  : move every visible record matching the table's filters
  *                                          ({ q, status, sheetId }, all optional) to deleted ("Delete all matching").
  *   { orgId, action: "purge", ids }      : delete these already-deleted records for good, and people left with none.
+ *   { orgId, action: "role", ids, role } : owner 2026-12-15: set the role sourced for on up to 500 records, each
+ *                                          as one ordinary edit (same access as editing one record, history kept).
  */
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
+  if (body.action === "role") return setRole(body);
   const auth = await requireCandidateAccess(body.orgId, body.action === "purge" ? "remove_data" : "hr");
   if (auth.error) return auth.error;
   const limited = rateLimited("danger", auth.user.id, DANGER_RATE_LIMIT);
@@ -62,5 +67,26 @@ export async function POST(request: Request) {
     return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't delete the records");
+  }
+}
+
+const MAX_ROLE_IDS = 500;
+
+async function setRole(body: Record<string, unknown>) {
+  const auth = await requireCandidateAccess(body.orgId);
+  if (auth.error) return auth.error;
+  const limited = rateLimited("write", auth.user.id, WRITE_RATE_LIMIT);
+  if (limited) return limited;
+  const ids = body.ids;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_ROLE_IDS || !ids.every((id) => typeof id === "string" && UUID.test(id))) {
+    return NextResponse.json({ error: `ids must be 1-${MAX_ROLE_IDS} record ids` }, { status: 400 });
+  }
+  try {
+    const by = await actorFor(auth.admin, auth.user);
+    const result = await setRoleForRecords(auth.admin, auth.orgId, by, [...new Set(ids as string[])], body.role);
+    after(() => indexPending(auth.admin, auth.orgId));
+    return NextResponse.json(result);
+  } catch (error) {
+    return errorResponse(error, "Couldn't change the role");
   }
 }

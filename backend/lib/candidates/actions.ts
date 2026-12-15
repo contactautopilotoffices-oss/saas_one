@@ -395,3 +395,30 @@ export async function clearBlacklist(client: SupabaseClient, orgId: string, by: 
   }
   await recordAction(client, orgId, by, { candidateId, action: "unblacklist", fromValue: before.reason, remark });
 }
+
+/**
+ * Owner 2026-12-15: one "role sourced for" for many records at once. Each record goes through the same edit as one
+ * hand edit (validation, history), a few at a time. Returns how many changed and which could not be.
+ */
+export async function setRoleForRecords(client: SupabaseClient, orgId: string, by: Actor, ids: string[], roleInput: unknown): Promise<{ changed: number; failed: string[] }> {
+  const role = typeof roleInput === "string" ? roleInput.replace(/\s+/g, " ").trim() : "";
+  if (!role || role.length > 200) throw new CandidateActionError(400, "Type a role of up to 200 characters.");
+  let changed = 0;
+  const failed: string[] = [];
+  let at = 0;
+  const lane = async () => {
+    while (at < ids.length) {
+      const id = ids[at];
+      at += 1;
+      try {
+        const before = await getRecord(client, orgId, id);
+        if (before.role !== role) await changeRecordWithHistory(client, orgId, by, id, { role });
+        changed += 1;
+      } catch {
+        failed.push(id);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, lane));
+  return { changed, failed };
+}
