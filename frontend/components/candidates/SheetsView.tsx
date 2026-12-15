@@ -243,7 +243,9 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
             setConflictOpen(false);
             // Shown inline under the drop zone. 4xx answers are things HR can fix (file type, size, no header row) and
             // carry a plain message; anything else gets one calm sentence (details are in the server logs).
-            setUploadError(res.status === 0 || res.status >= 500
+            setUploadError(res.status === 504
+                ? 'The import took longer than the server allows and was stopped. Some candidates may already be saved: check Records, then upload the same sheet again (people already saved are matched, not added twice).'
+                : res.status === 0 || res.status >= 500
                 ? 'The upload could not be finished. Please check the connection and try again in a minute.'
                 : res.error);
             if (res.noAccess) reportError(res);

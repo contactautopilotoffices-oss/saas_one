@@ -13,7 +13,8 @@ import { actorFor, errorResponse, rateLimited, requireCandidateAccess } from "..
 
 export const runtime = "nodejs";
 // Import runs in the request; the embeddings run afterwards, bounded by the same limit.
-export const maxDuration = 60;
+// Owner 2026-12-15: approving a big sheet (many rows matched to existing candidates) can run past a minute.
+export const maxDuration = 300;
 
 /** Sheets: live ones, or deleted ones with ?deleted=1. */
 export async function GET(request: Request) {
