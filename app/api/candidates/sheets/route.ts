@@ -91,7 +91,9 @@ export async function POST(request: Request) {
     // Owner 2026-12-15: role names chosen in the preview (per role in the sheet, or one role for every row).
     let roles:unknown={};try{roles=JSON.parse(String(form.get('roles')??'{}'));}catch{return NextResponse.json({error:'Invalid role names.'},{status:400});}
     const roleForAll=typeof form.get('roleForAll')==='string'?String(form.get('roleForAll')):null;
-    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,corrections,roles,roleForAll,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
+    // Owner 2026-12-15: columns cut in two ("Company / Designation"), as the preview showed them.
+    let splits:unknown={};try{splits=JSON.parse(String(form.get('splits')??'{}'));}catch{return NextResponse.json({error:'Invalid column splits.'},{status:400});}
+    const review=await reviewSheet(auth.admin,{orgId:auth.orgId,userId:auth.user.id,bytes,fileName:file.name,mapping,corrections,roles,roleForAll,splits,headerRow:form.get('headerRow')??0,options:{mode:mode??'new',source,existingId:existing?.id??null,existingUpdatedAt:existing?.updated_at??null},reviewId:typeof form.get('reviewId')==='string'?String(form.get('reviewId')):null});
     if(review.preview) return NextResponse.json({preview:review.preview});
     const parsed=review.parsed;
     const actor = await actorFor(auth.admin, auth.user);

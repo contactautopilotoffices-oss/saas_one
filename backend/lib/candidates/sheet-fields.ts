@@ -8,3 +8,9 @@ export const SHEET_FIELDS = {
 } as const;
 export type SheetField = keyof typeof SHEET_FIELDS;
 export type SheetMapping = Record<string,SheetField|null>;
+/**
+ * Owner 2026-12-15: one column holding two facts ("CBRE / Facility Manager", "45000 / 55000"). Each cell is cut at
+ * the first separator; the left part goes to the first field and the right part to the second (null: kept as a detail).
+ */
+export type SheetSplit = {separator:string;fields:[SheetField|null,SheetField|null]};
+export type SheetSplits = Record<string,SheetSplit>;

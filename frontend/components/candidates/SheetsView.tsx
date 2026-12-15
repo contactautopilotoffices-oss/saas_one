@@ -5,7 +5,7 @@ import type {CandidateInput} from '@/backend/lib/candidates/types';
 import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { CircleAlert, CircleCheck, FileSpreadsheet, ListChecks, RotateCcw, Trash2, Upload, X } from 'lucide-react';
-import { SHEET_FIELDS, type SheetMapping } from '@/backend/lib/candidates/sheet-fields';
+import { SHEET_FIELDS, type SheetField, type SheetMapping, type SheetSplits } from '@/backend/lib/candidates/sheet-fields';
 import type { reviewSheet } from '@/backend/lib/candidates/import-review';
 import { sourceLabel } from '@/backend/lib/candidates/types';
 import {
@@ -131,6 +131,8 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     // Owner 2026-12-15: role names for the sheet, per role in it or one for every row; sent back with the approval.
     const [roleMap,setRoleMap]=useState<Record<string,string>>({});
     const [roleForAll,setRoleForAll]=useState('');
+    // Owner 2026-12-15: columns cut in two ("Company / Designation"); HR can change the parts or stop the split.
+    const [splits,setSplits]=useState<SheetSplits>({});
     const [summary, setSummary] = useState<ImportSummary | null>(null);
     const [pendingFile, setPendingFile] = useState<File | null>(null);
     const [conflict, setConflict] = useState<UploadConflict['conflict'] | null>(null);
@@ -213,6 +215,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         form.set('headerRow',String(approve || refresh ? headerRow : 0));
         form.set('roles',JSON.stringify(approve || refresh ? Object.fromEntries(Object.entries(roleMap).filter(([,v])=>v.trim())) : {}));
         form.set('roleForAll',approve || refresh ? roleForAll.trim() : '');
+        form.set('splits',JSON.stringify(approve || refresh ? splits : {}));
         if(approve && review) form.set('reviewId',review.preview.reviewId);
         if (mode) form.set('mode', mode);
         // Owner 2026-11-16: where the sheet came from (optional).
@@ -248,7 +251,7 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
         if('preview' in res.data) {
             setReview({file,mode,preview:res.data.preview});
             // The preview's column matches and role names (remembered, AI or HR's) become the choices approval sends back.
-            setMapping(res.data.preview.mapping);setRoleMap(res.data.preview.roleMap);setRoleForAll(res.data.preview.roleForAll??'');
+            setMapping(res.data.preview.mapping);setSplits(res.data.preview.splits);setRoleMap(res.data.preview.roleMap);setRoleForAll(res.data.preview.roleForAll??'');
             if(!refresh) setHeaderRow(0);
             setReviewDirty(false);
             return;
@@ -388,7 +391,14 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
                     <input className={K_FIELD} type="number" min="0" max="100" value={headerRow} onChange={e=>{setHeaderRow(Number(e.target.value));setReviewDirty(true);}} />
                 </label>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {review.preview.columns.map(column=><label className={K_LABEL} key={column.header}>{column.header}
+                    {review.preview.columns.map(column=>splits[column.header]?<div className={`${K_LABEL} flex flex-col`} key={column.header}>
+                        <span>{column.header} <span className="font-normal text-text-secondary">(split at “{splits[column.header].separator}”)</span></span>
+                        {(['before','after'] as const).map((side,i)=><select key={side} aria-label={`${column.header}: part ${side} “${splits[column.header].separator}”`} className={`${K_FIELD} mt-1`} value={splits[column.header].fields[i]??''} onChange={e=>{const f=(e.target.value||null) as SheetField|null;setSplits(sp=>{const cur=sp[column.header];const fields:[SheetField|null,SheetField|null]=i===0?[f,cur.fields[1]]:[cur.fields[0],f];return {...sp,[column.header]:{...cur,fields}};});setReviewDirty(true);}}>
+                            <option value="">{side==='before'?'Before':'After'} “{splits[column.header].separator}”: keep as profile field</option>
+                            {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{side==='before'?'Before':'After'}: {label}</option>)}
+                        </select>)}
+                        <button type="button" className="mt-1 self-start text-xs text-primary underline" disabled={uploading} onClick={()=>{setSplits(sp=>{const next={...sp};delete next[column.header];return next;});setMapping(m=>({...m,[column.header]:null}));setReviewDirty(true);}}>Don’t split this column</button>
+                    </div>:<label className={K_LABEL} key={column.header}>{column.header}
                         <select aria-label={column.header} className={K_FIELD} value={Object.hasOwn(mapping,column.header)?mapping[column.header]??'':column.field??''} onChange={e=>{setMapping(m=>({...m,[column.header]:e.target.value as keyof typeof SHEET_FIELDS || null}));setReviewDirty(true);}}>
                             <option value="">Keep as profile field</option>
                             {Object.entries(SHEET_FIELDS).map(([value,label])=><option key={value} value={value}>{label}</option>)}
