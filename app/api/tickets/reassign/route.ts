@@ -4,6 +4,45 @@ import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { resolveCaller, isCallerError, canUseProperty, propertyOrgId } from '@/backend/lib/auth/callerAccess';
 
 /**
+ * GET /api/tickets/reassign?propertyId=...
+ * The people the ticket screen's Reassign list offers: active members of the property. Read with the
+ * admin client because property_memberships RLS only lets a non-admin read their own row, which made
+ * the list show just the caller. Gated by the same staff check as the POST below.
+ */
+export async function GET(request: NextRequest) {
+    try {
+        const propertyId = request.nextUrl.searchParams.get('propertyId');
+        if (!propertyId) {
+            return NextResponse.json({ error: 'propertyId is required' }, { status: 400 });
+        }
+
+        const caller = await resolveCaller(request);
+        if (isCallerError(caller)) return caller;
+        const orgId = await propertyOrgId(propertyId);
+        if (!canUseProperty(caller, propertyId, orgId)) {
+            return NextResponse.json({ error: 'Only staff can reassign a ticket' }, { status: 403 });
+        }
+
+        const adminSupabase = createAdminClient();
+        const { data, error } = await adminSupabase
+            .from('property_memberships')
+            .select('user_id, role, user:users!user_id(id, full_name, email)')
+            .eq('property_id', propertyId)
+            .eq('is_active', true);
+
+        if (error) {
+            console.error('[Reassign] Error fetching members:', error);
+            return NextResponse.json({ error: 'Failed to load members' }, { status: 500 });
+        }
+
+        return NextResponse.json({ members: data || [] });
+    } catch (error) {
+        console.error('[Reassign] Error:', error);
+        return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+    }
+}
+
+/**
  * POST /api/tickets/reassign
  * Reassigns a ticket to a different MST via Kanban swimlane drag
  * PRD 5.3 & User Requirement: Manual ticket assignment override
