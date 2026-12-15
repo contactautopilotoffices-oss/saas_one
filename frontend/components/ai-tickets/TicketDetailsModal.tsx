@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { X, ExternalLink, Code2, AlertTriangle, MessageSquare, Cpu, Github, Maximize2, CheckCircle2, Loader2, RefreshCw } from 'lucide-react';
 import { TicketStatusBadge } from './TicketStatusBadge';
 import { SLABreachDetailsCard } from '@/frontend/components/tickets/SLABreachDetailsCard';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 interface TicketDetailsModalProps {
   ticket: any;
@@ -111,11 +112,11 @@ export function TicketDetailsModal({ ticket, onClose, onStatusUpdate }: TicketDe
                         <button
                           key={idx}
                           type="button"
-                          onClick={() => setPreviewImage(url)}
+                          onClick={() => setPreviewImage(maskStorageUrl(url))}
                           className="group relative w-24 h-24 rounded-xl overflow-hidden border border-border hover:border-primary transition-all shadow-sm bg-black/5 dark:bg-white/5 focus:outline-none focus:ring-2 focus:ring-primary"
                         >
                           <img 
-                            src={url} 
+                            src={maskStorageUrl(url)} 
                             alt={`Screenshot ${idx + 1}`} 
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform" 
                           />

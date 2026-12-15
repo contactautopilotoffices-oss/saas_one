@@ -5,6 +5,7 @@ import { Settings2, RotateCcw, Save, Trash2, Camera, Loader2, CheckCircle2, Aler
 import { motion, AnimatePresence } from 'framer-motion';
 import { compressImage } from '@/frontend/utils/image-compression';
 import CameraCaptureModal from '../shared/CameraCaptureModal';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 interface ElectricityMeter {
     id: string;
@@ -597,7 +598,7 @@ const ElectricityLoggerCard: React.FC<ElectricityLoggerCardProps> = ({
 
                             {capturedPhotoUrl && (
                                 <div className="mt-2 relative h-12 w-full rounded-lg overflow-hidden border border-slate-200 group">
-                                    <img src={capturedPhotoUrl} alt="Meter Read" className="h-full w-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" />
+                                    <img src={maskStorageUrl(capturedPhotoUrl)} alt="Meter Read" className="h-full w-full object-cover opacity-60 group-hover:opacity-100 transition-opacity" />
                                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                                         <span className="text-[10px] font-black text-white drop-shadow-md uppercase tracking-widest">Photo Captured</span>
                                     </div>

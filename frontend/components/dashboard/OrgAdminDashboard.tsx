@@ -38,6 +38,7 @@ import type { ModuleKey } from '@/frontend/types/agentRuntime';
 import dynamic from 'next/dynamic';
 import { usePreloadTabs } from '@/frontend/lib/dashboard/preloadTabs';
 import TabLoading from './TabLoading';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 // Pop-ups stay mounted exactly as before (they open via isOpen); only their code moves out of this file, so the
 // dashboard itself downloads sooner and they arrive right after it, before anyone clicks (performance plan Phase 8).
@@ -2984,7 +2985,7 @@ const VisitorsTab = ({ properties, selectedPropertyId }: { properties: any[], se
                                             <div className="flex items-center gap-3">
                                                 {visitor.photo_url ? (
                                                     <img
-                                                        src={visitor.photo_url}
+                                                        src={maskStorageUrl(visitor.photo_url)}
                                                         alt={visitor.name}
                                                         className="w-10 h-10 rounded-full object-cover border-2 border-slate-100"
                                                     />
@@ -3067,7 +3068,7 @@ const VisitorsTab = ({ properties, selectedPropertyId }: { properties: any[], se
                                 <div className="flex items-center gap-4">
                                     {selectedVisitor.photo_url ? (
                                         <img
-                                            src={selectedVisitor.photo_url}
+                                            src={maskStorageUrl(selectedVisitor.photo_url)}
                                             alt={selectedVisitor.name}
                                             className="w-20 h-20 rounded-2xl object-cover border-4 border-white/30"
                                         />

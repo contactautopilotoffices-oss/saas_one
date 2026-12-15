@@ -45,6 +45,7 @@ import IssueTrackingDashboard from '@/frontend/components/master-admin/IssueTrac
 import DailyProgressDashboard from './DailyProgressDashboard';
 import FeedbackModal from '@/frontend/components/ui/FeedbackModal';
 import CouncilChamber from '@/frontend/components/master-council/CouncilChamber';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 type Tab = 'overview' | 'bd-pipeline' | 'analytics' | 'daily-progress' | 'usage' | 'organizations' | 'tickets' | 'users' | 'visitors' | 'invite-links' | 'ai-insights' | 'ai-assistant' | 'council' | 'issue-config' | 'modules' | 'settings' | 'resolvers' | 'super-tenants' | 'whatsapp-templates' | 'issues' | 'email-config' | 'ocr-monitor';
 
@@ -2313,7 +2314,7 @@ const MasterVisitorsTab = () => {
                                             <div className="flex items-center gap-3">
                                                 {visitor.photo_url ? (
                                                     <img
-                                                        src={visitor.photo_url}
+                                                        src={maskStorageUrl(visitor.photo_url)}
                                                         alt={visitor.name}
                                                         className="w-10 h-10 rounded-full object-cover border-2 border-slate-100"
                                                     />
@@ -2396,7 +2397,7 @@ const MasterVisitorsTab = () => {
                                 <div className="flex items-center gap-4">
                                     {selectedVisitor.photo_url ? (
                                         <img
-                                            src={selectedVisitor.photo_url}
+                                            src={maskStorageUrl(selectedVisitor.photo_url)}
                                             alt={selectedVisitor.name}
                                             className="w-20 h-20 rounded-2xl object-cover border-4 border-white/30"
                                         />

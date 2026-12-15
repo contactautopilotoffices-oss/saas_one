@@ -8,6 +8,7 @@ import {
 import { motion, AnimatePresence } from 'framer-motion';
 import VMSKiosk from './VMSKiosk';
 import { useAuth } from '@/frontend/context/AuthContext';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 interface VMSOrgVisitorDashboardProps {
     orgId: string;
@@ -418,7 +419,7 @@ const VMSOrgVisitorDashboard: React.FC<VMSOrgVisitorDashboardProps> = ({ orgId }
                                     <td className="px-5 py-4">
                                         <div className="flex items-center gap-3">
                                             {visitor.photo_url ? (
-                                                <img src={visitor.photo_url} alt={visitor.name}
+                                                <img src={maskStorageUrl(visitor.photo_url)} alt={visitor.name}
                                                     className="w-10 h-10 rounded-full object-cover border-2 border-slate-100" />
                                             ) : (
                                                 <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center">
@@ -537,7 +538,7 @@ const VMSOrgVisitorDashboard: React.FC<VMSOrgVisitorDashboardProps> = ({ orgId }
                             <div className="flex items-start justify-between mb-3">
                                 <div className="flex items-center gap-3">
                                     {visitor.photo_url ? (
-                                        <img src={visitor.photo_url} alt={visitor.name}
+                                        <img src={maskStorageUrl(visitor.photo_url)} alt={visitor.name}
                                             className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-sm" />
                                     ) : (
                                         <div className="w-12 h-12 rounded-full bg-white flex items-center justify-center border border-slate-100">
@@ -635,7 +636,7 @@ const VMSOrgVisitorDashboard: React.FC<VMSOrgVisitorDashboardProps> = ({ orgId }
                                 </button>
                                 <div className="flex items-center gap-4">
                                     {selectedVisitor.photo_url ? (
-                                        <img src={selectedVisitor.photo_url} alt={selectedVisitor.name}
+                                        <img src={maskStorageUrl(selectedVisitor.photo_url)} alt={selectedVisitor.name}
                                             className="w-20 h-20 rounded-2xl object-cover border-4 border-white/30" />
                                     ) : (
                                         <div className="w-20 h-20 rounded-2xl bg-white/20 flex items-center justify-center">

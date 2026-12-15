@@ -9,6 +9,10 @@ import {
     buildVendorDispatchEmailTemplate,
     buildVendorDispatchWhatsAppPayload,
 } from '@/backend/lib/procurement/vendorDispatchTemplates';
+import { signStorageUrl } from '@/backend/lib/storage/protectedBuckets';
+
+/** How long the Excel link sent to a vendor keeps working. */
+const VENDOR_LINK_TTL_SECONDS = 30 * 24 * 3600;
 
 const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -252,6 +256,10 @@ export async function POST(request: NextRequest) {
         if (upErr || !upData) throw upErr || new Error('Failed to upload vendor Excel');
 
         const excelUrl = admin.storage.from('procurement_requisitions').getPublicUrl(upData.path).data.publicUrl;
+        // Vendors are not app users and cannot sign in, and this bucket is private (or about to be),
+        // so the link they receive by e-mail and WhatsApp is a signed one that expires after 30 days.
+        // The e-mail also carries the file itself as an attachment.
+        const vendorExcelUrl = await signStorageUrl(excelUrl, VENDOR_LINK_TTL_SECONDS);
 
         let emailStatus = 'skipped';
         let emailError: string | null = null;
@@ -266,7 +274,7 @@ export async function POST(request: NextRequest) {
                         monthName,
                         year,
                         filename,
-                        excelUrl,
+                        excelUrl: vendorExcelUrl,
                         sites,
                     });
 
@@ -304,7 +312,7 @@ export async function POST(request: NextRequest) {
                         monthName,
                         year,
                         siteCount: sites.length,
-                        excelUrl,
+                        excelUrl: vendorExcelUrl,
                         filename,
                     });
                     const ok = await WhatsAppService.sendAsync(waPhone, {

@@ -27,6 +27,7 @@ import {
 } from '@/frontend/lib/accounts/trackerTypes';
 import AlignPaymentModal from './AlignPaymentModal';
 import MarkPaidModal from './MarkPaidModal';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 type Section = 'overview' | 'payments' | 'documents' | 'vendor' | 'activity';
 
@@ -359,7 +360,7 @@ function PaymentsSection({ payments, can, pending, onAlign, onMarkPaid }: {
                                         <td className="px-4 py-3 text-xs font-mono text-text-secondary whitespace-nowrap">{p.utr_no || '—'}</td>
                                         <td className="px-4 py-3">
                                             {p.payment_proof_url
-                                                ? <a href={p.payment_proof_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="text-primary inline-flex items-center gap-1 text-xs font-bold"><FileText className="w-3.5 h-3.5" /> View</a>
+                                                ? <a href={maskStorageUrl(p.payment_proof_url)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="text-primary inline-flex items-center gap-1 text-xs font-bold"><FileText className="w-3.5 h-3.5" /> View</a>
                                                 : <span className="text-xs text-text-tertiary">—</span>}
                                         </td>
                                         <td className="px-4 py-3 text-right">

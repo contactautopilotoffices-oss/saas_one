@@ -1492,7 +1492,7 @@ function RequestsTab({
                                                 <ExternalLink className="w-3.5 h-3.5" /> View Ticket
                                             </a>
                                             {req.quotation_file_url && (
-                                                <a href={req.quotation_file_url} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">
+                                                <a href={maskStorageUrl(req.quotation_file_url)} target="_blank" rel="noopener noreferrer" className="flex items-center justify-center gap-2 px-5 py-2.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all">
                                                     <FileText className="w-3.5 h-3.5" /> View Quotation
                                                 </a>
                                             )}
@@ -1602,7 +1602,7 @@ function HistoryTab({ requests, user }: { requests: any[]; user: any }) {
                                 </td>
                                 <td className="px-8 py-5 flex items-center">
                                     {req.quotation_file_url && (
-                                        <a href={req.quotation_file_url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all">
+                                        <a href={maskStorageUrl(req.quotation_file_url)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all">
                                             <FileText className="w-3 h-3" /> Quotation
                                         </a>
                                     )}

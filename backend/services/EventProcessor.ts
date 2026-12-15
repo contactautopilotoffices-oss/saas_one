@@ -10,6 +10,7 @@ import {
     isTicketRaisedByClient,
 } from '@/backend/lib/ticketing/alertClassification';
 import { resolveTicketReplyContext } from '@/backend/lib/ticketing/ticketReplyContext';
+import { signStorageUrl } from '@/backend/lib/storage/protectedBuckets';
 
 export const EventProcessor = {
     async processEvent(event: any) {
@@ -409,6 +410,10 @@ export const EventProcessor = {
         }
 
         if (eventType === 'COMPARATIVE_UPLOADED') {
+            // An e-mail link cannot rely on a browser session, and the mailer downloads the
+            // attachment from this link itself, so both use a signed URL (or the absolute public
+            // URL for a public bucket). The original link is kept for working out the file name.
+            const fileLink = payload.file_url ? await signStorageUrl(payload.file_url) : null;
             let assignedApproverUser: any = null;
             if (payload.approver_uid) {
                 const { data: u } = await supabaseAdmin.from('users').select('full_name, email').eq('id', payload.approver_uid).maybeSingle();
@@ -446,7 +451,7 @@ export const EventProcessor = {
                         </div>` : ''}
 
                         <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
-                            ${payload.file_url ? `<a href="${payload.file_url}" target="_blank" style="background-color: #2563eb; color: #ffffff; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin-right: 8px; margin-bottom: 8px;">📄 Download / View Comparative Statement</a>` : ''}
+                            ${fileLink ? `<a href="${fileLink}" target="_blank" style="background-color: #2563eb; color: #ffffff; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin-right: 8px; margin-bottom: 8px;">📄 Download / View Comparative Statement</a>` : ''}
                             ${ticketId ? `<a href="${appUrl}/tickets/${ticketId}" target="_blank" style="background-color: #059669; color: #ffffff; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin-bottom: 8px;">✅ Review & Approve / Negotiate</a>` : ''}
                         </div>
                     </div>
@@ -466,15 +471,15 @@ export const EventProcessor = {
                     return `Comparative_Statement_${ticketNum}`;
                 };
 
-                const fileAttachments = payload.file_url ? [
+                const fileAttachments = fileLink ? [
                     {
                         filename: getAttachmentFilename(),
-                        path: payload.file_url
+                        path: fileLink
                     }
                 ] : [];
 
-                await EmailService.sendGenericNotificationEmail({ 
-                    emailTo: assignedApproverUser.email, 
+                await EmailService.sendGenericNotificationEmail({
+                    emailTo: assignedApproverUser.email,
                     subject: appSubject, 
                     title: appTitle, 
                     htmlBody: appBody,
@@ -513,10 +518,10 @@ export const EventProcessor = {
                     return `Comparative_Statement_${ticketNum}`;
                 };
 
-                const fileAttachments = payload.file_url ? [
+                const fileAttachments = fileLink ? [
                     {
                         filename: getAttachmentFilename(),
-                        path: payload.file_url
+                        path: fileLink
                     }
                 ] : [];
                 for (const adminEmail of emailSet) {
