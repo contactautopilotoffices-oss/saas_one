@@ -58,12 +58,12 @@ it('matches unknown columns once per layout and never doubles a field the sheet 
   const first=await suggestColumns(client,org,parsed,{},null,key,caller);
   assert.equal(calls,1);
   assert.doesNotMatch(sent,/ameen@example\.test|9158977866/);
-  assert.equal(first['College / University Name'],undefined,'education is already filled by the course column');
-  assert.equal(first['Year of Graduation Completion'],'certifications');
+  assert.equal(first.mapping['College / University Name'],undefined,'education is already filled by the course column');
+  assert.equal(first.mapping['Year of Graduation Completion'],'certifications');
   const again=await suggestColumns(client,org,parsed,{},null,key,caller);
   assert.equal(calls,1,'cached per layout');assert.deepEqual(again,first);
-  const remembered=await suggestColumns(client,org,parsed,{},{mapping:{'Year of Graduation Completion':null},roles:{}},key,caller);
-  assert.equal(remembered['Year of Graduation Completion'],null,"HR's remembered choice wins over the model");
+  const remembered=await suggestColumns(client,org,parsed,{},{mapping:{'Year of Graduation Completion':null},splits:{},roles:{}},key,caller);
+  assert.equal(remembered.mapping['Year of Graduation Completion'],null,"HR's remembered choice wins over the model");
 });
 
 it('accepts a role name only when it is the answer with a level added, or a matching open position', ()=>{
@@ -126,4 +126,70 @@ it('approves exactly what the preview showed, with role names, and remembers the
   // One role for every row.
   const all=await reviewSheet(client,{...base,fileName:'Internship batch 3.xlsx',mapping:{},roleForAll:'Summer Intern'});
   assert.ok(all.preview?.roles.every(r=>r.title==='Summer Intern'));
+});
+
+// Owner 2026-12-15: an agency report with two facts per cell (owner's consolidated report layout).
+const reportHeaders=['Candidate Name','Role Applied','Source','Email','Phone','Current Org / Designation','CTC / Expected','Notice','Received'];
+const reportRows=[
+  ['Report One','Operation Assistant manager','Agency – Focus Management','one@example.test','8851991385','Skytex Co-works Pvt. Ltd. / Admin Manager','45000 / 55000','15 Days','19-Nov-2026'],
+  ['Report Two','Assistant Manager (BD)','Agency – Pratyarth Services','two@example.test','9717190140','Star Estate / Assistant Manager','4.5 LPA / 5.5 LPA','immediate','14-Nov-2026'],
+  ['Report Three','Technical Executive','Indeed','three@example.test','8124698649','OCS Group / BMS Engineer','36000 / 50000','30 days','25-Nov-2026'],
+  ['Report Four','Graphic Designer','Referral','four@example.test','9850901091','Pezzano Enterprises / Graphic Designer','40k / 60k','1 month','01-Dec-2026'],
+];
+
+it('cuts a two-fact column at the separator, reading LPA parts as annual CTC', ()=>{
+  const parsed=parseSheet(workbook([reportHeaders,...reportRows]),'report.xlsx',{'Role Applied':'role','Received':'sourcingDate'},0,{
+    'Current Org / Designation':{separator:'/',fields:['currentOrganization','currentDesignation']},
+    'CTC / Expected':{separator:'/',fields:['currentInhand','expectedInhand']},
+  });
+  const [a,b,,d]=parsed.rows.map(r=>r.clean!);
+  assert.equal(a.currentOrganization,'Skytex Co-works Pvt. Ltd.');assert.equal(a.currentDesignation,'Admin Manager');
+  assert.equal(a.currentInhand,45000);assert.equal(a.expectedInhand,55000);assert.equal(a.role,'Operation Assistant manager');assert.equal(a.sourcingDate,'2026-11-19');
+  assert.equal(b.currentAnnualCtc,450000);assert.equal(b.expectedAnnualCtc,550000);assert.equal(b.currentInhand,null);
+  assert.equal(d.currentInhand,40000);assert.equal(d.expectedInhand,60000);
+  assert.ok(!parsed.rows.some(r=>r.issues.some(i=>/CTC|annual|Conflicting/i.test(i)&&!i.startsWith('Fixed: '))),JSON.stringify(parsed.rows.map(r=>r.issues)));
+  assert.equal(parsed.rows[0].raw['CTC / Expected'],'45000 / 55000','the original cell is kept');
+  assert.deepEqual(parsed.columns?.find(c=>c.header==='CTC / Expected')?.split?.fields,['currentInhand','expectedInhand']);
+});
+
+it('the model can propose splits; a wrong match is dropped before HR sees it', async ()=>{
+  const {reviewSheet}=await import('../../backend/lib/candidates/import-review');
+  const bytes=workbook([reportHeaders,...reportRows]);
+  const first=parseSheet(bytes,'agency.xlsx');
+  const key=layoutKey((first.columns??[]).map(c=>c.header));
+  // The model's (cached) answer: two good splits, a good role match, and a wrong one (the notice is not a remark... a date).
+  let calls=0;
+  const caller:JsonCaller=async()=>{calls+=1;return {model:'test',text:JSON.stringify({
+    columns:[{header:'Role Applied',field:'role'},{header:'Received',field:'dateOfBirth'}],
+    splits:[{header:'Current Org / Designation',separator:'/',before:'currentOrganization',after:'currentDesignation'},{header:'CTC / Expected',separator:'/',before:'currentInhand',after:'expectedInhand'}],
+  })};};
+  const suggested=await suggestColumns(client,org,first,{},null,key,caller);
+  assert.equal(calls,1);assert.ok(suggested.splits['CTC / Expected']);assert.deepEqual(suggested.fromModel.sort(),['CTC / Expected','Current Org / Designation','Received','Role Applied']);
+  // reviewSheet reads the same cached answer, then tries each match on the rows.
+  const review=await reviewSheet(client,{orgId:org,userId:user,bytes,fileName:'agency.xlsx',mapping:{},headerRow:0,options:{mode:'new'}});
+  const p=review.preview!;
+  assert.equal(p.mapping['Role Applied'],'role');
+  assert.equal(p.mapping['Received'],null,'a birth date in 2026 breaks every row, so the match is dropped');
+  assert.ok(p.warnings.some(w=>/did not fit the data/.test(w)&&/Received/.test(w)));
+  assert.ok(p.splits['Current Org / Designation']&&p.splits['CTC / Expected']);
+  assert.equal(p.report.flagged,0,JSON.stringify(p.rows.map(r=>r.issues)));
+  // Approval sends back the preview's choices and imports the same rows.
+  const approved=await reviewSheet(client,{orgId:org,userId:user,bytes,fileName:'agency.xlsx',mapping:p.mapping,splits:p.splits,roles:p.roleMap,roleForAll:p.roleForAll??'',headerRow:0,options:{mode:'new'},reviewId:p.reviewId});
+  const one=approved.parsed.rows[0].clean!;
+  assert.equal(one.currentDesignation,'Admin Manager');assert.equal(one.expectedInhand,55000);
+});
+
+it('reads the candidate tab, not a summary tab placed before it, even with an empty mapping', ()=>{
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['Consolidated Candidate Report'],['Profile Segment','Direct email','Total'],['Facility',45,80]]),'Summary');
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([reportHeaders,...reportRows]),'All Candidates');
+  const parsed=parseSheet(new Uint8Array(XLSX.write(wb,{type:'array',bookType:'xlsx'})),'two-tabs.xlsx',{},0);
+  assert.equal(parsed.worksheet,'All Candidates');assert.equal(parsed.rows.length,4);
+});
+
+it('merges role spellings that differ only in capitals', async ()=>{
+  const {reviewSheet}=await import('../../backend/lib/candidates/import-review');
+  const rows=[['Name','Email','Role Applied'],['Case One','c1@example.test','Operation Assistant manager'],['Case Two','c2@example.test','Operation Assistant Manager'],['Case Three','c3@example.test','Operation Assistant Manager']];
+  const p=(await reviewSheet(client,{orgId:org,userId:user,bytes:workbook(rows),fileName:'cases.xlsx',mapping:{'Role Applied':'role'},headerRow:0,options:{mode:'new'}})).preview!;
+  assert.deepEqual(p.roleMap,{'Operation Assistant manager':'Operation Assistant Manager','Operation Assistant Manager':'Operation Assistant Manager'});
 });
