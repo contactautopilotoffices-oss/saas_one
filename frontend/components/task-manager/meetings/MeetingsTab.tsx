@@ -8,7 +8,7 @@ import MeetingReview from './MeetingReview';
 import NewMeeting from './NewMeeting';
 import PendingUploads from './PendingUploads';
 import { exportManyPdf, exportManyWord, type ExportInput } from './exportNotes';
-import { PROCESSING, STATUS_LABEL, call, clock, meetingUrl, meetingsUrl, niceDate, niceDateTime, type MeetingDetail, type MeetingListItem, type MeetingPerson, type MeetingSpace, type MeetingTask } from './api';
+import { PROCESSING, STATUS_LABEL, call, lengthWords, meetingDayLabel, meetingStart, meetingUrl, meetingsUrl, niceDate, niceDateTime, niceTime, type MeetingDetail, type MeetingListItem, type MeetingPerson, type MeetingSpace, type MeetingTask } from './api';
 
 /**
  * Owner 2026-10-29: the Tech dashboard's "Meetings" tab. The Tech team runs the meeting: they record it on one phone,
@@ -18,6 +18,8 @@ import { PROCESSING, STATUS_LABEL, call, clock, meetingUrl, meetingsUrl, niceDat
  * meetings as one PDF or Word file.
  * Owner 2026-11-18: two buttons at the top, "Record a meeting" and "New video meeting", instead of one "New meeting"
  * with a choice inside. Both kinds stay in the one list below.
+ * Owner 2026-12-15 (design "Option 2 · Timeline with side panel"): the list is a timeline grouped by day, with the time
+ * each meeting was held beside it; "Ask your meetings", the recovery banner and quick status filters sit in a side panel.
  */
 
 type View =
@@ -39,6 +41,13 @@ const STATUS_STYLE: Record<string, string> = {
     extracting: 'bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300',
     failed: 'border border-red-300 bg-white text-red-700 dark:border-red-800 dark:bg-zinc-900 dark:text-red-300',
 };
+/** Owner 2026-12-15: the dot on the timeline, by status */
+const DOT_STYLE: Record<string, string> = {
+    scheduled: 'bg-sky-500', live: 'bg-red-500', recording: 'bg-red-500', ready: 'bg-emerald-500', failed: 'bg-red-500',
+};
+/** Owner 2026-12-15: the quick status filters in the side panel ('processing' = any processing step) */
+const QUICK_STATUS: Array<[string, string]> = [['', 'All'], ['ready', 'Ready'], ['scheduled', 'Scheduled'], ['processing', 'Processing'], ['failed', 'Failed']];
+const ASK_PROMPTS = ['What decisions were made about the launch?', 'What action items are still open?'];
 /** The server takes at most this many meetings per bulk download */
 const BULK_MAX = 50;
 
@@ -123,10 +132,25 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
         const normalizedSearch = search.trim().toLocaleLowerCase();
         const meetingDate = m.status === 'scheduled' && m.scheduledFor ? m.scheduledFor.slice(0, 10) : m.meetingDate;
         return (!normalizedSearch || m.title.toLocaleLowerCase().includes(normalizedSearch))
-            && (!statusFilter || m.status === statusFilter)
+            && (!statusFilter || m.status === statusFilter || (statusFilter === 'processing' && PROCESSING.includes(m.status)))
             && (!fromDate || meetingDate >= fromDate)
             && (!toDate || meetingDate <= toDate);
     }), [meetings, search, statusFilter, fromDate, toDate]);
+    /** Owner 2026-12-15: the timeline's days, in list order; online meetings still to come sit under "Upcoming" */
+    const days = useMemo(() => {
+        const out: Array<{ key: string; label: string; items: MeetingListItem[] }> = [];
+        const now = Date.now();
+        for (const m of filteredMeetings) {
+            const upcoming = m.status === 'scheduled' && !!m.scheduledFor && Date.parse(m.scheduledFor) > now;
+            const date = m.status === 'scheduled' && m.scheduledFor ? m.scheduledFor.slice(0, 10) : m.meetingDate;
+            const key = upcoming ? 'upcoming' : date;
+            let day = out.find(d => d.key === key);
+            if (!day) out.push(day = { key, label: upcoming ? 'Upcoming' : meetingDayLabel(date), items: [] });
+            day.items.push(m);
+        }
+        return out;
+    }, [filteredMeetings]);
+    const unsentTasks = useMemo(() => ready.reduce((n, m) => n + Math.max(0, m.tasks.total - m.tasks.sent), 0), [ready]);
     const activeFilters = Number(!!search.trim()) + Number(!!statusFilter) + Number(!!fromDate || !!toDate);
     const togglePick = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else if (n.size < BULK_MAX) n.add(id); return n; });
 
@@ -176,7 +200,7 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
 
     const selecting = picked !== null;
     return (
-        <div className="mx-auto max-w-4xl space-y-5"
+        <div className="mx-auto max-w-6xl space-y-5"
             onTouchStart={e => { touchStartY.current = window.scrollY <= 0 ? e.touches[0]?.clientY ?? null : null; }}
             onTouchEnd={e => {
                 const start = touchStartY.current;
@@ -217,32 +241,6 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
                 </div>
             </div>
 
-            <section className="flex flex-col gap-4 rounded-3xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-900 dark:bg-indigo-950/25 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-                <div className="flex min-w-0 items-start gap-3">
-                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm dark:bg-zinc-900 dark:text-indigo-300"><Sparkles className="h-5 w-5" /></div>
-                    <div className="min-w-0">
-                        <p className="text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-indigo-300">Meeting intelligence</p>
-                        <h3 className="mt-1 text-base font-black text-zinc-900 dark:text-zinc-100">Ask your meetings, not your memory.</h3>
-                        <p className="mt-1 max-w-xl text-xs leading-5 text-zinc-600 dark:text-zinc-400">Find decisions and discussions across meetings you can access, with links to the transcript evidence.</p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                            {['What decisions were made about the launch?', 'What action items are still open?'].map(prompt => (
-                                <button key={prompt} type="button" onClick={() => setView({ kind: 'ask', meeting: null, prompt })}
-                                    className="rounded-full border border-indigo-200 bg-white/80 px-3 py-1.5 text-[11px] font-bold text-indigo-800 hover:bg-white dark:border-indigo-800 dark:bg-zinc-900 dark:text-indigo-200 dark:hover:bg-zinc-800">
-                                    {prompt}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-                <button type="button" onClick={() => setView({ kind: 'ask', meeting: null })}
-                    className="flex shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white shadow-sm hover:bg-indigo-700">
-                    Ask your meetings <ChevronRight className="h-4 w-4" />
-                </button>
-            </section>
-
-            {/* Owner 2026-11-13: audio a previous page left on this phone goes up from here */}
-            <PendingUploads space={space} onOpen={id => setView({ kind: 'review', id })} />
-
             {filtersOpen && (
                 <div className="fixed inset-0 z-50 flex items-end bg-black/40 sm:items-center sm:justify-center" onClick={() => setFiltersOpen(false)}>
                     <section role="dialog" aria-modal="true" aria-labelledby="meeting-filters-title"
@@ -260,6 +258,7 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
                             Status
                             <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="mt-1 w-full rounded-xl border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100">
                                 <option value="">All statuses</option>
+                                <option value="processing">Processing (any step)</option>
                                 {Object.entries(STATUS_LABEL).filter(([status]) => status !== 'discarded').map(([status, label]) => <option key={status} value={status}>{label}</option>)}
                             </select>
                         </label>
@@ -309,89 +308,164 @@ export default function MeetingsTab({ space }: { space: MeetingSpace }) {
                 </div>
             )}
 
-            {meetings === null ? (
-                <p className="flex items-center gap-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
-            ) : meetings.length === 0 && !error ? (
-                <div className="rounded-3xl border border-dashed border-zinc-300 p-10 text-center dark:border-zinc-700">
-                    <Mic className="mx-auto h-8 w-8 text-zinc-300" />
-                    <p className="mt-3 text-sm font-semibold text-zinc-600 dark:text-zinc-300">No meetings yet.</p>
-                    <p className="text-xs text-zinc-500">Press &ldquo;New meeting&rdquo; when the next one starts.</p>
-                </div>
-            ) : (
-                <>
-                {filteredMeetings.length === 0 && meetings.length > 0 && <p className="rounded-2xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">No loaded meetings match these filters.</p>}
-                <ul className="space-y-2">
-                    {filteredMeetings.map(m => renaming?.id === m.id ? (
-                        // Owner 2026-10-30: rename straight from the list
-                        <li key={m.id}>
-                            <form onSubmit={e => { e.preventDefault(); void saveName(); }}
-                                className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-300 bg-white p-3 shadow-sm dark:border-indigo-700 dark:bg-zinc-900">
-                                <input autoFocus value={renaming.title} maxLength={150} aria-label="Meeting name"
-                                    onChange={e => setRenaming({ id: m.id, title: e.target.value })}
-                                    onKeyDown={e => { if (e.key === 'Escape') setRenaming(null); }}
-                                    className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-bold text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
-                                <button type="submit" disabled={savingName || !renaming.title.trim()}
-                                    className="flex h-9 items-center gap-1 rounded-xl bg-indigo-600 px-3 text-xs font-black text-white hover:bg-indigo-700 disabled:opacity-40">
-                                    {savingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Save
-                                </button>
-                                <button type="button" onClick={() => setRenaming(null)} className="h-9 rounded-xl px-3 text-xs font-bold text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">Cancel</button>
-                            </form>
-                        </li>
+            <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+                <div className="min-w-0 flex-1">
+                    {meetings === null ? (
+                        <p className="flex items-center gap-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</p>
+                    ) : meetings.length === 0 && !error ? (
+                        <div className="rounded-3xl border border-dashed border-zinc-300 p-10 text-center dark:border-zinc-700">
+                            <Mic className="mx-auto h-8 w-8 text-zinc-300" />
+                            <p className="mt-3 text-sm font-semibold text-zinc-600 dark:text-zinc-300">No meetings yet.</p>
+                            <p className="text-xs text-zinc-500">Press &ldquo;New meeting&rdquo; when the next one starts.</p>
+                        </div>
                     ) : (
-                        <li key={m.id} className={`flex items-stretch rounded-2xl border bg-white shadow-sm transition-colors dark:bg-zinc-900 ${selecting && picked.has(m.id)
-                            ? 'border-indigo-400 ring-2 ring-indigo-500/20 dark:border-indigo-600'
-                            : 'border-zinc-200 hover:border-indigo-300 dark:border-zinc-800 dark:hover:border-indigo-700'}`}>
-                            {selecting ? (
-                                // Select mode: the whole row ticks the meeting (only meetings with notes)
-                                <button type="button" disabled={m.status !== 'ready'} onClick={() => togglePick(m.id)} aria-pressed={picked.has(m.id)}
-                                    className="flex w-12 shrink-0 items-center justify-center rounded-l-2xl text-indigo-600 disabled:opacity-30">
-                                    {picked.has(m.id) ? <CheckSquare className="h-5 w-5" /> : <Square className="h-5 w-5 text-zinc-400" />}
+                        <>
+                        {filteredMeetings.length === 0 && meetings.length > 0 && <p className="rounded-2xl border border-dashed border-zinc-300 p-6 text-center text-sm text-zinc-500 dark:border-zinc-700">No loaded meetings match these filters.</p>}
+                        {/* Owner 2026-12-15: the timeline, one section per day; the time each meeting was held is on the left */}
+                        {days.map(day => (
+                            <section key={day.key} aria-label={day.label}>
+                                <h3 className="mb-2 mt-3 pl-[88px] text-[13px] font-black text-zinc-700 dark:text-zinc-300 sm:pl-[104px]">{day.label}</h3>
+                                <ul>
+                                    {day.items.map(m => {
+                                        const start = m.status === 'scheduled' && m.scheduledFor ? m.scheduledFor : meetingStart(m);
+                                        const end = m.durationSeconds && start ? niceTime(new Date(Date.parse(start) + m.durationSeconds * 1000).toISOString()) : '';
+                                        return (
+                                            <li key={m.id} className="flex items-stretch">
+                                                <span className="w-16 shrink-0 pt-[18px] text-right text-xs font-black text-zinc-700 dark:text-zinc-300 sm:w-20 sm:text-[13px]">{niceTime(start)}</span>
+                                                <span aria-hidden="true" className="flex w-6 shrink-0 flex-col items-center pt-[21px]">
+                                                    <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT_STYLE[m.status] || 'bg-amber-500'}`} />
+                                                    <span className="mt-1 w-0.5 flex-1 bg-zinc-200 dark:bg-zinc-800" />
+                                                </span>
+                                                <div className="min-w-0 flex-1 pb-2.5 pl-2">
+                                                    {renaming?.id === m.id ? (
+                                                        // Owner 2026-10-30: rename straight from the list
+                                                        <form onSubmit={e => { e.preventDefault(); void saveName(); }}
+                                                            className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-300 bg-white p-3 shadow-sm dark:border-indigo-700 dark:bg-zinc-900">
+                                                            <input autoFocus value={renaming.title} maxLength={150} aria-label="Meeting name"
+                                                                onChange={e => setRenaming({ id: m.id, title: e.target.value })}
+                                                                onKeyDown={e => { if (e.key === 'Escape') setRenaming(null); }}
+                                                                className="min-w-0 flex-1 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-bold text-zinc-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+                                                            <button type="submit" disabled={savingName || !renaming.title.trim()}
+                                                                className="flex h-9 items-center gap-1 rounded-xl bg-indigo-600 px-3 text-xs font-black text-white hover:bg-indigo-700 disabled:opacity-40">
+                                                                {savingName ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />} Save
+                                                            </button>
+                                                            <button type="button" onClick={() => setRenaming(null)} className="h-9 rounded-xl px-3 text-xs font-bold text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">Cancel</button>
+                                                        </form>
+                                                    ) : (
+                                                        <div className={`flex items-stretch rounded-2xl border bg-white shadow-sm transition-colors dark:bg-zinc-900 ${selecting && picked.has(m.id)
+                                                            ? 'border-indigo-400 ring-2 ring-indigo-500/20 dark:border-indigo-600'
+                                                            : 'border-zinc-200 hover:border-indigo-300 dark:border-zinc-800 dark:hover:border-indigo-700'}`}>
+                                                            {selecting ? (
+                                                                // Select mode: the whole row ticks the meeting (only meetings with notes)
+                                                                <button type="button" disabled={m.status !== 'ready'} onClick={() => togglePick(m.id)} aria-pressed={picked.has(m.id)}
+                                                                    className="flex w-12 shrink-0 items-center justify-center rounded-l-2xl text-indigo-600 disabled:opacity-30">
+                                                                    {picked.has(m.id) ? <CheckSquare className="h-5 w-5" /> : <Square className="h-5 w-5 text-zinc-400" />}
+                                                                </button>
+                                                            ) : (
+                                                                <button type="button" onClick={() => setRenaming({ id: m.id, title: m.title })} aria-label={`Rename ${m.title}`} title="Rename"
+                                                                    className="order-last flex w-11 shrink-0 items-center justify-center rounded-r-2xl border-l border-zinc-100 text-zinc-400 hover:bg-zinc-50 hover:text-zinc-700 dark:border-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200">
+                                                                    <Pencil className="h-4 w-4" />
+                                                                </button>
+                                                            )}
+                                                            <button type="button" disabled={selecting && m.status !== 'ready'}
+                                                                onClick={() => (selecting ? togglePick(m.id) : setView({ kind: 'review', id: m.id }))}
+                                                                className={`flex min-w-0 flex-1 items-center gap-3 p-4 text-left disabled:opacity-50 sm:gap-4 ${selecting ? 'rounded-r-2xl' : 'rounded-l-2xl'}`}>
+                                                                <div className="min-w-0 flex-1">
+                                                                    <p className="flex items-center gap-1.5 truncate text-sm font-black text-zinc-900 dark:text-zinc-100">
+                                                                        {m.confidential && <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-label="Confidential" />}
+                                                                        {m.kind === 'online' && <Video className="h-3.5 w-3.5 shrink-0 text-indigo-500" aria-label="Online meeting" />}
+                                                                        <span className="truncate">{m.title}</span>
+                                                                    </p>
+                                                                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-semibold text-zinc-500">
+                                                                        <span>{m.status === 'scheduled' && m.scheduledFor ? niceDateTime(m.scheduledFor) : end ? `${niceTime(start)} – ${end}` : niceDate(m.meetingDate)}</span>
+                                                                        {m.durationSeconds ? <span>· {lengthWords(m.durationSeconds)}</span> : null}
+                                                                        <span className="flex items-center gap-1">· <Users className="h-3 w-3" /> {m.peopleCount}</span>
+                                                                        <span>· by {m.mine ? 'you' : m.createdByName}</span>
+                                                                    </p>
+                                                                </div>
+                                                                <div className="flex shrink-0 flex-col items-end gap-1">
+                                                                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${STATUS_STYLE[m.status] || 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'}`}>
+                                                                        {PROCESSING.includes(m.status) ? 'Processing' : STATUS_LABEL[m.status]}
+                                                                    </span>
+                                                                    {m.status === 'ready' && <span className="text-[11px] font-semibold text-zinc-500">{m.tasks.sent}/{m.tasks.total} tasks sent</span>}
+                                                                </div>
+                                                                {!selecting && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />}
+                                                            </button>
+                                                            {!selecting && m.status === 'ready' && (
+                                                                <button type="button" onClick={() => setView({ kind: 'ask', meeting: { id: m.id, title: m.title } })}
+                                                                    aria-label={`Ask about ${m.title}`} title="Ask about this meeting"
+                                                                    className="flex w-10 shrink-0 items-center justify-center border-l border-zinc-100 text-indigo-500 hover:bg-indigo-50 dark:border-zinc-800 dark:hover:bg-indigo-950/40">
+                                                                    <Sparkles className="h-4 w-4" />
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </section>
+                        ))}
+                        <div ref={loadMoreRef} aria-hidden="true" />
+                        {loadingMore && <p className="flex items-center justify-center gap-2 py-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading older meetings…</p>}
+                        {!hasMore && meetings.length > 0 && <p className="py-2 text-center text-xs text-zinc-400">You’re all caught up.</p>}
+                        </>
+                    )}
+                </div>
+
+                {/* Owner 2026-12-15: the side panel (above the list on a phone) */}
+                <aside className="order-first w-full shrink-0 space-y-4 lg:order-last lg:w-80">
+                    <section className="space-y-3 rounded-3xl border border-indigo-200 bg-indigo-50/60 p-4 dark:border-indigo-900 dark:bg-indigo-950/25 sm:p-5">
+                        <div className="flex items-center gap-3 lg:block">
+                            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm dark:bg-zinc-900 dark:text-indigo-300"><Sparkles className="h-5 w-5" /></div>
+                            <div className="min-w-0 lg:mt-3">
+                                <p className="text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-indigo-300">Meeting intelligence</p>
+                                <h3 className="mt-1 text-base font-black text-zinc-900 dark:text-zinc-100">Ask your meetings, not your memory.</h3>
+                            </div>
+                        </div>
+                        <p className="text-xs leading-5 text-zinc-600 dark:text-zinc-400">Find decisions and discussions across meetings you can access, with links to the transcript evidence.</p>
+                        <div className="flex flex-wrap gap-2 lg:flex-col">
+                            {ASK_PROMPTS.map(prompt => (
+                                <button key={prompt} type="button" onClick={() => setView({ kind: 'ask', meeting: null, prompt })}
+                                    className="rounded-xl border border-indigo-200 bg-white/80 px-3 py-2 text-left text-xs font-bold text-indigo-800 hover:bg-white dark:border-indigo-800 dark:bg-zinc-900 dark:text-indigo-200 dark:hover:bg-zinc-800">
+                                    {prompt}
                                 </button>
-                            ) : (
-                                <button type="button" onClick={() => setRenaming({ id: m.id, title: m.title })} aria-label={`Rename ${m.title}`} title="Rename"
-                                    className="order-last flex w-11 shrink-0 items-center justify-center rounded-r-2xl border-l border-zinc-100 text-zinc-400 hover:bg-zinc-50 hover:text-zinc-700 dark:border-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200">
-                                    <Pencil className="h-4 w-4" />
+                            ))}
+                        </div>
+                        <button type="button" onClick={() => setView({ kind: 'ask', meeting: null })}
+                            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-3 text-sm font-black text-white shadow-sm hover:bg-indigo-700">
+                            Ask your meetings <ChevronRight className="h-4 w-4" />
+                        </button>
+                    </section>
+
+                    {/* Owner 2026-11-13: audio a previous page left on this phone goes up from here */}
+                    <PendingUploads space={space} onOpen={id => setView({ kind: 'review', id })} />
+
+                    <section className="space-y-3 rounded-3xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+                        <h3 className="text-[13px] font-black text-zinc-900 dark:text-zinc-100">Show</h3>
+                        <div className="flex flex-wrap gap-1.5">
+                            {QUICK_STATUS.map(([value, label]) => (
+                                <button key={value || 'all'} type="button" onClick={() => setStatusFilter(value)} aria-pressed={statusFilter === value}
+                                    className={`rounded-full border px-3 py-1.5 text-xs font-bold ${statusFilter === value
+                                        ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-900'
+                                        : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800'}`}>
+                                    {label}
                                 </button>
-                            )}
-                            <button type="button" disabled={selecting && m.status !== 'ready'}
-                                onClick={() => (selecting ? togglePick(m.id) : setView({ kind: 'review', id: m.id }))}
-                                className={`flex min-w-0 flex-1 items-center gap-4 p-4 text-left disabled:opacity-50 ${selecting ? 'rounded-r-2xl' : 'rounded-l-2xl'}`}>
-                                <div className="min-w-0 flex-1">
-                                    <p className="flex items-center gap-1.5 truncate text-sm font-black text-zinc-900 dark:text-zinc-100">
-                                        {m.confidential && <Lock className="h-3.5 w-3.5 shrink-0 text-zinc-400" aria-label="Confidential" />}
-                                        {m.kind === 'online' && <Video className="h-3.5 w-3.5 shrink-0 text-indigo-500" aria-label="Online meeting" />}
-                                        <span className="truncate">{m.title}</span>
-                                    </p>
-                                    <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs font-semibold text-zinc-500">
-                                        <span>{m.status === 'scheduled' && m.scheduledFor ? niceDateTime(m.scheduledFor) : niceDate(m.meetingDate)}</span>
-                                        {m.durationSeconds ? <span>· {clock(m.durationSeconds)}</span> : null}
-                                        <span className="flex items-center gap-1">· <Users className="h-3 w-3" /> {m.peopleCount}</span>
-                                        <span>· by {m.mine ? 'you' : m.createdByName}</span>
-                                    </p>
-                                </div>
-                                <div className="flex shrink-0 flex-col items-end gap-1">
-                                    <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-black ${STATUS_STYLE[m.status] || 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300'}`}>
-                                        {PROCESSING.includes(m.status) ? 'Processing' : STATUS_LABEL[m.status]}
-                                    </span>
-                                    {m.status === 'ready' && <span className="text-[11px] font-semibold text-zinc-500">{m.tasks.sent}/{m.tasks.total} tasks sent</span>}
-                                </div>
-                                {!selecting && <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />}
-                            </button>
-                            {!selecting && m.status === 'ready' && (
-                                <button type="button" onClick={() => setView({ kind: 'ask', meeting: { id: m.id, title: m.title } })}
-                                    aria-label={`Ask about ${m.title}`} title="Ask about this meeting"
-                                    className="flex w-10 shrink-0 items-center justify-center border-l border-zinc-100 text-indigo-500 hover:bg-indigo-50 dark:border-zinc-800 dark:hover:bg-indigo-950/40">
-                                    <Sparkles className="h-4 w-4" />
-                                </button>
-                            )}
-                        </li>
-                    ))}
-                </ul>
-                <div ref={loadMoreRef} aria-hidden="true" />
-                {loadingMore && <p className="flex items-center justify-center gap-2 py-2 text-sm font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading older meetings…</p>}
-                {!hasMore && meetings.length > 0 && <p className="py-2 text-center text-xs text-zinc-400">You’re all caught up.</p>}
-                </>
-            )}
+                            ))}
+                        </div>
+                        {meetings !== null && meetings.length > 0 && (
+                            <>
+                            <div className="hidden grid-cols-2 gap-2 lg:grid">
+                                <div className="rounded-2xl bg-zinc-50 p-3 dark:bg-zinc-800/60"><p className="text-xl font-black text-zinc-900 dark:text-zinc-100">{unsentTasks}</p><p className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">tasks not sent yet</p></div>
+                                <div className="rounded-2xl bg-zinc-50 p-3 dark:bg-zinc-800/60"><p className="text-xl font-black text-zinc-900 dark:text-zinc-100">{ready.length}</p><p className="text-xs font-semibold text-zinc-600 dark:text-zinc-400">meetings with notes</p></div>
+                            </div>
+                            <p className="hidden text-[11px] text-zinc-500 lg:block">Counted from the meetings loaded so far.</p>
+                            </>
+                        )}
+                    </section>
+                </aside>
+            </div>
         </div>
     );
 }
