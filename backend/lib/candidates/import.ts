@@ -170,7 +170,7 @@ export async function previewImport(client:SupabaseClient,orgId:string,parsed:Pa
   const groupMatches=new Map<number,string>();
   approved.forEach((row,i)=>{const match=matches.get(row.rowNumber);if(match){const prior=groupMatches.get(groups[i]);if(prior && prior!==match.id)throw new CandidateActionError(422,'Rows for one identity match different people; correct the file.');groupMatches.set(groups[i],match.id);}});
   const merged=approved.filter((r,i)=>matches.has(r.rowNumber)||groups.indexOf(groups[i])!==i).length;
-  const report={rows:parsed.rows.length,imported:approved.length-merged,merged,rejected:parsed.rows.length-approved.length,flagged:parsed.rows.filter(r=>r.issues.length).length};
+  const report={rows:parsed.rows.length,imported:approved.length-merged,merged,rejected:parsed.rows.length-approved.length,flagged:parsed.rows.filter(r=>needsReview(r.issues)).length};
   const planHash=createHash('sha256').update(JSON.stringify(parsed.rows.map(r=>[r.rowNumber,r.clean,matches.get(r.rowNumber)?.id,matches.get(r.rowNumber)?.updated_at,r.issues]))).digest('hex');
   return {matches,report,planHash};
 }
