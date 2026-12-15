@@ -19,6 +19,7 @@ import KeywordBar from './KeywordBar';
 import JdStrip from './JdStrip';
 import SearchFor from './SearchFor';
 import QuickView from './QuickView';
+import { mergeRanked } from './ranked';
 import { useStatusRemark } from './Remarks';
 import ResultCard from './ResultCard';
 import UnderstoodCard from './UnderstoodCard';
@@ -80,7 +81,18 @@ function DotGrid({ icon: Icon }: { icon: React.ComponentType<{ className?: strin
  * of the candidate whose name was clicked, beside the list. Opening a candidate shows the resume beside the details.
  */
 
-const PAGE_SIZE = 20;
+/** Candidates per list load. Owner 2026-12-15: the next load starts by itself as HR scrolls near the end. */
+const PAGE_SIZE = 50;
+/** Ranked candidates drawn per step as HR scrolls (every one is ranked; thousands of cards at once would be slow). */
+const SHOW_STEP = 50;
+/** "Message all N matches" shows from this many on (the page size it was tied to before loads grew to 50). */
+const MESSAGE_ALL_ABOVE = 20;
+/** "Rank with AI" groups asked for at the same time (owner 2026-12-15: rank everyone, not the first 45). */
+const RANK_AT_ONCE = 3;
+/** Above this many candidates, HR confirms first: a long ranking takes minutes and many AI calls. */
+const RANK_CONFIRM_ABOVE = 500;
+/** One group's usual time, for the estimate in that confirmation (about 36 s for 45 in December 2026). */
+const RANK_GROUP_SECONDS = 40;
 const RAIL_MIN = 260;
 const RAIL_MAX = 520;
 const RAIL_DEFAULT = 280;
@@ -129,7 +141,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [exporting,setExporting]=useState(false);
     const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS);
     const [page, setPage] = useState(1);
-    const [list, setList] = useState<{ key: string; total: number; blankCount: number; records: CandidateRecord[] } | null>(null);
+    /** `ended`: a later page brought no one new (the list changed underneath), so loading stops instead of asking forever. */
+    const [list, setList] = useState<{ key: string; total: number; blankCount: number; records: CandidateRecord[]; ended?: boolean } | null>(null);
     const [listError, setListError] = useState('');
     const [retry, setRetry] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -137,6 +150,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     const [minimumScore, setMinimumScore] = useState('');
     const rankRequest = useRef<AbortController | null>(null);
     const [ranking, setRanking] = useState(false);
+    /** While "Rank with AI" works through the groups: how many candidates are ranked so far, of how many. */
+    const [rankProgress, setRankProgress] = useState<{ done: number; total: number } | null>(null);
+    /** How many ranked candidates are drawn; more as HR scrolls. */
+    const [visibleCount, setVisibleCount] = useState(SHOW_STEP);
+    const moreRef = useRef<HTMLDivElement | null>(null);
     const [notices, setNotices] = useState<string[]>([]);
     const [prefer, setPrefer] = useState<Preferences>({});
     const [preferred, setPreferred] = useState<PreferredItem[]>([]);
@@ -223,12 +241,17 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                 setLoading(false);
                 if (!res.ok) { setListError(res.error); if (res.noAccess) reportError(res); return; }
                 setListError('');
-                setList(prev => ({
-                    key: filterKey,
-                    total: res.data.total,
-                    blankCount: res.data.blankCount,
-                    records: page > 1 && prev?.key === filterKey ? [...prev.records, ...res.data.records.filter(r => !prev.records.some(x => x.id === r.id))] : res.data.records,
-                }));
+                setList(prev => {
+                    const more = page > 1 && prev?.key === filterKey;
+                    const added = more ? res.data.records.filter(r => !prev.records.some(x => x.id === r.id)) : [];
+                    return {
+                        key: filterKey,
+                        total: res.data.total,
+                        blankCount: res.data.blankCount,
+                        records: more ? [...prev.records, ...added] : res.data.records,
+                        ended: more && !added.length,
+                    };
+                });
             });
         }, hasActiveFilter(filters) && page === 1 ? 180 : 0);
         return () => { clearTimeout(t); ctrl.abort(); };
@@ -360,9 +383,12 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         const count = (keywords: SearchFilters['keywords']) => api<{ total: number }>('/api/candidates/filter',
             { json: { orgId, filters: { ...filters, keywords }, countOnly: true }, signal: ctrl.signal });
         void (async () => {
-            const broader = await count(filters.keywords.map(k => ({ ...k, required: false })));
-            if (ctrl.signal.aborted) return;
-            setNearly({ key: starredKey, n: broader.ok ? Math.max(0, broader.data.total - total) : null });
+            // With one keyword, starred or not is the same search, so there is nothing to ask.
+            if (filters.keywords.length > 1) {
+                const broader = await count(filters.keywords.map(k => ({ ...k, required: false })));
+                if (ctrl.signal.aborted) return;
+                setNearly({ key: starredKey, n: broader.ok ? Math.max(0, broader.data.total - total) : null });
+            }
             if (!jdSearch) return;
             for (const text of starred) {
                 const res = await count(filters.keywords.filter(k => k.text !== text));
@@ -387,22 +413,93 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     useEffect(() => {
         setRanked(null);
         setRanking(false);
+        setRankProgress(null);
         return () => rankRequest.current?.abort();
     }, [filterKey, prefer, jobText, dataVersion]);
 
+    /**
+     * Owner 2026-12-15: rank every candidate in the list, not only the first 45. One AI call takes 45, so the groups go
+     * RANK_AT_ONCE at a time and the list fills in, best match first, as each one comes back.
+     */
     const rank = async () => {
         if (sharedRequest) { setShowShared(true); return; }
+        const expected = total ?? 0;
+        if (expected > RANK_CONFIRM_ABOVE) {
+            const minutes = Math.max(1, Math.round((Math.ceil(expected / 45) / RANK_AT_ONCE) * RANK_GROUP_SECONDS / 60));
+            if (!window.confirm(`Rank all ${formatCount(expected)} candidates with AI? It takes about ${minutes} minutes. Keep this page open; you can stop at any time.`)) return;
+        }
         rankRequest.current?.abort();
         const controller = new AbortController();
         rankRequest.current = controller;
+        const { signal } = controller;
         setRanking(true);
+        setRanked(null);
+        setRankProgress(null);
         setNotices([]);
-        const res = await api<SearchResponse>('/api/candidates/rank', { json: { orgId, filters, prefer, jobText }, signal: controller.signal });
-        if (controller.signal.aborted) return;
+        const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+        /** One group. Too many requests waits and asks again; a later group the AI missed is tried once more. */
+        const fetchGroup = async (group: number) => {
+            for (let busy = 0, tries = 0; ;) {
+                const res = await api<SearchResponse>('/api/candidates/rank', { json: { orgId, filters, prefer, jobText, group }, signal });
+                if (signal.aborted || (res.ok && res.data.aiRanked)) return res;
+                if (!res.ok && res.status === 429 && busy++ < 8) { await pause(15_000); continue; }
+                if (group === 1 || (!res.ok && (res.noAccess || res.status === 400)) || tries++ >= 1) return res;
+                await pause(3000);
+            }
+        };
+
+        const first = await fetchGroup(1);
+        if (signal.aborted) return;
+        if (!first.ok || !first.data.aiRanked) {
+            setRanking(false);
+            if (!first.ok) { setNotices([first.error]); if (first.noAccess) reportError(first); }
+            else setNotices(first.data.notices);
+            return;
+        }
+        const size = first.data.topN > 0 ? first.data.topN : 45;
+        const matching = first.data.matchingCount;
+        const groups = Math.ceil(matching / size);
+        const scored: SearchResult[][] = [first.data.results];
+        let compared = first.data.comparedCount;
+        const show = () => {
+            setRanked({ ...first.data, results: mergeRanked(scored), comparedCount: compared, notices: [] });
+            setRankProgress({ done: compared, total: matching });
+        };
+        show();
+        let next = 2;
+        const worker = async () => {
+            while (next <= groups && !signal.aborted) {
+                const group = next++;
+                const res = await fetchGroup(group);
+                if (signal.aborted) return;
+                if (res.ok && res.data.aiRanked) {
+                    scored[group - 1] = res.data.results;
+                    compared += res.data.comparedCount;
+                    show();
+                }
+            }
+        };
+        await Promise.all(Array.from({ length: RANK_AT_ONCE }, worker));
+        if (signal.aborted) return;
         setRanking(false);
-        if (!res.ok) { setNotices([res.error]); if (res.noAccess) reportError(res); return; }
-        setNotices(res.data.notices);
-        if (res.data.aiRanked) setRanked(res.data);
+        setRankProgress(null);
+        if (compared < matching) setNotices([`The AI could not rank ${formatCount(matching - compared)} of ${formatCount(matching)} candidates, so they are not in this list. Remove the ranking and rank again to retry.`]);
+    };
+
+    /** Stop a ranking that is still running; what is ranked so far stays on screen. */
+    const stopRanking = () => {
+        rankRequest.current?.abort();
+        setRanking(false);
+        if (rankProgress) setNotices([`Stopped after ranking ${formatCount(rankProgress.done)} of ${formatCount(rankProgress.total)} candidates. Only those are in this list.`]);
+        setRankProgress(null);
+    };
+
+    const removeRanking = () => {
+        rankRequest.current?.abort();
+        setRanking(false);
+        setRankProgress(null);
+        setRanked(null);
+        setNotices([]);
     };
 
     // The saved record replaces the one on screen; what only the list knows (the resume lines for these keywords) stays.
@@ -459,7 +556,30 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         ...(ranked ? [{ value: 'match' as const, label: 'Best AI match' }] : []),
         ...SORTS.map(value => ({ value, label: SORT_LABELS[value] })),
     ], [ranked]);
-    const canShowMore = !ranked && total !== null && records.length < total;
+    const canShowMore = !ranked && total !== null && records.length < total && !list?.ended;
+    const isRanked = !!ranked;
+    useEffect(() => { setVisibleCount(SHOW_STEP); }, [filterKey, minimumScore, isRanked]);
+    const shownResults = isRanked ? results.slice(0, visibleCount) : results;
+    /** Candidates not drawn yet: ranked ones still to draw, or list pages still to load. */
+    const moreLeft = isRanked ? results.length - shownResults.length : canShowMore ? (total ?? 0) - records.length : 0;
+    const loadMore = () => {
+        if (isRanked) setVisibleCount(n => n + SHOW_STEP);
+        else if (listError) setRetry(n => n + 1); // the page that failed, again (not the one after it)
+        else setPage(p => p + 1);
+    };
+    // Owner 2026-12-15: the next candidates load by themselves as HR scrolls near the end of the list.
+    useEffect(() => {
+        const el = moreRef.current;
+        if (!el || moreLeft <= 0 || loading || listError || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver(entries => {
+            if (!entries.some(entry => entry.isIntersecting)) return;
+            observer.disconnect();
+            if (isRanked) setVisibleCount(n => n + SHOW_STEP);
+            else setPage(p => p + 1);
+        }, { rootMargin: '0px 0px 800px 0px' });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [moreLeft, loading, listError, isRanked, visibleCount, records.length]);
     const showBlanks = blankCount > 0 && !ranked;
 
     // Bulk actions on the ticked candidates (owner 2026-11-11).
@@ -622,9 +742,11 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                     onChange={value => { if (value !== 'match') update({ sort: value }); }}
                                 />
                             </div>
-                            {ranked && <button type="button" onClick={() => setRanked(null)} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
+                            {ranked && !ranking && <button type="button" onClick={removeRanking} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
+                            {ranking && <button type="button" onClick={stopRanking} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Stop</button>}
                             <button type="button" onClick={() => void rank()} disabled={ranking || (!total && !sharedRequest) || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
-                                {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}{ranking ? 'Comparing…' : ranked ? 'Ranked' : 'Rank with AI'}
+                                {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}
+                                <span aria-live="polite">{ranking ? (rankProgress ? `Ranked ${formatCount(rankProgress.done)} of ${formatCount(rankProgress.total)}` : 'Comparing…') : ranked ? 'Ranked' : 'Rank with AI'}</span>
                             </button>
                         </div>
                     </div>
@@ -723,14 +845,14 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                                     <button type="button" onClick={() => pickAll(false)} className={`ml-auto inline-flex h-8 items-center gap-x-1 rounded-lg px-2 text-sm font-semibold text-text-secondary hover:bg-muted hover:text-text-primary ${FOCUS}`}><X className="h-3.5 w-3.5" aria-hidden />Clear</button>
                                 </>
                             )}
-                            {!thresholdActive && !loading && !listError && total !== null && total > PAGE_SIZE && (
+                            {!thresholdActive && !loading && !listError && total !== null && total > MESSAGE_ALL_ABOVE && (
                                 <button type="button" onClick={() => setBulkSend({ search: { filters, total } })} className={BTN_BAR}><Send className="h-4 w-4" aria-hidden />Message all {formatCount(total)} matches</button>
                             )}
                         </div>
                     )}
 
                     <ol className="space-y-3">
-                        {results.map(res => (
+                        {shownResults.map(res => (
                             <li key={res.record.id}>
                                 <ResultCard
                                     result={res}
@@ -747,10 +869,12 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                         ))}
                     </ol>
 
-                    {canShowMore && (
-                        <div className="flex justify-center">
-                            <button type="button" onClick={() => setPage(p => p + 1)} disabled={loading} className={BTN_SECONDARY}>
-                                {loading && <Spinner />}Show more ({formatCount((total ?? 0) - records.length)} left)
+                    {/* Reaching this loads the next candidates by itself; the button is for a keyboard, or a load that failed. */}
+                    {moreLeft > 0 && (
+                        <div ref={moreRef} className="flex justify-center">
+                            <button type="button" onClick={loadMore} disabled={loading && !isRanked} className={BTN_SECONDARY}>
+                                {loading && !isRanked && <Spinner />}
+                                {loading && !isRanked ? 'Loading more…' : listError && !isRanked ? 'Retry loading more' : `Show more (${formatCount(moreLeft)} left)`}
                             </button>
                         </div>
                     )}

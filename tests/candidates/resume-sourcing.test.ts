@@ -7,6 +7,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { sourceFromResumeName } from '../../backend/lib/candidates/resume-source';
 import { resumeReferrers } from '../../backend/lib/candidates/resume-referrals';
 import { countSearchMatches, filterOptions, filterRecords, topOptions } from '../../backend/lib/candidates/filter-search';
+import { rankFiltered } from '../../backend/lib/candidates/search';
+import type { JsonCaller } from '../../backend/lib/candidates/models';
 import { EMPTY_FILTERS } from '../../backend/lib/candidates/filters';
 import { listResumeFiles, parseResumeQuery, prepareResumeUploads, resumeManifest, resumeWorkbook, updateResumeMetadata, type ResumeStorage } from '../../backend/lib/candidates/resumes';
 import { freshDb, RESUME_SOURCING_MIGRATION } from './db-stub';
@@ -52,6 +54,33 @@ it('finds 700 previously tagged candidates and follows later links and tag edits
         assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, role:'Building Manager' }), 1);
         assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, roles:['Legacy role','Building Manager'] }), 700);
         assert.equal(await countSearchMatches(client, ORG, filters), 699);
+        // 20261214000003 rewrote the filter function; 20261214000007 makes the role filter read uploaded resumes again.
+        await db.exec(readFileSync('supabase/migrations/20261214000003_resume_designation_search.sql', 'utf8'));
+        const restore = readFileSync('supabase/migrations/20261214000007_restore_resume_role_match.sql', 'utf8');
+        await db.exec(restore);
+        await db.exec(restore);
+        assert.equal(await countSearchMatches(client, ORG, filters), 699);
+        assert.equal((await filterRecords(client, ORG, filters, 1, 10, undefined, true)).total, 699);
+        assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, roles:['Legacy role'] }), 700);
+        assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, resumeSourcedRole:'building manager' }), 1);
+
+        // Owner 2026-12-15: "Rank with AI" ranks all 699, one group of 45 at a time, each person exactly once.
+        const caller: JsonCaller = async (req) => ({ model: 'scripted', text: JSON.stringify({ ranking: [...req.user.matchAll(/^(c\d+) \|/gm)]
+            .map(([, id]) => ({ id, role: 80, experience: 60, domain: 50, reasons: [], missing: [], summary: 'Fits' })) }) });
+        const ranked = new Set<string>();
+        let groups = 0;
+        for (let group = 1; ; group++) {
+            const res = await rankFiltered(client, ORG, USER.id, filters, {}, '', { caller }, group);
+            assert.equal(res.matchingCount, 699);
+            assert.equal(res.aiRanked, true);
+            assert.ok(res.results.every(r => r.matchPercent !== null));
+            for (const r of res.results) ranked.add(r.record.id);
+            groups = group;
+            if (group * res.topN >= res.matchingCount) { assert.equal(res.comparedCount, 699 - 15 * 45); break; }
+            assert.equal(res.comparedCount, 45);
+        }
+        assert.equal(groups, 16);
+        assert.equal(ranked.size, 699);
     } finally {
         await db.close();
     }

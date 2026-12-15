@@ -2,13 +2,13 @@
 
 import { useDraftState } from './useDraftState';
 import React, { useEffect, useState } from 'react';
-import { ClipboardList, Pencil, Plus, Trash2, Send } from 'lucide-react';
+import { Check, ClipboardList, MoreHorizontal, Pencil, Plus, Trash2, Send } from 'lucide-react';
 import type { ChecklistItem, ScreeningView } from '@/backend/lib/candidates/screening';
 import type { ApplicationField } from '@/backend/lib/candidates/outreach-settings';
 import type { CandidateRecord } from '@/backend/lib/candidates/types';
 import { api, qs } from './api';
 import { formatDate } from './format';
-import { BTN_GHOST, BTN_SECONDARY, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
+import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 
 export default function ScreeningPanel({ orgId, record, onChanged, currentPositionId, onSendApplication, onMoved, readOnly = false }: {
     readOnly?: boolean; onMoved?: () => void;
@@ -63,6 +63,11 @@ export default function ScreeningPanel({ orgId, record, onChanged, currentPositi
     );
 }
 
+/**
+ * The screening call's questions (owner 2026-12-15, design option 5): short answer fields two to a row, a thin progress
+ * bar, a ··· menu on each question to rename or remove it, and "Add question" as the last tile. Typing an answer ticks
+ * the question as asked; the tick can still be set or cleared by hand.
+ */
 function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
     view: ScreeningView; fields: ApplicationField[]; readOnly: boolean; orgId: string; applicationId: string; onSaved: (moved: boolean) => void;
 }) {
@@ -71,14 +76,32 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
         const answer = String(view.screening?.answers?.[q.id] ?? '');
         return { id: q.id, label: q.label, answer, asked: Boolean(answer) };
     }));
-    const [editing, setEditing] = useState(false);
+    const [menu, setMenu] = useState<string | null>(null);
+    const [renaming, setRenaming] = useState<string | null>(null);
+    const [adding, setAdding] = useState(false);
+    const [draft, setDraft] = useState('');
     const [busy, setBusy] = useState(false);
     const [remark, setRemark] = useState('');
     const [destination, setDestination] = useState('');
     const choices = view.nextStages ?? [];
     const next = choices.length === 1 ? choices[0] : choices.find(s => s.key === destination);
     const writable = !readOnly && view.open && !!view.screeningStage && view.stage === view.screeningStage;
+    const asked = items.filter(i => i.asked).length;
     const update = (id: string, patch: Partial<ChecklistItem>) => setItems(all => all.map(i => i.id === id ? {...i, ...patch} : i));
+    // A click outside an open ··· menu closes it.
+    useEffect(() => {
+        if (!menu) return;
+        const close = (e: PointerEvent) => { if (!(e.target as Element | null)?.closest?.('[data-question-menu]')) setMenu(null); };
+        document.addEventListener('pointerdown', close);
+        return () => document.removeEventListener('pointerdown', close);
+    }, [menu]);
+    const addQuestion = () => {
+        const label = draft.trim();
+        if (!label) return;
+        setItems(all => [...all, {id: crypto.randomUUID(), label, asked: false, answer: ''}]);
+        setDraft('');
+        setAdding(false);
+    };
     const move = async (stage: string) => api('/api/candidates/positions/' + view.positionId + '/members/' + view.memberId,
         {method: 'PATCH', json: {orgId, stage, expectedStage: view.stage, remark: remark.trim() || undefined}});
     async function start() {
@@ -98,22 +121,64 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
         notify(moved && !moved.ok ? 'Checklist saved. ' + moved.error : 'Screening saved.', moved && !moved.ok ? 'error' : 'success');
         onSaved(moved?.ok === true);
     }
-    return <fieldset aria-label="Screening checklist" disabled={busy} className="space-y-2">
-        <div className="flex items-center gap-2"><span className={LABEL}>Screening questions</span>
-            {writable && <button type="button" className={BTN_GHOST} aria-label="Edit screening questions" aria-pressed={editing}
-                onClick={() => setEditing(!editing)}><Pencil className="size-4" /></button>}
+    return <fieldset aria-label="Screening checklist" disabled={busy} className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+            <span className={LABEL}>Screening questions</span>
+            {items.length > 0 && <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold text-primary-dark dark:text-primary">
+                {asked} of {items.length} asked
+            </span>}
         </div>
-        {items.map(item => <div key={item.id} className="rounded-lg border border-border p-2">
-            <label className="flex items-center gap-2"><input type="checkbox" disabled={!writable} checked={item.asked}
-                onChange={e => update(item.id, {asked: e.target.checked})} />{item.label || 'New question'}</label>
-            {writable && editing && <div className="flex gap-2"><input className={INPUT} aria-label="Question text" value={item.label}
-                maxLength={500} onChange={e => update(item.id, {label: e.target.value})} />
-                <button type="button" className={BTN_GHOST} aria-label={'Delete ' + item.label}
-                    onClick={() => setItems(all => all.filter(i => i.id !== item.id))}><Trash2 className="size-4" /></button></div>}
-            {writable ? <textarea className={INPUT} rows={1} aria-label={'Answer to ' + item.label} placeholder="Optional answer"
-                value={item.answer} maxLength={4000} onChange={e => update(item.id, {answer: e.target.value})} /> :
-                item.answer && <p className="whitespace-pre-wrap text-sm">{item.answer}</p>}
-        </div>)}
+        {items.length > 0 && <div role="progressbar" aria-label="Screening progress" aria-valuemin={0} aria-valuemax={items.length} aria-valuenow={asked}
+            className="h-1.5 overflow-hidden rounded-full bg-border/60">
+            <div className="h-full rounded-full bg-primary transition-[width] duration-300" style={{width: `${Math.round(100 * asked / items.length)}%`}} />
+        </div>}
+        <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
+            {items.map(item => <div key={item.id} className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex min-h-7 items-center gap-2">
+                    <button type="button" disabled={!writable} aria-pressed={item.asked} aria-label={'Asked: ' + item.label}
+                        onClick={() => update(item.id, {asked: !item.asked})}
+                        className="-ml-0.5 inline-flex shrink-0 items-center justify-center rounded-full p-0.5 disabled:cursor-default">
+                        {/* The small circle sits inside the button, so the phone's 44px tap size does not stretch it. */}
+                        <span className={`inline-flex size-5 items-center justify-center rounded-full transition-colors ${item.asked ? 'bg-primary text-white' : 'bg-surface text-transparent ring-2 ring-inset ring-border'}`}>
+                            <Check className="size-3" strokeWidth={3.2} aria-hidden />
+                        </span>
+                    </button>
+                    {writable && renaming === item.id
+                        ? <input className={`${INPUT} h-8 flex-1 font-semibold`} aria-label="Question text" value={item.label} maxLength={500} autoFocus
+                            onChange={e => update(item.id, {label: e.target.value})} onBlur={() => setRenaming(null)}
+                            onKeyDown={e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); setRenaming(null); } }} />
+                        : <label htmlFor={'screening-answer-' + item.id} className="min-w-0 flex-1 text-sm font-semibold text-text-primary">{item.label || 'Untitled question'}</label>}
+                    {writable && <div className="relative shrink-0" data-question-menu onKeyDown={e => { if (e.key === 'Escape') setMenu(null); }}>
+                        <button type="button" className={`${BTN_GHOST} size-8 px-0`} aria-label={'More for ' + item.label} aria-haspopup="menu"
+                            aria-expanded={menu === item.id} onClick={() => setMenu(m => m === item.id ? null : item.id)}><MoreHorizontal className="size-4" aria-hidden /></button>
+                        {menu === item.id && <div role="menu" className="absolute right-0 top-9 z-20 flex w-48 flex-col rounded-xl bg-surface p-1.5 shadow-[0_0_0_1px_var(--color-border),0_10px_28px_rgba(15,23,42,.14)]">
+                            <button type="button" role="menuitem" className={`${BTN_GHOST} justify-start`} onClick={() => { setRenaming(item.id); setMenu(null); }}>
+                                <Pencil className="size-4" aria-hidden />Rename question</button>
+                            <button type="button" role="menuitem" className={`${BTN_GHOST} justify-start`}
+                                onClick={() => { setItems(all => all.filter(i => i.id !== item.id)); setMenu(null); }}>
+                                <Trash2 className="size-4 text-error" aria-hidden /><span className="text-error">Remove question</span></button>
+                        </div>}
+                    </div>}
+                </div>
+                {writable
+                    ? <input id={'screening-answer-' + item.id} className={INPUT} aria-label={'Answer to ' + item.label} placeholder="Answer"
+                        value={item.answer} maxLength={4000} onChange={e => {
+                            const answer = e.target.value;
+                            update(item.id, {answer, asked: answer.trim() ? true : item.asked});
+                        }} />
+                    : <p className="whitespace-pre-wrap pl-7 text-sm text-text-secondary">{item.answer || '—'}</p>}
+            </div>)}
+            {writable && !adding && <button type="button" disabled={items.length >= 100} onClick={() => setAdding(true)}
+                className="flex min-h-[4.25rem] items-center justify-center gap-2 rounded-xl border-[1.5px] border-dashed border-border bg-surface text-sm font-bold text-primary transition-colors hover:border-primary hover:bg-primary/5 disabled:opacity-50">
+                <Plus className="size-4" aria-hidden />Add question</button>}
+        </div>
+        {writable && adding && <div className="flex flex-wrap items-center gap-2">
+            <input className={`${INPUT} min-w-60 flex-1`} aria-label="New question" placeholder="Type the question, then press Enter" value={draft}
+                maxLength={500} autoFocus onChange={e => setDraft(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addQuestion(); } if (e.key === 'Escape') { setAdding(false); setDraft(''); } }} />
+            <button type="button" className={BTN_PRIMARY} disabled={!draft.trim()} onClick={addQuestion}>Add</button>
+            <button type="button" className={BTN_GHOST} onClick={() => { setAdding(false); setDraft(''); }}>Cancel</button>
+        </div>}
         {writable && choices.length > 1 && <label className="grid gap-1 text-sm">After screening
             <select className={INPUT} value={destination} onChange={e => setDestination(e.target.value)}>
                 <option value="">Choose next stage</option>{choices.map(s => <option key={s.key} value={s.key}>{s.name}</option>)}
@@ -121,12 +186,10 @@ function Checklist({view, fields, readOnly, orgId, applicationId, onSaved}: {
         {!readOnly && view.open && ((view.stage === 'sourced' && view.startNeedsRemark) || (writable && next?.needsRemark)) &&
             <label className="block text-sm">Stage change remark<input className={INPUT} value={remark} maxLength={4000}
                 onChange={e => setRemark(e.target.value)} /></label>}
-        {writable && <div className="flex flex-wrap gap-2">
-            {editing && <button type="button" className={BTN_GHOST} disabled={items.length >= 100}
-                onClick={() => setItems(all => [...all, {id: crypto.randomUUID(), label: '', asked: false, answer: ''}])}><Plus className="size-4" />Add question</button>}
+        {writable && <div className="flex flex-wrap gap-2 border-t border-border pt-3">
             <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim())} onClick={() => void save(false)}>Save checklist</button>
-            <button type="button" className={BTN_SECONDARY} disabled={items.some(i => !i.label.trim()) || (choices.length > 1 && !next) || (next?.needsRemark && !remark.trim())}
-                onClick={() => void save(true)}>{next ? 'Complete call and move to ' + next.name : 'Complete call'}</button>
+            <button type="button" className={BTN_PRIMARY} disabled={items.some(i => !i.label.trim()) || (choices.length > 1 && !next) || (next?.needsRemark && !remark.trim())}
+                onClick={() => void save(true)}><Check className="size-4" aria-hidden />Mark screening done</button>
         </div>}
         {!readOnly && view.open && view.stage === 'sourced' && view.screeningStage &&
             <button type="button" className={BTN_SECONDARY} disabled={view.startNeedsRemark && !remark.trim()} onClick={() => void start()}>Start screening</button>}

@@ -11,7 +11,10 @@ export const runtime = "nodejs";
 // One ranking chain, with RERANK_CALL's 60 s budget.
 export const maxDuration = 90;
 
-/** "Rank with AI": { orgId, filters, prefer, jobText } -> the matched records scored and explained. */
+/**
+ * "Rank with AI": { orgId, filters, prefer, jobText, group? } -> one group of the matched records scored and explained.
+ * Group 1 is the first RANK_POOL in the list's order (the response's topN); the page asks for the rest to rank everyone.
+ */
 export async function POST(request: Request) {
   const body = await readJson(request);
   if (body instanceof NextResponse) return body;
@@ -23,7 +26,8 @@ export async function POST(request: Request) {
     const filters = parseFilters(body.filters);
     const prefer = PreferSchema.catch({}).parse(body.prefer ?? {});
     const jobText = typeof body.jobText === "string" ? body.jobText.slice(0, 4000) : "";
-    return NextResponse.json(await rankFiltered(auth.admin, auth.orgId, auth.user.id, filters, prefer, jobText));
+    const group = typeof body.group === "number" && Number.isInteger(body.group) && body.group >= 1 ? body.group : 1;
+    return NextResponse.json(await rankFiltered(auth.admin, auth.orgId, auth.user.id, filters, prefer, jobText, {}, group));
   } catch (error) {
     return errorResponse(error, "The ranking failed. Please try again.");
   }
