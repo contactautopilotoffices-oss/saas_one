@@ -193,3 +193,16 @@ it('merges role spellings that differ only in capitals', async ()=>{
   const p=(await reviewSheet(client,{orgId:org,userId:user,bytes:workbook(rows),fileName:'cases.xlsx',mapping:{'Role Applied':'role'},headerRow:0,options:{mode:'new'}})).preview!;
   assert.deepEqual(p.roleMap,{'Operation Assistant manager':'Operation Assistant Manager','Operation Assistant Manager':'Operation Assistant Manager'});
 });
+
+it('matches people in small calls and splits a call that hits the database time limit', async ()=>{
+  const {importSheet}=await import('../../backend/lib/candidates/import');
+  const rows=[['Candidate Name','Email','Role'],...Array.from({length:30},(_,i)=>[`Timeout Person ${i}`,`timeout${i}@example.test`,'Analyst'])];
+  const parsed=parseSheet(workbook(rows),'timeouts.xlsx');
+  const sizes:number[]=[];let failed=false;
+  const wrapped=new Proxy(client,{get(t,k){if(k!=='rpc')return Reflect.get(t,k);return (fn:string,args:Record<string,unknown>)=>{
+    if(fn==='candidate_resolve_profiles'){const n=(args.p_profiles as unknown[]).length;sizes.push(n);if(n>10&&!failed){failed=true;return Promise.resolve({data:null,error:{code:'57014',message:'canceling statement due to statement timeout'}});}}
+    return t.rpc(fn,args);};}});
+  const res=await importSheet(wrapped as typeof client,{orgId:org,userId:user,userEmail:null,userName:'R',fileName:'timeouts.xlsx',parsed,mode:'new',existing:null,source:null} as never);
+  assert.equal(res.newCandidates,30);
+  assert.deepEqual(sizes,[25,13,12,5],'25 times out, then 13 and 12, then the last 5');
+});

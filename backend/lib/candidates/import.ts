@@ -23,6 +23,8 @@ import { CandidateActionError, refreshSearchText } from "./records";
 import type { ImportSummary, SourceKind, UploadMode, UploadSource } from "./types";
 
 const BATCH = 500;
+/** People matched per database call (see the identity step in importSheet). */
+const RESOLVE_BATCH = 25;
 const IN_CHUNK = 200;
 
 export interface SheetRowDb {
@@ -334,10 +336,21 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
       delete row.isNew;
       return row;
     });
-    for (const part of chunks(personRows, BATCH)) {
+    // Owner 2026-12-15: matching people to existing candidates is slow per person, and one call for a whole sheet ran
+    // past the database's statement time limit (code 57014). Calls are small, and a call that still runs out of time
+    // is retried in halves: a cancelled call saved nothing, so trying again never doubles anyone.
+    type Resolved = {inputId:string;candidateId?:string;reviewId?:string;matchedExisting?:boolean};
+    const resolve = async (part: Record<string, unknown>[]): Promise<Resolved[]> => {
       const result = await client.rpc('candidate_resolve_profiles', {p_org:orgId,p_profiles:part,p_actor:userId,p_source:'sheet',p_prefix:sheetId});
+      if (result.error?.code === '57014' && part.length > 1) {
+        const half = Math.ceil(part.length / 2);
+        return [...await resolve(part.slice(0, half)), ...await resolve(part.slice(half))];
+      }
       if(result.error) fail('resolve candidate identities',result.error);
-      for(const resolved of result.data as {inputId:string;candidateId?:string;reviewId?:string;matchedExisting?:boolean}[]) {
+      return result.data as Resolved[];
+    };
+    for (const part of chunks(personRows, RESOLVE_BATCH)) {
+      for(const resolved of await resolve(part)) {
         if(resolved.reviewId)throw new CandidateIdentityReview(resolved.reviewId);
         if(!resolved.candidateId)throw new Error('Candidate identity was not saved');
         for(const person of people.values())if(person.id===resolved.inputId){person.id=resolved.candidateId;person.isNew=!resolved.matchedExisting;}
