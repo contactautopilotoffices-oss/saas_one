@@ -12,6 +12,7 @@ import { createAdminClient } from '@/frontend/utils/supabase/admin';
 import { WhatsAppEventProcessor } from '@/backend/services/WhatsAppEventProcessor';
 import { EmailService } from '@/backend/services/EmailService';
 import { EmailRecipientResolver } from '@/backend/services/EmailRecipientResolver';
+import { signStorageUrl } from '@/backend/lib/storage/protectedBuckets';
 import { resolveCaller, isCallerError, forbidden, guardOrg, propertyOrgId, canUseProperty, belongsToOrg } from '@/backend/lib/auth/callerAccess';
 
 const MONTH_NAMES = [
@@ -513,6 +514,8 @@ export async function PATCH(
                     });
 
                     if (emailResolution.enabled && emailResolution.emails.length > 0) {
+                        // E-mail links cannot use a browser session: sign the stored link.
+                        const quoteLink = vendorQuotationData?.file_url ? await signStorageUrl(vendorQuotationData.file_url) : null;
                         await EmailService.sendGenericNotificationEmail({
                             emailTo: emailResolution.emails.join(', '),
                             subject: `[Action Required] Requisition Approval for ${propertyName} (${monthName} ${existing.requisition_year})`,
@@ -524,7 +527,7 @@ export async function PATCH(
                                     <li><b>Site:</b> ${propertyName}</li>
                                     <li><b>Quoted Amount:</b> ₹${Number(totalAmount).toLocaleString('en-IN')}</li>
                                     <li><b>Vendor:</b> ${vendorQuotationData?.vendor_name || 'Selected Vendor'}</li>
-                                    ${vendorQuotationData?.file_url ? `<li><b>Quotation Sheet:</b> <a href="${vendorQuotationData.file_url}" target="_blank">Download Attached Quote</a></li>` : ''}
+                                    ${quoteLink ? `<li><b>Quotation Sheet:</b> <a href="${quoteLink}" target="_blank">Download Attached Quote</a></li>` : ''}
                                 </ul>
                                 <p>Please open the Autopilot App UI to review the items and approve/reject.</p>
                             `
@@ -575,6 +578,8 @@ export async function PATCH(
                     });
 
                     if (emailResolution.enabled && emailResolution.emails.length > 0) {
+                        // E-mail links cannot use a browser session: sign the stored link.
+                        const poLink = poInfoData.file_url ? await signStorageUrl(poInfoData.file_url) : null;
                         await EmailService.sendGenericNotificationEmail({
                             emailTo: emailResolution.emails.join(', '),
                             subject: `[PO Issued] Monthly Requisition #${poInfoData.po_number} for ${propertyDisplay}`,
@@ -587,7 +592,7 @@ export async function PATCH(
                                     <li><b>Vendor:</b> ${poInfoData.vendor_name}</li>
                                     <li><b>Total Amount:</b> ₹${Number(poInfoData.total_po_amount).toLocaleString('en-IN')}</li>
                                     ${poInfoData.expected_delivery_date ? `<li><b>Expected Delivery:</b> ${poInfoData.expected_delivery_date}</li>` : ''}
-                                    ${poInfoData.file_url ? `<li><b>PO Document:</b> <a href="${poInfoData.file_url}" target="_blank">Download PO</a></li>` : ''}
+                                    ${poLink ? `<li><b>PO Document:</b> <a href="${poLink}" target="_blank">Download PO</a></li>` : ''}
                                 </ul>
                                 <p>Items will be delivered to site as per schedule. Please conduct physical stock verification upon arrival.</p>
                             `

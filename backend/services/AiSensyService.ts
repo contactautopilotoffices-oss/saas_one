@@ -51,6 +51,22 @@ export class AiSensyService {
     }
 
     /**
+     * WhatsApp downloads template media itself, without signing in. A link to one of our storage
+     * files is therefore swapped for one it can fetch: a signed URL for a protected (private)
+     * bucket, the absolute public URL for a relative /api/storage link. Any other link, or any
+     * failure, leaves the media URL exactly as given.
+     */
+    private static async outboundMediaUrl(mediaUrl: string): Promise<string> {
+        if (!/\/storage\/v1\/object\/|^\/api\/storage\//.test(mediaUrl)) return mediaUrl;
+        try {
+            const { signStorageUrl } = await import('../lib/storage/protectedBuckets');
+            return await signStorageUrl(mediaUrl);
+        } catch {
+            return mediaUrl;
+        }
+    }
+
+    /**
      * Sends a pre-approved AiSensy template (campaign) message.
      * Never throws — always resolves with { success, error? }.
      */
@@ -82,7 +98,7 @@ export class AiSensyService {
 
             if (options.mediaUrl) {
                 bodyPayload.media = {
-                    url: options.mediaUrl,
+                    url: await this.outboundMediaUrl(options.mediaUrl),
                     filename: options.mediaFilename || 'ticket_attachment.jpg'
                 };
             }

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Toast } from '@/frontend/components/ui/Toast';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 interface OCRReading {
     id: string;
@@ -373,7 +374,7 @@ const ElectricityOCRModule: React.FC<ElectricityOCRModuleProps> = ({ readings, o
                                     >
                                         {selectedReading.photo_url ? (
                                             <>
-                                                <img src={selectedReading.photo_url} alt="Meter" className="max-h-[60vh] max-w-full object-contain" />
+                                                <img src={maskStorageUrl(selectedReading.photo_url)} alt="Meter" className="max-h-[60vh] max-w-full object-contain" />
                                                 {/* Simulated Bounding Box */}
                                                 <div className="absolute inset-0 border-2 border-emerald-500/30">
                                                     <div className="absolute top-1/3 left-1/4 right-1/4 bottom-1/3 border-2 border-emerald-500 shadow-[0_0_20px_rgba(16,185,129,0.3)] bg-emerald-500/5 backdrop-blur-[1px]" />
@@ -460,7 +461,7 @@ const ElectricityOCRModule: React.FC<ElectricityOCRModuleProps> = ({ readings, o
                             <X className="w-6 h-6" />
                         </button>
                         <img 
-                            src={selectedReading.photo_url} 
+                            src={maskStorageUrl(selectedReading.photo_url)} 
                             alt="Meter Fullscreen" 
                             className="w-full h-full object-contain" 
                         />

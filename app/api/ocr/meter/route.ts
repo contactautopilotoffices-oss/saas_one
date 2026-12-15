@@ -3,6 +3,7 @@ import { withOcrActivity } from '@/backend/lib/ocr/activity';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { runWithModel } from '@/task-manager/ai/modelFor';
 import { fetchWithKeys } from '@/backend/lib/llm/providerKeys';
+import { isProtectedBucket, parseStorageUrl, readStorageObject } from '@/backend/lib/storage/protectedBuckets';
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 // Was qwen/qwen3.8-27b until 2026-09-05, when Groq
@@ -33,6 +34,18 @@ async function handlePost(req: NextRequest) {
                 event_type: 'process_start',
                 payload: { meter_id: meterId, imageUrl }
             });
+        }
+
+        // The model provider downloads the image itself, without signing in. A photo in a protected
+        // (private) bucket is therefore read here with the service key and sent inline instead.
+        let modelImageUrl: string = imageUrl;
+        const storedRef = parseStorageUrl(imageUrl);
+        if (storedRef && isProtectedBucket(storedRef.bucket)) {
+            const stored = await readStorageObject(imageUrl);
+            if (!stored) {
+                return NextResponse.json({ error: 'Could not read the uploaded photo' }, { status: 400 });
+            }
+            modelImageUrl = `data:${stored.contentType};base64,${stored.bytes.toString('base64')}`;
         }
 
         // 2. Prepare Groq Request
@@ -67,7 +80,7 @@ CRITICAL INSTRUCTIONS:
                             {
                                 type: 'image_url',
                                 image_url: {
-                                    url: imageUrl
+                                    url: modelImageUrl
                                 }
                             }
                         ]

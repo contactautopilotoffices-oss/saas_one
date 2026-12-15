@@ -20,6 +20,7 @@ import PaymentSheetBuilderModal from './PaymentSheetBuilderModal';
 import ApprovalWorkspace from './ApprovalWorkspace';
 import InvoiceControl from '../invoices/InvoiceControl';
 import PoDrawer from './PoDrawer';
+import { maskStorageUrl } from '@/frontend/utils/storageUrl';
 
 type Tab = PaymentTrackerTab;
 
@@ -570,7 +571,7 @@ export default function AccountsDashboard({ organizationId: propOrgId }: Account
                                         <td className="px-4 py-3 text-xs font-mono text-text-secondary">{p.utr_no || '—'}</td>
                                         <td className="px-4 py-3">
                                             {p.payment_proof_url
-                                                ? <a href={p.payment_proof_url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="text-primary inline-flex items-center gap-1 text-xs font-bold"><FileText className="w-3.5 h-3.5" /> View</a>
+                                                ? <a href={maskStorageUrl(p.payment_proof_url)} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()} className="text-primary inline-flex items-center gap-1 text-xs font-bold"><FileText className="w-3.5 h-3.5" /> View</a>
                                                 : <span className="text-xs text-text-tertiary">—</span>}
                                         </td>
                                         <td className="px-4 py-3"><div className="flex items-center gap-1.5 flex-wrap"><StatusBadge status={p.status} /><InvoiceAtAlignBadge p={p} /></div></td>
