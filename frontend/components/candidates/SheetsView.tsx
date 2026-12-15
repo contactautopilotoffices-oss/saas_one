@@ -203,10 +203,21 @@ export default function SheetsView({ orgId, dataVersion, onDataChanged }: { orgI
     // Owner 2026-11-16: where the sheet came from (optional): own search, a job portal, a vendor and its name.
     const [uploadSource, setUploadSource] = useState<{ kind: '' | SourceKind; name: string }>({ kind: '', name: '' });
 
-    const upload = async (file: File, mode?: UploadMode, approve=false, refresh=false) => {
+    const upload = async (original: File, mode?: UploadMode, approve=false, refresh=false) => {
         setUploadError('');
+        let file = original;
         if (!EXT_OK.test(file.name)) { setUploadError('Choose an Excel (.xlsx, .xls) or CSV file.'); return; }
-        if (file.size > MAX_BYTES) { setUploadError(`That file is ${(file.size / (1024 * 1024)).toFixed(1)} MB. The limit is 4 MB.`); return; }
+        // Owner 2026-12-15: a big Excel file is shrunk in the browser first (formatting and pictures dropped, every value
+        // kept); the smaller file is what the preview and the approval both send.
+        if (file.size > MAX_BYTES && !/\.csv$/i.test(file.name)) {
+            setProgress({ phase: 'sending', fraction: 0, name: file.name });
+            const { shrinkWorkbook } = await import('./shrink-sheet');
+            const small = shrinkWorkbook(await file.arrayBuffer());
+            if (!mounted.current) return;
+            setProgress(null);
+            if (small && small.byteLength < file.size) file = new File([small as BlobPart], file.name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        }
+        if (file.size > MAX_BYTES) { setUploadError(`That file is ${(file.size / (1024 * 1024)).toFixed(1)} MB${file !== original ? ' even after removing its formatting' : ''}. The limit is 4 MB. Split the rows into two files and upload each.`); return; }
         if (!mode) setSummary(null);
         if (mode === 'replace' || mode === 'merge') setBusyMode(mode);
         setProgress({ phase: 'sending', fraction: 0, name: file.name });
