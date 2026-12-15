@@ -62,13 +62,21 @@ createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){
             assert.equal(await page.getByLabel('Screening review note').inputValue(), saved.note);
             await page.getByRole('button', {name: 'Start screening'}).click();
             await page.getByLabel('Answer to City').fill('Mumbai');
-            await page.getByRole('checkbox', {name: 'City'}).check();
-            await page.getByRole('button', {name: 'Edit screening questions'}).click();
+            // Answering ticks the question and fills the progress bar.
+            assert.equal(await page.getByRole('button', {name: 'Asked: City'}).getAttribute('aria-pressed'), 'true');
+            assert.equal(await page.getByRole('progressbar', {name: 'Screening progress'}).getAttribute('aria-valuenow'), '1');
             await page.getByRole('button', {name: 'Add question'}).click();
-            await page.getByLabel('Question text').last().fill('Availability');
-            await page.getByRole('button', {name: 'Delete Availability'}).click();
+            await page.getByLabel('New question').fill('Availability');
+            await page.getByLabel('New question').press('Enter');
+            await page.getByRole('button', {name: 'More for Availability'}).click();
+            await page.getByRole('menuitem', {name: 'Rename question'}).click();
+            await page.getByLabel('Question text').fill('Notice period');
+            await page.getByLabel('Question text').press('Enter');
+            await page.getByRole('button', {name: 'More for Notice period'}).click();
+            await page.getByRole('menuitem', {name: 'Remove question'}).click();
+            assert.equal(await page.getByLabel('Answer to Notice period').count(), 0);
             await page.getByLabel('After screening').selectOption(width === 390 ? 'l2_pending' : 'l1_pending');
-            await page.getByRole('button', {name: /Complete call and move to/}).click();
+            await page.getByRole('button', {name: 'Mark screening done'}).click();
             await page.getByText('Mumbai', {exact: true}).waitFor();
             assert.equal(stage, width === 390 ? 'l2_pending' : 'l1_pending');
             assert.deepEqual(items, [{id:'city', label:'City', asked:true, answer:'Mumbai'}]);
