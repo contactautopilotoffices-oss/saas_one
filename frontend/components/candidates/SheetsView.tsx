@@ -76,6 +76,8 @@ function summaryTiles(s: ImportSummary): [string, number][] {
         ['Already in the database', s.alreadyKnownRows ?? 0],
     ];
     if (s.candidatesWithResume !== null) tiles.push(['With resume', s.candidatesWithResume]);
+    // Owner 2026-12-15: people whose match HR must confirm wait in Candidates → Duplicate review.
+    if (s.heldForReview) tiles.push(['Sent to Duplicate review', s.heldForReview]);
     return tiles;
 }
 
