@@ -8,7 +8,7 @@ import { personLabel, sendTaskAssigned } from '../taskAlerts';
 import { shortList, taskBell } from '../taskBell';
 import { todayIST, isUuid } from '../WorkspaceService';
 import { buildPeople, extractMeeting, hasOpenTaskDuplicate, isClockTime, isRealDate, type MeetingSummary } from './MeetingExtractor';
-import { answerMeetingQuestion, rankMeetingEvidence, type MeetingAskRecord } from './MeetingAsk';
+import { answerMeetingQuestion, expandQuestion, rankMeetingEvidence, type MeetingAskRecord, type MeetingAskTaskState } from './MeetingAsk';
 import { SPACE_DEPARTMENT, canSee, type MeetingSpace } from './visibility';
 import { MEETING_NOTES_CAMPAIGN, notesParams, notesPreview } from './meetingNotesMessage';
 import { MEETING_LINK_CAMPAIGN, linkEmailHtml, linkEmailSubject, linkParams, linkPreview, meetingWhenLabel } from './meetingLinkMessage';
@@ -279,7 +279,8 @@ export class MeetingService {
         }
 
         const PAGE_SIZE = 50;
-        const select = 'id, title, meeting_date, created_by, transcript';
+        // Owner 2026-12-15: the notes (summary) are evidence too
+        const select = 'id, title, meeting_date, created_by, transcript, summary';
         const query = (offset: number, includePurpose: boolean) => {
             let q = supabaseAdmin.from('meeting_notes').select(includePurpose ? `${select}, purpose` : select)
                 .eq('workspace', space).eq('status', 'ready');
@@ -301,18 +302,72 @@ export class MeetingService {
             }
             if (result.error) dbFail(result.error, 'Could not search meeting transcripts');
             const rows = (result.data ?? []) as unknown as Array<{
-                id: string; title: string; meeting_date: string; transcript: TranscriptLine[] | null;
+                id: string; title: string; meeting_date: string; transcript: TranscriptLine[] | null; summary: MeetingSummary | null;
             }>;
             meetings.push(...rows.map(row => ({
                 id: row.id, title: row.title, meetingDate: row.meeting_date, transcript: row.transcript ?? [],
+                notes: row.summary ? {
+                    summary: typeof row.summary.summary === 'string' ? row.summary.summary : '',
+                    decisions: Array.isArray(row.summary.decisions) ? row.summary.decisions.filter(d => typeof d === 'string') : [],
+                    openQuestions: Array.isArray(row.summary.openQuestions) ? row.summary.openQuestions.filter(q => typeof q === 'string') : [],
+                    topics: Array.isArray(row.summary.notes) ? row.summary.notes.map(n => n?.topic).filter((t): t is string => typeof t === 'string' && !!t) : [],
+                } : null,
             })));
             if (rows.length < PAGE_SIZE) break;
             offset += PAGE_SIZE;
         }
+        await this.attachAskTasks(meetings);
 
         // shortcut: scans all accessible ready transcripts per question, upgrade to indexed chunks when meeting volume makes this slow.
-        const evidence = rankMeetingEvidence([...history, question].join(' '), meetings);
+        // Owner 2026-12-15: the search uses the question plus the model's extra words (which already account for the
+        // earlier questions), not the earlier questions' own words.
+        const extraTerms = await expandQuestion({ question, history });
+        const evidence = rankMeetingEvidence(question, meetings, extraTerms);
         return answerMeetingQuestion({ question, history, evidence });
+    }
+
+    /**
+     * Owner 2026-12-15: each meeting's task list for Ask, with who it is for and its real state — "not sent" until it
+     * was sent, then the Task Manager task's own status (several people: done only when every copy is done).
+     */
+    private static async attachAskTasks(meetings: MeetingAskRecord[]) {
+        const ids = meetings.map(m => m.id);
+        const rows: Array<{ meeting_id: string; title: string; owner_name: string | null; owner_user_ids: string[] | null; due_date: string | null; status: string; task_ids: string[] | null }> = [];
+        for (let i = 0; i < ids.length; i += 200) {
+            const { data, error } = await supabaseAdmin.from('meeting_note_tasks')
+                .select('meeting_id, title, owner_name, owner_user_ids, due_date, status, task_ids, position')
+                .in('meeting_id', ids.slice(i, i + 200)).neq('status', 'deleted').order('position', { ascending: true });
+            if (error) dbFail(error, 'Could not search meeting tasks');
+            rows.push(...((data ?? []) as unknown as typeof rows));
+        }
+        if (!rows.length) return;
+        const userIds = [...new Set(rows.flatMap(r => r.owner_user_ids ?? []))];
+        const taskIds = [...new Set(rows.flatMap(r => (r.status === 'sent' ? r.task_ids ?? [] : [])))];
+        const nameOf = new Map<string, string>();
+        const taskStatus = new Map<string, string>();
+        for (let i = 0; i < userIds.length; i += 200) {
+            const { data, error } = await supabaseAdmin.from('users').select('id, full_name').in('id', userIds.slice(i, i + 200));
+            if (error) dbFail(error, 'Could not search meeting tasks');
+            for (const u of (data ?? []) as Array<{ id: string; full_name: string | null }>) nameOf.set(u.id, u.full_name || 'Someone');
+        }
+        for (let i = 0; i < taskIds.length; i += 200) {
+            const { data, error } = await supabaseAdmin.from('task_assignments').select('id, status').in('id', taskIds.slice(i, i + 200));
+            if (error) dbFail(error, 'Could not search meeting tasks');
+            for (const t of (data ?? []) as Array<{ id: string; status: string }>) taskStatus.set(t.id, t.status);
+        }
+        const stateOf = (r: typeof rows[number]): MeetingAskTaskState => {
+            if (r.status !== 'sent') return 'not_sent';
+            const states = (r.task_ids ?? []).map(id => taskStatus.get(id)).filter((s): s is string => !!s);
+            if (states.length && states.every(s => s === 'completed')) return 'completed';
+            return states.includes('in_progress') ? 'in_progress' : 'pending';
+        };
+        const byMeeting = new Map(meetings.map(m => [m.id, m]));
+        for (const r of rows) {
+            const meeting = byMeeting.get(r.meeting_id);
+            if (!meeting) continue;
+            const owners = (r.owner_user_ids ?? []).map(id => nameOf.get(id) || 'Former employee');
+            (meeting.tasks ??= []).push({ title: r.title, owners: owners.length ? owners : r.owner_name ? [r.owner_name] : [], dueDate: r.due_date, state: stateOf(r) });
+        }
     }
 
     static async get(userId: string, id: string) {

@@ -12,7 +12,12 @@ interface Source {
     startSeconds: number;
     speaker: string | null;
     quote: string;
+    /** Owner 2026-12-15: a meeting's notes or task list can be a source too (absent = a transcript line) */
+    kind?: 'transcript' | 'notes' | 'tasks';
 }
+
+/** Where a source is: the transcript time, or the meeting's notes or task list */
+const sourcePlace = (s: Source) => (s.kind === 'notes' ? 'Meeting notes' : s.kind === 'tasks' ? 'Task list' : clock(s.startSeconds));
 
 interface Message {
     role: 'user' | 'assistant';
@@ -171,7 +176,7 @@ export default function AskMeetings({ space, initialMeeting, initialPrompt = '',
                                                     <FileText className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
                                                     <span className="min-w-0 flex-1">
                                                         <span className="block truncate text-xs font-black">{source.title}</span>
-                                                        <span className="mt-0.5 block text-[11px] text-zinc-500">{niceDate(source.meetingDate)} · {clock(source.startSeconds)}</span>
+                                                        <span className="mt-0.5 block text-[11px] text-zinc-500">{niceDate(source.meetingDate)} · {sourcePlace(source)}</span>
                                                         <span className="mt-1 block line-clamp-2 text-xs text-zinc-600 dark:text-zinc-400">&ldquo;{source.quote}&rdquo;</span>
                                                     </span>
                                                 </button>
@@ -187,18 +192,18 @@ export default function AskMeetings({ space, initialMeeting, initialPrompt = '',
                                 </div>
                             </div>
                         ))}
-                        {sending && <p className="flex items-center gap-2 text-xs font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Searching accessible transcripts…</p>}
+                        {sending && <p className="flex items-center gap-2 text-xs font-semibold text-zinc-500"><Loader2 className="h-4 w-4 animate-spin" /> Searching your meetings…</p>}
                         {selectedSource && (
                             <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-4 dark:border-indigo-900 dark:bg-indigo-950/30">
                                 <div className="flex items-start gap-3">
                                     <FileText className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-300" />
                                     <div className="min-w-0 flex-1">
                                         <p className="text-sm font-black text-zinc-900 dark:text-zinc-100">{selectedSource.title}</p>
-                                        <p className="mt-0.5 text-xs text-zinc-500">{niceDate(selectedSource.meetingDate)} · {clock(selectedSource.startSeconds)}{selectedSource.speaker ? ` · ${selectedSource.speaker}` : ''}</p>
-                                        <blockquote className="mt-3 border-l-2 border-indigo-300 pl-3 text-sm leading-6 text-zinc-700 dark:border-indigo-700 dark:text-zinc-300">&ldquo;{selectedSource.quote}&rdquo;</blockquote>
+                                        <p className="mt-0.5 text-xs text-zinc-500">{niceDate(selectedSource.meetingDate)} · {sourcePlace(selectedSource)}{selectedSource.speaker ? ` · ${selectedSource.speaker}` : ''}</p>
+                                        <blockquote className="mt-3 whitespace-pre-line border-l-2 border-indigo-300 pl-3 text-sm leading-6 text-zinc-700 dark:border-indigo-700 dark:text-zinc-300">&ldquo;{selectedSource.quote}&rdquo;</blockquote>
                                         <button type="button" onClick={() => onOpenMeeting(selectedSource.meetingId, selectedSource.startSeconds)}
                                             className="mt-3 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-black text-white hover:bg-indigo-700">
-                                            Open transcript at this time
+                                            {selectedSource.kind === 'notes' || selectedSource.kind === 'tasks' ? 'Open this meeting' : 'Open transcript at this time'}
                                         </button>
                                     </div>
                                     <button type="button" onClick={() => setSelectedSource(null)} aria-label="Close source details" className="rounded-lg p-1 text-zinc-500 hover:bg-white dark:hover:bg-zinc-900"><X className="h-4 w-4" /></button>
