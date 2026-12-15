@@ -206,3 +206,21 @@ it('matches people in small calls and splits a call that hits the database time 
   assert.equal(res.newCandidates,30);
   assert.deepEqual(sizes,[25,13,12,5],'25 times out, then 13 and 12, then the last 5');
 });
+
+it('sends a person needing identity review to Duplicate review and imports everyone else', async ()=>{
+  const {importSheet}=await import('../../backend/lib/candidates/import');
+  const rows=[['Candidate Name','Email','Role'],['Held Person','held@example.test','Analyst'],['Kept One','kept1@example.test','Analyst'],['Kept Two','kept2@example.test','Analyst']];
+  const parsed=parseSheet(workbook(rows),'held.xlsx');
+  const wrapped=new Proxy(client,{get(t,k){if(k!=='rpc')return Reflect.get(t,k);return async (fn:string,args:Record<string,unknown>)=>{
+    if(fn!=='candidate_resolve_profiles')return t.rpc(fn,args);
+    const profiles=args.p_profiles as {id:string;full_name:string}[];
+    const held=profiles.filter(p=>p.full_name==='Held Person');
+    const rest=await t.rpc(fn,{...args,p_profiles:profiles.filter(p=>p.full_name!=='Held Person')});
+    return {data:[...held.map(p=>({inputId:p.id,reviewId:randomUUID()})),...(rest.data as unknown[])],error:rest.error};};}});
+  const res=await importSheet(wrapped as typeof client,{orgId:org,userId:user,userEmail:null,userName:'R',fileName:'held.xlsx',parsed,mode:'new',existing:null,source:null} as never);
+  assert.equal(res.heldForReview,1);assert.equal(res.newCandidates,2);assert.equal(res.recordsAdded,2);
+  const sheet=await db.query<{status:string}>('select status from candidate_sheets where id=$1',[res.sheetId]);
+  assert.equal(sheet.rows[0].status,'ready');
+  const held=await db.query<{issues:string[];application_id:string|null}>('select issues,application_id from candidate_sheet_rows where sheet_id=$1 and row_number=2',[res.sheetId]);
+  assert.equal(held.rows[0].application_id,null);assert.ok(held.rows[0].issues.some(i=>i.startsWith('Sent to Duplicate review')));
+});

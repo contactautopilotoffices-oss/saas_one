@@ -16,7 +16,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { firstSourcing, flagKnownPeople, KNOWN_NOTE, knownNote, sourceColumns, sourceColumnsMissing } from "./known";
 import { FIXED_PREFIX, sheetNameKey } from "./normalize";
 import { allRows } from "./paged-rows";
-import { CandidateIdentityReview, queueIdentityReview } from "./identity";
+import { queueIdentityReview } from "./identity";
 import { needsReview, type CleanRow, type ParsedSheet } from "./parse-sheet";
 import { buildSearchText } from "./profile";
 import { CandidateActionError, refreshSearchText } from "./records";
@@ -25,6 +25,7 @@ import type { ImportSummary, SourceKind, UploadMode, UploadSource } from "./type
 const BATCH = 500;
 /** People matched per database call (see the identity step in importSheet). */
 const RESOLVE_BATCH = 25;
+const HELD_NOTE = 'Sent to Duplicate review: these details may belong to a candidate already saved. Confirm or separate them in Candidates → Duplicate review.';
 const IN_CHUNK = 200;
 
 export interface SheetRowDb {
@@ -329,7 +330,7 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
       skipResumeRecords: true,
     });
     const isKnown = (p: { id: string; isNew: boolean }) => !p.isNew && firstKnown.has(p.id);
-    const knownPeople = [...people.values()].filter(isKnown);
+    let knownPeople = [...people.values()].filter(isKnown);
 
     const personRows = [...people.values()].map((person) => {
       const row: Record<string, unknown> = { ...person, updated_by: userId, updated_at: now };
@@ -349,13 +350,21 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
       if(result.error) fail('resolve candidate identities',result.error);
       return result.data as Resolved[];
     };
+    // Owner 2026-12-15: a person whose details need HR's identity check goes to Duplicate review (the database has
+    // already saved the incoming details there) and the rest of the sheet is imported; one unsure match never fails
+    // the whole sheet. Their rows carry a note, so they show among the sheet's issues.
+    const heldGroups = new Set<number>();
     for (const part of chunks(personRows, RESOLVE_BATCH)) {
       for(const resolved of await resolve(part)) {
-        if(resolved.reviewId)throw new CandidateIdentityReview(resolved.reviewId);
+        if(resolved.reviewId){for(const [group,person] of people)if(person.id===resolved.inputId)heldGroups.add(group);continue;}
         if(!resolved.candidateId)throw new Error('Candidate identity was not saved');
         for(const person of people.values())if(person.id===resolved.inputId){person.id=resolved.candidateId;person.isNew=!resolved.matchedExisting;}
       }
     }
+    const heldRows = new Set<number>();
+    for (let i = valid.length - 1; i >= 0; i--) if (heldGroups.has(groups[i])) { heldRows.add(valid[i].rowNumber); valid.splice(i, 1); groups.splice(i, 1); }
+    for (const group of heldGroups) people.delete(group);
+    knownPeople = knownPeople.filter((p) => [...people.values()].includes(p));
 
     // 3. Records.
     const existingRecords = new Map<string, Record<string,unknown> & { id: string; search_text: string }>();
@@ -463,7 +472,7 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
         upload_no: uploadNo,
         row_number: row.rowNumber,
         raw: row.raw,
-        issues: [...row.issues, ...(rowIssues.get(row.rowNumber) ?? [])],
+        issues: [...row.issues, ...(rowIssues.get(row.rowNumber) ?? []), ...(heldRows.has(row.rowNumber) ? [HELD_NOTE] : [])],
         skipped: row.clean === null,
         application_id: rowApplication.get(row.rowNumber) ?? null,
       })),
@@ -525,6 +534,7 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
       newCandidates: [...people.values()].filter((p) => p.isNew).length,
       matchedCandidates: matchedIds.length,
       alreadyKnownRows: valid.filter((row, i) => isKnown(people.get(groups[i])!)).length,
+      heldForReview: heldRows.size,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Import failed";

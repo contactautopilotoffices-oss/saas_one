@@ -473,6 +473,8 @@ export interface ImportSummary {
   candidatesWithResume: number | null;
   /** Rows whose person was already in the database before this upload (owner 2026-11-16): kept, and noted on the row. */
   alreadyKnownRows: number;
+  /** Rows of people sent to Duplicate review instead of being imported (owner 2026-12-15). */
+  heldForReview?: number;
 }
 
 /** 409 from POST /api/candidates/sheets when a live sheet with the same file name exists and no mode was sent. */
