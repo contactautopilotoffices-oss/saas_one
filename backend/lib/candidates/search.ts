@@ -152,6 +152,10 @@ export async function searchCandidates(
 /**
  * "Rank with AI" on the filter panel (owner 2026-11-06): the same ranking step as a plain-English search, on the records
  * the filters matched, in the order HR sees them. No parse call and no embedding: the filters already say what is wanted.
+ *
+ * Owner 2026-12-15: every matching candidate is ranked, not only the first RANK_POOL. One AI call stays at RANK_POOL
+ * records (a longer one runs past the time limit and skips people), so the page asks for group 1, 2, 3, ... in turn and
+ * merges the scores. `group` is which RANK_POOL-sized slice of the list, in the order HR sees it, to score.
  */
 export async function rankFiltered(
   client: SupabaseClient,
@@ -161,17 +165,17 @@ export async function rankFiltered(
   prefer: Preferences,
   jobText: string,
   deps: SearchDeps = {},
+  group = 1,
 ): Promise<SearchResponse> {
   const started = Date.now();
   const notices: string[] = [];
-  const matched = await filterRecords(client, orgId, filters, 1, RANK_POOL, deps.today,true);
+  const matched = await filterRecords(client, orgId, filters, group, RANK_POOL, deps.today,true);
   const retrievedAt = Date.now();
 
   const spec = specFromFilters(filters, prefer);
   const query = jobText.trim() || spec.summary;
   const { results, aiRanked, model } = await rerank(query, spec, matched.records, RANK_POOL, deps.caller);
   if (matched.records.length && !aiRanked) notices.push("AI ranking is unavailable right now. Please try again in a moment.");
-  if (matched.total > matched.records.length) notices.push(`AI compared the first ${matched.records.length} of ${matched.total} in the current order. Add a filter or change the sort to compare others.`);
   const done = Date.now();
 
   const searchId = await logSearch(client, {

@@ -1,5 +1,5 @@
 import { distinctCandidateIds } from "./distinct";
-import { MatchFilters, matchArgs, matchingPage } from "./match-query";
+import { MatchFilters, matchArgs, matchingCounts, matchingPage } from "./match-query";
 /**
  * The filter panel's server side (owner 2026-11-06): filtering, the typing dropdown and reading a job description.
  * Runs on the candidate_records view with no AI and no embedding, so a click answers at once.
@@ -141,6 +141,7 @@ export function applyFilters<T extends Filterable<T>>(query: T, f: SearchFilters
   // several words is matched as a PHRASE (phfts: the words together, in order), not as the words anywhere in the
   // file: "technical executive" no longer finds every executive whose CV says "technical" somewhere. A chip with
   // alternatives ("MEP / HVAC") passes when the record has any one of them.
+  // recruitment_keyword_counts (migration 20261214000006) counts by the same rule: change both together.
   const keywordTerms = (k: string) => (resumeText ? [ilike("lookup_text", k), `resume_fts.phfts.${quoted(k)}`] : [ilike("lookup_text", k)]);
   const chipTerms = (k: KeywordToken) => termsOf(k).flatMap(keywordTerms);
   for (const k of f.keywords.filter((k) => k.required)) q = q.or(chipTerms(k).join(","));
@@ -373,23 +374,43 @@ export async function filterRecords(
   };
 }
 
+const KEYWORD_COUNTS_AT_ONCE = 2;
+
 /**
  * How many visible records carry each of these keywords, each counted on its own exactly as the list would match it
  * (keyword-suggest.ts shows the number beside a suggested term). A keyword that could not be counted gets null; this
  * never throws.
  */
 export async function keywordCounts(client: SupabaseClient, orgId: string, terms: string[], today = new Date().toISOString().slice(0, 10)): Promise<{ text: string; count: number | null }[]> {
+  if (!terms.length) return [];
   const resumeFields = !resumeColumnsKnownMissing(Date.now());
-  const view = resumeFields ? FILTER_VIEW : "candidate_records";
-  return Promise.all(terms.map(async (text) => {
-    const f: SearchFilters = { ...EMPTY_FILTERS, keywords: [{ text, required: true }] };
+  if (resumeFields) {
     try {
-      return {text,count:await countMatching(client,orgId,resumeFields?f:withoutResumeFields(f),true,today,view,true)};
-    } catch(error) {
-      if(resumeFields && isMissingResumeView(error as {code?:string;message?:string}))resumeColumnsMissingAt=Date.now();
-      return {text,count:null};
+      const counts = await matchingCounts(client, orgId, searchMatchArgs(orgId, EMPTY_FILTERS, true, today).p_filters, terms);
+      if (counts) return terms.map((text, i) => ({ text, count: counts[i] ?? null }));
+    } catch (error) {
+      // The database is busy or failing: counting the keywords one by one would only add to that.
+      console.error("[candidates] could not count the keywords", error);
+      return terms.map((text) => ({ text, count: null }));
     }
-  }));
+  }
+  // Before migration 20261214000006 each count reads every record, so only a few run at once: all of them together
+  // made the search itself time out.
+  const view = resumeFields ? FILTER_VIEW : "candidate_records";
+  const counted: { text: string; count: number | null }[] = terms.map((text) => ({ text, count: null }));
+  const waiting = [...counted];
+  const worker = async () => {
+    for (let item = waiting.shift(); item; item = waiting.shift()) {
+      const f: SearchFilters = { ...EMPTY_FILTERS, keywords: [{ text: item.text, required: true }] };
+      try {
+        item.count = await countMatching(client, orgId, resumeFields ? f : withoutResumeFields(f), true, today, view, true);
+      } catch (error) {
+        if (resumeFields && isMissingResumeView(error as { code?: string; message?: string })) resumeColumnsMissingAt = Date.now();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: KEYWORD_COUNTS_AT_ONCE }, worker));
+  return counted;
 }
 
 /**
