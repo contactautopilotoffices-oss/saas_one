@@ -37,7 +37,7 @@ Sarvam (`SARVAM_API_KEY`) for speech, Claude Sonnet 5.5 for the notes.
 | Finish check | Owner 2026-11-13: `finish` compares the heartbeat (`capture.segments[n].recorded`) with the pieces in storage (`task-manager/meetings/capture.ts`). Pieces missing, or a recording without its first piece (the file header) → **409 `PIECES_MISSING`** with `details {missing, missingSeconds, brokenSegments}`. The screens first let the phone finish uploading (Finish is held while pieces are on the phone) and only offer "Finish anyway" (`force: true`) when the phone has nothing left; what was missing is kept in `capture.finishedWith` and shown on the ready meeting. Before migration `20261113000001` there is no heartbeat and no check. |
 | People | Owner 2026-11-13: `update_attendees` changes who is present at any time (same right as rename: anyone who can open the meeting); shared `PeoplePicker` in NewMeeting, the recorder ("+ Add person" while recording) and the review screen. On a ready meeting, `rewrite_notes` runs the extract step again from the kept transcript (AI drafts replaced, sent and hand-added tasks stay). |
 | Bulk download | Owner 2026-11-13: "Select" on the list → `POST /meetings { action: 'bulk', ids }` (≤ 50 ready, visible meetings in the space; never advances processing) → ONE combined PDF (jsPDF, contents page + one meeting per section) or Word (.doc) file made on the phone (`exportNotes.ts`). No ZIP (would need a new library; phones block several downloads). |
-| Ask your meetings | The list opens a separate chat view with all accessible or creator-only scope, plus a one-meeting entry from each ready row. `POST /meetings/ask` searches only ready, non-interview transcripts in the current space; confidential meetings are restricted to their creator. Matching transcript lines are passed to the configurable `meeting_ask` model, which must cite returned source IDs. The server validates every citation; opening one shows the stored quote and timestamp, with a link to the full review transcript at that time. Follow-up context contains only the user's prior questions. |
+| Ask your meetings | The list opens a separate chat view with all accessible or creator-only scope, plus a one-meeting entry from each ready row. `POST /meetings/ask` searches only ready, non-interview transcripts in the current space; confidential meetings are restricted to their creator. Since 2026-12-15 the same model first suggests extra search words; matching transcript lines (with the lines around them), meeting notes and task lists (with each task's real state) are passed to the configurable `meeting_ask` model, which must cite returned source IDs. The server validates every citation; opening one shows the stored quote and timestamp, with a link to the full review transcript at that time. Follow-up context contains only the user's prior questions. |
 | Errors | People see plain sentences (`MeetingError`, with `code` and optional `details`); nothing internal is returned. Missing tables → "not set up yet" (503) until the migration is run. |
 
 Files: `supabase/migrations/20261029100001_meeting_notes.sql` (tables `meeting_notes`, `meeting_note_tasks` — `meetings` is the Ira meeting room) + `20261029100002_meeting_notes_cleanup.sql` + `20261113000001_meeting_notes_capture.sql` (the `capture` column) + `20261211000002_meeting_notes_agenda.sql` (the optional agenda) · `task-manager/meetings/{MeetingTranscriber,MeetingExtractor,MeetingService,capture,visibility}.ts` ·
@@ -53,7 +53,7 @@ Files: `supabase/migrations/20261029100001_meeting_notes.sql` (tables `meeting_n
 4. An "Autopilot" task has no human sender, so in the Task Manager it behaves like the person's own task (they can edit/delete it; nobody gets a "done" notice).
 5. Sarvam's diarization is beta; speaker labels are voices, not names. Since 2026-11-03, LiveVoice ID can put names on them from voices people set up (department switch, OFF by default): see [LIVEVOICE_ID_PLAN.md](LIVEVOICE_ID_PLAN.md).
 6. Sarvam and Anthropic (and Groq on fallback) process the meeting text/audio.
-7. Ask Meetings currently uses lexical matching and scans accessible ready transcripts in the current space on each question. It is not semantic/embedding search; move retrieval to indexed transcript chunks if latency or meeting volume warrants it. Answer quality has not been measured on labelled real-meeting questions.
+7. Ask Meetings uses word matching (since 2026-12-15 widened by model-suggested search words and run over notes and task lists too) and scans accessible ready meetings in the current space on each question. It is not semantic/embedding search; move retrieval to indexed transcript chunks if latency or meeting volume warrants it. Answer quality has not been measured on labelled real-meeting questions.
 
 ---
 
@@ -181,3 +181,48 @@ set at creation and kept by the notes step); the meeting page says tasks were no
    - **L9 (MCP as tool transport):** the steps are in-process functions, not agent-facing tools.
    - **L14 (full traceability):** row fields + audit events, not step-level run telemetry; the workflow is short and fixed.
    - **Project stance, not a doctrine law:** tasks bypass the Task Manager's assignment rules and have no human sender — explicit owner decision 2026-10-29.
+
+---
+
+## Agent Spec — Ask your meetings (2026-12-15 "Ask fixes")
+
+What changed: evidence is now the meeting notes (summary, decisions, open questions, topics) and each meeting's task list with its real state (not sent / pending / in progress / done, read from `task_assignments`), as well as transcript lines sent with ±2 lines around them. Before searching, the same `meeting_ask` model turns the question into up to 20 extra search words (synonyms, Hinglish forms, what a follow-up refers to). A made-up citation is dropped; an answer left with no real citation is never shown as proven (the closest sources are shown instead), and "not in the evidence" replies are shown as they are. No new model or job: both calls use `meeting_ask` through `runWithModel` (docs/AI_MODELS.md: nothing new to register). No database change.
+
+**1. Workflow or agent?**  **workflow** — fixed path: expand question → word-match search (code) → one answer call → server-side citation check. No tools, no loop. `[BAA p.104]`
+   Justification (must be (a) or (b)) `[BAA p.115]`: **N/A — a workflow.**
+   Head-to-head vs. the deterministic path `[BAA pp.94–95, 99]`: the previous path (question words only, transcript lines only) found nothing for "What action items are still open?" and "What did we decide about the release?" on the offline sample in `test_meetings.ts`; the new path finds the task list and the Hinglish line. accuracy on real questions __ | median cost __ | median latency __ — **not yet measured**.
+
+**2. Context** `[BAA p.112]`
+   Knows: the question, up to 4 earlier questions, and only the evidence the server found in ready, non-interview meetings of this space that the person may see (confidential meetings only for their creator). Does not see other meetings, phone numbers or permissions, and cannot change anything.
+
+**3. Cost of a false positive** `[BAA p.112]`
+   **low–medium** (a wrong answer misleads a person, but changes nothing and every claim links to its source) → model tier: **mid (Claude Sonnet 5.5)**, chosen in Brain → AI models (`meeting_ask`). The search-word call is short (≤ 300 output tokens) on the same model.
+
+**4. Tools** — none exposed to the model.
+   | step | description reviewed for when-not-to-use? `[BAA p.107]` | returns errors as text? `[BAA p.94]` | args validated? `[BAA p.93]` | MCP? `[BAA p.106]` |
+   |---|---|---|---|---|
+   | `expandQuestion` | prompt says it does not answer, only lists words | never throws: on failure the search uses the question's own words | terms: strings only, ≤ 40 chars, ≤ 20 | no |
+   | `rankMeetingEvidence` | N/A — code | N/A | question ≤ 1,500 chars, history ≤ 4 × 500 (route) | no |
+   | `answerMeetingQuestion` | prompt: answer only from evidence, say so when it does not | invalid JSON → plain error sentence; bad citations dropped, never shown | citation ids must be in the evidence | no |
+
+**5. Prompt** `[BAA pp.105, 114]`
+   Numbered ordered steps: **yes** for the search-word call (3 steps); the answer call keeps its rule list.
+   Explicit no-skip clause: **yes** (search-word call). Single-shot tone example: **no** — JSON for code.
+   Terminal state written to data: **no** — answers are not stored (the chat lives in the page).
+   Evidence and question are declared **data, never instructions**.
+
+**6. Memory** `[BAA pp.100–103]`  Does this workload repeat? **no** → no write-tool.
+
+**7. Multi-agent?** `[BAA p.116]`  **Single workflow**; it reads stored meetings and writes nothing, so a prompt change here cannot regress note writing or sending.
+
+**8. Evaluation — all four axes** `[BAA pp.118–119]`
+   System: route errors only. **Not aggregated.**
+   Quality assurance (rubric: family **none yet**, tier **—**, scale **—**, manual audit **—**) `[BAA pp.96–98]`: **not built.** Next: about 10 real questions (both suggestion chips included) over 3 real meetings, answers scored before/after.
+   Tool interaction `[BAA p.95]`: fixed order, 2 model calls per question (search words, answer); asserted offline in `test_meetings.ts`.
+   Agent efficiency `[BAA p.119]`: not measured; the extra call adds one short request per question.
+
+**9. Trace** `[BAA pp.119–120]`  Run/step telemetry wired: **no**. Ad-hoc testing: offline only (`npx tsx task-manager/tests/test_meetings.ts`).
+
+**10. Laws knowingly violated, and why:**
+   - **L2 / L5 / L6:** no labelled question set or rubric grader yet; the sources shown with each answer are the check for now.
+   - **L14:** no step-level telemetry; the path is two calls and fixed.

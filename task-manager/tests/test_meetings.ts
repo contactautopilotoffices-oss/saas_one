@@ -13,7 +13,7 @@ import { canSee, isMeetingSpace, spacesForMemberships, spacesForRoles } from '..
 import { MEETING_NOTES_CAMPAIGN, notesParams, notesPreview } from '../meetings/meetingNotesMessage';
 import { MEETING_LINK_CAMPAIGN, linkEmailHtml, linkEmailSubject, linkParams, linkPreview, meetingWhenLabel } from '../meetings/meetingLinkMessage';
 import { applyNames, fileIndexFor, segmentsFor, voiceLabels } from '../meetings/MeetingSpeakers';
-import { answerMeetingQuestion, rankMeetingEvidence } from '../meetings/MeetingAsk';
+import { answerMeetingQuestion, expandQuestion, rankMeetingEvidence } from '../meetings/MeetingAsk';
 import { embed as voiceEmbed, health as voiceHealth, identify as voiceIdentify, voiceIdConfig } from '../voice/VoiceIdClient';
 import { mergeCapture, missingFromCapture, reportedSegments } from '../meetings/capture';
 import { isEmptyRecordingPart } from '../meetings/recordingAudio';
@@ -669,13 +669,71 @@ async function main() {
         check('no matching evidence returns an honest no-result response without calling a model',
             !emptyCalled && empty.sources.length === 0 && empty.answer.includes('could not find'));
 
-        let invalidCitationRejected = false;
-        try {
-            await answerMeetingQuestion({ question: 'Question', evidence }, {
-                complete: async () => ({ text: JSON.stringify({ answer: 'Unsupported source.', citations: ['made-up:0'] }), tokensIn: 0, tokensOut: 0 }),
-            });
-        } catch { invalidCitationRejected = true; }
-        check('fabricated source ids are rejected', invalidCitationRejected);
+        // Owner 2026-12-15: a made-up source id is dropped, and an answer left with no real source is never shown as proven
+        const madeUp = await answerMeetingQuestion({ question: 'Question', evidence }, {
+            complete: async () => ({ text: JSON.stringify({ answer: 'Unsupported claim.', found: true, citations: ['made-up:0'] }), tokensIn: 0, tokensOut: 0 }),
+        });
+        check('fabricated source ids are never shown, and the unsupported claim is not presented',
+            !madeUp.answer.includes('Unsupported claim') && madeUp.answer.includes('could not confirm') && madeUp.sources.every(s => s.sourceId !== 'made-up:0') && madeUp.sources[0]?.sourceId === evidence[0].sourceId);
+        const notThere = await answerMeetingQuestion({ question: 'Question', evidence }, {
+            complete: async () => ({ text: JSON.stringify({ answer: 'The meetings do not say when the audit is.', found: false, citations: [] }), tokensIn: 0, tokensOut: 0 }),
+        });
+        check('a "not in the evidence" reply is shown as it is, without sources', notThere.answer.includes('do not say') && notThere.sources.length === 0);
+    }
+
+    console.log('\nAsk Meetings: notes, task lists, extra search words and context (2026-12-15)');
+    {
+        const meetings = [{
+            id: 'm-a', title: 'Product sync', meetingDate: '2026-12-14',
+            transcript: [
+                { speaker: 'Speaker 1', start: 5, end: 9, text: 'Pehle budget dekh lete hain.' },
+                { speaker: 'Speaker 1', start: 10, end: 15, text: 'Theek hai, toh hum launch 20 January ko karenge, final hai.' },
+                { speaker: 'Speaker 2', start: 16, end: 20, text: 'Haan, pakka.' },
+            ],
+            notes: { summary: 'The team fixed the launch date.', decisions: ['Launch on 20 January'], openQuestions: [], topics: ['Launch plan'] },
+            tasks: [
+                { title: 'Get three vendor quotes', owners: ['Ramesh Kumar'], dueDate: '2026-12-15', state: 'not_sent' as const },
+                { title: 'Send the pricing deck', owners: ['Priya Shah'], dueDate: null, state: 'completed' as const },
+            ],
+        }, {
+            id: 'm-b', title: 'CSR activity', meetingDate: '2026-12-13',
+            transcript: [{ speaker: 'Speaker 1', start: 3, end: 6, text: 'The tree planting drive is on Saturday.' }],
+            notes: { summary: 'Plans for the tree planting drive.', decisions: [], openQuestions: [], topics: ['Drive'] },
+            tasks: [],
+        }];
+        const open = rankMeetingEvidence('What action items are still open?', meetings);
+        const tasksSource = open.find(s => s.kind === 'tasks');
+        check('"What action items are still open?" now finds the task list, with each task\'s real state',
+            tasksSource?.sourceId === 'm-a:tasks' && tasksSource.quote.includes('Get three vendor quotes') && tasksSource.quote.includes('not sent yet (still open)') && tasksSource.quote.includes('completed (done)'));
+        check('a question in other words finds nothing on its own words…', rankMeetingEvidence('What did we decide about the release?', meetings.map(m => ({ ...m, notes: null, tasks: [] }))).length === 0);
+        const expanded = rankMeetingEvidence('What did we decide about the release?', meetings, ['launch', 'final', 'pakka', 'agreed']);
+        const line = expanded.find(s => s.kind === 'transcript');
+        check('…but the extra search words find the Hinglish line', line?.sourceId === 'm-a:1' && line.startSeconds === 10);
+        check('a matched line is sent with the lines around it, the matched one marked',
+            !!line?.context?.includes('Pehle budget') && !!line?.context?.includes('>> Speaker 1: Theek hai') && !!line?.context?.includes('Haan, pakka') && line?.quote === 'Theek hai, toh hum launch 20 January ko karenge, final hai.');
+        const one = rankMeetingEvidence('summarise it', [meetings[1]]);
+        check('asking about one meeting always includes its notes', one.some(s => s.sourceId === 'm-b:notes'));
+        check('the person\'s own words outrank the model\'s extra words',
+            rankMeetingEvidence('tree planting', meetings, ['launch'])[0]?.meetingId === 'm-b');
+
+        let sentPrompt = '';
+        const terms = await expandQuestion({ question: 'What did we decide about the release?', history: ['Tell me about the launch'] }, {
+            complete: async req => { sentPrompt = req.user; return { text: JSON.stringify({ terms: ['launch', 'final', 42, 'pakka'] }), tokensIn: 10, tokensOut: 5 }; },
+        });
+        check('the question is expanded into extra search words (non-words dropped), with earlier questions as context',
+            terms.join(',') === 'launch,final,pakka' && sentPrompt.includes('Tell me about the launch'));
+        const failed = await expandQuestion({ question: 'Anything' }, { complete: async () => { throw new Error('down'); } });
+        check('if the extra-words call fails, the search still runs on the question\'s own words', failed.length === 0);
+
+        let excerpts: Array<{ kind: string; text?: string; transcript?: string }> = [];
+        await answerMeetingQuestion({ question: 'What is still open?', evidence: [tasksSource!, line!] }, {
+            complete: async req => {
+                excerpts = (JSON.parse(req.user) as { excerpts: typeof excerpts }).excerpts;
+                return { text: JSON.stringify({ answer: 'Ramesh still has to get three vendor quotes.', found: true, citations: ['m-a:tasks'] }), tokensIn: 0, tokensOut: 0 };
+            },
+        });
+        check('the model gets the task list as text and the transcript with its surrounding lines',
+            excerpts[0]?.kind === 'tasks' && !!excerpts[0]?.text?.includes('vendor quotes') && excerpts[1]?.kind === 'transcript' && !!excerpts[1]?.transcript?.includes('Pehle budget'));
     }
 
     console.log('\nExternal guest optional contacts');
