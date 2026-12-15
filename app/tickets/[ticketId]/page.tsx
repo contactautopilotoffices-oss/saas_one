@@ -952,24 +952,16 @@ export default function TicketDetailPage() {
 
   const fetchResolvers = async (propId: string) => {
     try {
-      // 1. Fetch active property memberships for this property
-      const { data, error } = await supabase
-        .from("property_memberships")
-        .select(
-          `
-            user_id,
-            role,
-            user:users!user_id(id, full_name, email)
-          `,
-        )
-        .eq("property_id", propId)
-        .eq("is_active", true);
-
-      if (error) {
-        console.error("Error fetching resolvers:", error);
+      // 1. Fetch active property memberships for this property. Goes through the server because
+      //    property_memberships RLS only returns the caller's own row to non-admins.
+      let members: any[] = [];
+      const res = await fetch(`/api/tickets/reassign?propertyId=${encodeURIComponent(propId)}`);
+      if (res.ok) {
+        const json = await res.json();
+        members = json.members || [];
+      } else {
+        console.error("Error fetching resolvers:", res.status);
       }
-
-      let members: any[] = data || [];
 
       // 2. If any user joins returned null, fetch directly from users table
       const missingUserIds = members.filter((m) => !m.user).map((m) => m.user_id);
