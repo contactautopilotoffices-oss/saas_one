@@ -19,7 +19,7 @@ import IdentityReview from './IdentityReview';
 import { ERASE_CANDIDATE_LABEL, EraseCandidateDialog } from './PrivacyControls';
 import { BlacklistedTag, RemarkDialog, statusNeedsRemark } from './Remarks';
 import { JobApplicationTag } from './ResultCard';
-import { EmptyState, initials, LABEL, NUM_SM, Spinner, Toggle, useUi } from './ui';
+import { Dialog, EmptyState, initials, INPUT, LABEL, NUM_SM, Spinner, Toggle, useUi } from './ui';
 
 type BlacklistFilter = 'hide' | 'only' | 'all';
 
@@ -242,6 +242,40 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
         } else if (failed) notify('The status could not be changed. Please try again.', 'error');
     };
 
+    // Owner 2026-12-15: give many candidates the same "role sourced for" at once (every ticked one, on any page).
+    const [roleOpen, setRoleOpen] = useState(false);
+    const [roleText, setRoleText] = useState('');
+    const [positionTitles, setPositionTitles] = useState<string[]>([]);
+    const openRoleDialog = () => {
+        setRoleText('');
+        setRoleOpen(true);
+        void api<{ positions: { title: string | null }[] }>(`/api/candidates/positions${qs({ orgId, view: 'picker' })}`).then(res => {
+            if (res.ok) setPositionTitles([...new Set(res.data.positions.map(p => p.title?.trim() ?? '').filter(Boolean))]);
+        });
+    };
+    const setRoleOfSelected = async () => {
+        const role = roleText.trim();
+        const targets = [...selected];
+        if (!role || !targets.length || statusBusy) return;
+        setStatusBusy(true);
+        // One request per 200 records: the server edits each one with its history (the per-record route is rate limited).
+        let done = 0;
+        let failed = 0;
+        for (let i = 0; i < targets.length; i += 200) {
+            const part = targets.slice(i, i + 200);
+            const res = await api<{ changed: number; failed: string[] }>('/api/candidates/bulk', { json: { orgId, action: 'role', ids: part, role } });
+            if (res.ok) { done += res.data.changed; failed += res.data.failed.length; }
+            else { failed += part.length; if (res.noAccess) reportError(res); }
+        }
+        setStatusBusy(false);
+        setRoleOpen(false);
+        if (done) {
+            notify(`${formatCount(done)} ${done === 1 ? 'candidate' : 'candidates'} set to ${role}${failed ? `; ${formatCount(failed)} could not be changed` : ''}`, failed ? 'info' : 'success');
+            setSelection({ key: '', ids: [] });
+            reload(); onDataChanged();
+        } else if (failed) notify('The role could not be changed. Please try again.', 'error');
+    };
+
     const doDelete = async () => {
         const r = confirmDelete;
         if (!r) return;
@@ -363,6 +397,7 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                                 <option value="">Set status…</option>
                                 {RECORD_STATUSES.map(st => <option key={st} value={st}>{STATUS_LABELS[st]}</option>)}
                             </select>
+                            <button type="button" onClick={openRoleDialog} disabled={statusBusy} className={`${BTN_SECONDARY} h-8 px-3`}><PencilLine className="h-4 w-4" aria-hidden />Set role</button>
                             <button type="button" onClick={exportSelected} className={`${BTN_SECONDARY} h-8 px-3`}><Download className="h-4 w-4" aria-hidden />Export to Excel</button>
                         </>
                     )}
@@ -569,6 +604,28 @@ export default function RecordsView({ orgId, dataVersion, onDataChanged }: { org
                 reload();
                 onDataChanged();
             }} />}
+
+            <Dialog
+                open={roleOpen}
+                onClose={() => { if (!statusBusy) setRoleOpen(false); }}
+                labelId="cand-bulk-role-title"
+                title={`Set role for ${formatCount(selected.length)} ${selected.length === 1 ? 'candidate' : 'candidates'}`}
+                description="The role sourced for. Pick an open position or type a role; it is saved on each one and kept in their history."
+                footer={
+                    <>
+                        <button type="button" onClick={() => setRoleOpen(false)} disabled={statusBusy} className={BTN_SECONDARY}>Cancel</button>
+                        <button type="button" onClick={() => void setRoleOfSelected()} disabled={statusBusy || !roleText.trim()} className={BTN_PRIMARY}>{statusBusy && <Spinner />}Save role</button>
+                    </>
+                }
+            >
+                <label htmlFor="cand-bulk-role" className="block text-sm font-semibold text-text-primary">Role</label>
+                <input
+                    id="cand-bulk-role" list="cand-bulk-role-positions" maxLength={200} value={roleText} autoFocus
+                    onChange={e => setRoleText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void setRoleOfSelected(); }}
+                    placeholder="e.g. Marketing Intern" className={`${INPUT} mt-1.5`}
+                />
+                <datalist id="cand-bulk-role-positions">{positionTitles.map(t => <option key={t} value={t} />)}</datalist>
+            </Dialog>
 
             <RemarkDialog
                 open={bulkRemark !== null}

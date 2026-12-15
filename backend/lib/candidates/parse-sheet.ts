@@ -37,6 +37,13 @@ export function fieldForHeader(header: unknown): SheetField | null {
   if(k==='timestamp'||k==='applicationtimestamp')return 'applicationTimestamp';
   if(k==='emailaddress')return 'formAccountEmail';
   if(k.includes('whichposition')||k==='positionapplied')return 'role';
+  // Owner 2026-12-15: internship forms ask "Which department would you like to intern with?"; the answer is the role.
+  if(/^which(department|role|profile|post|job|team|domain)/.test(k))return 'role';
+  // "Upload your updated Resume/CV." holds the resume link (a Drive file).
+  if(/^(upload|attach|share)/.test(k)&&(k.includes('resume')||k.endsWith('cv')))return 'resumeLinks';
+  // A "Rejected" / "Candidate status" column is HR's verdict: read as the remark, which sets the status.
+  if(/^(rejected|rejection|rejectionreason|rejectedby|candidatestatus|finalstatus|hrstatus|screeningstatus|applicationstatus)$/.test(k))return 'remark';
+  if(/^(course|degree|coursedegree|qualification|highestqualification)/.test(k))return 'educationQualification';
   if(k.includes('ifothers'))return 'otherPosition';
   if(k.includes('educationqual'))return 'educationQualification';
   if(k==='yearsofexperience')return 'totalExp';
