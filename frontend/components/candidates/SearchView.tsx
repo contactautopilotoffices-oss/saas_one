@@ -30,7 +30,6 @@ const RecordForm = lazy(() => import('./RecordForm'));
 const PositionDialog = lazy(() => import('./PipelineView').then(m => ({ default: m.PositionDialog })));
 const SavedSearches = lazy(() => import('./PrivacyControls').then(m => ({ default: m.SavedSearches })));
 const RequestMatches = lazy(() => import('../recruitment/RequestMatches'));
-const RankJdDialog = lazy(() => import('./RankJdDialog'));
 
 function preferLabels(prefer: Preferences): PreferredItem[] {
     const out: PreferredItem[] = [];
@@ -179,8 +178,6 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     /** The saved position the loaded JD belongs to, if any. */
     const [positionTitle, setPositionTitle] = useState('');
     /** "Rank with AI" with no JD asks which position first; the ranking starts once that position's JD is in place. */
-    const [askJd, setAskJd] = useState(false);
-    const [rankPending, setRankPending] = useState(false);
     const [sharedRequest, setSharedRequest] = useState<string | null>(null);
     const [showShared, setShowShared] = useState(false);
     /** Per starred chip: how many more candidates the search returns without it (the JD strip's "+N without"). */
@@ -525,28 +522,6 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         setNotices(notes);
     };
 
-    // Runs after the reset above, once the borrowed JD is in state, so the ranking reads it and is not cleared by it.
-    useEffect(() => {
-        if (!rankPending) return;
-        setRankPending(false);
-        void rank();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [rankPending]);
-
-    /** The position chosen in "Rank against which job?": its JD and preferences score the list; the filters stay. */
-    const rankAgainst = (p: Position | null) => {
-        setAskJd(false);
-        if (!p) { void rank(); return; }
-        const merged: Preferences = { ...(p.prefer ?? {}), ...prefer };
-        setPrefer(merged);
-        setPreferred(preferLabels(merged));
-        setJobText(p.jdText ?? '');
-        setJobFileName(p.jdFileName ?? '');
-        setPositionTitle(p.title);
-        setJobNote(`Ranking against the position ${p.title}. Your filters are unchanged.`);
-        setRankPending(true);
-    };
-
     /** Stop a ranking that is still running; what is ranked so far is shown, without the final comparison. */
     const stopRanking = () => {
         rankRequest.current?.abort();
@@ -667,7 +642,6 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
     return (
         <div className="space-y-4">
             {statusRemarkDialog}
-            {askJd && <Suspense fallback={null}><RankJdDialog orgId={orgId} filters={filters} onRank={rankAgainst} onClose={() => setAskJd(false)} /></Suspense>}
             {bulkSend && <BulkOutreachDialog orgId={orgId} {...bulkSend} open onClose={() => setBulkSend(null)} />}
             {positionOpen && <Suspense fallback={<Spinner />}><PositionDialog
                 open orgId={orgId}
@@ -809,7 +783,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
                             </div>
                             {ranked && !ranking && <button type="button" onClick={removeRanking} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Remove ranking</button>}
                             {ranking && <button type="button" onClick={stopRanking} className={BTN_SECONDARY}><X className="h-4 w-4" aria-hidden />Stop</button>}
-                            <button type="button" onClick={() => (jobText.trim() || sharedRequest ? void rank() : setAskJd(true))} disabled={ranking || (!total && !sharedRequest) || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
+                            {/* Owner 2026-12-17: no "Rank against which job?" pop-up. The JD in the search (pasted, or loaded with a position from "Search for") is used; with none, the AI ranks against the filters. */}
+                            <button type="button" onClick={() => void rank()} disabled={ranking || (!total && !sharedRequest) || !!ranked} className={`${BTN_PRIMARY} recruitment-ai`}>
                                 {ranking ? <Spinner /> : <Sparkles className="h-4 w-4" aria-hidden />}
                                 <span aria-live="polite">{ranking ? (rankProgress ? (rankProgress.comparing ? 'Comparing the top candidates…' : `Ranked ${formatCount(rankProgress.done)} of ${formatCount(rankProgress.total)}`) : (jobText.trim() ? 'Reading the JD…' : 'Ranking…')) : ranked ? 'Ranked' : 'Rank with AI'}</span>
                             </button>

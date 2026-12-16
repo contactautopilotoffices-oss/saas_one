@@ -58,7 +58,8 @@ test('Search shows pages of 50 and ranks every candidate in groups',async()=>{
   assert.equal(await page.getByRole('button',{name:/^Show more/}).count(),0);
 
   await page.getByRole('button',{name:'Rank with AI'}).click();
-  await page.getByRole('button',{name:'Rank without a JD'}).click();
+  // Owner 2026-12-17: no "Rank against which job?" pop-up; with no JD loaded it ranks against the filters.
+  assert.equal(await page.getByText('Rank against which job?').count(),0);
   await page.getByRole('button',{name:'Ranked',exact:true}).waitFor();
   const want=Array.from({length:Math.ceil(TOTAL/15)},(_,i)=>i+1);
   assert.deepEqual([...groups].sort((a,b)=>a-b),[...want.slice(0,2),2,...want.slice(2)],'every group asked for, the one the AI missed once more');
