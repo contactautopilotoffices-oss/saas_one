@@ -84,6 +84,34 @@ function coolingDown() {
 
 const recentlyLoggedErrors = new Set<string>();
 
+// Outage brake. Every report is written to the same database the app runs on, so while that database is struggling, each
+// failed or slow request used to add another write to it (issue-log calls rose ~6x in the 16 Dec 10:30 IST incident).
+// After 3 server failures or slow responses within a minute, or when a report itself fails, automatic reports pause for
+// 5 minutes in every tab of this browser. The first reports of an incident still get through; manual feedback is never paused.
+const TROUBLE_LIMIT = 3;
+const TROUBLE_PAUSE_MS = 5 * 60 * 1000;
+const PAUSE_KEY = 'issue-log-paused-until';
+let troubleTimes: number[] = [];
+let pausedUntil = 0;
+
+function pauseReports() {
+  pausedUntil = Math.max(pausedUntil, Date.now() + TROUBLE_PAUSE_MS);
+  try { localStorage.setItem(PAUSE_KEY, String(pausedUntil)); } catch { /* Keep the in-memory pause. */ }
+}
+
+function reportsPaused() {
+  try { pausedUntil = Math.max(pausedUntil, Number(localStorage.getItem(PAUSE_KEY)) || 0); } catch { /* Storage may be disabled. */ }
+  return Date.now() < pausedUntil;
+}
+
+/** Call for each failed (5xx / network) or slow request seen by this tab. */
+function noteTrouble() {
+  const now = Date.now();
+  troubleTimes = troubleTimes.filter(t => now - t < LOG_WINDOW_MS);
+  troubleTimes.push(now);
+  if (troubleTimes.length >= TROUBLE_LIMIT) pauseReports();
+}
+
 // Send error to backend (silent - no user impact)
 async function captureError(payload: ErrorPayload | UserFeedbackPayload) {
   try {
@@ -91,7 +119,8 @@ async function captureError(payload: ErrorPayload | UserFeedbackPayload) {
 
     // 1. Sliding Window Rate Limiting (Max 10 requests per 60 seconds per browser window)
     logTimestamps = logTimestamps.filter((t) => now - t < LOG_WINDOW_MS);
-    if (coolingDown() || logTimestamps.length >= LOG_LIMIT_PER_MINUTE) {
+    const manual = payload.category === 'user_feedback';
+    if (coolingDown() || (!manual && reportsPaused()) || logTimestamps.length >= LOG_LIMIT_PER_MINUTE) {
       // Throttle limit reached - suppress further logs locally to prevent Vercel spikes
       return false;
     }
@@ -121,7 +150,7 @@ async function captureError(payload: ErrorPayload | UserFeedbackPayload) {
 
     // Serialize reports so a burst observes the first 429 before sending the next report.
     pendingReport = pendingReport.then(async () => {
-      if (coolingDown()) return false;
+      if (coolingDown() || (!manual && reportsPaused())) return false;
       if (!payload.user_id) {
         const { data: { session } } = await createClient().auth.getSession();
         payload.user_id = session?.user.id;
@@ -131,13 +160,14 @@ async function captureError(payload: ErrorPayload | UserFeedbackPayload) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
+      if (response.status >= 500) pauseReports(); // the report itself failed: the database is struggling
       if (response.status === 429) {
         const seconds = Number(response.headers.get('Retry-After'));
         retryAt = Date.now() + (seconds > 0 && Number.isFinite(seconds) ? seconds * 1000 : LOG_WINDOW_MS);
         try { localStorage.setItem(COOLDOWN_KEY, String(retryAt)); } catch { /* Keep the in-memory cooldown. */ }
       }
       return response.ok;
-    }).catch(() => false);
+    }).catch(() => { pauseReports(); return false; });
     return pendingReport;
   } catch {
     return false;
@@ -209,6 +239,8 @@ export function setupApiInterceptor() {
           errorBody = await response.clone().json();
         } catch {}
 
+        if (response.status >= 500) noteTrouble();
+
         // Determine severity
         let severity: 'low' | 'medium' | 'high' | 'critical' = 'medium';
         if (response.status >= 500) severity = 'high';
@@ -232,6 +264,7 @@ export function setupApiInterceptor() {
 
       // Capture slow API responses (>3 seconds)
       if (duration > 3000) {
+        noteTrouble();
         captureError({
           category: 'performance',
           severity: 'medium',
@@ -248,6 +281,7 @@ export function setupApiInterceptor() {
     } catch (error: any) {
       // A cancelled request is expected when a component unmounts.
       if (error?.name !== 'AbortError') {
+        noteTrouble();
         captureError({
           category: 'api_error',
           severity: 'high',
