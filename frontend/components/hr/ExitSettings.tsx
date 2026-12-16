@@ -1,13 +1,17 @@
 'use client';
+// Exit settings, after the approved canvas prototype (owner 2026-12-16): the company's rules at a glance, then each change
+// in its own dialog. What each change sends is unchanged.
+import { useState } from 'react';
+import { Chip, s } from '../candidates/mh2/ui';
+import { CardHead, Dialog } from './exit/parts';
 import {
-  ActionMenu,
   type Choice,
+  ExitForm,
   type ExitAction,
   formField as field,
   options,
   type Values,
 } from './ExitForms';
-import { card } from './ExitCase';
 type Grade = { noticeDays: number; belowAM: boolean; basis: 'basic' | 'gross'; divisor: number };
 type Line = {
   site: string;
@@ -175,32 +179,128 @@ export function ExitSettings(
     } else rules = v;
     return save({ action: 'policy', revision, rules });
   }
+  const [open, setOpen] = useState<ExitAction | null>(null);
+  const site = (id: string) => sites.find((x) => x.id === id)?.name || id;
+  const owner = (id: string) => (id === 'manager' ? 'Reporting manager' : people.find((p) => p.id === id)?.name || id);
+  const team = (ids?: string[]) => (ids || []).map((id) => people.find((p) => p.id === id)?.name || id);
+  const tiles: [string, string, string][] = r
+    ? [
+      ['Settlement period', r.settlementDays ? `${r.settlementDays} days` : 'Not set', 'From the confirmed last day'],
+      ['Acknowledge within', r.ackDays ? `${r.ackDays} days` : 'Not set', 'Of a resignation arriving'],
+      ['IT confirms within', r.itHours ? `${r.itHours} hours` : 'Not set', 'Of access going off'],
+      ['Director decides', `Over ${r.waiverDays} days`, 'Of notice waived'],
+      ['Abandonment after', `${r.abandonDays} days`, `With ${r.attempts} contact attempts`],
+      ['Former staff access', `${r.limitedDays} days`, 'To letters and payslips'],
+      ['Keep records', r.retainDays ? (r.retainDays >= 365 && r.retainDays % 365 <= 5 ? `${Math.round(r.retainDays / 365)} years` : `${r.retainDays} days`) : 'Not set', 'After closing'],
+    ]
+    : [];
   return (
-    <section className={card}>
-      <h2 className='text-xl font-semibold'>Exit settings</h2>
+    <>
+      {r && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
+          {tiles.map(([k, v, n]) => (
+            <div key={k} className={s.card} style={{ padding: '14px 16px' }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--mute)' }}>{k}</div>
+              <div style={{ fontSize: 20, fontWeight: 800, margin: '4px 0 2px' }}>{v}</div>
+              <div style={{ fontSize: 12, color: 'var(--mute)' }}>{n}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {!!actions.length && (
+        <section className={s.card} aria-labelledby='exit-change' style={{ padding: '18px 22px' }}>
+          <h2 id='exit-change' className={s.lbl} style={{ margin: '0 0 12px' }}>Change</h2>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {actions.map((a) => <button type='button' key={a.id} data-action={a.id} className={s.btn2} onClick={() => setOpen(a)}>{a.label}</button>)}
+          </div>
+        </section>
+      )}
+
       {r && (
         <>
-          <p>
-            Settlement period ·{' '}
-            {r.settlementDays ? r.settlementDays + ' days' : 'Awaiting approved company setting'}
-          </p>
-          <details>
-            <summary>Current clearance and grade rules</summary>
-            {r.clearances.map((l, i) => (
-              <p key={i}>
-                {sites.find((s) => s.id === l.site)?.name} · {l.department || 'All departments'} · {l.label} ·
-                {' '}
-                {people.find((p) => p.id === l.owner)?.name || l.owner} ·{' '}
-                {l.mandatory ? 'mandatory' : 'optional'}
-              </p>
-            ))}
-            {Object.entries(r.grades).map(([g, v]) => (
-              <p key={g}>{g} · {v.noticeDays} days · {v.belowAM ? 'basic' : v.basis} / {v.divisor}</p>
-            ))}
-          </details>
+          <section className={s.card} aria-labelledby='exit-lines'>
+            <CardHead id='exit-lines' title='Clearance lines' side={<Chip tone='vio'>{r.clearances.length} lines</Chip>} />
+            {r.clearances.length
+              ? (
+                <div style={{ overflowX: 'auto' }}>
+                  <table className={s.t} style={{ minWidth: 720 }}>
+                    <thead><tr><th scope='col'>Location</th><th scope='col'>Department</th><th scope='col'>Line</th><th scope='col'>Owner</th><th scope='col'>Due</th><th scope='col'>Settlement</th></tr></thead>
+                    <tbody>
+                      {r.clearances.map((l, i) => (
+                        <tr key={i}>
+                          <td>{site(l.site)}</td>
+                          <td>{l.department || 'All departments'}</td>
+                          <th scope='row' style={{ fontWeight: 700 }}>{l.label}</th>
+                          <td>{owner(l.owner)}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>{l.offset === 0 ? 'On the last day' : l.offset < 0 ? `${-l.offset} days before` : `${l.offset} days after`}</td>
+                          <td>{l.mandatory ? <Chip tone='vio'>Blocks</Chip> : <Chip>Optional</Chip>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+              : <p style={{ margin: 0, padding: '0 22px 20px', color: 'var(--sub)' }}>No clearance lines yet.</p>}
+          </section>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 20, alignItems: 'flex-start' }}>
+            <section className={s.card} aria-labelledby='exit-grades' style={{ flex: '1 1 380px', minWidth: 0 }}>
+              <CardHead id='exit-grades' title='Notice by grade' />
+              {Object.keys(r.grades).length
+                ? (
+                  <table className={s.t}>
+                    <thead><tr><th scope='col'>Grade</th><th scope='col'>Notice</th><th scope='col'>Leave paid out on</th></tr></thead>
+                    <tbody>
+                      {Object.entries(r.grades).map(([g, v]) => (
+                        <tr key={g}>
+                          <th scope='row' style={{ fontWeight: 700 }}>{g}</th>
+                          <td>{v.noticeDays} days</td>
+                          <td>{v.belowAM ? 'Basic' : v.basis === 'gross' ? 'Gross' : 'Basic'} ÷ {v.divisor}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )
+                : <p style={{ margin: 0, padding: '0 22px 20px', color: 'var(--sub)' }}>No grades yet.</p>}
+            </section>
+            <section className={s.card} aria-labelledby='exit-reasons' style={{ flex: '1 1 320px', minWidth: 0 }}>
+              <CardHead id='exit-reasons' title='Exit reasons' />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, padding: '0 22px 18px' }}>
+                {r.reasonCodes.map((c) => <Chip key={c} tone='plm'>{c}</Chip>)}
+                {!r.reasonCodes.length && <span style={{ color: 'var(--sub)' }}>None yet.</span>}
+              </div>
+              <CardHead title='Fulfilment teams' />
+              <dl style={{ margin: 0, padding: '0 22px 18px' }}>
+                {([['IT', r.itOwners], ['Admin', r.adminOwners], ['Finance', r.financeOwners]] as const).map(([k, v]) => (
+                  <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '9px 0', borderTop: '1px solid var(--line2)', fontSize: 13 }}>
+                    <dt style={{ color: 'var(--sub)' }}>{k}</dt><dd style={{ margin: 0, fontWeight: 600, textAlign: 'right' }}>{team(v).join(', ') || '—'}</dd>
+                  </div>
+                ))}
+                {r.vendorEmail && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '9px 0', borderTop: '1px solid var(--line2)', fontSize: 13 }}>
+                    <dt style={{ color: 'var(--sub)' }}>Payroll vendor</dt><dd style={{ margin: 0, fontWeight: 600, overflowWrap: 'anywhere' }}>{r.vendorEmail}</dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+          </div>
         </>
       )}
-      <ActionMenu actions={actions} submit={submit} busy={busy} />
-    </section>
+
+      {open && (
+        <Dialog title={open.label} onClose={() => setOpen(null)} wide={open.fields.length > 3}>
+          <ExitForm
+            action={open}
+            busy={busy}
+            submit={async (v) => {
+              const ok = await submit(open.id, v);
+              if (ok) setOpen(null);
+              return ok;
+            }}
+          />
+        </Dialog>
+      )}
+    </>
   );
 }

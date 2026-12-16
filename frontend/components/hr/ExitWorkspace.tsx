@@ -1,82 +1,59 @@
 'use client';
+// Exit Management (MH6), after the approved canvas prototype (owner 2026-12-16): view tabs over every exit this person
+// can see, the case page, and the forms that start an exit. Data and every rule come from /api/hr/exits as before.
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { type Choice, ExitForm, formField as field, note, options, type Values } from './ExitForms';
-import { card, ExitCase, type ExitDetail, stageName } from './ExitCase';
-import { ExitSettings, type Rules } from './ExitSettings';
-import { K_BTN, K_BTN_PRIMARY, K_FIELD } from '../candidates/page-kit';
-type Row = {
-  id: string;
-  name: string;
-  code: string;
-  stage: string;
-  confirmed: string;
-  remaining: number | null;
-  risk: boolean;
-  mine: boolean;
-};
-type Queue = {
-  rows: Row[];
-  total: number;
-  risks: number;
-  self: string | null;
-  head: boolean;
-  ops: boolean;
-  inventory: boolean;
-  sites: Choice[];
-  availableAssets: Choice[];
-  people: Choice[];
-  replacementChoices: Choice[];
-  employees: Choice[];
-  rules: Rules | null;
-  revision: number;
-};
+import { Plus } from 'lucide-react';
+import type { Values } from './ExitForms';
+import type { ExitDetail } from './ExitCase';
+import { ExitSettings } from './ExitSettings';
+import { s } from '../candidates/mh2/ui';
+import { type Queue, type Row, stageOf, openLines, type View } from './exit/model';
+import { Today } from './exit/Today';
+import { CasesList } from './exit/CasesList';
+import { CasePage } from './exit/CasePage';
+import { NewCase, Resign } from './exit/NewCase';
+import { Clearance, Closure, Settlement } from './exit/Boards';
+
 export async function exitRequest<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { cache: 'no-store', ...init });
   const value = await res.json();
   if (!res.ok) throw new Error(value.error || 'Unable to load exit management.');
   return value;
 }
-export default function ExitWorkspace({ org, initialCase }: { org: string; initialCase?: string }) {
-  const base = '/api/hr/exits?org=' + encodeURIComponent(org),
-    [id, setId] = useState(initialCase || ''),
-    [queue, setQueue] = useState<Queue | null>(null),
-    [detail, setDetail] = useState<ExitDetail | null>(null),
-    [mode, setMode] = useState('cases');
-  const [needle, setNeedle] = useState(''),
-    [search, setSearch] = useState(''),
-    [riskOnly, setRiskOnly] = useState(false),
-    [offset, setOffset] = useState(0),
-    [nonce, refresh] = useState(0),
-    [busy, setBusy] = useState(false),
-    [error, showError] = useState(''),
-    [msg, setMsg] = useState('');
-  const [analytics, setAnalytics] = useState<
-    {
-      asOf: string;
-      stale: boolean;
-      rows: {
-        month: string;
-        department: string;
-        location: string;
-        reason: string;
-        theme: string;
-        exits: number;
-        late_settlements: number;
-        tenure_days: number | null;
-      }[];
-    } | null
-  >(null);
+
+const PAGE = 50, MAX_ROWS = 500;
+const VIEWS: View[] = ['today', 'cases', 'clearance', 'settlement', 'closure', 'settings'];
+const viewFromUrl = (): View => {
+  const v = new URL(window.location.href).searchParams.get('ex') as View;
+  return VIEWS.includes(v) ? v : 'today';
+};
+
+export default function ExitWorkspace({ org, initialCase, titled }: { org: string; initialCase?: string; titled?: boolean }) {
+  const base = '/api/hr/exits?org=' + encodeURIComponent(org);
+  const [view, setView] = useState<View>('today');
+  useEffect(() => setView(viewFromUrl()), []);
+  const [id, setId] = useState(initialCase || ''), [screen, setScreen] = useState<'main' | 'resign' | 'new'>('main');
+  const [queue, setQueue] = useState<Queue | null>(null), [rows, setRows] = useState<Row[]>([]), [detail, setDetail] = useState<ExitDetail | null>(null);
+  const [search, setSearch] = useState(''), [riskOnly, setRiskOnly] = useState(false), [nonce, refresh] = useState(0);
+  const [busy, setBusy] = useState(false), [error, showError] = useState(''), [msg, setMsg] = useState('');
+
+  // Every exit the person can see (up to 500), so the counts on each tab cover everyone, not one page.
   useEffect(() => {
-    const c = new AbortController();
-    exitRequest<Queue>(
-      base + '&search=' + encodeURIComponent(search) + '&offset=' + offset + '&risk=' + Number(riskOnly),
-      { signal: c.signal },
-    ).then(setQueue).catch((e) => {
-      if (!c.signal.aborted) showError(e.message);
-    });
+    const c = new AbortController(), signal = c.signal;
+    const page = (n: number) => exitRequest<Queue>(base + '&search=' + encodeURIComponent(search) + '&offset=' + n + '&risk=' + Number(riskOnly), { signal });
+    page(0).then(async (first) => {
+      if (signal.aborted) return;
+      setQueue(first);
+      setRows(first.rows);
+      const offsets: number[] = [];
+      for (let n = PAGE; n < Math.min(first.total, MAX_ROWS); n += PAGE) offsets.push(n);
+      if (!offsets.length) return;
+      const pages = await Promise.all(offsets.map((n) => page(n).then((d) => d.rows).catch(() => [] as Row[])));
+      if (!signal.aborted) setRows([...first.rows, ...pages.flat()]);
+    }).catch((e) => { if (!signal.aborted) showError(e.message); });
     return () => c.abort();
-  }, [base, search, offset, riskOnly, nonce]);
+  }, [base, search, riskOnly, nonce]);
   useEffect(() => {
     if (!id) return;
     const c = new AbortController();
@@ -86,16 +63,29 @@ export default function ExitWorkspace({ org, initialCase }: { org: string; initi
     return () => c.abort();
   }, [base, id, nonce]);
   const row = id && detail?.id === id ? detail : null;
-  function open(key: string, m = 'cases') {
+
+  function syncUrl(caseId: string, ex: View) {
+    const url = new URL(location.href);
+    if (caseId) url.searchParams.set('case', caseId);
+    else url.searchParams.delete('case');
+    url.searchParams.set('ex', ex);
+    history.replaceState(null, '', url);
+  }
+  function open(key: string) {
     setId(key);
-    setMode(m);
     setDetail(null);
+    setScreen('main');
     showError('');
     setMsg('');
-    const url = new URL(location.href);
-    if (key) url.searchParams.set('case', key);
-    else url.searchParams.delete('case');
-    history.replaceState(null, '', url);
+    syncUrl(key, view);
+  }
+  function go(next: View) {
+    setView(next);
+    setId('');
+    setScreen('main');
+    showError('');
+    setMsg('');
+    syncUrl('', next);
   }
   async function write(url: string, init: RequestInit, toCase = false) {
     if (busy) return false;
@@ -116,229 +106,111 @@ export default function ExitWorkspace({ org, initialCase }: { org: string; initi
     }
   }
   const post = (url: string, body: object, toCase = false) =>
-    write(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }, toCase);
-  async function start(v: Values) {
-    return post(base, { action: 'start', route: 'resignation', ...v }, true);
-  }
-  return (
-    <main className='mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-7'>
-      <header className='flex flex-wrap items-center justify-between gap-3'>
-        <div>
-          <h1 className='text-2xl font-semibold'>Exit Management</h1>
-          <p className='text-sm text-text-secondary'>Resignations, clearances and final settlement</p>
-        </div>
-        <nav className='flex flex-wrap gap-2'>
-          {(id || mode !== 'cases') && <button className={K_BTN} onClick={() => open('')}>All exits</button>}
-          {queue?.self && (
-            <button className={K_BTN_PRIMARY} onClick={() => open('', 'resign')}>
-              Submit my resignation
-            </button>
-          )}
-          {(queue?.ops || queue?.head) && (
-            <button className={K_BTN} onClick={() => open('', 'source')}>Record approved exit</button>
-          )}
-          {(queue?.ops || queue?.head || queue?.inventory) && (
-            <button
-              className={K_BTN}
-              onClick={() => open('', 'settings')}
-            >
-              Exit settings
-            </button>
-          )}
-          {(queue?.ops || queue?.head) && (
-            <a className={K_BTN} href={`/${org}/recruitment?view=exit-management&exitTab=manage`}>
-              Historical exits
-            </a>
-          )}
-          <Link className={K_BTN} href='/my-exit' prefetch={false}>My exit documents</Link>
+    write(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, toCase);
+  const start = (v: Values) => post(base, { action: 'start', route: 'resignation', ...v }, true);
+
+  const live = rows.filter((r) => !['closed', 'withdrawn'].includes(stageOf(r)));
+  const canSettings = !!(queue?.ops || queue?.head || queue?.inventory);
+  const tabs: [View, string, number | null][] = [
+    ['today', 'Today', null],
+    ['cases', 'Cases', live.length],
+    ['clearance', 'Clearance', live.filter((r) => openLines(r).length).length],
+    ['settlement', 'Settlement', live.filter((r) => stageOf(r) === 'settlement').length],
+    ['closure', 'Letters and closure', live.filter((r) => stageOf(r) === 'closure').length],
+    ...(canSettings ? [['settings', 'Settings', null] as [View, string, null]] : []),
+  ];
+  const summary = rows.find((r) => r.id === id);
+
+  const body = (
+    <section aria-label='Exit Management' className={s.th}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, borderBottom: '1px solid var(--line)', paddingBottom: 10 }}>
+        <nav aria-label='Exit views' style={{ display: 'flex', flexWrap: 'wrap', gap: 4, flex: '1 1 auto' }}>
+          {tabs.map(([key, label, count]) => {
+            const on = !id && screen === 'main' && view === key;
+            return (
+              <button type='button' key={key} className={`${s.tab} ${on ? s.tabOn : ''}`} aria-current={on ? 'page' : undefined} onClick={() => go(key)}>
+                {label}{count !== null && <span className={s.mono} style={{ color: 'var(--mute)' }}>{count}</span>}
+              </button>
+            );
+          })}
         </nav>
-      </header>
-      {error && <p role='alert' className='rounded-lg border border-red-300 p-3'>{error}</p>}
-      {msg && <p role='status'>{msg}</p>}
-      {!queue
-        ? <p>Loading exits…</p>
-        : mode === 'settings'
-        ? <ExitSettings {...queue} busy={busy} save={(p) => post(base + '&settings=1', p)} />
-        : mode === 'resign'
-        ? (
-          <section className={card}>
-            <h2 className='text-xl font-semibold'>My resignation</h2>
-            <p>
-              HR Operations, your reporting manager and your department head will receive your submission.
-            </p>
-            <ExitForm
-              busy={busy}
-              action={{
-                id: 'start',
-                label: 'Submit resignation',
-                fields: [
-                  field('date', 'Intended last working day', 'date'),
-                  field('reason', 'Reason for resigning', 'note'),
-                ],
-              }}
-              submit={start}
-            />
-          </section>
-        )
-        : mode === 'source'
-        ? (
-          <section className={card}>
-            <h2>Approved separation or contract end</h2>
-            <ExitForm
-              busy={busy}
-              action={{
-                id: 'source',
-                label: 'Open exit case',
-                fields: [
-                  field('employee', 'Employee', 'choices', queue.employees),
-                  field(
-                    'route',
-                    'Exit route',
-                    'choices',
-                    options(
-                      'contract',
-                      'probation',
-                      'performance',
-                      'disciplinary',
-                      ...(queue.head ? ['abandonment'] : []),
-                    ),
-                  ),
-                  field('reference', 'Approved source case or contract reference'),
-                  field('date', 'Agreed last day or first day absent', 'date'),
-                  note,
-                ],
-              }}
-              submit={start}
-            />
-          </section>
-        )
-        : id
-        ? row
+        {(queue?.ops || queue?.head) && <a className={s.btn2} href={`/${org}/recruitment?view=exit-management&exitTab=manage`}>Historical exits</a>}
+        <Link className={s.btn2} href='/my-exit' prefetch={false}>My exit documents</Link>
+        {queue?.self && screen !== 'resign' && (
+          <button type='button' className={queue.ops || queue.head ? s.btn2 : s.btn} onClick={() => { open(''); setScreen('resign'); }}>Submit my resignation</button>
+        )}
+        {(queue?.ops || queue?.head) && screen !== 'new' && (
+          <button type='button' className={s.btn} onClick={() => { open(''); setScreen('new'); }}><Plus size={16} strokeWidth={2.4} aria-hidden />New exit case</button>
+        )}
+      </div>
+      {error && (
+        <div role='alert' style={{ padding: '12px 16px', borderRadius: 14, background: 'var(--ross)', color: 'var(--ros)', fontWeight: 600, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span style={{ flex: 1 }}>{error}</span>
+          <button type='button' className={`${s.btn2} ${s.small}`} onClick={() => { showError(''); refresh((n) => n + 1); }}>Refresh</button>
+        </div>
+      )}
+      {(busy || msg) && <p role='status' aria-live='polite' style={{ margin: 0, fontSize: 13, fontWeight: 600, color: 'var(--ind)' }}>{busy ? 'Saving…' : msg}</p>}
+
+      {!queue && !error && <p style={{ color: 'var(--sub)', margin: 0 }}>Loading exits…</p>}
+      {queue && screen === 'resign' && <Resign busy={busy} submit={start} cancel={() => setScreen('main')} />}
+      {queue && screen === 'new' && <NewCase employees={queue.employees} head={queue.head} busy={busy} submit={start} cancel={() => setScreen('main')} />}
+      {queue && screen === 'main' && id && (
+        row
           ? (
-            <ExitCase
+            <CasePage
               key={row.id}
               row={row}
+              summary={summary}
               base={base}
               people={queue.people}
               replacements={queue.replacementChoices || []}
               busy={busy}
+              back={() => open('')}
               send={(action, v) =>
                 post(base + '&case=' + id + '&revision=' + row.revision, {
                   action,
                   ...v,
                   ...(action === 'decide' ? { approve: v.approve === 'yes' } : {}),
                 })}
-              upload={(date, file) =>
-                write(base + '&case=' + id + '&period=' + date, { method: 'PUT', body: file })}
+              upload={(date, file) => write(base + '&case=' + id + '&period=' + date, { method: 'PUT', body: file })}
             />
           )
-          : <p>Loading case…</p>
-        : (
-          <>
-            <section className={card}>
-              <div className='flex flex-wrap items-center justify-between gap-3'>
-                <h2 className='text-xl font-semibold'>Exit cases</h2>
-                <span>{queue.total} cases · {queue.risks} at risk</span>
-              </div>
-              <form
-                className='flex gap-2'
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setOffset(0);
-                  setSearch(needle);
-                }}
-              >
-                <input
-                  className={K_FIELD}
-                  aria-label='Search exits'
-                  value={needle}
-                  placeholder='Employee, code or department'
-                  onChange={(e) => setNeedle(e.target.value)}
-                />
-                <button className={K_BTN}>Search</button>
-              </form>
-              <label className='flex items-center gap-2'>
-                <input
-                  type='checkbox'
-                  checked={riskOnly}
-                  onChange={(e) => {
-                    setRiskOnly(e.target.checked);
-                    setOffset(0);
-                  }}
-                />Show at-risk exits only
-              </label>
-              <ul className='divide-y'>
-                {queue.rows.map((r) => (
-                  <li key={r.id}>
-                    <button
-                      className='flex w-full flex-wrap justify-between gap-2 py-3 text-left'
-                      onClick={() => open(r.id)}
-                    >
-                      <span>
-                        <strong>{r.name}</strong> · {r.code}
-                        <br />
-                        {stageName(r.stage)}
-                      </span>
-                      <span>
-                        {r.confirmed || 'Date pending'} {r.risk && ' · At risk'}{' '}
-                        {r.remaining != null && ' · ' + r.remaining + ' days remaining'}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-              {!queue.rows.length && <p>No exit cases match your access and search.</p>}
-              {queue.total > 50 && (
-                <div className='flex gap-2'>
-                  <button className={K_BTN} disabled={!offset} onClick={() => setOffset(offset - 50)}>
-                    Previous
-                  </button>
-                  <button
-                    className={K_BTN}
-                    disabled={offset + 50 >= queue.total}
-                    onClick={() => setOffset(offset + 50)}
-                  >
-                    Next
-                  </button>
-                </div>
-              )}
-            </section>
-            <section className={card}>
-              <button
-                className={K_BTN}
-                onClick={() =>
-                  exitRequest<NonNullable<typeof analytics>>(base + '&analytics=1').then(setAnalytics).catch(
-                    (e) => {
-                      setAnalytics((previous) => previous ? { ...previous, stale: true } : previous);
-                      showError(e.message);
-                    },
-                  )}
-              >
-                View attrition summary
-              </button>
-              {analytics && (
-                <>
-                  <p>
-                    {analytics.stale ? 'Refresh failed. Last successful update' : 'Updated'}{' '}
-                    {new Date(analytics.asOf).toLocaleString()}
-                  </p>
-                  {!analytics.rows.length && <p>No reportable cohorts for your access.</p>}
-                  {analytics.rows.map((a, i) => (
-                    <p key={i}>
-                      {a.month} · {a.department} · {a.location} · {a.theme} {a.reason} · {a.exits} exits{' '}
-                      {a.tenure_days != null && '· Average tenure ' + a.tenure_days + ' days'} ·{' '}
-                      {a.late_settlements} late settlements
-                    </p>
-                  ))}
-                </>
-              )}
-            </section>
-          </>
-        )}
+          : <p style={{ color: 'var(--sub)', margin: 0 }}>Loading case…</p>
+      )}
+      {queue && screen === 'main' && !id && (
+        view === 'today'
+          ? <Today rows={rows} open={open} go={go} settlementDays={queue.rules?.settlementDays} />
+          : view === 'cases'
+          ? (
+            <CasesList
+              rows={rows}
+              open={open}
+              capped={queue.total > rows.length}
+              riskOnly={riskOnly}
+              setRiskOnly={setRiskOnly}
+              search={setSearch}
+            />
+          )
+          : view === 'clearance'
+          ? <Clearance rows={rows} open={open} />
+          : view === 'settlement'
+          ? <Settlement rows={rows} open={open} />
+          : view === 'closure'
+          ? <Closure rows={rows} open={open} base={base} />
+          : canSettings
+          ? <ExitSettings {...queue} busy={busy} save={(p) => post(base + '&settings=1', p)} />
+          : null
+      )}
+    </section>
+  );
+  if (!titled) return body;
+  return (
+    <main style={{ maxWidth: 1440, margin: '0 auto', padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <header>
+        <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800 }}>Exit Management</h1>
+        <p style={{ margin: '4px 0 0', color: 'var(--color-text-secondary, #4a5361)' }}>Resignations, clearances and final settlement</p>
+      </header>
+      {body}
     </main>
   );
 }
