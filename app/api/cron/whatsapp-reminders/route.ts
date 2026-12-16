@@ -358,9 +358,8 @@ async function processPpmReminders(ctx: OrgContext, reminderMinutes: number): Pr
         .from('ppm_schedules')
         .select(`
             id, planned_date, system_name, location,
-            property_id, organization_id, vendor_id,
-            property:properties(name),
-            vendor:vendors(name)
+            property_id, organization_id, vendor_name,
+            property:properties(name)
         `)
         .eq('organization_id', ctx.organizationId)
         .eq('status', 'pending')
@@ -380,7 +379,9 @@ async function processPpmReminders(ctx: OrgContext, reminderMinutes: number): Pr
         if (recipients.length === 0) continue;
 
         const propName = s.property?.name || 'Property';
-        const vendorName = s.vendor?.name || 'Assigned Vendor';
+        // ppm_schedules.vendor_id points at maintenance_vendors, not vendors; the vendor_name text
+        // column is what the PPM screens and the daily ppm-reminders job use.
+        const vendorName = s.vendor_name || 'Assigned Vendor';
         const plannedDateStr = fmtDate(new Date(s.planned_date));
 
         const paramValues: Record<string, string> = {
