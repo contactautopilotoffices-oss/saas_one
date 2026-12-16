@@ -709,6 +709,10 @@ same prompt and model (Sonnet 5.5) and matched production's own order (Spearman 
   which job?" (`RankJdDialog.tsx`): the open positions, the likeliest one picked from the search's role words
   (`likelyPosition`, nothing picked on a tie), "Rank against this position" or "Rank without a JD". The chosen
   position's JD becomes the ranking query and its preferences are added under HR's own; HR's filters are not touched.
+- **Change 1 withdrawn by the owner, 2026-12-17** `[BAA p.104]`: no pop-up. "Rank with AI" ranks straight away against
+  the JD already in the search (pasted, or loaded with a position picked in "Search for"); with none it ranks against
+  the filters, as before Change 1. No position is guessed. `RankJdDialog.tsx` and `likelyPosition` were removed.
+  Known consequence (Finding 1): a search with no JD loaded ranks less accurately; HR loads the position to avoid it.
 - **Change 2 (parse prompt, step 5)** `[BAA pp.105, 114]`: in a JD, the place of work goes in `prefer.locations` with its
   city ("Lower Parel" = ["Lower Parel", "Mumbai"]); a must only when the JD says the candidate must already be based
   there. The single-shot JD example now shows the office under prefer. A preferred location never filters; it is the
