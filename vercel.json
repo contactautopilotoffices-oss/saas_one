@@ -5,11 +5,11 @@
   "crons": [
     {
       "path": "/api/cron/recruitment-matching",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/hr-exit-management",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/check-sop-reminders",
@@ -17,15 +17,15 @@
     },
     {
       "path": "/api/cron/meeting-assistant",
-      "schedule": "* * * * *"
+      "schedule": "*/2 * * * *"
     },
     {
       "path": "/api/cron/check-sop-missed",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/check-sla",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/check-escalation",
@@ -49,7 +49,7 @@
     },
     {
       "path": "/api/cron/process-whatsapp-queue",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/ppm-reminders",
@@ -97,7 +97,7 @@
     },
     {
       "path": "/api/cron/pratiksha-ticket-review",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/whatsapp-reminders",
@@ -173,7 +173,7 @@
     },
     {
       "path": "/api/cron/whatsapp-assistant",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/task-held-messages",
@@ -197,7 +197,7 @@
     },
     {
       "path": "/api/cron/process-petty-cash-deliveries",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/po-approval-watch",
@@ -217,7 +217,7 @@
     },
     {
       "path": "/api/cron/candidate-indexing",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/requisition-reminders",
@@ -225,7 +225,7 @@
     },
     {
       "path": "/api/cron/application-reminders",
-      "schedule": "* * * * *"
+      "schedule": "*/5 * * * *"
     },
     {
       "path": "/api/cron/onboarding-documents",

@@ -143,17 +143,24 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
         ai?.suggestedNextStep, ...(ai?.nextRoundQuestions ?? [])].filter(Boolean).join('\n') || 'No AI analysis available.']];
         const mail = emailLayout(config.outreach.companyName, title, sections.filter(([, v]) => v).map(([k, v]) => '<h3>' + k + '</h3>' + textHtml(v!)).join(''), [{ url, label: 'View interview in Hiring' }]);
         const failures: unknown[] = [];
+        // A retry run (5-minute lease after any failed delivery) used to re-insert every row and collect a duplicate-key
+        // error per recipient already handled. Read this interview's deliveries once and only insert the new ones.
+        const prior = await client.from('recruitment_report_deliveries').select('user_id,channel,status').eq('interview_id', interview.id);
+        if (prior.error) throw prior.error;
+        const priorStatus = new Map((prior.data ?? []).map(d => [d.user_id + '|' + d.channel, d.status as string]));
         for (const u of contacts.data ?? []) for (const channel of deliveryChannels) {
           const event = directors.has(u.id) ? 'director_interview_report' : 'scorecard_submitted';
           const allowed = channelEnabled(config.outreach, event, channel);
           if (!allowed || channel === 'email' && !u.email || channel === 'whatsapp' && !parsePhone(u.phone ?? '').key) continue;
           const key = { interview_id: interview.id, user_id: u.id, channel };
-          const start = await client.from('recruitment_report_deliveries').insert({ ...key, status: 'sending' });
-          if (start.error?.code === '23505') {
+          const known = priorStatus.get(u.id + '|' + channel);
+          if (known === 'sent' || known === 'sending') continue;
+          const start = known ? null : await client.from('recruitment_report_deliveries').insert({ ...key, status: 'sending' });
+          if (known || start?.error?.code === '23505') {
             const retry = await client.from('recruitment_report_deliveries').update({ status: 'sending' }).eq('interview_id', interview.id).eq('user_id', u.id).eq('channel', channel).eq('status', 'failed').select('channel').maybeSingle();
             if (retry.error) throw retry.error;
             if (!retry.data) continue;
-          } else if (start.error) throw start.error;
+          } else if (start?.error) throw start.error;
           let failure: unknown = null;
           try {
             if (channel === 'email') await deps.sendEmail(u.email, title, mail);
@@ -172,7 +179,18 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
           const saved = await client.from('recruitment_report_deliveries').update({ status: failure ? 'failed' : 'sent' }).eq('interview_id', interview.id).eq('user_id', u.id).eq('channel', channel);
           if (saved.error) throw saved.error;
         }
-        if (failures.length) throw Error('Interview report has pending deliveries');
+        if (failures.length) {
+          // A delivery that keeps failing (e.g. a WhatsApp template the provider rejects) used to be retried every
+          // 5 minutes forever. Retry less often as the report ages, and stop a day after it became ready; the failed rows
+          // stay 'failed', so the report can still be re-sent by hand.
+          const readyAt = Math.max(+new Date(interview.status_at), ...panel.map(c => +new Date(c.submitted_at)));
+          const age = Date.now() - readyAt;
+          const next = age > 24 * 3600000 ? null : new Date(Date.now() + (age < 3600000 ? 5 : age < 6 * 3600000 ? 30 : 120) * 60000).toISOString();
+          const later = await client.from('recruitment_interviews').update({ report_due_at: next }).eq('id', interview.id).eq('report_due_at', lease);
+          if (later.error) throw later.error;
+          console.error('[recruitment] interview report', interview.id, next ? 'retrying at ' + next : 'gave up after 24 h', failures);
+          continue;
+        }
       }
       const end = await client.from('recruitment_interviews').update({ report_due_at: null }).eq('id', interview.id).eq('report_due_at', lease);
       if (end.error) throw end.error;
