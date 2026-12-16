@@ -264,6 +264,12 @@ export default function DashboardSidebar({
         } else if (!isHrRole && userRole !== 'client' && userRole !== 'resident') {
             add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
         }
+        // Every staff login gets Exit Management in its own menu (owner 2026-12-16): HR and admins, and also IT,
+        // Accounts, managers, HODs and employees, who otherwise reached an exit case only from a notification. The
+        // page lists only the cases where this person has a step, and an employee can submit a resignation from it.
+        if (orgId && userRole !== 'client' && userRole !== 'resident') {
+            add({ id: 'exit-management', label: 'Exit Management', group: 'people', icon: DoorOpen, href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
+        }
 
         // HR and CRM teams book meeting rooms here, without credits
         if (isCreditFreeBookingRole(userRole) || isCreditFreeBookingRole(membership?.org_role)) {
