@@ -12,6 +12,7 @@ import { createClient } from '@/frontend/utils/supabase/client';
 import { formatDistanceToNow } from 'date-fns';
 import { useRouter, useParams } from 'next/navigation';
 import { useAuth } from '@/frontend/context/AuthContext';
+import { sharedBellLoad, subscribeBellFeed } from './notificationBellFeed';
 
 interface Notification {
     id: string;
@@ -67,7 +68,6 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
     const [closingResolutionNote, setClosingResolutionNote] = useState<string>('');
 
     const dropdownRef = useRef<HTMLDivElement>(null);
-    const channelsRef = useRef<any[]>([]);
     const supabase = useMemo(() => createClient(), []);
     const router = useRouter();
     const params = useParams();
@@ -88,6 +88,11 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
             return;
         }
 
+        // Every bell mounted on the page (mobile header, context bar, app header, dashboard) loads the same data for the
+        // same user and org; they share one load instead of each running these queries.
+        const loadKey = [activeUserId, currentOrgId, membership?.org_role || '', user?.user_metadata?.role || ''].join('|');
+        const result = await sharedBellLoad(loadKey, async () => {
+        let loadedNotifications: Notification[] | null = null;
         try {
             // 1. Fetch general notifications from notifications table
             const { data: notifData } = await supabase
@@ -167,8 +172,7 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
                 console.warn('Error fetching recent comments for notifications:', err);
             }
 
-            setNotifications(allNotifications);
-            setUnreadCount(allNotifications.filter(n => !n.is_read).length);
+            loadedNotifications = allNotifications;
         } catch (e) {
             console.warn('Error fetching notifications:', e);
         }
@@ -326,10 +330,17 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
 
         // Sort pending actions newest first
         consolidatedActions.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-        setPendingActions(consolidatedActions);
+        return { notifications: loadedNotifications, actions: consolidatedActions };
+        });
+
+        if (result.notifications) {
+            setNotifications(result.notifications);
+            setUnreadCount(result.notifications.filter(n => !n.is_read).length);
+        }
+        setPendingActions(result.actions);
 
         setIsLoading(false);
-    }, [supabase, currentOrgId, user?.id, membership?.org_role]);
+    }, [supabase, currentOrgId, user?.id, user?.user_metadata?.role, membership?.org_role]);
 
     // ── Refresh coalescing (performance plan Phase 6) ──────────────────────────────────────────────────────────────
     // runRefresh: never two refreshes at once; a request that arrives during one runs once more right after it, so the
@@ -356,114 +367,28 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
     }, [runRefresh]);
     useEffect(() => () => { if (refreshTimer.current) clearTimeout(refreshTimer.current); }, []);
 
-    // Each mounted bell gets its own realtime channel names: the mobile and desktop headers can both be mounted, and two
-    // bells sharing a channel name made the second one's subscription fail (performance plan Phase 6).
-    const channelSuffix = useRef(Math.random().toString(36).slice(2, 10)).current;
-
+    // Load again when the user, org or role changes (the bell's data depends on them).
     useEffect(() => {
+        void runRefresh();
+    }, [fetchNotificationsAndActions, runRefresh]);
+
+    // Live updates: one shared channel per browser tab for all mounted bells (see notificationBellFeed.ts). It no longer
+    // re-joins when only the org role changes, and it is not torn down and re-joined by each bell separately.
+    useEffect(() => {
+        let unsubscribe: (() => void) | null = null;
         let isMounted = true;
-
-        const init = async () => {
-            await runRefresh();
-
+        void (async () => {
             const activeUserId = user?.id || (await supabase.auth.getUser()).data.user?.id;
             if (!isMounted || !activeUserId) return;
-
-            // Clear previous channels
-            channelsRef.current.forEach(c => supabase.removeChannel(c));
-            channelsRef.current = [];
-
-            // 1. Subscribe to real-time notification inserts
-            const notifChannel = supabase
-                .channel(`notif-bell-${activeUserId}-${channelSuffix}`)
-                .on(
-                    'postgres_changes',
-                    {
-                        event: 'INSERT',
-                        schema: 'public',
-                        table: 'notifications',
-                        filter: `user_id=eq.${activeUserId}`
-                    },
-                    (payload) => {
-                        setNotifications((prev) => [payload.new as Notification, ...prev]);
-                        setUnreadCount((count) => count + 1);
-                    }
-                )
-                .subscribe();
-            channelsRef.current.push(notifChannel);
-
-            // 2. Subscribe to HR tickets changes
-            const ticketsChannel = supabase
-                .channel(`notif-tickets-${activeUserId}-${channelSuffix}`)
-                .on(
-                    'postgres_changes',
-                    {
-                        event: '*',
-                        schema: 'public',
-                        table: 'hr_tickets'
-                    },
-                    () => {
-                        scheduleRefresh();
-                    }
-                )
-                .subscribe();
-            channelsRef.current.push(ticketsChannel);
-
-            // 3. Subscribe to pending actions changes
-            const pendingChannel = supabase
-                .channel(`notif-pending-${activeUserId}-${channelSuffix}`)
-                .on(
-                    'postgres_changes',
-                    {
-                        event: '*',
-                        schema: 'public',
-                        table: 'pending_actions',
-                        filter: `recipient_id=eq.${activeUserId}`
-                    },
-                    () => {
-                        scheduleRefresh();
-                    }
-                )
-                .subscribe();
-            channelsRef.current.push(pendingChannel);
-
-            // 4. Subscribe to HR ticket comments (public & internal notes)
-            const commentsChannel = supabase
-                .channel(`notif-comments-${activeUserId}-${channelSuffix}`)
-                .on(
-                    'postgres_changes',
-                    {
-                        event: 'INSERT',
-                        schema: 'public',
-                        table: 'hr_ticket_comments'
-                    },
-                    () => {
-                        scheduleRefresh();
-                    }
-                )
-                .subscribe();
-            channelsRef.current.push(commentsChannel);
-
-            // 5. Subscribe to Petty Cash requests real-time changes
-            const pcChannel = supabase
-                .channel(`notif-pc-${activeUserId}-${channelSuffix}`)
-                .on(
-                    'postgres_changes',
-                    {
-                        event: '*',
-                        schema: 'public',
-                        table: 'petty_cash_requests'
-                    },
-                    () => {
-                        scheduleRefresh();
-                    }
-                )
-                .subscribe();
-            channelsRef.current.push(pcChannel);
+            unsubscribe = subscribeBellFeed(supabase, activeUserId, currentOrgId, scheduleRefresh);
+        })();
+        return () => {
+            isMounted = false;
+            unsubscribe?.();
         };
+    }, [supabase, user?.id, currentOrgId, scheduleRefresh]);
 
-        init();
-
+    useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
             if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
                 setIsOpen(false);
@@ -480,16 +405,13 @@ export default function NotificationBell({ align = 'right' }: NotificationBellPr
         window.addEventListener('focus', handleTicketSync);
 
         return () => {
-            isMounted = false;
-            channelsRef.current.forEach(c => supabase.removeChannel(c));
-            channelsRef.current = [];
             document.removeEventListener("mousedown", handleClickOutside);
             window.removeEventListener('hr-ticket-updated', handleTicketSync);
             window.removeEventListener('app-pending-actions-refresh', handleTicketSync);
             window.removeEventListener('petty-cash-updated', handleTicketSync);
             window.removeEventListener('focus', handleTicketSync);
         };
-    }, [fetchNotificationsAndActions, supabase, user?.id, runRefresh, scheduleRefresh, channelSuffix]);
+    }, [scheduleRefresh]);
 
     const markAsRead = async (id: string) => {
         if (!id.startsWith('comment-')) {

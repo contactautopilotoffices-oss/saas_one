@@ -5,7 +5,9 @@ import { ClipboardList, CheckCircle2, XCircle, Eye, MessageSquareReply, Zap, Cre
 import { motion, AnimatePresence } from 'framer-motion';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { formatDistanceToNow } from 'date-fns';
-import { useRouter } from 'next/navigation';
+import { useRouter, useParams } from 'next/navigation';
+import { useAuth } from '@/frontend/context/AuthContext';
+import { subscribeBellFeed } from './notificationBellFeed';
 
 interface PendingAction {
     id: string;
@@ -36,9 +38,12 @@ export default function PendingActionsBell({ align = 'right' }: PendingActionsBe
     const [isLoading, setIsLoading] = useState(false);
     const [actingId, setActingId] = useState<string | null>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
-    const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
     const supabase = useMemo(() => createClient(), []);
     const router = useRouter();
+    const params = useParams();
+    const { user: authUser, membership } = useAuth();
+    // Same org as NotificationBell, so both bells share the one live channel per tab.
+    const currentOrgId = (params?.orgId as string) || membership?.org_id || '';
 
     const fetchActions = useCallback(async () => {
         setIsLoading(true);
@@ -54,38 +59,23 @@ export default function PendingActionsBell({ align = 'right' }: PendingActionsBe
         setIsLoading(false);
     }, []);
 
+    useEffect(() => { void fetchActions(); }, [fetchActions]);
+
+    // Live updates come from the shared per-tab bell channel (notificationBellFeed.ts) instead of a channel of its own.
     useEffect(() => {
+        let unsubscribe: (() => void) | null = null;
         let isMounted = true;
+        void (async () => {
+            const userId = authUser?.id || (await supabase.auth.getUser()).data.user?.id;
+            if (!isMounted || !userId) return;
+            unsubscribe = subscribeBellFeed(supabase, userId, currentOrgId, table => {
+                if (table !== 'petty_cash_requests') void fetchActions();
+            });
+        })();
+        return () => { isMounted = false; unsubscribe?.(); };
+    }, [supabase, authUser?.id, currentOrgId, fetchActions]);
 
-        const init = async () => {
-            await fetchActions();
-
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!isMounted || !user) return;
-
-            // Realtime on the pending_actions table (RLS: recipient_id = auth.uid()).
-            const channel = supabase
-                .channel(`pending-actions-bell-${user.id}`)
-                .on(
-                    'postgres_changes',
-                    {
-                        event: '*',
-                        schema: 'public',
-                        table: 'pending_actions',
-                        filter: `recipient_id=eq.${user.id}`
-                    },
-                    () => {
-                        // Simplest correct behaviour: refetch the open set on any change.
-                        fetchActions();
-                    }
-                )
-                .subscribe();
-
-            channelRef.current = channel;
-        };
-
-        init();
-
+    useEffect(() => {
         function handleClickOutside(event: MouseEvent) {
             if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
                 setIsOpen(false);
@@ -94,14 +84,9 @@ export default function PendingActionsBell({ align = 'right' }: PendingActionsBe
         document.addEventListener("mousedown", handleClickOutside);
 
         return () => {
-            isMounted = false;
-            if (channelRef.current) {
-                supabase.removeChannel(channelRef.current);
-                channelRef.current = null;
-            }
             document.removeEventListener("mousedown", handleClickOutside);
         };
-    }, [fetchActions, supabase]);
+    }, []);
 
     const removeAction = (id: string) => {
         setActions(prev => prev.filter(a => a.id !== id));

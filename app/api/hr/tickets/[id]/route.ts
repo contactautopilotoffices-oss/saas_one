@@ -498,7 +498,7 @@ export async function GET(
                         .limit(1),
                     supabaseAdmin
                         .from('users')
-                        .select('user_photo_url, role')
+                        .select('user_photo_url') // users has no role column; selecting it failed the whole read (and lost the photo)
                         .eq('id', ticket.assigned_to_user_id)
                         .maybeSingle()
                 ]);
@@ -513,7 +513,7 @@ export async function GET(
                 const userRecord = userRecordRes.data;
 
                 const photoUrl = (userRecord as any)?.user_photo_url || null;
-                const appRole = assignedMem?.role || (userRecord as any)?.role || (assignedProfile?.is_director_authority ? 'Director' : assignedProfile?.is_hr_authority ? 'HR Head' : assignedProfile?.is_hr_manager_authority ? 'HR Manager' : 'Staff');
+                const appRole = assignedMem?.role || (assignedProfile?.is_director_authority ? 'Director' : assignedProfile?.is_hr_authority ? 'HR Head' : assignedProfile?.is_hr_manager_authority ? 'HR Manager' : 'Staff');
 
                 // Resolve handler location independently from employee profile or property
                 let handlerLocation = assignedProfile?.location;
