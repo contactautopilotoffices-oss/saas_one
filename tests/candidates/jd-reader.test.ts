@@ -97,5 +97,8 @@ describe("job description reader", () => {
     assert.match(prompt, /"conflicts"/);
     assert.match(prompt, /Bengaluru/);
     assert.match(prompt, /Do not skip any step/);
+    // Owner 2026-12-16: a JD's office is a preference with its city, never a filter on where candidates live.
+    assert.match(prompt, /goes in "prefer\.locations", never in must, followed by its city/);
+    assert.doesNotMatch(prompt, /"must": \{"locations": \["Noida"\]/);
   });
 });

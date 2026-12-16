@@ -334,7 +334,8 @@ export default function ResultCard({
                     {note && (
                         <p className={`flex items-start gap-x-2 rounded-xl px-3 py-2 text-[13px] ${ranked ? 'bg-accent-light/60 text-text-primary dark:bg-accent/10' : 'text-text-secondary'}`} title={note}>
                             {ranked && <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-accent-dark dark:text-accent" aria-hidden />}
-                            <span className="min-w-0 truncate">{ranked && <span className="font-semibold">Why it fits: </span>}{note}</span>
+                            {/* Ranked: the line says how the score was reached, so it wraps instead of being cut (owner 2026-12-16). */}
+                            <span className={`min-w-0 ${ranked ? 'break-words' : 'truncate'}`}>{ranked && <span className="font-semibold">Why it fits: </span>}{note}</span>
                         </p>
                     )}
                     {(r.resumeSnippet || resumeSummary) && (

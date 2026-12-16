@@ -660,3 +660,26 @@ export function preferredItems(prefer: Preferences): PreferredItem[] {
 export function understoodFilters(spec: SearchSpec) {
   return { filters: filtersFromSpec(spec), prefer: spec.prefer, preferred: preferredItems(spec.prefer), conflicts: conflictChoices(spec) };
 }
+
+/**
+ * Resume text by candidate id, for the ranker (owner 2026-12-16: it reads the whole resume). Never fails a ranking: a
+ * candidate with no text, or a failed read, is ranked on the record alone.
+ */
+export async function resumeTexts(client: SupabaseClient, orgId: string, candidateIds: string[]): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  const ids = [...new Set(candidateIds)];
+  if (!ids.length) return texts;
+  const { data, error } = await client.from("candidates").select("id, resume_text").eq("organization_id", orgId).in("id", ids);
+  if (error) console.error("[candidates] could not read resume texts for ranking", error);
+  for (const row of data ?? []) if (typeof row.resume_text === "string" && row.resume_text.trim()) texts.set(row.id as string, row.resume_text);
+  return texts;
+}
+
+/** Records by id with the resume fields, for the last comparison of a ranking (only records HR can see in the list). */
+export async function recordsByIds(client: SupabaseClient, orgId: string, ids: string[]): Promise<CandidateRecord[]> {
+  if (!ids.length) return [];
+  let { data, error } = await readRecordColumns((columns) => visible(client, orgId, `${columns}, ${RESUME_COLUMNS}`, undefined, FILTER_VIEW).in("id", ids));
+  if (isMissingResumeView(error)) ({ data, error } = await readRecordColumns((columns) => visible(client, orgId, columns).in("id", ids)));
+  if (error) failed(error);
+  return ((data ?? []) as unknown as RecordRow[]).map(toRecord);
+}

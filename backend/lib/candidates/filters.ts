@@ -352,6 +352,20 @@ export function hasBlankableFilter(f: SearchFilters): boolean {
   );
 }
 
+/**
+ * Starred keywords made soft for ranking against a JD (owner 2026-12-16): every starred chip joined into one, so a
+ * candidate with ANY of them is ranked, and the checklist scores the ones they lack. With one starred chip there is
+ * nothing to loosen. The plain keywords and every other filter stay as they are.
+ */
+export function relaxStarred(f: SearchFilters): SearchFilters {
+  const starred = f.keywords.filter((k) => k.required);
+  if (starred.length < 2) return f;
+  const seen = new Set<string>();
+  const terms = starred.flatMap(keywordTerms).filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()));
+  const [text, ...alts] = terms;
+  return { ...f, keywords: [{ text, required: true, alts }, ...f.keywords.filter((k) => !k.required)] };
+}
+
 export function hasActiveFilter(f: SearchFilters): boolean {
   return f.keywords.length > 0 || f.excludes.length > 0 || filterChips(f).length > 0;
 }
