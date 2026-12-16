@@ -5,11 +5,11 @@
   "crons": [
     {
       "path": "/api/cron/recruitment-matching",
-      "schedule": "*/5 * * * *"
+      "schedule": "1,6,11,16,21,26,31,36,41,46,51,56 * * * *"
     },
     {
       "path": "/api/cron/hr-exit-management",
-      "schedule": "*/5 * * * *"
+      "schedule": "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
     },
     {
       "path": "/api/cron/check-sop-reminders",
@@ -17,15 +17,15 @@
     },
     {
       "path": "/api/cron/meeting-assistant",
-      "schedule": "*/2 * * * *"
+      "schedule": "0,2,4,6,8,10,12,14,16,18,20,22,24,26,28,30,32,34,36,38,40,42,44,46,48,50,52,54,56,58 * * * *"
     },
     {
       "path": "/api/cron/check-sop-missed",
-      "schedule": "*/5 * * * *"
+      "schedule": "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
     },
     {
       "path": "/api/cron/check-sla",
-      "schedule": "*/5 * * * *"
+      "schedule": "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"
     },
     {
       "path": "/api/cron/check-escalation",
@@ -49,7 +49,7 @@
     },
     {
       "path": "/api/cron/process-whatsapp-queue",
-      "schedule": "*/5 * * * *"
+      "schedule": "0,5,10,15,20,25,30,35,40,45,50,55 * * * *"
     },
     {
       "path": "/api/cron/ppm-reminders",
@@ -65,7 +65,7 @@
     },
     {
       "path": "/api/cron/generate-sop-slots",
-      "schedule": "*/5 * * * *"
+      "schedule": "1,6,11,16,21,26,31,36,41,46,51,56 * * * *"
     },
     {
       "path": "/api/cron/sync-meta-insights",
@@ -77,7 +77,7 @@
     },
     {
       "path": "/api/cron/sync-meta-leads",
-      "schedule": "*/15 * * * *"
+      "schedule": "6,21,36,51 * * * *"
     },
     {
       "path": "/api/cron/reset-meeting-credits",
@@ -93,15 +93,15 @@
     },
     {
       "path": "/api/cron/sweep-outbox",
-      "schedule": "*/5 * * * *"
+      "schedule": "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
     },
     {
       "path": "/api/cron/pratiksha-ticket-review",
-      "schedule": "*/5 * * * *"
+      "schedule": "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
     },
     {
       "path": "/api/cron/whatsapp-reminders",
-      "schedule": "*/5 * * * *"
+      "schedule": "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"
     },
     {
       "path": "/api/cron/sync-zoho-books",
@@ -113,7 +113,7 @@
     },
     {
       "path": "/api/cron/mail-archive",
-      "schedule": "*/15 * * * *"
+      "schedule": "11,26,41,56 * * * *"
     },
     {
       "path": "/api/cron/sync-vendor-compliance",
@@ -145,11 +145,11 @@
     },
     {
       "path": "/api/cron/agent-heartbeat",
-      "schedule": "*/10 * * * *"
+      "schedule": "7,17,27,37,47,57 * * * *"
     },
     {
       "path": "/api/cron/sync-ira-replies",
-      "schedule": "*/15 * * * *"
+      "schedule": "8,23,38,53 * * * *"
     },
     {
       "path": "/api/cron/ira-digest",
@@ -157,7 +157,7 @@
     },
     {
       "path": "/api/cron/sync-po-line-items",
-      "schedule": "*/15 * * * *"
+      "schedule": "13,28,43,58 * * * *"
     },
     {
       "path": "/api/cron/satej-worker",
@@ -173,7 +173,7 @@
     },
     {
       "path": "/api/cron/whatsapp-assistant",
-      "schedule": "*/5 * * * *"
+      "schedule": "0,5,10,15,20,25,30,35,40,45,50,55 * * * *"
     },
     {
       "path": "/api/cron/task-held-messages",
@@ -181,11 +181,11 @@
     },
     {
       "path": "/api/cron/task-manager?action=auto",
-      "schedule": "*/15 * * * *"
+      "schedule": "9,24,39,54 * * * *"
     },
     {
       "path": "/api/cron/task-manager-report",
-      "schedule": "*/15 * * * *"
+      "schedule": "14,29,44,59 * * * *"
     },
     {
       "path": "/api/cron/bot-autotune",
@@ -197,19 +197,19 @@
     },
     {
       "path": "/api/cron/process-petty-cash-deliveries",
-      "schedule": "*/5 * * * *"
+      "schedule": "1,6,11,16,21,26,31,36,41,46,51,56 * * * *"
     },
     {
       "path": "/api/cron/po-approval-watch",
-      "schedule": "*/10 * * * *"
+      "schedule": "3,13,23,33,43,53 * * * *"
     },
     {
       "path": "/api/cron/ocr-heartbeat",
-      "schedule": "*/15 * * * *"
+      "schedule": "12,27,42,57 * * * *"
     },
     {
       "path": "/api/cron/po-status-refresh",
-      "schedule": "*/2 * * * *"
+      "schedule": "1,3,5,7,9,11,13,15,17,19,21,23,25,27,29,31,33,35,37,39,41,43,45,47,49,51,53,55,57,59 * * * *"
     },
     {
       "path": "/api/cron/aop-bounty",
@@ -217,7 +217,7 @@
     },
     {
       "path": "/api/cron/candidate-indexing",
-      "schedule": "*/5 * * * *"
+      "schedule": "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
     },
     {
       "path": "/api/cron/requisition-reminders",
@@ -225,15 +225,15 @@
     },
     {
       "path": "/api/cron/application-reminders",
-      "schedule": "*/5 * * * *"
+      "schedule": "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
     },
     {
       "path": "/api/cron/onboarding-documents",
-      "schedule": "*/15 * * * *"
+      "schedule": "7,22,37,52 * * * *"
     },
     {
       "path": "/api/cron/recruitment-followups",
-      "schedule": "*/15 * * * *"
+      "schedule": "6,21,36,51 * * * *"
     },
     {
       "path": "/api/cron/recruitment-monthly",
@@ -249,15 +249,15 @@
     },
     {
       "path": "/api/cron/recruitment-email",
-      "schedule": "*/5 * * * *"
+      "schedule": "4,9,14,19,24,29,34,39,44,49,54,59 * * * *"
     },
     {
       "path": "/api/cron/candidate-source-resumes",
-      "schedule": "*/5 * * * *"
+      "schedule": "0,5,10,15,20,25,30,35,40,45,50,55 * * * *"
     },
     {
       "path": "/api/cron/abm-reply-alerts",
-      "schedule": "*/15 * * * *"
+      "schedule": "11,26,41,56 * * * *"
     },
     {
       "path": "/api/cron/abm-cadence",
