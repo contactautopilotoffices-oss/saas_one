@@ -6,7 +6,7 @@ export default async function ExitManagementPage({ params, searchParams }: {
     searchParams: Promise<{ tab?: string; case?: string }>;
 }) {
     const [{ orgId }, query] = await Promise.all([params, searchParams]);
-    if (!query.tab) return <ExitWorkspace key={orgId} org={orgId} initialCase={query.case} />;
+    if (!query.tab) return <ExitWorkspace key={orgId} org={orgId} initialCase={query.case} titled />;
     const next = new URLSearchParams({ view: 'exit-management' });
     if (query.tab) next.set('exitTab', query.tab);
     if (query.case) next.set('exitCase', query.case);
