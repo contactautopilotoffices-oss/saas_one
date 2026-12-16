@@ -26,7 +26,7 @@ Every HR login may use it: `hr`, `hr_head`, `hr_manager`, `hr_ops`, plus `org_su
 | Clear the database | Yes: **Clear all candidate data** (Sheets tab) erases every sheet, record, person, uploaded row and AI fix log of the organisation. Search history is kept |
 | Who can permanently delete / clear all | Every HR login (same as every other action here) |
 | "Delete all matching" on the Candidates tab | Moves to deleted (restorable); permanent removal only from Show deleted or Clear all |
-| Too many flagged rows | Routine readings are **fixed automatically** and no longer counted; the rest gets an **AI fix** that HR approves change by change |
+| Too many flagged rows | Routine readings are **fixed automatically** and no longer counted; the rest gets an **AI fix** that runs on its own after every upload and saves its checked changes (owner 2026-12-16); only what it could not fix stays for HR |
 | Embeddings | Chosen by the env var `EMBEDDING_PROVIDER`: **`gemini`** (default, free tier, `gemini-embedding-001`, key `GEMINI_API_KEY`) or `jina` (`jina-embeddings-v3`, key `JINA_API_KEY`, needs account credit). Both 768 dims. One provider at a time: no per-call fallback, because vectors of different models cannot be compared. (Owner 2026-11-03: Jina first, then back to Gemini when the Jina account had no balance; the background worker now hides Gemini's small free quota by pausing and continuing) |
 | What HR sees while processing | Upload progress bar, then "Preparing NN%" per sheet. No "Index now", no indexing / rate-limit errors. Errors HR can fix (file type, size, no header row) are still shown in plain words |
 
@@ -407,9 +407,14 @@ Resumes, phase 4 ─► resume-extract.ts (same cron, after the text; after an u
   "immedaite" = immediate; ranges; "a@@gmail.com" repaired; two phone numbers → the first, the rest in the remark;
   "Negotiable" / "As per company norms" / words in a number column → empty value, text appended to the remark (the
   status still comes from the remark as written). On the owner's 210-row sheet this took flagged rows from 94 to 9.
-- **AI fix** (`ai-fix.ts`, spec below): HR opens *View issues* → *Needs review* → *Fix with AI* (one row) or *Fix all
-  with AI* (batches of 15). Suggestions are shown as current → proposed with a reason; HR ticks what to keep and
-  applies. Applying saves through `updateRecord` (same validation as a hand edit), rewrites the row's issues as
+- **AI fix** (`ai-fix.ts`, spec below). Owner 2026-12-16: "i want ai to handle all this. i dont want to manually keep
+  clicking or marking." Right after an upload the server runs it over every flagged row (`autoFixSheet`, 3 batches of
+  15 at a time, stops starting batches after 200 s, never fails the upload), and *Fix with AI* / *Fix all with AI* in
+  View issues does the same for the rows asked (route `sheets/[id]/ai-fix/auto`). Every change that passes the checks
+  is saved at once through `updateRecord`; a row whose every issue the AI answered is closed as
+  `Fixed: … (fixed automatically by AI)`; a row with something it could not fix stays in Needs review with what it said.
+  The older approve-each-change path (`proposeFixes` + `applyFixes`, route `ai-fix/apply`) remains in the code.
+  Previously: suggestions were shown as current → proposed with a reason; HR ticked what to keep and applied. Applying saves through `updateRecord` (same validation as a hand edit), rewrites the row's issues as
   `Fixed: … (AI fix approved by HR)` and recounts the sheet's flagged rows (`candidate_resolve_row_issues`). *Mark
   reviewed* resolves a row without changing it.
 - **Permanent delete** runs in one SQL transaction each (`candidate_purge_sheet`, `candidate_purge_records`,
@@ -508,7 +513,8 @@ Resumes, phase 4 ─► resume-extract.ts (same cron, after the text; after an u
 ## Agent Spec — Candidate Search AI fix (flagged sheet rows)
 
 **1. Workflow or agent?** workflow `[BAA p.104]`
-   Justification `[BAA p.115]`: the pathway is fixed (read row → suggest values → code validates → HR approves → save),
+   Justification `[BAA p.115]`: the pathway is fixed (read row → suggest values → code validates → save; HR's approval
+   step was removed by the owner on 2026-12-16),
    so neither (a) nor (b) applies. One structured call per batch; no tools, no loop.
    Head-to-head vs. the deterministic path `[BAA pp.94–95, 99]`: the deterministic path is the cleaning rules in
    `normalize.ts`, and it runs first. The AI only sees what the rules left as "needs review" (9 of 210 rows on the
@@ -519,17 +525,21 @@ Resumes, phase 4 ─► resume-extract.ts (same cron, after the text; after an u
    the issue is about them), and the values saved now. Not the candidate's name, other rows, or the search.
 
 **3. Cost of a false positive** `[BAA p.112]`
-   Low: nothing is saved until HR ticks and applies the change, and every value is re-validated in code. By L10 a
+   Medium since 2026-12-16: changes are saved without HR's tick. Kept low by code: only the 15 allowed fields, every
+   value re-validated as a hand edit, a cell that is annual / unclear is never turned into a number unless the row
+   states that value outright (`statesAmount`, or a clean reading of another cell), the name is never changed, and a
+   row is closed only when the AI listed nothing it could not fix. Every saved change is logged. By L10 a
    faster, cheaper tier fits → default **Claude Haiku 5.5**, backup **Claude Sonnet 5.5** (Control Center job
    `candidate_fix`, changeable there), effort low.
 
 **4. Tools** — none. The model fills a JSON shape; the code converts and validates.
    | tool | when-not-to-use reviewed `[BAA p.107]` | errors as text `[BAA p.94]` | args validated `[BAA p.93]` | MCP `[BAA p.106]` |
    |---|---|---|---|---|
-   | (none: structured output only) | N/A | N/A: JSON-schema output (field is an enum of the 13 allowed fields), re-validated with zod + `validateInput`; invalid, unchanged or unknown-row suggestions are dropped, not errors | yes (`checkChange`, `convertValue`) | N/A |
+   | (none: structured output only) | N/A | N/A: JSON-schema output (field is an enum of the 15 allowed fields; annual CTC added 2026-12-16), re-validated with zod + `validateInput`; invalid, unchanged or unknown-row suggestions are dropped, not errors | yes (`checkChange`, `convertValue`) | N/A |
 
 **5. Prompt** `[BAA pp.105, 114]`
-   Numbered ordered steps: yes (5). Explicit no-skip clause: yes. Single-shot example: yes (a shifted-columns row → two
+   Numbered ordered steps: yes (5). The prompt says values are saved with no person checking, and that lakh / LPA
+   amounts go to annual CTC, not in-hand. Explicit no-skip clause: yes. Single-shot example: yes (a shifted-columns row → two
    changes). Never-invent / never-change-name rules: yes. Terminal state written to data: `candidate_fix_logs` row per
    call; on apply, the row's issues become `Fixed: … (AI fix approved by HR)` and the log gets `accepted_count`,
    `rejected_count`, `applied_at`.
@@ -544,8 +554,9 @@ Resumes, phase 4 ─► resume-extract.ts (same cron, after the text; after an u
 **8. Evaluation — all four axes** `[BAA pp.118–119]`
    System: `fix_ms` and `error` per call in `candidate_fix_logs`; the model chain falls back on error / timeout / bad
    shape (`models.ts`).
-   Quality assurance (rubric) `[BAA pp.96–98]`: **NOT BUILT.** Proxy available now: HR acceptance rate =
-   `accepted_count / proposed_count` per call, plus `cannot_fix_count`. A rubric grader must be a non-Claude family (L6).
+   Quality assurance (rubric) `[BAA pp.96–98]`: **NOT BUILT.** Since 2026-12-16 there is no HR acceptance rate for the
+   automatic path (`accepted_count` = changes saved, `rejected_count` = 0); only `cannot_fix_count` and later hand edits
+   of the same records show quality. A rubric grader must be a non-Claude family (L6).
    Tool interaction `[BAA p.95]`: N/A (no tools). Call count fixed: 1 per batch of ≤ 15 rows (+ backups on failure).
    Agent efficiency `[BAA p.119]`: one call per batch; tokens are not recorded (same gap as search, see L14 below).
 
@@ -555,7 +566,8 @@ Resumes, phase 4 ─► resume-extract.ts (same cron, after the text; after an u
    (needs migration `20261103000001` applied).
 
 **10. Laws knowingly violated, and why**
-   - **L6 / L5 quality axis**: no rubric grader; HR's approve / reject is the only quality signal for now.
+   - **L6 / L5 quality axis**: no rubric grader, and since 2026-12-16 no HR approve / reject signal either (owner chose
+     automation over the approval step). Accepted risk: a wrong but valid value can be saved; it is logged and editable.
    - **L14**: no per-call token count (`models.ts` does not return `usage` yet).
    - **L2**: no A/B against an alternative; the deterministic rules run first and the AI only handles their leftovers.
 

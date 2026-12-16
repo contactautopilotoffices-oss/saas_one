@@ -1,8 +1,12 @@
 import {ingestionSalary,ingestionExperience} from './ingestion-fields';
 /**
  * AI fix for flagged sheet rows (owner 2026-11-03). A workflow, not an agent: one structured model call per batch of
- * rows suggests corrected values; HR approves or rejects every change; only approved changes are saved, through the
- * same validation as a hand edit (records.updateRecord). Spec block: docs/features/candidate_search.md.
+ * rows suggests corrected values, saved through the same validation as a hand edit (records.updateRecord).
+ * Spec block: docs/features/candidate_search.md.
+ *
+ * Owner 2026-12-16 ("i want ai to handle all this. i dont want to manually keep clicking or marking"): the fixes are
+ * now saved without HR's tick (autoFixRows), right after every upload (autoFixSheet) and from "Fix with AI". A row is
+ * closed only when the AI answered every issue on it; what it could not fix stays in "Needs review" for HR.
  *
  *   propose : rows' "needs review" issues + the cells as typed + the values saved now -> model (Control Center job
  *             'candidate_fix') -> each suggestion is converted to the record's units and re-validated in code; anything
@@ -15,7 +19,7 @@ import {ingestionSalary,ingestionExperience} from './ingestion-fields';
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
 
-import { AI_FIX_CALL } from "./config";
+import { AI_FIX_BATCH, AI_FIX_CALL } from "./config";
 import { jobCaller, type JsonCaller } from "./models";
 import { isFixedNote, parseEmail, parsePhone } from "./normalize";
 import { fieldForHeader } from "./parse-sheet";
@@ -25,6 +29,7 @@ import {
   AI_FIX_FIELDS,
   type AiFixApplyResponse,
   type AiFixApproval,
+  type AiFixAutoResponse,
   type AiFixDiscardResponse,
   type AiFixChange,
   type AiFixField,
@@ -33,7 +38,7 @@ import {
   type CandidateRecord,
 } from "./types";
 
-const NUMERIC_FIELDS = new Set<AiFixField>(["totalExpMonths", "relevantExpMonths", "noticePeriodDays", "currentInhand", "expectedInhand"]);
+const NUMERIC_FIELDS = new Set<AiFixField>(["totalExpMonths", "relevantExpMonths", "noticePeriodDays", "currentInhand", "expectedInhand", "currentAnnualCtc", "expectedAnnualCtc"]);
 const CONTACT_FIELDS = new Set<AiFixField>(["email", "phone"]);
 const MAX_CHANGES_PER_ROW = 6;
 
@@ -78,13 +83,15 @@ const AiRow = z.object({
 });
 const AiReply = z.object({ rows: z.array(z.unknown()) });
 
-export const AI_FIX_SYSTEM = `You fix data-entry problems in rows of a recruitment sourcing sheet from India. Each row was already imported, but some cells could not be read cleanly. You suggest corrected values; a recruiter approves or rejects every suggestion before anything is saved.
+export const AI_FIX_SYSTEM = `You fix data-entry problems in rows of a recruitment sourcing sheet from India. Each row was already imported, but some cells could not be read cleanly. The values you give are saved straight away, with no person checking them first, so suggest only what the row's cells clearly show.
 
 Fields and units (use exactly these):
 - email, phone, currentOrganization, currentDesignation, location, role, candidateSource: text. phone = one 10-digit Indian mobile number.
 - totalExpMonths, relevantExpMonths: whole MONTHS ("4 yrs" = "48", "6 months" = "6").
 - noticePeriodDays: whole DAYS ("1 month" = "30", immediate = "0").
-- currentInhand, expectedInhand: whole RUPEES PER MONTH in hand ("35K" = "35000"; lakh / LPA amounts are per year: "4 LPA" = "33333").
+- currentInhand, expectedInhand: whole RUPEES PER MONTH in hand ("35K" = "35000"). Only a monthly figure goes here.
+- currentAnnualCtc, expectedAnnualCtc: whole RUPEES PER YEAR ("4 LPA" = "400000", "11.5 lakh" = "1150000"). A lakh / LPA / CTC amount typed in an in-hand column goes HERE, never converted to in-hand. "11 LPA (77k inhand)" = currentAnnualCtc "1100000" and currentInhand "77000".
+- A word in a money column ("Negotiable", "As per norms", "15 Days" that is clearly a notice period) is not an amount: clear that field with "" and, if it belongs elsewhere, put it there.
 - sourcingDate: YYYY-MM-DD.
 - To clear a value that is clearly wrong, use "" (empty string).
 
@@ -93,7 +100,7 @@ Follow these steps in order for EVERY row. Do not skip any row or step.
 2. For each problem, decide whether the row's own cells show the right value. Typical causes: a value typed in the wrong column (the columns shifted), an ambiguous unit, a typo, total and relevant experience swapped.
 3. If the cells clearly show the right value, add a change: the field, the corrected value in the units above, and a reason of at most 15 words that quotes the cell you used.
 4. If they do not, do NOT guess: add the problem to cannot_fix in a few words saying what the recruiter must check (e.g. "Relevant experience says 'yes'; ask the candidate").
-5. Never change a field that is not part of a listed problem. Never invent a number, company, email or phone that is not in the cells. Never change the candidate's name.
+5. Never change a field that is not part of a listed problem, except the annual CTC field an in-hand problem points to. Never invent a number, company, email or phone that is not in the cells. Never change the candidate's name.
 Use the row ids exactly as given.
 
 Reply with JSON only: {"rows": [{"id": "r1", "changes": [{"field": "...", "value": "...", "reason": "..."}], "cannot_fix": []}, ...]} with one entry per row.
@@ -166,6 +173,15 @@ export function checkChange(raw: unknown, record: CandidateRecord): AiFixChange 
   return { field, current, proposed, reason: parsed.data.reason.trim() || "Suggested from the row's cells" };
 }
 
+/** The cell names this amount itself: "77k", "77,000" or "77000" for 77000. */
+export function statesAmount(text: string, amount: number): boolean {
+  if (!Number.isFinite(amount) || amount <= 0) return false;
+  for (const m of text.replace(/,/g, "").matchAll(/(\d+(?:\.\d+)?)\s*(k\b)?/gi)) {
+    if (Math.round(Number(m[1]) * (m[2] ? 1000 : 1)) === amount) return true;
+  }
+  return false;
+}
+
 export function parseFixReply(text: string, ids: Map<string, FixRow>): Map<string, { changes: AiFixChange[]; cannotFix: string[] }> {
   const out = new Map<string, { changes: AiFixChange[]; cannotFix: string[] }>();
   const start = text.indexOf("{");
@@ -185,8 +201,16 @@ export function parseFixReply(text: string, ids: Map<string, FixRow>): Map<strin
         if(change){
           const target=change.field==='totalExpMonths'?'totalExp':change.field==='relevantExpMonths'?'relevantExp':change.field;
           const original=Object.entries(row.raw).filter(([header])=>fieldForHeader(header)===target).map(([,value])=>value);
-          if((change.field==='currentInhand'||change.field==='expectedInhand')&&original.some(value=>ingestionSalary(value,'Salary').issue))continue;
-          if((change.field==='totalExpMonths'||change.field==='relevantExpMonths')&&original.some(value=>ingestionExperience(value,'Experience').issue))continue;
+          // An annual / unclear cell is not turned into a number by guesswork. The change stays when the value is
+          // stated outright: in that cell ("11 LPA (77k inhand)" -> 77000), or as a clean reading of another cell of
+          // the row (the columns shifted: "35 k" typed under Relevant Exp is the in-hand pay). Owner 2026-12-16.
+          const others=Object.entries(row.raw).filter(([header])=>fieldForHeader(header)!==target).map(([,value])=>value);
+          const salary=change.field==='currentInhand'||change.field==='expectedInhand';
+          const experience=change.field==='totalExpMonths'||change.field==='relevantExpMonths';
+          const read=(value:string)=>salary?ingestionSalary(value,'Salary'):ingestionExperience(value,'Experience');
+          const backed=others.some(value=>{const r=read(value);return !r.issue&&r.value===change.proposed;});
+          if(salary&&!backed&&original.some(value=>ingestionSalary(value,'Salary').issue&&!statesAmount(value,Number(change.proposed))))continue;
+          if(experience&&!backed&&original.some(value=>ingestionExperience(value,'Experience').issue))continue;
         }
         if (change && !changes.some((c) => c.field === change.field)) changes.push(change);
         if (changes.length >= MAX_CHANGES_PER_ROW) break;
@@ -372,6 +396,107 @@ export async function applyFixes(
   }
 
   return { applied: fixedRows.length + reviewedRows.length, failed, flaggedCount };
+}
+
+/** What a row's closed issues say when the AI fixed them on its own (owner 2026-12-16). */
+export const AUTO_FIX_NOTE = "fixed automatically by AI";
+
+/**
+ * Owner 2026-12-16: ask the AI about these rows (at most AI_FIX_BATCH) and save every change that passed the checks,
+ * with no approval step. A row is closed when the AI answered it and listed nothing it could not fix; a row with
+ * something left stays in "Needs review" (its safe changes are saved anyway). Logged like a proposal, with what was saved.
+ */
+export async function autoFixRows(
+  client: SupabaseClient,
+  args: { orgId: string; userId: string; sheetId: string; rowNumbers: number[]; today: string },
+  caller: JsonCaller = jobCaller("candidate_fix"),
+): Promise<AiFixAutoResponse> {
+  const proposed = await proposeFixes(client, args, caller);
+  const fixedRows: number[] = [];
+  const leftOpen: AiFixProposal[] = [];
+  let changesSaved = 0;
+  for (const proposal of proposed.proposals) {
+    const cannotFix = [...proposal.cannotFix];
+    if (proposal.changes.length) {
+      try {
+        await updateRecord(client, args.orgId, args.userId, proposal.applicationId, Object.fromEntries(proposal.changes.map((c) => [c.field, c.proposed])));
+        changesSaved += proposal.changes.length;
+      } catch (error) {
+        cannotFix.push(error instanceof CandidateActionError ? `The AI's fix could not be saved: ${error.message}` : "The AI's fix could not be saved.");
+      }
+    }
+    if (cannotFix.length) leftOpen.push({ ...proposal, changes: [], cannotFix });
+    else fixedRows.push(proposal.rowNumber);
+  }
+
+  let flaggedCount: number | null = null;
+  if (fixedRows.length) {
+    const { data, error } = await client.rpc("candidate_resolve_row_issues", { p_sheet_id: args.sheetId, p_row_numbers: fixedRows, p_note: AUTO_FIX_NOTE });
+    if (error) rpcFail("mark the rows as fixed", error);
+    flaggedCount = Number(data);
+  }
+  if (proposed.logId) {
+    const { error } = await client
+      .from("candidate_fix_logs")
+      .update({ accepted_count: changesSaved, rejected_count: 0, applied_at: new Date().toISOString() })
+      .eq("id", proposed.logId)
+      .eq("organization_id", args.orgId);
+    if (error) console.warn("[candidates] ai-fix: could not update the log", error);
+  }
+  return { fixedRows, changesSaved, leftOpen, notFixable: proposed.notFixable, flaggedCount };
+}
+
+/** Batches of the sheet's open rows asked at the same time, and when to stop starting new ones. */
+const AUTO_FIX_PARALLEL = 3;
+const AUTO_FIX_DEADLINE_MS = 200_000;
+
+/**
+ * Owner 2026-12-16: run the AI fix over every open row of the sheet's latest upload, right after it is imported
+ * (the upload route calls this once the reply is sent). A batch the AI cannot answer is left for "Fix with AI";
+ * nothing here ever fails the upload. Returns how many rows were closed.
+ */
+export async function autoFixSheet(
+  client: SupabaseClient,
+  args: { orgId: string; userId: string; sheetId: string },
+  caller: JsonCaller = jobCaller("candidate_fix"),
+): Promise<number> {
+  const started = Date.now();
+  try {
+    const sheet = await getSheet(client, args.orgId, args.sheetId);
+    if (sheet.deleted_at || sheet.status !== "ready" || !sheet.flagged_count) return 0;
+    const { data, error } = await client
+      .from("candidate_sheet_rows")
+      .select("row_number, issues")
+      .eq("sheet_id", sheet.id)
+      .eq("upload_no", sheet.upload_count)
+      .eq("skipped", false)
+      .not("application_id", "is", null);
+    if (error) throw error;
+    const open = ((data ?? []) as { row_number: number; issues: string[] }[])
+      .filter((r) => r.issues.some((issue) => !isFixedNote(issue)))
+      .map((r) => r.row_number)
+      .sort((a, b) => a - b);
+    const batches: number[][] = [];
+    for (let i = 0; i < open.length; i += AI_FIX_BATCH) batches.push(open.slice(i, i + AI_FIX_BATCH));
+    const today = new Date().toISOString().slice(0, 10);
+    let closed = 0;
+    let next = 0;
+    const worker = async () => {
+      while (next < batches.length && Date.now() - started < AUTO_FIX_DEADLINE_MS) {
+        const rowNumbers = batches[next++];
+        try {
+          closed += (await autoFixRows(client, { ...args, rowNumbers, today }, caller)).fixedRows.length;
+        } catch (error) {
+          console.warn("[candidates] auto-fix: a batch was left for HR", error instanceof Error ? error.message : error);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: AUTO_FIX_PARALLEL }, worker));
+    return closed;
+  } catch (error) {
+    console.warn("[candidates] auto-fix: skipped", error instanceof Error ? error.message : error);
+    return 0;
+  }
 }
 
 /** What "View issues" writes on a row it deleted, shown under "Fixed automatically" with the other closed rows. */

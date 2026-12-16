@@ -74,6 +74,22 @@ function chunks<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+/**
+ * A database refusal that is about one person's details, not about the database itself: the identity guard (P4210),
+ * a raised check (P0001), a value it cannot store (class 22), a constraint (class 23) or a time-out (57014).
+ */
+export function personError(error: { code?: string | null }): boolean {
+  const code = error.code ?? "";
+  return code === "P4210" || code === "P0001" || code === "57014" || code.startsWith("22") || code.startsWith("23");
+}
+
+/** The issue written on the rows of a person the database refused. */
+export function rejectedNote(error: { code?: string | null; message?: string | null }): string {
+  if (error.code === "P4210" && error.message) return `Not saved: ${error.message} Check this person in Candidates, then upload the row again.`;
+  if (error.code === "57014") return "Not saved: matching this person to saved candidates took too long. Upload the row again later.";
+  return `Not saved: the database refused this person's details (${(error.message ?? "unknown reason").slice(0, 160)}). Correct the row and upload it again.`;
+}
+
 function fail(context: string, error: unknown): never {
   console.error(`[candidates] import: ${context}`, error);
   throw new Error(`Couldn't ${context}.`);
@@ -340,12 +356,20 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
     // Owner 2026-12-15: matching people to existing candidates is slow per person, and one call for a whole sheet ran
     // past the database's statement time limit (code 57014). Calls are small, and a call that still runs out of time
     // is retried in halves: a cancelled call saved nothing, so trying again never doubles anyone.
-    type Resolved = {inputId:string;candidateId?:string;reviewId?:string;matchedExisting?:boolean};
+    type Resolved = {inputId:string;candidateId?:string;reviewId?:string;matchedExisting?:boolean;rejected?:string};
+    // Owner 2026-12-16 ("why did this one fail?"): a person the database refuses (removed earlier, contact owned by
+    // another candidate, a value it cannot store, or still too slow alone) used to fail the whole sheet. The call is
+    // split until the refused person is alone; that person's rows get the reason as an issue and the rest is imported.
+    // Errors that are not about one person (connection, permissions) still fail the import.
     const resolve = async (part: Record<string, unknown>[]): Promise<Resolved[]> => {
       const result = await client.rpc('candidate_resolve_profiles', {p_org:orgId,p_profiles:part,p_actor:userId,p_source:'sheet',p_prefix:sheetId});
-      if (result.error?.code === '57014' && part.length > 1) {
-        const half = Math.ceil(part.length / 2);
-        return [...await resolve(part.slice(0, half)), ...await resolve(part.slice(half))];
+      if (result.error && personError(result.error)) {
+        if (part.length > 1) {
+          const half = Math.ceil(part.length / 2);
+          return [...await resolve(part.slice(0, half)), ...await resolve(part.slice(half))];
+        }
+        console.warn('[candidates] import: one person not saved', result.error);
+        return [{ inputId: String(part[0].id), rejected: rejectedNote(result.error) }];
       }
       if(result.error) fail('resolve candidate identities',result.error);
       return result.data as Resolved[];
@@ -353,17 +377,17 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
     // Owner 2026-12-15: a person whose details need HR's identity check goes to Duplicate review (the database has
     // already saved the incoming details there) and the rest of the sheet is imported; one unsure match never fails
     // the whole sheet. Their rows carry a note, so they show among the sheet's issues.
-    const heldGroups = new Set<number>();
+    const heldGroups = new Map<number, string>();
     for (const part of chunks(personRows, RESOLVE_BATCH)) {
       for(const resolved of await resolve(part)) {
-        if(resolved.reviewId){for(const [group,person] of people)if(person.id===resolved.inputId)heldGroups.add(group);continue;}
+        if(resolved.reviewId||resolved.rejected){for(const [group,person] of people)if(person.id===resolved.inputId)heldGroups.set(group,resolved.rejected??HELD_NOTE);continue;}
         if(!resolved.candidateId)throw new Error('Candidate identity was not saved');
         for(const person of people.values())if(person.id===resolved.inputId){person.id=resolved.candidateId;person.isNew=!resolved.matchedExisting;}
       }
     }
-    const heldRows = new Set<number>();
-    for (let i = valid.length - 1; i >= 0; i--) if (heldGroups.has(groups[i])) { heldRows.add(valid[i].rowNumber); valid.splice(i, 1); groups.splice(i, 1); }
-    for (const group of heldGroups) people.delete(group);
+    const heldRows = new Map<number, string>();
+    for (let i = valid.length - 1; i >= 0; i--) if (heldGroups.has(groups[i])) { heldRows.set(valid[i].rowNumber, heldGroups.get(groups[i])!); valid.splice(i, 1); groups.splice(i, 1); }
+    for (const group of heldGroups.keys()) people.delete(group);
     knownPeople = knownPeople.filter((p) => [...people.values()].includes(p));
 
     // 3. Records.
@@ -472,7 +496,7 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
         upload_no: uploadNo,
         row_number: row.rowNumber,
         raw: row.raw,
-        issues: [...row.issues, ...(rowIssues.get(row.rowNumber) ?? []), ...(heldRows.has(row.rowNumber) ? [HELD_NOTE] : [])],
+        issues: [...row.issues, ...(rowIssues.get(row.rowNumber) ?? []), ...(heldRows.has(row.rowNumber) ? [heldRows.get(row.rowNumber)!] : [])],
         skipped: row.clean === null,
         application_id: rowApplication.get(row.rowNumber) ?? null,
       })),
@@ -534,7 +558,8 @@ export async function importSheet(client: SupabaseClient, args: ImportArgs): Pro
       newCandidates: [...people.values()].filter((p) => p.isNew).length,
       matchedCandidates: matchedIds.length,
       alreadyKnownRows: valid.filter((row, i) => isKnown(people.get(groups[i])!)).length,
-      heldForReview: heldRows.size,
+      heldForReview: [...heldRows.values()].filter((note) => note === HELD_NOTE).length,
+      notSaved: [...heldRows.values()].filter((note) => note !== HELD_NOTE).length,
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Import failed";
