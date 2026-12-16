@@ -475,6 +475,8 @@ export interface ImportSummary {
   alreadyKnownRows: number;
   /** Rows of people sent to Duplicate review instead of being imported (owner 2026-12-15). */
   heldForReview?: number;
+  /** Rows of people the database refused (owner 2026-12-16): the rest of the sheet is imported; the reason is on the row. */
+  notSaved?: number;
 }
 
 /** 409 from POST /api/candidates/sheets when a live sheet with the same file name exists and no mode was sent. */
@@ -516,6 +518,9 @@ export const AI_FIX_FIELDS = [
   "noticePeriodDays",
   "currentInhand",
   "expectedInhand",
+  // Owner 2026-12-16: "15 LPA" typed in an in-hand column is annual CTC; the AI moves it here instead of guessing take-home.
+  "currentAnnualCtc",
+  "expectedAnnualCtc",
 ] as const;
 export type AiFixField = (typeof AI_FIX_FIELDS)[number];
 
@@ -533,6 +538,8 @@ export const AI_FIX_FIELD_LABELS: Record<AiFixField, string> = {
   noticePeriodDays: "Notice period",
   currentInhand: "Current in-hand",
   expectedInhand: "Expected in-hand",
+  currentAnnualCtc: "Current CTC (per year)",
+  expectedAnnualCtc: "Expected CTC (per year)",
 };
 
 /** One suggested change. Values use the record's units: months, days, rupees per month, YYYY-MM-DD, or text. */
@@ -555,6 +562,18 @@ export interface AiFixProposal {
 }
 
 /** POST /api/candidates/sheets/[id]/ai-fix */
+/** POST /api/candidates/sheets/[id]/ai-fix/auto: the AI's fixes are saved at once (owner 2026-12-16). */
+export interface AiFixAutoResponse {
+  /** Rows whose every issue was fixed and closed. */
+  fixedRows: number[];
+  /** Changes saved, across all rows. */
+  changesSaved: number;
+  /** Rows still open: what the AI could not fix (its safe changes on these rows are already saved). */
+  leftOpen: AiFixProposal[];
+  notFixable: number[];
+  flaggedCount: number | null;
+}
+
 export interface AiFixResponse {
   proposals: AiFixProposal[];
   /** The fix log id, sent back with the apply call so the log records what HR accepted. */

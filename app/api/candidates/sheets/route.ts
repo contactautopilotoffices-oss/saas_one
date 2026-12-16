@@ -1,6 +1,7 @@
 import { after, NextResponse } from "next/server";
 
 import { MAX_UPLOAD_BYTES, SUPPORTED_SHEET_EXTENSIONS, UPLOAD_RATE_LIMIT } from "@/backend/lib/candidates/config";
+import { autoFixSheet } from "@/backend/lib/candidates/ai-fix";
 import { findLiveSheetByName, importSheet } from "@/backend/lib/candidates/import";
 import { indexPending } from "@/backend/lib/candidates/indexing";
 import { loadRecruitmentConfig } from "@/backend/lib/candidates/requisitions";
@@ -116,9 +117,10 @@ export async function POST(request: Request) {
     }
     const saved=await auth.admin.from('candidate_import_reviews').update({status:'applied'}).eq('id',review.reviewId).eq('organization_id',auth.orgId);
     if(saved.error) console.error('[candidates] import review completion',saved.error);
-    after(() => indexPending(auth.admin, auth.orgId));
-
     const { sheetId, ...counts } = result;
+    after(() => indexPending(auth.admin, auth.orgId));
+    // Owner 2026-12-16: the AI fixes the flagged rows on its own once the reply is sent; what it cannot fix stays in View issues.
+    after(() => autoFixSheet(auth.admin, { orgId: auth.orgId, userId: auth.user.id, sheetId }));
     // Phase 2: stored resumes whose email or phone matches a new row are linked now, so the summary can say how many
     // of the sheet's candidates have one. Quick (database only); never fails the import.
     await linkUnmatched(auth.admin, auth.orgId);

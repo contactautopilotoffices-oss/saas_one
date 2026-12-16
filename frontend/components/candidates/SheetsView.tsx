@@ -78,6 +78,8 @@ function summaryTiles(s: ImportSummary): [string, number][] {
     if (s.candidatesWithResume !== null) tiles.push(['With resume', s.candidatesWithResume]);
     // Owner 2026-12-15: people whose match HR must confirm wait in Candidates → Duplicate review.
     if (s.heldForReview) tiles.push(['Sent to Duplicate review', s.heldForReview]);
+    // Owner 2026-12-16: rows of people the database refused; the reason is in View issues.
+    if (s.notSaved) tiles.push(['Not saved (see View issues)', s.notSaved]);
     return tiles;
 }
 

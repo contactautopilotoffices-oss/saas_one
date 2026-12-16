@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from 'react';
 import type {
-    AiFixApplyResponse, AiFixApproval, AiFixDiscardResponse, AiFixField, AiFixProposal, AiFixResponse, CandidateSheet,
+    AiFixApplyResponse, AiFixApproval, AiFixAutoResponse, AiFixDiscardResponse, AiFixField, AiFixProposal, CandidateSheet,
 } from '@/backend/lib/candidates/types';
 import { api, type ApiResult } from './api';
 
@@ -45,7 +45,7 @@ const DELETE_CHUNK = 200;
 const BUSY_WAIT_MS = 15_000;
 const BUSY_TRIES = 6;
 
-export const JOB_LABELS: Record<JobKind, string> = { ask: 'Asking AI', apply: 'Applying fixes', review: 'Marking reviewed', delete: 'Deleting rows' };
+export const JOB_LABELS: Record<JobKind, string> = { ask: 'Fixing with AI', apply: 'Applying fixes', review: 'Marking reviewed', delete: 'Deleting rows' };
 
 const EMPTY: SheetJobs = { byRow: {}, noAnswer: [], job: null, version: 0 };
 const sheets = new Map<string, SheetJobs>();
@@ -135,25 +135,32 @@ export function dismissSuggestions(key: string, rowNumbers: number[]) {
     patch(key, s => ({ ...s, byRow: without(s.byRow, rowNumbers) }));
 }
 
-/** Asks the AI about these rows, AI_BATCH at a time. The suggestions appear as each batch answers. */
+/**
+ * Owner 2026-12-16 ("i want ai to handle all this"): asks the AI about these rows, AI_BATCH at a time, and its checked
+ * fixes are saved at once. Fully fixed rows leave "Needs review"; rows with something the AI could not fix stay, with
+ * what it said, for HR.
+ */
 export async function askAi(t: JobTarget, rowNumbers: number[]): Promise<void> {
     if (!start(t, 'ask', rowNumbers)) return;
-    let got = 0;
+    let fixed = 0;
+    let left = 0;
     let error = '';
     for (let i = 0; i < rowNumbers.length && !stopping(t.key); i += AI_BATCH) {
         const batch = rowNumbers.slice(i, i + AI_BATCH);
-        const res = await patient<AiFixResponse>(t.key, () => api<AiFixResponse>(`/api/candidates/sheets/${encodeURIComponent(t.sheetId)}/ai-fix`, { json: { orgId: t.orgId, rowNumbers: batch } }));
+        const res = await patient<AiFixAutoResponse>(t.key, () => api<AiFixAutoResponse>(`/api/candidates/sheets/${encodeURIComponent(t.sheetId)}/ai-fix/auto`, { json: { orgId: t.orgId, rowNumbers: batch } }));
         if (!res.ok) { error = res.error; break; }
-        const { proposals, logId, notFixable } = res.data;
-        got += proposals.length;
+        const { fixedRows, leftOpen, notFixable, changesSaved } = res.data;
+        fixed += fixedRows.length;
+        left += leftOpen.length;
         const s = get(t.key);
-        const byRow = { ...s.byRow };
-        for (const p of proposals) byRow[p.rowNumber] = { proposal: p, logId, selected: p.changes.map(c => c.field) };
-        advance(t.key, batch.length, { byRow, noAnswer: [...new Set([...s.noAnswer, ...notFixable])] });
+        const byRow = without(s.byRow, fixedRows);
+        for (const p of leftOpen) byRow[p.rowNumber] = { proposal: p, logId: null, selected: [] };
+        advance(t.key, batch.length, { byRow, noAnswer: [...new Set([...s.noAnswer, ...notFixable])], version: s.version + (fixedRows.length || changesSaved ? 1 : 0) });
     }
     const stopped = stopping(t.key);
-    if (error) finish(t, { tone: 'error', message: got ? `${error} (suggestions for ${plural(got, 'row')} were kept)` : error, changed: false });
-    else finish(t, { tone: 'info', message: `${stopped ? 'Stopped. ' : ''}AI suggestions ready for ${plural(got, 'row')}. Review them, then apply.`, changed: false });
+    const what = `AI fixed ${plural(fixed, 'row')}${left ? `; ${plural(left, 'row')} still need you` : ''}.`;
+    if (error) finish(t, { tone: 'error', message: fixed ? `${what} ${error}` : error, changed: fixed > 0 });
+    else finish(t, { tone: fixed ? 'success' : 'info', message: `${stopped ? 'Stopped. ' : ''}${what}`, changed: fixed > 0 });
 }
 
 /**

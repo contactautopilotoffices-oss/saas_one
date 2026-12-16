@@ -9,8 +9,8 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import * as XLSX from "xlsx";
 
-import { AI_FIX_JSON_SCHEMA, applyFixes, convertValue, discardRows, fixRowPrompt, proposeFixes } from "../../backend/lib/candidates/ai-fix";
-import { findLiveSheetByName, importSheet } from "../../backend/lib/candidates/import";
+import { AI_FIX_JSON_SCHEMA, applyFixes, autoFixRows, autoFixSheet, convertValue, discardRows, fixRowPrompt, proposeFixes, statesAmount } from "../../backend/lib/candidates/ai-fix";
+import { findLiveSheetByName, importSheet, personError, rejectedNote } from "../../backend/lib/candidates/import";
 import type { JsonCaller, JsonRequest } from "../../backend/lib/candidates/models";
 import { parseSheet } from "../../backend/lib/candidates/parse-sheet";
 import { createRecord, deleteRecords, listRecords, matchingRecordIds, purgeRecords } from "../../backend/lib/candidates/records";
@@ -207,6 +207,68 @@ describe("permanent delete, clear all, bulk delete, AI fix", () => {
     await assert.rejects(proposeFixes(client, { orgId: ORG, userId: USER, sheetId: e.sheetId, rowNumbers: [2], today: "2026-11-03" }, failing), /could not answer/);
     const [log] = await q<{ error: string }>("select error from public.candidate_fix_logs where sheet_id = $1", [e.sheetId]);
     assert.match(log.error, /no model answered/);
+  });
+
+  // Owner 2026-12-16: "i want ai to handle all this. i dont want to manually keep clicking or marking".
+  it("saves the AI's fixes without approval and closes only the rows it fixed completely", async () => {
+    const f = await upload("Auto1.xlsx", [YES, SHIFTED]);
+    const caller: JsonCaller = async () => ({
+      model: "anthropic:claude-haiku-5-5",
+      text: JSON.stringify({
+        rows: [
+          { id: "r1", changes: [], cannot_fix: ["Relevant experience says 'yes'; ask the candidate"] },
+          {
+            id: "r2",
+            changes: [
+              { field: "relevantExpMonths", value: "48", reason: "\"4 Yrs\" sits under Current In Hand" },
+              { field: "currentInhand", value: "35000", reason: "\"35 k\" under Relevant Exp" },
+            ],
+            cannot_fix: [],
+          },
+        ],
+      }),
+    });
+    const res = await autoFixRows(client, { orgId: ORG, userId: USER, sheetId: f.sheetId, rowNumbers: [2, 3], today: "2026-12-16" }, caller);
+    assert.deepEqual(res.fixedRows, [3]);
+    assert.ok(res.changesSaved >= 1, "a value already saved for the same person is not counted twice");
+    assert.deepEqual(res.leftOpen.map((p) => p.rowNumber), [2]);
+    assert.equal(res.flaggedCount, 1);
+    const noor = (await listRecords(client, ORG, { q: "noor" })).records.find((r) => r.sheetId === f.sheetId)!;
+    assert.equal(noor.relevantExpMonths, 48);
+    assert.equal(noor.currentInhand, 35000);
+    const issues = await sheetIssues(client, ORG, f.sheetId);
+    assert.ok(issues.find((i) => i.rowNumber === 3)!.fixed.some((x) => /\(fixed automatically by AI\)$/.test(x)));
+    assert.equal(issues.find((i) => i.rowNumber === 2)!.issues.length > 0, true, "what the AI could not fix stays for HR");
+  });
+
+  it("runs over a whole sheet after upload and never throws when the AI is down", async () => {
+    const g = await upload("Auto2.xlsx", [YES, SHIFTED]);
+    const failing: JsonCaller = async () => { throw new Error("no model answered"); };
+    assert.equal(await autoFixSheet(client, { orgId: ORG, userId: USER, sheetId: g.sheetId }, failing), 0);
+    const fixAll: JsonCaller = async (req) => ({
+      model: "m",
+      text: JSON.stringify({ rows: [...req.user.matchAll(/^(r\d+)$/gm)].map(([, id]) => ({ id, changes: [], cannot_fix: [] })) }),
+    });
+    assert.equal(await autoFixSheet(client, { orgId: ORG, userId: USER, sheetId: g.sheetId }, fixAll), 2);
+    const [sheet] = (await listSheets(client, ORG, false)).sheets.filter((s) => s.id === g.sheetId);
+    assert.equal(sheet.flaggedCount, 0);
+  });
+
+  it("takes an in-hand amount only when the salary cell states it", () => {
+    assert.equal(statesAmount("11 LPA (77k inhand)", 77000), true);
+    assert.equal(statesAmount("11 LPA (77k inhand)", 91667), false);
+    assert.equal(statesAmount("15 LPA", 125000), false);
+    assert.equal(statesAmount("82,000 in hand", 82000), true);
+  });
+
+  // Owner 2026-12-16 ("why did this one fail?"): one refused person no longer fails the whole sheet.
+  it("treats a refusal about one person's details as that person's problem, not the sheet's", () => {
+    assert.equal(personError({ code: "P4210" }), true);
+    assert.equal(personError({ code: "57014" }), true);
+    assert.equal(personError({ code: "22007" }), true);
+    assert.equal(personError({ code: "08006" }), false, "a lost connection still fails the import");
+    assert.equal(personError({ code: "42501" }), false);
+    assert.match(rejectedNote({ code: "P4210", message: "This candidate was removed and cannot be recreated from an old source." }), /^Not saved: This candidate was removed/);
   });
 
   // Owner 2026-11-12: "mass discard means deleting those rows which the AI could not fix".
