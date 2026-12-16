@@ -5,8 +5,8 @@ import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 export const VIEW_ALL_BOOKINGS_ROLES = ['property_admin', 'ops_super_admin', 'org_super_admin'];
 
 /**
- * True when the user is master_admin (or holds one of orgRoles on users.role /
- * organization_memberships of propertyId's org, or one of propRoles on property_memberships).
+ * True when the user is master_admin (users.is_master_admin), or holds one of orgRoles on
+ * organization_memberships of propertyId's org, or one of propRoles on property_memberships.
  */
 export async function hasPropertyOrOrgRole(
     userId: string,
@@ -14,14 +14,13 @@ export async function hasPropertyOrOrgRole(
     propRoles: readonly string[],
     orgRoles: readonly string[],
 ): Promise<boolean> {
+    // users has no role column: roles live in organization_memberships / property_memberships.
     const { data: profile } = await supabaseAdmin
         .from('users')
-        .select('is_master_admin, role')
+        .select('is_master_admin')
         .eq('id', userId)
         .maybeSingle();
     if (profile?.is_master_admin) return true;
-    const globalRole = String(profile?.role || '').toLowerCase();
-    if (globalRole && orgRoles.includes(globalRole)) return true;
 
     if (!propertyId) return false;
 
@@ -66,13 +65,11 @@ export async function hasAnyOrgOrPropRole(
     orgRoles: readonly string[],
 ): Promise<boolean> {
     const [profileRes, orgRes, propRes] = await Promise.all([
-        supabaseAdmin.from('users').select('is_master_admin, role').eq('id', userId).maybeSingle(),
+        supabaseAdmin.from('users').select('is_master_admin').eq('id', userId).maybeSingle(),
         supabaseAdmin.from('organization_memberships').select('role').eq('user_id', userId).or('is_active.is.null,is_active.eq.true'),
         supabaseAdmin.from('property_memberships').select('role').eq('user_id', userId).or('is_active.is.null,is_active.eq.true'),
     ]);
     if (profileRes.data?.is_master_admin) return true;
-    const globalRole = String(profileRes.data?.role || '').toLowerCase();
-    if (globalRole && orgRoles.includes(globalRole)) return true;
     if ((orgRes.data || []).some(m => orgRoles.includes(String(m.role || '').toLowerCase()))) return true;
     return (propRes.data || []).some(m => propRoles.includes(String(m.role || '').toLowerCase()));
 }
