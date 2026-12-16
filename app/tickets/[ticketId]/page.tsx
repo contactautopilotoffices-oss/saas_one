@@ -673,19 +673,15 @@ export default function TicketDetailPage() {
 
   const determineUserRole = async (uid: string, propertyId: string, assignedTo?: string | null) => {
     try {
-      // 1. Check if master_admin in users table
+      // 1. Check if master_admin in users table. users has no role column: roles live in
+      // organization_memberships / property_memberships, checked below.
       const { data: userProfile } = await supabase
         .from("users")
-        .select("is_master_admin, role")
+        .select("is_master_admin")
         .eq("id", uid)
         .maybeSingle();
 
-      if (
-        userProfile?.is_master_admin ||
-        userProfile?.role === "master_admin" ||
-        userProfile?.role === "org_super_admin" ||
-        userProfile?.role === "ops_super_admin"
-      ) {
+      if (userProfile?.is_master_admin) {
         setUserRole("admin");
         setIsOrgAdminUser(true);
         return;
