@@ -64,6 +64,7 @@ export interface PettyCashRequest {
     version: number;
     assigned_allocator_id?: string | null;
     allocated_amount?: number | null;
+    allocated_at?: string | null;
     assigned_allocator?: { id: string; full_name?: string; email?: string } | null;
     organization_id: string;
     property_id: string;

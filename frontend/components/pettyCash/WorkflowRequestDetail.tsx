@@ -7,7 +7,7 @@ import ProofUpload from './ProofUpload';
 import ExpenseForm from './ExpenseForm';
 import ExpenseTable from './ExpenseTable';
 import ReassignmentFields from './ReassignmentFields';
-import { pcFetch, pcJson, pettyCashDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
+import { pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
 import {
     Clock,
     CreditCard,
@@ -179,12 +179,24 @@ export default function WorkflowRequestDetail({
     const status = r?.status || 'draft';
     const isSpecialStatus = ['rejected', 'sent_back', 'cancelled'].includes(status);
 
+    // Date + amount for a stage, e.g. "05 Nov 2026 · ₹15,000"; "Pending" until it happens.
+    const stageMeta = (at?: string | null, amount?: number | null) => {
+        const parts = [at ? pettyCashStampDate(at) : '', amount ? inr(amount) : ''].filter(Boolean);
+        return parts.length ? parts.join(' · ') : 'Pending';
+    };
+    // Disbursed: the payment date accounts entered, plus the day they marked it paid when that differs.
+    const paidOn = r?.payment_date ? pettyCashDate(r.payment_date) : r?.paid_at ? pettyCashStampDate(r.paid_at) : '';
+    const markedOn = r?.paid_at ? pettyCashStampDate(r.paid_at) : '';
+    const disbursedMeta = paidOn
+        ? [`Paid ${paidOn}`, markedOn && markedOn !== paidOn ? `marked ${markedOn}` : '', r?.paid_mode || ''].filter(Boolean).join(' · ')
+        : 'Pending';
+
     const stages = [
         {
             id: 'requested',
             title: '1. Submitted',
             actorName: r?.requester?.full_name || 'Requester',
-            meta: pettyCashDate(r?.created_at),
+            meta: r?.created_at ? `Requested ${pettyCashStampDate(r.created_at)}` : 'Pending',
             isDone: status !== 'draft',
             isActive: status === 'draft',
             isFailed: status === 'cancelled',
@@ -194,7 +206,7 @@ export default function WorkflowRequestDetail({
             id: 'allocated',
             title: '2. Allocated',
             actorName: r?.assigned_allocator?.full_name || 'Allocator',
-            meta: r?.allocated_amount ? inr(r.allocated_amount) : 'Pending',
+            meta: stageMeta(r?.allocated_at, r?.allocated_amount),
             isDone: ['pending_approval', 'approved', 'paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'submitted',
             isFailed: status === 'rejected' || (status === 'sent_back' && !r?.allocated_amount),
@@ -204,7 +216,7 @@ export default function WorkflowRequestDetail({
             id: 'approved',
             title: '3. Approved',
             actorName: r?.assigned_approver?.full_name || 'Approver',
-            meta: r?.approved_amount ? inr(r.approved_amount) : 'Pending',
+            meta: stageMeta(r?.approved_at, r?.approved_amount),
             isDone: ['approved', 'paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'pending_approval',
             isFailed: status === 'rejected',
@@ -214,7 +226,7 @@ export default function WorkflowRequestDetail({
             id: 'disbursed',
             title: '4. Disbursed',
             actorName: 'Treasury / Finance',
-            meta: r?.payment_date ? pettyCashDate(r.payment_date) : r?.paid_mode || 'Pending',
+            meta: disbursedMeta,
             isDone: ['paid', 'settlement_submitted', 'closed'].includes(status),
             isActive: status === 'approved',
             isFailed: false,
@@ -288,7 +300,7 @@ export default function WorkflowRequestDetail({
                             <span>{r?.property?.name || 'Assigned Property'}{r?.property?.code ? ` (${r.property.code})` : ''}</span>
                             <span>·</span>
                             <span>Requested by <strong className="font-semibold text-text-primary">{r?.requester?.full_name || r?.requester?.email || 'Requester'}</strong></span>
-                            {r?.created_at && <><span>·</span><span>{pettyCashDate(r.created_at)}</span></>}
+                            {r?.created_at && <><span>·</span><span>{pettyCashStampDate(r.created_at)}</span></>}
                         </p>
                     </div>
                     {r && (
@@ -811,7 +823,6 @@ export default function WorkflowRequestDetail({
                                 correction={correction}
                                 existingExpenses={detail.expenses}
                                 proofThreshold={context.properties.find(p => p.id === r?.property_id)?.petty_cash_proof_threshold ?? 500}
-                                requestDate={r?.created_at ? new Date(r.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }) : undefined}
                                 onSaved={() => { void changed(); }}
                             />
                         </div>
