@@ -34,6 +34,11 @@ import {
  *                          Today's counts and the last-activity line both come
  *                          out of this one pass.
  *
+ * Since 16 Dec 2026 step 2 is normally done by oem_agent_pulse_rollup
+ * (migration 20261216000002): the database counts the window and returns one row
+ * per (agent, module), with only each latest run's outcome text. The paged read
+ * above stays as the fallback when that function is not installed.
+ *
  * No per-agent query, no N+1, no view. A 30-second private cache header is set
  * so a dashboard mounting six cards pays for one round trip.
  *
@@ -112,6 +117,18 @@ interface PulseAgent {
     runs_window: number;
     failures_today: number;
     coins_balance: number;
+}
+
+/** One row of oem_agent_pulse_rollup: a (agent, module) group already counted in the database. */
+interface PulseRollupRow {
+    agent_key: string;
+    module: string | null;
+    runs_window: number | string;
+    runs_today: number | string;
+    failures_today: number | string;
+    last_run_at: string | null;
+    last_status: string | null;
+    last_outcome: string | null;
 }
 
 function notProvisioned(module: string | null) {
@@ -217,12 +234,28 @@ export async function GET(request: NextRequest) {
             if (moduleFilter) q = q.eq('module', moduleFilter);
             return q;
         };
-        const runsCountQ = runsQuery('id', true);
+        // ---- Preferred: oem_agent_pulse_rollup (20261216000002) does the counting in the database and returns one row
+        // per (agent, module) instead of the whole window. Any error from it — the usual one being that the function has
+        // not been installed yet — falls through to the paged read below, so this route works before and after the
+        // migration. The rollup error is never passed to isNotProvisionedError: a missing function also says "schema
+        // cache", and must not be reported as the agent runtime being absent.
+        const [registryRes, rollupRes] = await Promise.all([
+            registryQ,
+            supabase.rpc('oem_agent_pulse_rollup', {
+                p_org: orgId,
+                p_since: windowStart,
+                p_until: windowEnd,
+                p_today: todayStart,
+                p_module: moduleFilter || null,
+            }),
+        ]);
+        const rollup = rollupRes.error ? null : ((rollupRes.data ?? []) as PulseRollupRow[]);
 
-        const [registryRes, runsCountRes] = await Promise.all([registryQ, runsCountQ]);
-
-        let runsRes: { data: Record<string, unknown>[] | null; error: typeof runsCountRes.error } = { data: [], error: runsCountRes.error };
-        if (!runsCountRes.error) {
+        // ---- Fallback: the paged read of the whole window (only when the rollup is unavailable).
+        let runsRes: { data: Record<string, unknown>[] | null; error: { code?: string; message?: string } | null } = { data: [], error: null };
+        const runsCountRes = rollup ? null : await runsQuery('id', true);
+        if (runsCountRes) runsRes = { data: [], error: runsCountRes.error };
+        if (runsCountRes && !runsCountRes.error) {
             const rowCount = Math.min(runsCountRes.count ?? 0, RUN_ROW_CEILING);
             const pages = await Promise.all(
                 Array.from({ length: Math.ceil(rowCount / RUN_PAGE_SIZE) }, (_, i) =>
@@ -310,6 +343,21 @@ export async function GET(request: NextRequest) {
             };
             buckets.set(id, b);
             return b;
+        }
+
+        // Rollup rows are already counted per (agent, raw module). Two rows can land in one bucket — runs with no module
+        // fall back to the agent's declared module — so counts add up and the newer latest run wins.
+        for (const g of rollup ?? []) {
+            const slug = g.module || declaredModule.get(g.agent_key) || UNASSIGNED;
+            const b = ensureBucket(slug, g.agent_key);
+            b.runs_window += Number(g.runs_window) || 0;
+            b.runs_today += Number(g.runs_today) || 0;
+            b.failures_today += Number(g.failures_today) || 0;
+            if (g.last_run_at && (b.last_run_at === null || g.last_run_at > b.last_run_at)) {
+                b.last_run_at = g.last_run_at;
+                b.last_status = g.last_status ?? null;
+                b.last_outcome = g.last_outcome || null;
+            }
         }
 
         for (const r of runs) {
@@ -404,8 +452,10 @@ export async function GET(request: NextRequest) {
             provisioned: true,
             as_of: new Date().toISOString(),
             window: { since: windowStart, days: WINDOW_DAYS, today_start_ist: todayStart },
-            runs_sampled: runs.length,
-            runs_truncated: runs.length >= RUN_ROW_CEILING,
+            // With the rollup every run in the window is counted, so nothing is sampled away or truncated.
+            runs_sampled: rollup ? rollup.reduce((n, g) => n + (Number(g.runs_window) || 0), 0) : runs.length,
+            runs_truncated: rollup ? false : runs.length >= RUN_ROW_CEILING,
+            runs_source: rollup ? 'rollup' : 'paged',
 
             module: moduleFilter,
             agents: moduleFilter ? (scoped?.agents ?? []) : allAgents,
