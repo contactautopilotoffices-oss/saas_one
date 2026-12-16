@@ -95,6 +95,21 @@ it('stores linked resumes, verifies their identity before attachment, enriches s
   await processSourceResumes(client,org,1,{storage,download:async()=>({name:'linked.pdf',bytes:Buffer.from('%PDF linked resume fixture')})});
   const job=(await db.query<{state:string;error:string}>('select state,error from candidate_source_resumes where candidate_id=$1',[wrong.record.candidateId])).rows[0];assert.equal(job.state,'failed');assert.match(job.error,/another profile/);
 });
+it('keeps the stored profile search text in step with every added, changed and removed value',async()=>{
+  // Owner 2026-12-16: lookup_text reads candidate_profile_text instead of re-joining every value on each search.
+  const {record}=await createRecord(client,org,user,{fullName:'Cache Candidate',email:'cache@example.test'});
+  const text=async()=>(await db.query<{lookup_text:string}>('select lookup_text from candidate_filter_records where id=$1',[record.id])).rows[0].lookup_text;
+  const add=(field:string,value:string)=>db.query("insert into candidate_profile_values(organization_id,candidate_id,field,value,source,source_ref,value_hash,state) values($1,$2,$3,to_jsonb($4::text),'sheet','t',md5($4),'accepted')",[org,record.candidateId,field,value]);
+  await add('skill','Chiller maintenance');await add('skill','BMS operation');
+  assert.ok((await text()).includes('Chiller maintenance'));assert.ok((await text()).includes('BMS operation'));
+  await db.query("update candidate_profile_values set value=to_jsonb('HVAC audits'::text) where candidate_id=$1 and value=to_jsonb('BMS operation'::text)",[record.candidateId]);
+  assert.ok((await text()).includes('HVAC audits'));assert.ok(!(await text()).includes('BMS operation'));
+  await db.query('delete from candidate_profile_values where candidate_id=$1',[record.candidateId]);
+  assert.ok(!(await text()).includes('Chiller maintenance'));
+  assert.equal((await db.query('select 1 from candidate_profile_text where candidate_id=$1',[record.candidateId])).rows.length,0);
+  const stale=await db.query<{n:number}>(`select count(*)::int n from candidate_profile_text t full join (select organization_id,candidate_id,string_agg(value::text,' ' order by id) body from candidate_profile_values group by 1,2) v using(organization_id,candidate_id) where t.body is distinct from v.body`);
+  assert.equal(stale.rows[0].n,0);
+});
 it('safely reruns enrichment migration and keeps source values private',async()=>{
   await db.exec('create role service_role');await db.exec(readFileSync('supabase/migrations/20261129000016_candidate_enrichment.sql','utf8'));
   await db.exec('set role authenticated');try{await assert.rejects(db.query('select * from candidate_profile_values'),/permission denied/);await assert.rejects(db.query('select * from candidate_source_resumes'),/permission denied/);}finally{await db.exec('reset role');}
