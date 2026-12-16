@@ -170,9 +170,13 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
   await db.exec("alter table candidate_resume_files add column if not exists extraction_confirmed_at timestamptz");
   if(options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000008_recruitment_reporting_integrations.sql','utf8').replace(/^grant .* to service_role;$/gm,''));
   if(options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000009_recruitment_final_phase_one.sql','utf8'));
-  if(options.identity!==false && options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) await db.exec(readFileSync('supabase/migrations/20261129000012_candidate_identity.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''));
+  if(options.identity!==false && options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false) {
+    await db.exec(readFileSync('supabase/migrations/20261129000012_candidate_identity.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''));
+    // Owner 2026-12-16: the faster identity lookup (same results) replaces the one above.
+    await db.exec(readFileSync('supabase/migrations/20261216000003_identity_lookup_and_mail_ingest.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''));
+  }
   await db.exec("alter table candidate_resume_files add column if not exists mail_review_required boolean not null default false, add column if not exists source_candidate_id uuid references candidates(id)");
-  if(options.identity!==false && options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false)await db.exec(readFileSync('supabase/migrations/20261129000016_candidate_enrichment.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''));
+  if(options.identity!==false && options.resumeFields!==false && options.hiringFlow!==false && options.requisitionFollowups!==false)await db.exec(readFileSync('supabase/migrations/20261129000016_candidate_enrichment.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,'')).then(()=>db.exec(readFileSync('supabase/migrations/20261216000005_candidate_profile_text_cache.sql','utf8').replace(/grant\b[^;]*\bto service_role;/gi,''))); // Owner 2026-12-16: stored profile text for search
   if (options.identity !== false && options.resumeFields !== false && options.hiringFlow !== false && options.requisitionFollowups !== false) {
     await db.exec(readFileSync("supabase/migrations/20261201000001_recruitment_application_responses.sql", "utf8").replace(/grant\b[^;]*\bto service_role;/gi, ""));
     await db.exec(readFileSync("supabase/migrations/20261201000006_recruitment_application_resumes.sql", "utf8").replace(/grant\b[^;]*\bto service_role;/gi, ""));
