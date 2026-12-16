@@ -681,6 +681,101 @@ stated" to it, and role fit was judged from a job title alone.
   there the ranker still sees the record fields only; "Rank with AI" on the filter panel gets everything.
 - **Laws knowingly violated** `[BAA p.118]`: as for Candidate Search (L6 / L5, L14, L2).
 
+## Agent Spec change — rank against a JD, the office as a preference (2026-12-16)
+
+Owner: "the current AI ranking module is rigged… if i give u the JD and 100 candidates, you will rank it perfectly. but
+in my system it will fail to match you", then "use the legal executive position and run the tests yourself", then "Yes,
+fix those first". The test: HR's real ranking of the 74 candidates sourced for Legal Executive (HO), 2026-12-16, against
+a hand ranking of the 74 full resumes made before the system's output was read. The ranking was reproduced with the
+same prompt and model (Sonnet 5.5) and matched production's own order (Spearman 0.97 and 0.96 in the two groups).
+- **Finding 1**: HR ranked with no JD loaded, so the ranker's whole brief was "Candidates, resume sourced for: Legal
+  Executive (HO).", which every record in the list matches. 4 of the hand top 10 were in its top 10; Spearman 0.68.
+  The same ranker given the position's JD: 6 of 10, all 10 hand-shortlisted in its top 20, Spearman 0.84.
+- **Finding 2**: the JD reader put the office ("Lower Parel") in `must.locations`, a filter on where the *candidate*
+  lives, so the position's own filters returned 0 candidates.
+- **Change 1 (workflow, no prompt change)** `[BAA p.104]`: "Rank with AI" with no JD in the search opens "Rank against
+  which job?" (`RankJdDialog.tsx`): the open positions, the likeliest one picked from the search's role words
+  (`likelyPosition`, nothing picked on a tie), "Rank against this position" or "Rank without a JD". The chosen
+  position's JD becomes the ranking query and its preferences are added under HR's own; HR's filters are not touched.
+- **Change 2 (parse prompt, step 5)** `[BAA pp.105, 114]`: in a JD, the place of work goes in `prefer.locations` with its
+  city ("Lower Parel" = ["Lower Parel", "Mumbai"]); a must only when the JD says the candidate must already be based
+  there. The single-shot JD example now shows the office under prefer. A preferred location never filters; it is the
+  10 % location score in `deterministicScores`. Still numbered steps with the no-skip clause.
+- **Context** `[BAA p.112]`: unchanged for both calls; no name, email or phone.
+- **Cost of a false positive** `[BAA p.112]`: unchanged (HR reviews every result). Both changes cut false negatives:
+  good resumes that were hidden or ranked low.
+- **Evaluation** `[BAA pp.118–119]`: the Legal Executive set above is the first labelled set (74 candidates, a
+  10-person shortlist). It is one role, labelled by Claude, not by HR, so it is a regression check, not the §8 rubric.
+- **Not changed**: positions already saved keep the filters they were saved with (the Legal Executive position still
+  requires Lower Parel until HR edits it); a JD that names two cities is still offered to HR as a conflict whose options
+  set a filter.
+- **Laws knowingly violated** `[BAA p.118]`: as for Candidate Search (L6 / L5, L14, L2).
+
+## Agent Spec change — ranking against a JD: checklist, full resume, final comparison (2026-12-16)
+
+Owner, on the remaining misses of the Legal Executive test: "yes go ahead do till 6, also for 6th instead of giving 45
+first, do all the rankings and only then show all the results."
+- **Workflow or agent?** still a fixed workflow `[BAA p.104]`, now with three model steps when a JD is given, each with
+  its own fallback: (1) the JD read into a checklist of at most 8 requirements, must or preferred, plus the experience
+  range and the kind of work it counts (`extractChecklist`, once per ranking, on group 1; the page sends it back with
+  every other group so all groups are scored on the same list); (2) each group of 15 checked requirement by requirement
+  (`CHECK_SYSTEM`); (3) the best 20 compared with each other (`compareFinalists`). Without a JD the old role / domain /
+  experience prompt is unchanged. No checklist (model down) → the group falls back to that old prompt; no comparison →
+  the first-pass order stays and the page says so.
+- **Context** `[BAA p.112]`: each record now carries its whole resume text, up to 3,500 characters (2,500 in the final
+  comparison), with emails and phone numbers masked as the resume reader masks them and the name taken out
+  (`scrubResume`); the JD up to 8,000 characters. Still no name, email or phone (asserted in `jd-ranking.test.ts`).
+  Groups went from 45 to 15 records (`RANK_POOL`) so the longer lines and per-requirement checks fit one call.
+- **The model judges evidence; code computes the score** (L15 hybrid `[BAA p.121]`): per requirement yes / partly / no
+  with a quote of at most 15 words, and the years of relevant work. Code turns that into "JD requirements" (musts count
+  three times, partly half) and "Experience" against the JD's range from relevant years only (a past career in another
+  field no longer counts; over the maximum loses 15 points a year, never under 40), then the 65 / 25 / 10 / 10 / 5
+  weights with location, notice and salary. The card's reasons are the evidence quotes; "missing" is the requirements
+  not shown, musts first.
+- **Location** (code): an area of the wanted city counts in full ("Kandivali West" for Mumbai), another city of the same
+  metro area at 75 ("Dombivli, Thane"; `places.ts`, whole words, so Kharghar is not Khar). Unlisted places count only
+  when they name the wanted place.
+- **Starred keywords are soft when ranking against a JD** (`relaxStarred`): the starred chips are joined into one, so
+  anyone with any of them is ranked and the checklist scores what they lack. The list on screen is unchanged; the page
+  says how many more were ranked, and asks again before ranking more than 500.
+- **The page shows nothing until the end**: every group, then the comparison, then one list. The button counts the
+  progress; Stop shows what was ranked so far without the comparison.
+- **Prompt** `[BAA pp.105, 114]`: all three new prompts have numbered steps, the no-skip clause and one worked example.
+- **Model** `[BAA p.112]`: all three steps run on the existing job `candidate_rank` (same chain, same keys); its hint in
+  `aiCatalog.ts` says so. No new job, so no migration. L10's per-task split is knowingly not taken: the Tech team
+  changes the whole ranking's model at once.
+- **Agent efficiency** `[BAA p.119]`: per 15 records about 15-20k input tokens and 3-5k output, plus one checklist call
+  and one comparison call per ranking. A list of 74 is 5 groups instead of 2, run 4 at a time. Not measured live yet;
+  the confirmation's estimate assumes 60 s a group.
+- **Evaluation** `[BAA pp.118–119]`: unit tests in `jd-ranking.test.ts`; the Legal Executive set re-run offline with
+  the same prompts (results in the PR / conversation). Still one role, labelled by Claude, not HR.
+- **Laws knowingly violated** `[BAA p.118]`: as for Candidate Search (L6 / L5, L14, L2), and L10 as above.
+- **Final comparison switched off** (owner, same day, "Switch it off"): re-run offline on the Legal Executive set, the
+  first pass put 8 of the hand top 10 in its top 10 (Spearman 0.81); the comparison of the best 20 made it 7 (0.80),
+  pulling three weaker candidates up and the hand #2 down to #20, and averaging both orders did not help. The page's
+  `FINAL_COMPARE` is 0, so it shows the first-pass order; `compareFinalists` and the route's `compare` request stay for
+  a later try (a richer prompt, or a grader from another family).
+
+## Search results in pages of 50 (2026-12-16)
+
+Owner: "instead of continuous scrolling, i want it divided in pages(pagination) 50 on each then move to next page. also when Ai
+ranks it, i want all the candidates to be ranked not just ones displayed." The list no longer loads more on scroll or
+with "Show more": Previous, page numbers (first, last and the ones around the page on screen) and Next sit under it,
+the bar says "Showing 51–100 of N", and a new page replaces the list and scrolls back to its top. The plain list asks
+the server for one page at a time; Rank with AI still ranks everyone that matches, and its result (all in the browser)
+is cut into the same pages, starting at page 1, with "Ranked all N by AI". Ticks survive a page change; "Select all on
+this page" ticks only the page on screen. Covered by `tests/candidates/search-rank-all.browser.test.mjs`.
+
+## The exact reason on a ranked card (2026-12-16)
+
+Owner: "for the ranked candidate, i want the exact reason why it was ranked so ... displayed at same place it displays
+today, i dont want any additional things added." Against a JD, the card's "Why it fits" line is now written in code
+from the numbers that made the score (`scoreLine`: each criterion, its weight, and what it was scored on, e.g. "5 of 7
+must-haves met, 1 partly"), not the AI's sentence, and it wraps instead of being cut to one line. "Why it fits" lists
+every requirement met or partly met with its resume quote, and "Check" every one not shown, musts first, each marked
+Must, Partly or Preferred (no cap of 3). The score bars and the rest of the card are unchanged; a ranking without a JD
+keeps the AI's reasons and sentence.
+
 ## Known limits
 
 - **The filter panel's keywords and Exclude see only sheet data** (name, contact details, company, designation, location,

@@ -8,6 +8,7 @@ import { sourceFromResumeName } from '../../backend/lib/candidates/resume-source
 import { resumeReferrers } from '../../backend/lib/candidates/resume-referrals';
 import { countSearchMatches, filterOptions, filterRecords, topOptions } from '../../backend/lib/candidates/filter-search';
 import { rankFiltered } from '../../backend/lib/candidates/search';
+import { RANK_POOL } from '../../backend/lib/candidates/config';
 import type { JsonCaller } from '../../backend/lib/candidates/models';
 import { EMPTY_FILTERS } from '../../backend/lib/candidates/filters';
 import { listResumeFiles, parseResumeQuery, prepareResumeUploads, resumeManifest, resumeWorkbook, updateResumeMetadata, type ResumeStorage } from '../../backend/lib/candidates/resumes';
@@ -64,7 +65,7 @@ it('finds 700 previously tagged candidates and follows later links and tag edits
         assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, roles:['Legacy role'] }), 700);
         assert.equal(await countSearchMatches(client, ORG, { ...EMPTY_FILTERS, resumeSourcedRole:'building manager' }), 1);
 
-        // Owner 2026-12-15: "Rank with AI" ranks all 699, one group of 45 at a time, each person exactly once.
+        // Owner 2026-12-15: "Rank with AI" ranks all 699, one group of RANK_POOL at a time (15 from 2026-12-16), each person exactly once.
         const caller: JsonCaller = async (req) => ({ model: 'scripted', text: JSON.stringify({ ranking: [...req.user.matchAll(/^(c\d+) \|/gm)]
             .map(([, id]) => ({ id, role: 80, experience: 60, domain: 50, reasons: [], missing: [], summary: 'Fits' })) }) });
         const ranked = new Set<string>();
@@ -76,10 +77,10 @@ it('finds 700 previously tagged candidates and follows later links and tag edits
             assert.ok(res.results.every(r => r.matchPercent !== null));
             for (const r of res.results) ranked.add(r.record.id);
             groups = group;
-            if (group * res.topN >= res.matchingCount) { assert.equal(res.comparedCount, 699 - 15 * 45); break; }
-            assert.equal(res.comparedCount, 45);
+            if (group * res.topN >= res.matchingCount) { assert.equal(res.comparedCount, 699 - (group - 1) * RANK_POOL); break; }
+            assert.equal(res.comparedCount, RANK_POOL);
         }
-        assert.equal(groups, 16);
+        assert.equal(groups, Math.ceil(699 / RANK_POOL));
         assert.equal(ranked.size, 699);
     } finally {
         await db.close();

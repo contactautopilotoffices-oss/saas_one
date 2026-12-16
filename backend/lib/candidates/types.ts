@@ -604,7 +604,26 @@ export interface PurgeResponse {
   people: number;
 }
 
-export type CriterionKey = "role" | "experience" | "domain" | "location" | "notice" | "salary";
+export type CriterionKey = "role" | "experience" | "domain" | "location" | "notice" | "salary" | "requirements";
+
+/** One thing a job needs, read from its JD (owner 2026-12-16: the ranker checks each one against the resume). */
+export interface JobRequirement {
+  /** r1, r2, ... in the order the JD reader listed them. */
+  id: string;
+  text: string;
+  /** Required by the JD (counts three times a preferred one). */
+  must: boolean;
+}
+
+/** A JD as the ranker checks it: read once per ranking and sent with every group, so all groups use the same list. */
+export interface JobChecklist {
+  requirements: JobRequirement[];
+  /** The experience range the JD asks for, in years (null when it does not say). */
+  minYears: number | null;
+  maxYears: number | null;
+  /** The kind of work that experience must be in ("legal work"). */
+  experienceIn: string;
+}
 
 export interface CriterionScore {
   key: CriterionKey;
@@ -646,6 +665,8 @@ export interface SearchResponse {
   /** Plain-language notes, e.g. "AI ranking was busy, showing search order." */
   notices: string[];
   searchId: string | null;
+  /** "Rank with AI" against a JD: the checklist this group was scored on; the page sends it with the other groups. */
+  checklist?: JobChecklist | null;
 }
 
 export type MatchChannel = "whatsapp" | "email" | "both";

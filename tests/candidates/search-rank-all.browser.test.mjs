@@ -1,4 +1,5 @@
-// Owner 2026-12-15: Search loads more as HR scrolls, and "Rank with AI" ranks everyone in groups of 45.
+// Owner 2026-12-15: "Rank with AI" ranks everyone in groups. Owner 2026-12-16: groups of 15, and the list is in pages of
+// 50 (Previous / page numbers / Next) instead of loading more on scroll; the ranked list is paged the same way.
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:http';
@@ -7,7 +8,7 @@ import {test} from 'node:test';
 import {build} from 'esbuild';
 import {chromium} from 'playwright';
 
-test('Search loads more while scrolling and ranks every candidate in groups',async()=>{
+test('Search shows pages of 50 and ranks every candidate in groups',async()=>{
  const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';import SearchView from './frontend/components/candidates/SearchView';import{UiProvider}from './frontend/components/candidates/ui';createRoot(document.getElementById('root')).render(<UiProvider value={{notify(){},reportError(){}}}><SearchView orgId="org" dataVersion={0} onDataChanged={()=>{}}/></UiProvider>);`,resolveDir:process.cwd(),loader:'tsx'},bundle:true,write:false,format:'iife',tsconfig:resolve('tsconfig.json'),define:{'process.env':'{}'}});
  const server=createServer((_req,res)=>{res.setHeader('Content-Type','text/html');res.end(`<div id="root"></div><script>${bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script')}</script>`);});
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
@@ -31,36 +32,49 @@ test('Search loads more while scrolling and ranks every candidate in groups',asy
    if(url.pathname.endsWith('/rank')){
     const {group}=route.request().postDataJSON();groups.push(group);
     open++;most=Math.max(most,open);await new Promise(r=>setTimeout(r,150));open--;
-    if(group===2&&!failedOnce){failedOnce=true;return route.fulfill({json:{aiRanked:false,results:[],matchingCount:TOTAL,comparedCount:0,topN:45,notices:[],searchId:null,understood:{summary:'',chips:[]}}});}
-    const ids=Array.from({length:Math.max(0,Math.min(45,TOTAL-(group-1)*45))},(_,i)=>(group-1)*45+i);
+    if(group===2&&!failedOnce){failedOnce=true;return route.fulfill({json:{aiRanked:false,results:[],matchingCount:TOTAL,comparedCount:0,topN:15,notices:[],searchId:null,understood:{summary:'',chips:[]}}});}
+    const ids=Array.from({length:Math.max(0,Math.min(15,TOTAL-(group-1)*15))},(_,i)=>(group-1)*15+i);
     const results=ids.map(n=>({rank:1,record:person(n),matchPercent:score(n),criteria:[],reasons:[],missing:[],summary:''})).sort((a,b)=>b.matchPercent-a.matchPercent);
-    return route.fulfill({json:{aiRanked:true,results,matchingCount:TOTAL,comparedCount:ids.length,topN:45,notices:[],searchId:null,understood:{summary:'',chips:[]}}});
+    return route.fulfill({json:{aiRanked:true,results,matchingCount:TOTAL,comparedCount:ids.length,topN:15,notices:[],searchId:null,understood:{summary:'',chips:[]}}});
    }
    return route.fulfill({json:url.pathname.endsWith('/filter-fields')?{applied:true,counts:{}}:{searches:[],positions:[],options:[],sheets:[]}});
   });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   const cards=page.locator('ol > li');
   await page.getByText('Applicant 49',{exact:true}).waitFor();
-  assert.equal(await cards.count(),50,'the first load is 50');
-  for(const n of [99,129]){
-   await page.mouse.wheel(0,100000);
-   await page.getByText('Applicant '+n,{exact:true}).waitFor();
-  }
-  assert.equal(await cards.count(),TOTAL);
-  assert.deepEqual(pages,[1,2,3],'each page loaded once, by scrolling');
+  assert.equal(await cards.count(),50,'the first page is 50');
+  await page.getByText('Showing 1–50 of 130').waitFor();
+  await page.mouse.wheel(0,100000);await page.waitForTimeout(300);
+  assert.deepEqual(pages,[1],'scrolling loads nothing more');
+  await page.getByRole('button',{name:'Next'}).click();
+  await page.getByText('Applicant 99',{exact:true}).waitFor();
+  assert.equal(await page.getByText('Applicant 0',{exact:true}).count(),0,'a new page replaces the list');
+  await page.getByText('Showing 51–100 of 130').waitFor();
+  await page.getByRole('button',{name:'Page 3'}).click();
+  await page.getByText('Applicant 129',{exact:true}).waitFor();
+  assert.equal(await cards.count(),30);
+  assert.equal(await page.getByRole('button',{name:'Next'}).isDisabled(),true);
+  assert.deepEqual(pages,[1,2,3],'each page loaded once');
   assert.equal(await page.getByRole('button',{name:/^Show more/}).count(),0);
 
   await page.getByRole('button',{name:'Rank with AI'}).click();
+  await page.getByRole('button',{name:'Rank without a JD'}).click();
   await page.getByRole('button',{name:'Ranked',exact:true}).waitFor();
-  assert.deepEqual([...groups].sort(),[1,2,2,3],'every group asked for, the one the AI missed once more');
-  assert.ok(most<=3,`${most} at once`);
-  await page.getByText(`Showing ${TOTAL} of ${TOTAL}`).waitFor();
+  const want=Array.from({length:Math.ceil(TOTAL/15)},(_,i)=>i+1);
+  assert.deepEqual([...groups].sort((a,b)=>a-b),[...want.slice(0,2),2,...want.slice(2)],'every group asked for, the one the AI missed once more');
+  assert.ok(most<=4,`${most} at once`);
+  await page.getByText(`Ranked all ${TOTAL} by AI`).waitFor();
+  await page.getByText(`Showing 1–50 of ${TOTAL}`).waitFor();
   const best=[...Array(TOTAL).keys()].sort((a,b)=>score(b)-score(a)||a-b);
-  assert.equal(await cards.count(),50,'ranked cards are drawn 50 at a time');
-  const firstText=await cards.first().innerText();
-  assert.match(firstText,new RegExp(`Applicant ${best[0]}\\b`),'best match first');
-  await page.mouse.wheel(0,100000);
-  await page.getByText('Applicant '+best[99],{exact:true}).waitFor();
+  assert.equal(await cards.count(),50,'the ranked list starts on page 1, 50 to a page');
+  assert.match(await cards.first().innerText(),new RegExp(`Applicant ${best[0]}\\b`),'best match first');
+  await page.getByRole('button',{name:'Page 2'}).click();
+  await page.getByText(`Showing 51–100 of ${TOTAL}`).waitFor();
+  assert.match(await cards.first().innerText(),new RegExp(`Applicant ${best[50]}\\b`),'page 2 goes on from page 1');
+  await page.getByRole('button',{name:'Page 3'}).click();
+  await page.getByText('Applicant '+best[TOTAL-1],{exact:true}).waitFor();
+  assert.equal(await cards.count(),30);
+  assert.deepEqual(pages,[1,2,3],'paging the ranked list asks the server for nothing');
   assert.equal(await page.getByRole('button',{name:'Stop'}).count(),0);
   assert.deepEqual(errors,[]);
  }finally{await browser?.close();await new Promise(done=>server.close(done));}
