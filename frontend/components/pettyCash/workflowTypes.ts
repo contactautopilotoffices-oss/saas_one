@@ -28,3 +28,10 @@ export function pettyCashDate(value?: string | null): string {
     const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
     return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(date);
 }
+
+/** A timestamp (e.g. created_at, approved_at) shown as its India date. pettyCashDate cuts the UTC date, which is a day early before 05:30 IST. */
+export function pettyCashStampDate(value?: string | null): string {
+    if (!value) return '—';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }).format(date);
+}

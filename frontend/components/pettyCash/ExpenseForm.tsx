@@ -14,7 +14,6 @@ export default function ExpenseForm({
     correction,
     existingExpenses,
     proofThreshold = 500,
-    requestDate,
     onSaved
 }: {
     context: Context;
@@ -23,8 +22,6 @@ export default function ExpenseForm({
     correction?: Expense;
     existingExpenses?: Expense[];
     proofThreshold?: number;
-    /** Request date (YYYY-MM-DD, India time). Bills dated before it are not accepted. */
-    requestDate?: string;
     onSaved: () => void;
 }) {
     const [proofs, setProofs] = useState<Upload[]>([]);
@@ -52,7 +49,6 @@ export default function ExpenseForm({
     const isNoBillActive = !correction && !requiresProof && noBillMode;
     const needsNoBillReason = !correction && !requiresProof && (noBillMode || proofs.length === 0);
     const missingNoBillReason = needsNoBillReason && noBillReason.trim().length < 10;
-    const billBeforeRequest = !correction && !!requestDate && !!expenseDate && expenseDate < requestDate;
 
     const spendCents = Math.round(Number(amount) * 100);
     const validAmount =
@@ -188,7 +184,6 @@ export default function ExpenseForm({
                                 name="expense_date"
                                 type="date"
                                 value={expenseDate}
-                                min={requestDate}
                                 max={pettyCashToday()}
                                 onChange={e => setExpenseDate(e.target.value)}
                                 required
@@ -542,12 +537,6 @@ export default function ExpenseForm({
                 </>
             )}
 
-            {billBeforeRequest && (
-                <p role="alert" className="text-amber-700 dark:text-amber-400 text-xs font-semibold flex items-center gap-1.5">
-                    <AlertCircle size={14} /> Bill date cannot be before the request date ({requestDate}).
-                </p>
-            )}
-
             {similarWarning && (
                 <p role="status" className="p-3 rounded-xl border bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/50 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2">
                     <AlertCircle size={14} className="shrink-0 mt-0.5" /> <span>Possible duplicate: {similarWarning} Accounts will see this note.</span>
@@ -585,7 +574,6 @@ export default function ExpenseForm({
                     (!correction && !validAmount) ||
                     missingProof ||
                     missingNoBillReason ||
-                    billBeforeRequest ||
                     description.trim().length < 3 ||
                     isBlockedDuplicate
                 }
