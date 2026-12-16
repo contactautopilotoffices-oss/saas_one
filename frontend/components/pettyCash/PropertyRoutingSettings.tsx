@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Building2, CheckCircle2, Loader2, Save, ShieldCheck, UserRound } from 'lucide-react';
 import { Button } from '@/frontend/components/ui/button';
 import SearchableSelect from './SearchableSelect';
-import { pcFetch, pcJson, type Context } from './workflowTypes';
+import { pcCached, pcFetch, pcJson, pcLoad, type Context } from './workflowTypes';
 interface Candidate { id: string; full_name: string; email: string; roles?: string[]; property_association?: string }
 interface Assignment { property_id: string; kind: string; user_id: string; is_primary: boolean; property?: { name: string; petty_cash_proof_threshold?: number } }
 export default function PropertyRoutingSettings({ context, onSaved }: { context: Context; onSaved: () => void }) {
@@ -14,22 +14,29 @@ export default function PropertyRoutingSettings({ context, onSaved }: { context:
     const [error, setError] = useState(''); const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true); const [retry, setRetry] = useState(0);
     useEffect(() => {
-        let active = true; setLoading(true); setUsers([]); setAllocator(''); setApprover(''); setMessage(''); setError('');
+        let active = true; setUsers([]); setAllocator(''); setApprover(''); setMessage(''); setError('');
         if (!property) { setLoading(false); return; }
         const initialThreshold = context.configuration_properties.find(p => p.id === property)?.petty_cash_proof_threshold;
         if (initialThreshold !== undefined) setProofThreshold(String(initialThreshold));
-        Promise.all([
-            pcFetch<{ users: Candidate[] }>(`/api/petty-cash/candidates?org_id=${context.organization_id}&property_id=${property}`),
-            pcFetch<{ assignments: Assignment[] }>(`/api/petty-cash/assignments?org_id=${context.organization_id}`),
-        ]).then(([candidates, config]) => {
-            if (!active) return;
+        // Kept for the visit, so re-opening this tab shows the routing at once (cleared after a save or Refresh).
+        const candidatesUrl = `/api/petty-cash/candidates?org_id=${context.organization_id}&property_id=${property}`;
+        const assignmentsUrl = `/api/petty-cash/assignments?org_id=${context.organization_id}`;
+        const show = (candidates: { users: Candidate[] }, config: { assignments: Assignment[] }) => {
             setUsers(candidates.users);
             const rows = config.assignments.filter(row => row.property_id === property && row.is_primary);
             setAllocator(rows.find(row => row.kind === 'allocator')?.user_id || '');
             setApprover(rows.find(row => row.kind === 'approver')?.user_id || '');
             const threshold = rows[0]?.property?.petty_cash_proof_threshold;
             if (threshold !== undefined) setProofThreshold(String(threshold));
-        }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load routing'); })
+        };
+        const cachedCandidates = pcCached<{ users: Candidate[] }>(candidatesUrl);
+        const cachedAssignments = pcCached<{ assignments: Assignment[] }>(assignmentsUrl);
+        if (cachedCandidates && cachedAssignments) { show(cachedCandidates, cachedAssignments); setLoading(false); return; }
+        setLoading(true);
+        Promise.all([
+            pcLoad<{ users: Candidate[] }>(candidatesUrl),
+            pcLoad<{ assignments: Assignment[] }>(assignmentsUrl),
+        ]).then(([candidates, config]) => { if (active) show(candidates, config); }).catch(reason => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load routing'); })
             .finally(() => { if (active) setLoading(false); });
         return () => { active = false; };
     }, [property, context.organization_id, context.configuration_properties, retry]);
