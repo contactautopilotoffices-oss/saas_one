@@ -263,6 +263,12 @@ export default function DashboardSidebar({
                 href: `/${orgId}/recruitment?view=${director ? 'director' : 'exit-management'}`, beta: director, active: !!pathname?.endsWith('/recruitment') });
         } else if (!isHrRole && userRole !== 'client' && userRole !== 'resident') {
             add({ id: 'recruitment', label: 'Recruitment', group: 'people', icon: UserSearch, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> });
+            // Every other staff login (IT, Finance, managers, HODs, employees) reaches its own exit steps here (owner
+            // 2026-12-16). HR and the roles above already have Exit Management inside Recruitment. The page lists only
+            // the cases where this person has a step, and an employee can submit a resignation from it.
+            if (orgId) {
+                add({ id: 'exit-management', label: 'Exit Management', group: 'people', icon: DoorOpen, href: `/${orgId}/exit-management`, active: !!pathname?.endsWith('/exit-management') });
+            }
         }
 
         // HR and CRM teams book meeting rooms here, without credits
