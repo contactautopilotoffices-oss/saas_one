@@ -217,6 +217,25 @@ const resolveContextualFlag = (overrideVal: any, ruleVal: any, fallbackIfUnset: 
     return fallbackIfUnset;
 };
 
+// Every WhatsApp event re-read the same organisation settings row (about 9,300 reads a day, mostly from cron jobs that
+// resolve recipients many times per run). A successful read is reused for 30 seconds within one server instance, so a
+// settings change reaches WhatsApp routing within 30 s. Callers that pass strictReads always read fresh.
+const SETTINGS_TTL_MS = 30_000;
+const fetchRecipientSettings = (organizationId: string) => supabaseAdmin
+    .from('organization_settings')
+    .select('notification_matrix, whatsapp_service_config, hrms_disabled_notifications')
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+type RecipientSettings = Awaited<ReturnType<typeof fetchRecipientSettings>>['data'];
+const recipientSettingsCache = new Map<string, { at: number; data: RecipientSettings }>();
+async function readRecipientSettings(organizationId: string, strict: boolean) {
+    const cached = recipientSettingsCache.get(organizationId);
+    if (!strict && cached && Date.now() - cached.at < SETTINGS_TTL_MS) return { data: cached.data, error: null };
+    const result = await fetchRecipientSettings(organizationId);
+    if (!result.error) recipientSettingsCache.set(organizationId, { at: Date.now(), data: result.data });
+    return result;
+}
+
 export const WhatsAppRecipientResolver = {
     /**
      * Resolves target WhatsApp recipients (users with phone numbers) for a feature event
@@ -229,12 +248,8 @@ export const WhatsAppRecipientResolver = {
             return { enabled: false, users: [], config: DEFAULT_WHATSAPP_SERVICE_CONFIG[featureKey] || {} };
         }
 
-        // 1. Fetch organization settings
-        const { data: orgData, error: settingsError } = await supabaseAdmin
-            .from('organization_settings')
-            .select('notification_matrix, whatsapp_service_config, hrms_disabled_notifications')
-            .eq('organization_id', organizationId)
-            .maybeSingle();
+        // 1. Fetch organization settings (reused for 30 s per organisation; see readRecipientSettings)
+        const { data: orgData, error: settingsError } = await readRecipientSettings(organizationId, Boolean(options.strictReads));
 
         if (settingsError && options.strictReads) throw settingsError;
         const matrix = orgData?.notification_matrix || {};

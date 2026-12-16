@@ -191,6 +191,15 @@ export async function GET(request: NextRequest) {
         await grouping.ok({ detail: { valid_templates: validTemplates.length, shift_groups: groupedTemplates.size } });
 
         const dispatch = await step('Nudging each shift slot that is due', 'notify');
+        // One read for every group's property name, instead of one per group every minute (about 32,000 reads a day).
+        const groupPropertyIds = Array.from(new Set(
+            Array.from(groupedTemplates.values()).map(g => g[0]?.property_id).filter((id): id is string => Boolean(id))
+        ));
+        const propertyNames = new Map<string, string>();
+        if (groupPropertyIds.length) {
+            const { data: propRows } = await supabaseAdmin.from('properties').select('id, name').in('id', groupPropertyIds);
+            for (const p of propRows || []) if (p.name) propertyNames.set(p.id, p.name);
+        }
         for (const [groupKey, group] of groupedTemplates.entries()) {
             if (group.length === 0) continue;
 
@@ -218,9 +227,7 @@ export async function GET(request: NextRequest) {
             const preStartMins = startMins - configuredLeadMins;
             const isOvernight = endMins <= startMins;
 
-            // Fetch property name
-            const { data: propData } = await supabaseAdmin.from('properties').select('name').eq('id', propId).maybeSingle();
-            const propertyName = propData?.name || 'Site Facility';
+            const propertyName = propertyNames.get(propId) || 'Site Facility';
 
             // Format consolidated checklist title
             const count = group.length;
