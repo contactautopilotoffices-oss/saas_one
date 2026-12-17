@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ExitRehireStatus } from './ExitRehireStatus';
-import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, Paperclip, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Search, Send, Unlink } from 'lucide-react';
+import { Ban, Briefcase, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, ExternalLink, FileText, Handshake, History, LayoutGrid, Mail, MapPin, MoreHorizontal, PencilLine, Phone, PhoneCall, RefreshCw, ScanText, Send, Unlink, Upload } from 'lucide-react';
 import { markKeywords } from '@/backend/lib/candidates/snippet';
 import {
     BLACKLIST_REASON_LABELS, BLACKLIST_REASONS, MATCH_REASON_LABELS, RECORD_STATUSES, STATUS_LABELS, TEXT_STATUS_LABELS,
@@ -30,6 +30,7 @@ import BulkOutreachDialog from './BulkOutreachDialog';
 import { CandidateApplications, CandidateOverviewDetails, CandidateScorecards } from './CandidateOverview';
 import CandidateApproval from './CandidateApproval';
 import ResumeDocument, { hasProfile } from './ResumeDocument';
+import { RESUME_ACCEPT, updateCandidateResume } from './resume-upload';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, CopyButton, Drawer, EmptyState, INPUT, LABEL, OVERLAY, Spinner, Tag, useUi, WELL } from './ui';
 
 type Files = { candidateId: string; files: ResumeFile[]; referralName?: string | null; error: string };
@@ -121,8 +122,9 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     // it: a form never stays open behind the user's back, and the next one opens with its defaults.
     const [panel, setPanel] = useState<Panel>(null);
     const [sendApplication, setSendApplication] = useState<{ positionId?: string } | null>(null);
-    const [picking, setPicking] = useState(false);
-    const closeForms = () => { setPanel(null); setPicking(false); };
+    // Owner 2026-12-17: "Update resume" from the "…" menu asks the Resume tab to open the file picker (a new number each time).
+    const [uploadAsk, setUploadAsk] = useState(0);
+    const closeForms = () => { setPanel(null); };
     const goTo = (next: Tab) => { closeForms(); setTab(next); };
     const tabRequest = showTab?.nonce ?? null;
     const [seenTabRequest, setSeenTabRequest] = useState<number | null>(null);
@@ -174,7 +176,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const [busy, setBusy] = useState(false);
     const openStatus = () => {
         if (statusOpen) { setPanel(null); return; }
-        setNextStatus(r.status); setStatusRemark(''); setPicking(false); setPanel('status');
+        setNextStatus(r.status); setStatusRemark(''); setPanel('status');
     };
     const saveStatus = async () => {
         if (busy) return;
@@ -192,7 +194,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
 
     // Add to position: the open positions, picked inline.
     const positionsOpen = panel === 'positions';
-    const togglePositions = () => { setPicking(false); setPanel(positionsOpen ? null : 'positions'); };
+    const togglePositions = () => { setPanel(positionsOpen ? null : 'positions'); };
     const [positions, setPositions] = useState<Position[] | null>(null);
     useEffect(() => {
         if (!positionsOpen || positions) return;
@@ -278,7 +280,7 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
     const [blRemark, setBlRemark] = useState('');
     const toggleBlacklist = () => {
         if (blacklistOpen) { setPanel(null); return; }
-        setReason('did_not_join'); setBlRemark(''); setPicking(false); setPanel('blacklist');
+        setReason('did_not_join'); setBlRemark(''); setPanel('blacklist');
     };
     const applyBlacklist = async (method: 'POST' | 'DELETE', json: Record<string, unknown>) => {
         setBusy(true);
@@ -352,9 +354,9 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                             <>
                                 <button type="button" onClick={() => { close(); setCalculator(true); }} className={MENU_ITEM}>CTC calculator</button>
                                 <button type="button" onClick={() => { close(); addRemark(); }} className={MENU_ITEM}>Add remark</button>
-                                <button type="button" onClick={() => { close(); goTo('resume'); setPicking(true); }} className={MENU_ITEM}>Attach a resume</button>
+                                <button type="button" onClick={() => { close(); goTo('resume'); setUploadAsk(n => n + 1); }} className={MENU_ITEM}>Update resume</button>
                                 {canSendApplication && <button type="button" onClick={() => { close(); openJobApplication(); }} className={MENU_ITEM}>Send job application</button>}
-                                {!r.blacklisted && <button type="button" onClick={() => { close(); setPicking(false); setPanel(panel === 'assessment' ? null : 'assessment'); }} aria-expanded={panel === 'assessment'} className={MENU_ITEM}>Send assessment</button>}
+                                {!r.blacklisted && <button type="button" onClick={() => { close(); setPanel(panel === 'assessment' ? null : 'assessment'); }} aria-expanded={panel === 'assessment'} className={MENU_ITEM}>Send assessment</button>}
                                 {r.blacklist !== undefined && !r.blacklisted && (
                                     <button type="button" onClick={() => { close(); toggleBlacklist(); }} aria-expanded={blacklistOpen} className={`${MENU_ITEM} text-error hover:bg-error/[.08]`}>Blacklist…</button>
                                 )}
@@ -495,10 +497,11 @@ export default function CandidateDetails({ record, open, onClose, onEdit, orgId,
                 {tab === 'resume' && (
                     <>
                         <ResumeSection
-                            orgId={orgId} candidateId={r.candidateId} fullName={r.fullName}
+                            orgId={orgId} candidateId={r.candidateId}
                             files={files} ready={filesReady} error={mine?.error ?? ''} viewingId={viewing?.id ?? null} onView={setViewId}
                             onChanged={() => { setNonce(n => n + 1); setHistoryNonce(n => n + 1); onChanged?.(); }}
-                            picking={picking} onPicking={p => { if (p) setPanel(null); setPicking(p); }}
+                            onUploaded={id => { setViewId(id); setNonce(n => n + 1); setHistoryNonce(n => n + 1); setRefreshNonce(n => n + 1); onChanged?.(); }}
+                            uploadAsk={uploadAsk}
                         />
                         <ResumeReader orgId={orgId} record={r} file={viewing} ready={filesReady} keywords={keywords} />
                         {open && <SourceProfile orgId={orgId} id={r.id} section="resume" />}
@@ -684,56 +687,59 @@ function ResumeReader({ orgId, record, file, ready, keywords }: { orgId: string;
             {!ready ? <p className="flex items-center gap-x-2 text-sm text-text-tertiary"><Spinner className="h-3.5 w-3.5" />Loading the resume</p>
                 : file && !current ? <p className="flex items-center gap-x-2 text-sm text-text-tertiary"><Spinner className="h-3.5 w-3.5" />Reading the resume</p>
                 : current?.error ? <p role="alert" className="text-sm text-error">{current.error}</p>
-                : !file && !profile ? <EmptyState icon={FileText} title="No resume on file">A resume with {record.fullName}&rsquo;s email or phone is linked by itself once it is uploaded, or attach one above.</EmptyState>
+                : !file && !profile ? <EmptyState icon={FileText} title="No resume on file">A resume with {record.fullName}&rsquo;s email or phone is linked by itself once it is uploaded, or use Update resume below.</EmptyState>
                 : file && !body && !profile ? <EmptyState icon={FileText} title="This file's text could not be read">{file.textError ?? TEXT_STATUS_LABELS[file.textStatus]}. Use Open original to see the file itself.</EmptyState>
                 : <ResumeDocument record={record} text={body} keywords={words} />}
         </section>
     );
 }
 
-type LinkFilter = '' | 'linked' | 'unlinked';
+/** "5 Dec 2026, 4:32 PM": when a file was uploaded, so the newest CV is easy to tell apart. */
+const uploadedAt = (iso: string) => new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 
 /**
- * The candidate's resume files (owner 2026-11-10, phase 2): matched by email / phone in the background, or attached by
- * HR here. Open shows a PDF in the browser's viewer and a .docx as a page; Detach marks a wrong match so it is never
- * matched again by itself. Whether the picker is open is the panel's state (`picking`), so the header's "Attach a
- * resume" opens it and leaving the tab closes it.
+ * The candidate's resume files (owner 2026-11-10, phase 2): matched by email / phone in the background, or uploaded by
+ * HR here. Owner 2026-12-17: "Update resume" (which replaced "Attach a resume") opens the file picker; the file chosen
+ * becomes the newest resume, shown first and marked Current, older ones stay below as history, and once it is read the
+ * profile is refreshed from it. Open shows a PDF in the browser's viewer and a .docx as a page; Detach marks a wrong
+ * match so it is never matched again by itself. The header's "…" → Update resume asks for the picker with `uploadAsk`.
  */
-function ResumeSection({ orgId, candidateId, fullName, files, ready, error, viewingId, onView, onChanged, picking, onPicking }: {
-    orgId: string; candidateId: string; fullName: string; files: ResumeFile[]; ready: boolean; error: string;
-    viewingId: string | null; onView: (id: string) => void; onChanged: () => void; picking: boolean; onPicking: (open: boolean) => void;
+function ResumeSection({ orgId, candidateId, files, ready, error, viewingId, onView, onChanged, onUploaded, uploadAsk }: {
+    orgId: string; candidateId: string; files: ResumeFile[]; ready: boolean; error: string;
+    viewingId: string | null; onView: (id: string) => void; onChanged: () => void; onUploaded: (fileId: string) => void; uploadAsk: number;
 }) {
     const { notify, reportError } = useUi();
-    const setPicking = onPicking;
-    const [q, setQ] = useState(fullName);
-    const [qDebounced, setQDebounced] = useState(fullName);
-    useEffect(() => { const t = setTimeout(() => setQDebounced(q.trim()), 300); return () => clearTimeout(t); }, [q]);
-    const link: LinkFilter = 'unlinked';
-    const [searchNonce, setSearchNonce] = useState(0);
-    const optionsKey = JSON.stringify([orgId, qDebounced, searchNonce]);
-    const [options, setOptions] = useState<{ key: string; files: ResumeFile[] } | null>(null);
+    const picker = useRef<HTMLInputElement | null>(null);
+    const [upload, setUpload] = useState<{ name: string; sent: number; size: number } | null>(null);
+    const seenAsk = useRef(uploadAsk);
     useEffect(() => {
-        if (!picking) return;
-        const ctrl = new AbortController();
-        void api<ResumeFilesResponse>(`/api/candidates/resumes${qs({ orgId, link, q: qDebounced, pageSize: 8 })}`, { signal: ctrl.signal }).then(res => {
-            if (ctrl.signal.aborted) return;
-            if (!res.ok && res.noAccess) reportError(res);
-            setOptions({ key: optionsKey, files: res.ok ? res.data.files : [] });
-        });
-        return () => ctrl.abort();
-    }, [picking, optionsKey, orgId, qDebounced, reportError]);
+        if (uploadAsk === seenAsk.current) return;
+        seenAsk.current = uploadAsk;
+        if (!upload) picker.current?.click();
+    }, [uploadAsk, upload]);
+
+    const send = async (file: File) => {
+        setUpload({ name: file.name, sent: 0, size: file.size });
+        const res = await updateCandidateResume(orgId, candidateId, file, sent => setUpload(u => (u ? { ...u, sent } : u)));
+        setUpload(null);
+        if (!res.ok) {
+            if (res.failure?.noAccess) reportError(res.failure);
+            else notify(res.error, 'error');
+            return;
+        }
+        notify(res.reused ? `${file.name} was already stored: it is now this person's current resume` : `${file.name} uploaded. The profile updates from it once it is read.`, 'success');
+        onUploaded(res.fileId);
+    };
 
     const [busy, setBusy] = useState<string | null>(null);
     const [confirmDetach, setConfirmDetach] = useState<string | null>(null);
-    const change = async (file: ResumeFile, target: string | null) => {
+    const detach = async (file: ResumeFile) => {
         setBusy(file.id);
-        const res = await api<{ ok: true }>(`/api/candidates/resumes/${encodeURIComponent(file.id)}`, { method: 'PATCH', json: { orgId, candidateId: target } });
+        const res = await api<{ ok: true }>(`/api/candidates/resumes/${encodeURIComponent(file.id)}`, { method: 'PATCH', json: { orgId, candidateId: null } });
         setBusy(null);
         if (!res.ok) { reportError(res); return; }
-        notify(target ? `${file.fileName} attached` : `${file.fileName} detached`, 'success');
+        notify(`${file.fileName} detached`, 'success');
         setConfirmDetach(null);
-        setPicking(false);
-        setSearchNonce(n => n + 1);
         onChanged();
     };
 
@@ -741,30 +747,41 @@ function ResumeSection({ orgId, candidateId, fullName, files, ready, error, view
         <section aria-labelledby="cand-resumes-heading">
             <div className="flex items-center justify-between gap-x-2 gap-y-2">
                 <h3 id="cand-resumes-heading" className={LABEL}>Resume files</h3>
-                <button type="button" onClick={() => setPicking(!picking)} className={`${BTN_GHOST} -mr-2.5`}>
-                    <Paperclip className="h-4 w-4" />{picking ? 'Cancel' : 'Attach a resume'}
+                <input ref={picker} type="file" accept={RESUME_ACCEPT} className="sr-only" tabIndex={-1} aria-hidden
+                    onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void send(file); }} />
+                <button type="button" onClick={() => picker.current?.click()} disabled={!!upload} className={`${BTN_GHOST} -mr-2.5`}>
+                    {upload ? <Spinner className="h-4 w-4" /> : <Upload className="h-4 w-4" />}{upload ? 'Uploading…' : 'Update resume'}
                 </button>
             </div>
+            {upload && (
+                <p role="status" className="mt-1 truncate text-xs text-text-secondary">
+                    Uploading {upload.name}{upload.size ? ` · ${Math.round((upload.sent / upload.size) * 100)}%` : ''}
+                </p>
+            )}
             {!ready ? (
                 <p className="mt-1 text-sm text-text-tertiary"><Spinner className="mr-1.5 inline h-3.5 w-3.5" />Loading</p>
             ) : error ? (
                 <p className="mt-1 text-sm text-error">{error}</p>
             ) : files.length === 0 ? (
                 <p className="mt-1 text-sm text-text-tertiary">
-                    No resume on file. A resume with this person&rsquo;s email or phone is linked by itself once it is uploaded; or attach one here.
+                    No resume on file. A resume with this person&rsquo;s email or phone is linked by itself once it is uploaded; or use Update resume to add one.
                 </p>
             ) : (
                 <ul className="mt-1.5 space-y-1.5">
-                    {files.map(file => (
+                    {files.map((file, index) => (
                         <li key={file.id} className={`${WELL} flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 ${files.length > 1 && file.id === viewingId ? 'ring-1 ring-inset ring-primary' : ''}`}>
                             <FileText className="h-4 w-4 shrink-0 text-text-tertiary" aria-hidden />
                             <span className="min-w-0 flex-1">
-                                <button type="button" onClick={() => (files.length > 1 ? onView(file.id) : openUrl(orgId, file, true))} className="block max-w-full truncate text-left text-sm font-semibold text-text-primary hover:underline" title={files.length > 1 ? `Read ${file.fileName}` : `Open ${file.fileName}`}>
-                                    {file.fileName}
-                                </button>
+                                <span className="flex min-w-0 items-center gap-x-2">
+                                    <button type="button" onClick={() => (files.length > 1 ? onView(file.id) : openUrl(orgId, file, true))} className="block min-w-0 truncate text-left text-sm font-semibold text-text-primary hover:underline" title={files.length > 1 ? `Read ${file.fileName}` : `Open ${file.fileName}`}>
+                                        {file.fileName}
+                                    </button>
+                                    {files.length > 1 && index === 0 && <Tag tone="success">Current</Tag>}
+                                </span>
                                 <span className="block text-xs text-text-tertiary">
-                                    {file.matchReason ? `Matched by ${MATCH_REASON_LABELS[file.matchReason].toLowerCase()}` : TEXT_STATUS_LABELS[file.textStatus]}
-                                    {file.downloadedAt && <> · downloaded {formatDate(file.downloadedAt)}</>}
+                                    Uploaded {uploadedAt(file.createdAt)}
+                                    {file.matchReason && <> · {file.matchReason === 'manual' ? 'added by HR' : `matched by ${MATCH_REASON_LABELS[file.matchReason].toLowerCase()}`}</>}
+                                    {file.textStatus !== 'ready' && <> · {TEXT_STATUS_LABELS[file.textStatus]}</>}
                                 </span>
                             </span>
                             <span className="flex items-center gap-0.5">
@@ -772,7 +789,7 @@ function ResumeSection({ orgId, candidateId, fullName, files, ready, error, view
                                 <button type="button" onClick={() => openUrl(orgId, file, false)} className={`${BTN_GHOST} h-8 px-2`} aria-label={`Download ${file.fileName}`} title="Download"><Download className="h-4 w-4" /></button>
                                 {confirmDetach === file.id ? (
                                     <>
-                                        <button type="button" onClick={() => void change(file, null)} disabled={busy === file.id} className={`${BTN_GHOST} h-8 px-2 text-error`}>
+                                        <button type="button" onClick={() => void detach(file)} disabled={busy === file.id} className={`${BTN_GHOST} h-8 px-2 text-error`}>
                                             {busy === file.id ? <Spinner /> : 'Detach'}
                                         </button>
                                         <button type="button" onClick={() => setConfirmDetach(null)} className={`${BTN_GHOST} h-8 px-2`}>Keep</button>
@@ -784,34 +801,6 @@ function ResumeSection({ orgId, candidateId, fullName, files, ready, error, view
                         </li>
                     ))}
                 </ul>
-            )}
-            {picking && (
-                <div className={`${WELL} mt-2 space-y-2 px-3 py-3`}>
-                    <label className="relative block">
-                        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-tertiary" aria-hidden />
-                        <input value={q} onChange={e => setQ(e.target.value)} autoFocus placeholder="Search the resumes not linked to anyone yet" aria-label="Search the resumes not linked to anyone yet" className={`${INPUT} pl-9`} />
-                    </label>
-                    {!options || options.key !== optionsKey ? (
-                        <p className="text-sm text-text-tertiary"><Spinner className="mr-1.5 inline h-3.5 w-3.5" />Searching</p>
-                    ) : options.files.length === 0 ? (
-                        <p className="text-sm text-text-tertiary">No unlinked resume matches. Try part of the file name, or upload the file in the Resumes tab first.</p>
-                    ) : (
-                        <ul className="divide-y divide-border-subtle">
-                            {options.files.map(file => (
-                                <li key={file.id} className="flex items-center gap-x-2 gap-y-2 py-1.5">
-                                    <span className="min-w-0 flex-1">
-                                        <span className="block truncate text-sm text-text-primary" title={file.fileName}>{file.fileName}</span>
-                                        <span className="block text-xs text-text-tertiary">{TEXT_STATUS_LABELS[file.textStatus]}{file.downloadedAt && <> · downloaded {formatDate(file.downloadedAt)}</>}</span>
-                                    </span>
-                                    <button type="button" onClick={() => openUrl(orgId, file, true)} className={`${BTN_GHOST} h-8 px-2`}>View</button>
-                                    <button type="button" onClick={() => void change(file, candidateId)} disabled={busy === file.id} className={`${BTN_SECONDARY} h-8 px-3 text-xs`}>
-                                        {busy === file.id ? <Spinner /> : 'Attach'}
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                </div>
             )}
         </section>
     );

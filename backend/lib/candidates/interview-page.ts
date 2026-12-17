@@ -1,3 +1,4 @@
+import {loadHrRules,permits,logDelivery} from './hr-routing';
 import { positionDesignation } from "./position-designation";
 import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail } from './workflow-email';
@@ -143,12 +144,14 @@ export async function rsvpInterview(client: SupabaseClient, token: string, input
     if (email) {
       try {
         const { outreach } = await loadRecruitmentConfig(client, row.organization_id);
-        if (!channelEnabled(outreach,'rsvp_declined','email')) return answer;
+        if (!channelEnabled(outreach,'rsvp_declined','email')||!permits(await loadHrRules(client,row.organization_id),row.created_by,'rsvp_declined')) return answer;
         const mail = workflowEmail(outreach, 'rsvp_declined', `${name} cannot attend the ${row.round ?? ""} interview · ${istWhen(new Date(row.at))}`.replace(/\s+/g, " "),
           `<div style="font-family:Arial,sans-serif;font-size:14px;color:#0f172a"><p><strong>${esc(name)}</strong> said they cannot attend the ${esc(row.round ?? "")} interview on ${esc(istWhen(new Date(row.at)))}.</p>${note ? `<p style="border-left:3px solid #cbd5e1;padding-left:10px">${esc(note)}</p>` : ""}<p>Open the candidate's Interviews tab in Recruitment to reschedule or cancel it.</p></div>`,
           { url: `${APP_URL || deps.appUrl}/${row.organization_id}/recruitment?view=interviews`, label: 'Open interviews' }, { candidate_name: name, round: row.round });
         await deps.sendEmail(email, mail.subject, mail.html);
+        await logDelivery(client,row.organization_id,row.candidate_id,'email',email,mail.subject,true,row.position_id);
       } catch (e) {
+        await logDelivery(client,row.organization_id,row.candidate_id,'email',email,'Interview declined',false,row.position_id);
         console.error("[candidates] rsvp: the booker was not told", e);
       }
     }

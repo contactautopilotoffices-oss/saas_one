@@ -1,5 +1,5 @@
 import { after, NextResponse } from 'next/server';
-import { analyseMail, extractMailProfiles, importMailAttachments, mailWorkDetails, processMailTasks, publishMailProfile, replyDraft, updateMailWork } from '@/backend/lib/candidates/email-work';
+import { analyseMail, extractMailProfiles, importMailAttachments, mailWorkDetails, processMailTasks, publishMailProfile, replyDraft, writeEmail, updateMailWork } from '@/backend/lib/candidates/email-work';
 import { connection, MAIL_CONNECTIONS, mailId } from '@/backend/lib/candidates/resume-mail';
 import { draftDetails, emailConnections, emailToRequisition, listEmails, readEmail, resolveEmailSend, saveEmailDraft, scheduleEmail, sendEmail, syncEmails, unscheduleEmail } from '@/backend/lib/candidates/email';
 import { connectRecruitmentMailbox } from '@/backend/lib/candidates/resume-mail-oauth';
@@ -48,6 +48,7 @@ export async function POST(request: Request) {
       case 'sync': await configureInbox(admin,orgId,body.connectionId); result = await syncEmails(admin, orgId, body.connectionId); after(async()=>{await processMailTasks(admin,orgId,mailId(body.connectionId));}); break;
       case 'analyse': result=await analyseMail(admin,orgId,body.id); break;
       case 'work': result=await updateMailWork(admin,orgId,body); break;
+      case 'write-email': result = await writeEmail(admin, orgId, body); break;
       case 'reply-draft': result=await replyDraft(admin,orgId,body.id); break;
       case 'extract-profile': result=await extractMailProfiles(admin,orgId,body.id); break;
       case 'publish-profile': result=await publishMailProfile(admin,orgId,user.id,body.id,body.version,body.fields); break;

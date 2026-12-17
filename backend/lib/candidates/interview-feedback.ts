@@ -1,5 +1,9 @@
+import { leadershipEmail, reportCopy } from './leadership-email';
+import {leadership,leadershipPath} from './leadership';
+import {reportReady} from './leadership-copy';
+import {loadHrRules,logDelivery,permits} from './hr-routing';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { loadInterviewAnalyses } from './interview-analysis';
+import { ensureInterviewAnalysis,loadInterviewAnalyses } from './interview-analysis';
 import { headOfDepartment, HR_ROLES, loadRecruitmentConfig } from './requisitions';
 import { parsePhone } from './normalize';
 import { channelEnabled } from './hrms-notifications';
@@ -80,7 +84,7 @@ export type InterviewFeedback = Awaited<ReturnType<typeof interviewFeedback>>;
 
 // The database schedules this after either completion event. The lease also protects overlapping cron runs.
 export async function deliverInterviewReports(client: SupabaseClient, depsFor: (org: string) => FlowDeps, deadline: number) {
-  const list = await client.from('recruitment_interviews').select('id,organization_id,candidate_id,position_id,round,at,status_at,interviewer_ids,report_due_at')
+  const list = await client.from('recruitment_interviews').select('id,organization_id,candidate_id,position_id,round,at,status_at,interviewer_ids,leadership_ids,report_due_at')
     .lte('report_due_at', new Date().toISOString()).eq('status', 'done').order('report_due_at').limit(20);
   if (list.error) throw list.error;
   for (const interview of list.data ?? []) {
@@ -94,13 +98,20 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
       const [cards, person, position] = await Promise.all([
         client.from('recruitment_scorecards').select('id,panel_user_id,panel_profile_id,panel_name,submitted_at,overall,recommendation,comments,ratings').eq('organization_id', org).eq('interview_id', interview.id),
         client.from('candidates').select('full_name').eq('organization_id', org).eq('id', interview.candidate_id).is('removed_at', null).is('do_not_contact_at', null).maybeSingle(),
-        client.from('candidate_positions').select('title,jd_text,summary').eq('organization_id', org).eq('id', interview.position_id).maybeSingle(),
+        client.from('candidate_positions').select('title,department,jd_text,summary').eq('organization_id', org).eq('id', interview.position_id).maybeSingle(),
       ]);
       if (cards.error || person.error || position.error) throw cards.error || person.error || position.error;
       const panel = cards.data ?? [];
       const ready = panel.length && panel.every(c => c.submitted_at) && interview.interviewer_ids.every((id: string) => panel.some(c => (c.panel_user_id ?? c.panel_profile_id) === id));
       if (ready && person.data && position.data) {
         const feedback = await interviewFeedback(client, org, interview.candidate_id, interview.id, true);
+        const rules=await loadHrRules(client,org);
+        const leaders=new Set(interview.leadership_ids?.length?(await leadership(client,org,position.data.department)).filter(p=>interview.leadership_ids.includes(p.id)).map(p=>p.id):[]);
+        const waiting=leaders.size>0&&!reportReady(panel.map(c=>!!c.submitted_at),feedback.analysis);
+        if(waiting){
+          const meeting=await interviewMeeting(client,org,interview.candidate_id,interview.id);
+          if(meeting)await ensureInterviewAnalysis(client,meeting,{orgId:org});
+        }
         // Give a recorded interview time to finish transcription and analysis before mailing the report.
         if (!feedback.analysis && Date.now() - Math.max(+new Date(interview.status_at), ...panel.map(c => +new Date(c.submitted_at))) < 3600000 &&
           await interviewMeeting(client, org, interview.candidate_id, interview.id)) continue;
@@ -112,7 +123,7 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
         const members = roles.data as { user_id: string; role: string }[];
         const active = new Set(members.map(record => record.user_id));
         const recipients = new Set<string>(members.filter(p => HR_ROLES.some(r => r === p.role)).map(p => p.user_id));
-        for (const c of panel) {
+        if(interview.leadership_ids==null) for (const c of panel) {
           const reviewer = people.find(p => c.panel_user_id ? p.user_id === c.panel_user_id : p.id === c.panel_profile_id);
           if (!reviewer) continue;
           const manager = people.find(p => p.id === reviewer.manager_id && p.login_active)?.user_id;
@@ -121,7 +132,7 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
           if (hod) recipients.add(hod);
         }
         const directors = new Set([config.director.userId, ...members.filter(p => p.role === 'director').map(p => p.user_id), ...people.filter(p => p.director && p.login_active).map(p => p.user_id)].filter((id): id is string => !!id));
-        const ids = [...new Set([...recipients, ...directors])].filter(id => active.has(id));
+        const ids = [...new Set([...recipients, ...directors,...leaders])].filter(id => active.has(id));
         const contacts = ids.length ? await client.from('users').select('id,full_name,email,phone').in('id', ids).is('deleted_at', null) : { data: [], error: null };
         if (contacts.error) throw contacts.error;
         const deps = depsFor(org);
@@ -150,7 +161,12 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
         const priorStatus = new Map((prior.data ?? []).map(d => [d.user_id + '|' + d.channel, d.status as string]));
         for (const u of contacts.data ?? []) for (const channel of deliveryChannels) {
           const event = directors.has(u.id) ? 'director_interview_report' : 'scorecard_submitted';
-          const allowed = channelEnabled(config.outreach, event, channel);
+          const leader=leaders.has(u.id);
+          if(leader&&waiting)continue;
+          const allowed = leader || (permits(rules,u.id,'scorecard_submitted')&&channelEnabled(config.outreach, event, channel));
+          const target=leader?leadershipPath(interview.id):path;
+          const href=deps.appUrl+target;
+          if(leader&&!deps.appUrl)throw Error('Missing interview report application URL');
           if (!allowed || channel === 'email' && !u.email || channel === 'whatsapp' && !parsePhone(u.phone ?? '').key) continue;
           const key = { interview_id: interview.id, user_id: u.id, channel };
           const known = priorStatus.get(u.id + '|' + channel);
@@ -163,21 +179,28 @@ export async function deliverInterviewReports(client: SupabaseClient, depsFor: (
           } else if (start?.error) throw start.error;
           let failure: unknown = null;
           try {
-            if (channel === 'email') await deps.sendEmail(u.email, title, mail);
+            if (channel === 'email') await deps.sendEmail(u.email, title, leader ? leadershipEmail(config.outreach.companyName, reportCopy(title, position.data.department, interview.round, panel, feedback.notes?.summary || ai?.summary || ''), href) : mail);
             if (channel === 'app') {
               if (!deps.notifyInApp) throw Error('In-app delivery unavailable');
-              await deps.notifyInApp([u.id], { organizationId: org, title, message: message.slice(0, 500), deepLink: path });
+              await deps.notifyInApp([u.id], { organizationId: org, title, message: message.slice(0, 500), deepLink: target });
             }
             if (channel === 'whatsapp') {
               const sent = await deps.sendWhatsApp?.({
                 phone: '91' + parsePhone(u.phone).key, userName: u.full_name, campaignName: process.env.AISENSY_STAFF_INTERVIEW_REPORT_CAMPAIGN || 'hr_staff_interview_report_v1',
-                templateParams: [candidate, role, interview.round || 'Interview', scores, summary, url].map(v => v.replace(/\s+/g, ' ').slice(0, 850))
+                templateParams: [candidate, role, interview.round || 'Interview', scores, summary, href].map(v => v.replace(/\s+/g, ' ').slice(0, 850))
               });
               if (!sent?.success) throw Error(sent?.error || 'WhatsApp delivery failed');
             }
           } catch (e) { failure = e; failures.push(e); }
           const saved = await client.from('recruitment_report_deliveries').update({ status: failure ? 'failed' : 'sent' }).eq('interview_id', interview.id).eq('user_id', u.id).eq('channel', channel);
           if (saved.error) throw saved.error;
+          await logDelivery(client,org,interview.candidate_id,channel,u.full_name,title,!failure,interview.position_id);
+        }
+        if(waiting){
+          const delay=Date.now()-Date.parse(interview.status_at)>86400000?3600000:300000;
+          const retry=await client.from('recruitment_interviews').update({report_due_at:new Date(Date.now()+delay).toISOString()}).eq('id',interview.id).eq('report_due_at',lease);
+          if(retry.error)throw retry.error;
+          continue;
         }
         if (failures.length) {
           // A delivery that keeps failing (e.g. a WhatsApp template the provider rejects) used to be retried every

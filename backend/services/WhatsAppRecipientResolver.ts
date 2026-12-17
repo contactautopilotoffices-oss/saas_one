@@ -1,3 +1,4 @@
+import {loadHrRules, permits} from '@/backend/lib/candidates/hr-routing';
 import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
@@ -423,6 +424,11 @@ export const WhatsAppRecipientResolver = {
         // Explicit user ids from config
         targetUserIds.forEach(id => { if (id) recipientIds.add(id); });
 
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            const rules=await loadHrRules(supabaseAdmin,organizationId);
+            const event=featureKey==='hr_grievance_sla_breached'?'hr_ticket_sla_breached':canonicalKey;
+            for(const id of recipientIds) if(!permits(rules,id,event)) recipientIds.delete(id);
+        }
         if (recipientIds.size === 0) {
             return { enabled: true, users: [], config: featureConfig };
         }

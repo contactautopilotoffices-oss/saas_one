@@ -532,7 +532,7 @@ async function flagSecondCvs(
 }
 
 /** HR attaches a file to a candidate (reason "manual") or detaches it (reason "detached": never matched again by itself). */
-export async function setResumeCandidate(client: SupabaseClient, orgId: string, fileId: unknown, candidateId: unknown): Promise<void> {
+export async function setResumeCandidate(client: SupabaseClient, orgId: string, fileId: unknown, candidateId: unknown, opts: { refreshProfile?: boolean } = {}): Promise<void> {
   if (typeof fileId !== "string" || !UUID.test(fileId)) throw new CandidateActionError(400, "id must be a uuid.");
   if (candidateId !== null && (typeof candidateId !== "string" || !UUID.test(candidateId))) {
     throw new CandidateActionError(400, "candidateId must be a uuid or null.");
@@ -546,11 +546,14 @@ export async function setResumeCandidate(client: SupabaseClient, orgId: string, 
     if (!person.data) throw new CandidateActionError(404, "That candidate no longer exists.");
   }
   const at = new Date().toISOString();
-  const { error } = await client
-    .from(TABLE)
-    .update({ candidate_id: candidateId, match_reason: candidateId ? "manual" : "detached", matched_at: candidateId ? at : null, updated_at: at })
-    .eq("id", fileId)
-    .eq("organization_id", orgId);
+  const values = { candidate_id: candidateId, match_reason: candidateId ? "manual" : "detached", matched_at: candidateId ? at : null, updated_at: at };
+  // Owner 2026-12-17: "Update resume" marks the file so its details refresh the profile (migration 20261217000001).
+  // Without that column the file is still attached; its details then only fill empty fields, as before.
+  const refresh = Boolean(candidateId && opts.refreshProfile);
+  let { error } = await client.from(TABLE).update(refresh ? { ...values, refresh_profile: true } : values).eq("id", fileId).eq("organization_id", orgId);
+  if (error && refresh && ["42703", "PGRST204"].includes(error.code ?? "")) {
+    ({ error } = await client.from(TABLE).update(values).eq("id", fileId).eq("organization_id", orgId));
+  }
   if (error) failWith(candidateId ? "attach the resume" : "detach the resume", error);
 }
 

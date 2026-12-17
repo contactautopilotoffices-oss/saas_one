@@ -58,6 +58,7 @@ it("follows up with the right people once, retries delivery, and stops after the
       await addMembers(client, orgId, actor, position.id, [record.id]);
       const [member] = (await db.query<{ id: string }>("select id from public.candidate_position_members where application_id = $1", [record.id])).rows;
       if (stage !== "sourced") {
+        await db.query("update candidate_position_members set stage='screening_pending' where id=$1",[member.id]);
         await completeScreeningReview(client, orgId, actor, member.id, { note: "Screened for manager review", currentAnnualCtc: null, expectedAnnualCtc: null });
         await moveMember(client, orgId, actor, position.id, member.id, stage, null);
       }

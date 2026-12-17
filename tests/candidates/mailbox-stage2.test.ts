@@ -80,6 +80,11 @@ describe('Recruitment mailbox stage 2', () => {
       "select message_id,direction,status,folder_kind,cc_list,has_attachments from recruitment_mail_messages where message_id in ('z1','z2') order by message_id")).rows;
     assert.deepEqual(rows.map(r => [r.direction, r.status, r.folder_kind]), [['incoming', 'received', 'inbox'], ['outgoing', 'sent', 'sent']]);
     assert.deepEqual(rows[0].cc_list, ['lead@example.test']); assert.equal(rows[0].has_attachments, true);
+    await db.query('update candidate_resume_mail_connections set can_manage=true where id=$1', [CONN]);
+    try {
+      const inbox = await listEmails(client, ORG, CONN, { direction: 'incoming' });
+      assert.equal(inbox.messages.find(m => m.message_id === 'z1')?.has_attachments, true);
+    } finally { await db.query('update candidate_resume_mail_connections set can_manage=false where id=$1', [CONN]); }
     await ingest([{ ...base, message_id: 'z1', folder_id: 'f-spam', sender: 'asha@example.test', recipient: 'hr@example.test', received_at: '2026-12-01T00:00:00Z', folder_kind: 'spam' }]);
     const moved = (await db.query<{ n: number; kind: string; folder: string }>("select count(*)::int as n, max(folder_kind) as kind, max(folder_id) as folder from recruitment_mail_messages where message_id='z1'")).rows[0];
     assert.deepEqual([moved.n, moved.kind, moved.folder], [1, 'spam', 'f-spam']);

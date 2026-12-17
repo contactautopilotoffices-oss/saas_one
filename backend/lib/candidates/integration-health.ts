@@ -1,3 +1,4 @@
+import {loadHrRules,permits} from './hr-routing';
 import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, textHtml } from './workflow-email';
 import {z} from 'zod';
@@ -32,7 +33,8 @@ async function alertFailures(client:SupabaseClient,orgId:string,deps:FlowDeps,no
  try{
  const ids=[config.hrHead.userId,config.hrHead.backupUserId].filter((id):id is string=>!!id);
  const developers=await client.from('organization_memberships').select('user_id').eq('organization_id',orgId).eq('is_active',true).in('role',['tech','system_admin']);if(developers.error)throw developers.error;
- const recipients=[...new Set([...ids,...(developers.data??[]).map(d=>d.user_id)])];
+ const rules=await loadHrRules(client,orgId);
+ const recipients=[...new Set([...ids,...(developers.data??[]).map(d=>d.user_id)])].filter(id=>permits(rules,id,'integration_alert'));
  const configured=(process.env.RECRUITMENT_DEVELOPER_ALERT_EMAILS??'').split(',').map(s=>s.trim()).filter(Boolean);
  if(configured.some(email=>!z.email().safeParse(email).success))throw new Error('RECRUITMENT_DEVELOPER_ALERT_EMAILS contains an invalid email.');
  if(!developers.data?.length&&!configured.length)throw new Error('Configure a Tech membership or RECRUITMENT_DEVELOPER_ALERT_EMAILS for developer alerts.');

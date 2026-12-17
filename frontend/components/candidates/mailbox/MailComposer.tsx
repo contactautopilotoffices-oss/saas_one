@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Bold, CalendarClock, ChevronDown, FileText, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, Minus, Paperclip, Smile, Trash2, Underline, Wand2, X } from 'lucide-react';
+import { AlignLeft, IndentDecrease, IndentIncrease, Quote, RemoveFormatting, Strikethrough, ArrowUp, MoreVertical, Redo2, Sparkles, Square, Type, Undo2, Bold, CalendarClock, ChevronDown, FileText, Italic, Link2, List, ListOrdered, Maximize2, Minimize2, Minus, Paperclip, Smile, Trash2, Underline, Wand2, X } from 'lucide-react';
 import { fillTemplate, type OutreachTemplate } from '@/backend/lib/candidates/outreach-settings';
 import type { RecruitmentEmail } from '@/backend/lib/candidates/email';
 import type { MailPerson } from '@/backend/lib/candidates/mailbox';
@@ -17,6 +17,7 @@ import { IconButton, Menu } from './parts';
  * schedule send; those need 20261217000001 and say so if it has not run.
  */
 
+type MailVersion = { html: string; subject: string };
 export interface ComposeStart {
   key: string;
   /** Reply to this incoming email: the recipient is its sender and cannot be changed. */
@@ -43,7 +44,7 @@ const PERSON_TONE: Record<MailPerson['kind'], string> = {
   contact: 'bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200',
 };
 const KIND_LABEL: Record<MailPerson['kind'], string> = { team: 'Team', candidate: 'Candidate', contact: 'Contact' };
-const KEEP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'A', 'BLOCKQUOTE']);
+const KEEP = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'A', 'BLOCKQUOTE', 'FONT', 'STRIKE', 'S']);
 /** A saved draft's formatting, rebuilt from plain formatting tags only before it goes back into the editor. */
 function safeFormatting(html: string): DocumentFragment {
   const doc = new DOMParser().parseFromString(html, 'text/html');
@@ -53,6 +54,14 @@ function safeFormatting(html: string): DocumentFragment {
     if (!(n instanceof Element)) return;
     if (!KEEP.has(n.tagName)) { copy(n, to); return; }
     const el = document.createElement(n.tagName.toLowerCase());
+    if (n.tagName === 'FONT') {
+      for (const attr of ['face', 'color', 'size']) {
+        const value = n.getAttribute(attr);
+        if (value && /^[\w #,-]{1,64}$/.test(value)) el.setAttribute(attr, value);
+      }
+    }
+    const align = n.getAttribute('align') || (n as HTMLElement).style.textAlign;
+    if (/^(left|center|right|justify)$/.test(align)) el.setAttribute('align', align);
     const href = n.getAttribute('href') ?? '';
     if (n.tagName === 'A' && /^(https?:|mailto:)/i.test(href)) el.setAttribute('href', href);
     to.appendChild(el); copy(n, el);
@@ -122,6 +131,15 @@ function PeopleField({ orgId, label, people, onChange, locked, extra }: { orgId:
   </div>;
 }
 
+// Browsers emit alignment as a style, while the mail sanitizer removes inline CSS.
+function formattedHtml(editor: HTMLDivElement) {
+  const copy = editor.cloneNode(true) as HTMLDivElement;
+  copy.querySelectorAll<HTMLElement>('[style]').forEach(el => {
+    if (/^(left|center|right|justify)$/.test(el.style.textAlign)) el.setAttribute('align', el.style.textAlign);
+  });
+  return copy.innerHTML;
+}
+
 export default function MailComposer({ orgId, start, boxes, boxId, company, onClose, onSent, onSaved }: {
   orgId: string; start: ComposeStart; boxes: SendBox[]; boxId: string; company?: string;
   onClose: () => void; onSent: (message: RecruitmentEmail) => void; onSaved: (note: string) => void;
@@ -170,10 +188,25 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
   const firstName = useMemo(() => (to[0]?.name || '').split(/[\s@.]/)[0], [to]);
   const dirty = Boolean(body.trim() || subject.trim() !== (start.subject ?? subject).trim() || (!reply && to.length));
 
+  const selection = useRef<Range | null>(null);
+  const rememberSelection = () => {
+    const s = window.getSelection();
+    if (s?.rangeCount && text.current?.contains(s.getRangeAt(0).commonAncestorContainer)) selection.current = s.getRangeAt(0).cloneRange();
+  };
   const format = (command: string, value?: string) => {
+    if (busy) return;
+    const range = selection.current;
     text.current?.focus();
+    if (range && text.current?.contains(range.commonAncestorContainer)) {
+      const s = window.getSelection();
+      s?.removeAllRanges();
+      s?.addRange(range);
+    }
+    document.execCommand('styleWithCSS', false, 'false');
     // execCommand is old but is still the one way every browser formats a contenteditable without a library.
     document.execCommand(command, false, value);
+    rememberSelection();
+    setFuture([]);
     setBody(text.current?.innerText ?? '');
   };
   const insert = (value: string) => format('insertText', value);
@@ -185,7 +218,7 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
   const payload = () => ({ id: draftId, connectionId: from, subject: subject.trim(), body: (text.current?.innerText ?? body).trim(),
     ...(reply ? { replyToId: reply.id } : { to: to.map(p => p.email) }),
     ...(cc.length ? { cc: cc.map(p => p.email) } : {}), ...(bcc.length ? { bcc: bcc.map(p => p.email) } : {}),
-    html: text.current?.innerHTML ?? '' });
+    html: text.current ? formattedHtml(text.current) : '' });
   // Files go straight to private storage through a one-time signed upload, so large files are not limited by the server.
   const attach = async (list: FileList | null) => {
     if (!list?.length) return;
@@ -259,21 +292,64 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
     if (typeof saved === 'string') { setError(saved); return; }
     onSaved('Draft saved to Drafts'); onClose();
   };
-  const helpWrite = async () => {
-    if (!reply) return;
-    setBusy('ai'); setError('');
-    const r = await api<{ body: string }>(ENDPOINT, { json: { orgId, action: 'reply-draft', id: reply.id } });
-    setBusy('');
-    if (r.ok) setEditor(r.data.body); else setError(r.error);
+  const [writing, setWriting] = useState(true);
+  const [formatting, setFormatting] = useState(false);
+  const [instruction, setInstruction] = useState('');
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const generation = useRef<AbortController | null>(null);
+  const [past, setPast] = useState<MailVersion[]>([]);
+  const [future, setFuture] = useState<MailVersion[]>([]);
+  useEffect(() => () => generation.current?.abort(), []);
+  const snapshot = () => ({ html: text.current?.innerHTML ?? '', subject });
+  const restore = (undo: boolean) => {
+    const entries = undo ? past : future;
+    const entry = entries.at(-1);
+    if (!entry || !text.current || busy) return;
+    if (undo) { setFuture([...future, snapshot()]); setPast(past.slice(0, -1)); }
+    else { setPast([...past, snapshot()]); setFuture(future.slice(0, -1)); }
+    selection.current = null;
+    text.current.replaceChildren(safeFormatting(entry.html));
+    setBody(text.current.innerText);
+    setSubject(entry.subject);
   };
+  const stop = () => {
+    generation.current?.abort();
+    generation.current = null;
+    setBusy('');
+  };
+  const helpWrite = async (request: string) => {
+    if (busy || generation.current || (!request && !reply)) return;
+    const before = snapshot();
+    const controller = new AbortController();
+    generation.current = controller;
+    setBusy('ai'); setError('');
+    const json = request
+      ? { orgId, action: 'write-email', instruction: request, subject, body: text.current?.innerText ?? body, replyToId: reply?.id }
+      : { orgId, action: 'reply-draft', id: reply?.id };
+    const r = await api<{ body: string; subject?: string }>(ENDPOINT, { json, signal: controller.signal });
+    if (controller.signal.aborted) return;
+    generation.current = null;
+    setBusy('');
+    if (!r.ok) { setError(r.error); return; }
+    if (text.current?.innerHTML !== before.html) { setError('Your message changed. Try again with the latest version.'); return; }
+    setPast(versions => [...versions.slice(-19), before]);
+    setFuture([]);
+    if (!subject.trim() && r.data.subject) setSubject(r.data.subject);
+    selection.current = null;
+    setEditor(r.data.body);
+    setInstruction('');
+    text.current.parentElement?.scrollTo(0, 0);
+  };
+  const revising = !!body.trim();
+  const promptLabel = revising ? 'Describe your change' : 'Describe your message';
   const title = subject.trim() || (reply ? 'Reply' : 'New email');
   const frame = mode === 'full'
     ? 'left-1/2 top-1/2 h-[calc(100dvh-4rem)] w-[min(64rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 rounded-2xl'
-    : `bottom-0 right-6 w-[min(38rem,calc(100vw-2rem))] rounded-t-2xl ${mode === 'min' ? 'h-auto' : 'h-[min(40rem,calc(100dvh-5rem))]'}`;
+    : `bottom-0 right-0 w-full sm:right-6 sm:w-[min(38rem,calc(100vw-2rem))] rounded-t-2xl ${mode === 'min' ? 'h-auto' : 'h-[calc(100dvh-1rem)] sm:h-[min(40rem,calc(100dvh-5rem))]'}`;
 
   return <>
     {mode === 'full' && <div aria-hidden className="fixed inset-0 z-40 bg-black/40" onClick={() => setMode('dock')} />}
-    <section role="dialog" aria-label={title} aria-modal={mode === 'full'} className={`fixed z-50 flex flex-col overflow-hidden bg-surface shadow-[0_24px_60px_-16px_rgba(16,24,40,.35)] ring-1 ring-border ${frame}`}
+    <section role="dialog" aria-label={title} aria-modal={mode === 'full'} className={`mail-composer fixed z-50 flex flex-col overflow-hidden bg-surface shadow-[0_24px_60px_-16px_rgba(16,24,40,.35)] ring-1 ring-border ${frame}`}
       onKeyDown={e => { if (e.key === 'Escape' && mode === 'full') { e.stopPropagation(); setMode('dock'); } }}>
       <header className="flex items-center gap-1 bg-primary/10 py-1.5 pl-4 pr-2">
         <button type="button" className="min-w-0 flex-1 truncate py-1.5 text-left text-[15px] font-extrabold text-text-primary" onClick={() => setMode(m => m === 'min' ? 'dock' : 'min')}>{title}</button>
@@ -298,12 +374,12 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
         </>}
         <label className="flex min-h-11 items-center border-b border-border-subtle px-4">
           <span className="sr-only">Subject</span>
-          <input value={subject} maxLength={250} placeholder="Subject" onChange={e => setSubject(e.target.value.replace(/[\r\n]/g, ' '))} className="h-9 w-full bg-transparent text-[15px] font-semibold text-text-primary outline-none placeholder:font-normal placeholder:text-text-tertiary" />
+          <input disabled={busy === 'ai'} value={subject} maxLength={250} placeholder="Subject" onChange={e => { setFuture([]); setSubject(e.target.value.replace(/[\r\n]/g, ' ')); }} className="h-9 w-full bg-transparent text-[15px] font-semibold text-text-primary outline-none placeholder:font-normal placeholder:text-text-tertiary" />
         </label>
         {error && <p role="alert" className="bg-red-50 px-4 py-2 text-sm font-semibold text-red-800 dark:bg-red-500/10 dark:text-red-200">{error}</p>}
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
-          <div ref={text} contentEditable suppressContentEditableWarning role="textbox" aria-multiline aria-label="Message" data-placeholder="Write your email…"
-            onInput={e => setBody(e.currentTarget.innerText.slice(0, 20_000))}
+          <div ref={text} onBlur={rememberSelection} onMouseUp={rememberSelection} onKeyUp={rememberSelection} contentEditable={busy !== 'ai'} suppressContentEditableWarning role="textbox" aria-multiline aria-label="Message" data-placeholder="Write your email…"
+            onInput={e => { setFuture([]); setBody(e.currentTarget.innerText.slice(0, 20_000)); }}
             onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); if (!busy) void send(); } }}
             className="min-h-40 w-full flex-1 bg-transparent text-[15px] leading-7 text-text-primary outline-none empty:before:text-text-tertiary empty:before:content-[attr(data-placeholder)] [&_a]:text-primary [&_a]:underline [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6" />
           {(files.length > 0 || uploading > 0) && <ul aria-label="Attached files" className="mt-3 flex flex-wrap gap-2">
@@ -319,21 +395,62 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
             <blockquote className="mt-2 whitespace-pre-wrap border-l-2 border-border pl-3">{reply.body.slice(0, 4000)}</blockquote></details>}
         </div>
 
-        <div role="toolbar" aria-label="Formatting" className="flex flex-wrap items-center gap-0.5 border-t border-border-subtle px-3 py-1">
+        {formatting && <div inert={busy === 'ai'} role="toolbar" aria-label="Formatting" className="mail-format"
+          onMouseDown={e => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); }}>
+          <select aria-label="Font" defaultValue="Arial" onChange={e => format('fontName', e.target.value)}>
+            <option value="Arial">Sans Serif</option><option value="Georgia">Serif</option>
+            <option value="Courier New">Monospace</option><option>Verdana</option><option>Tahoma</option><option>Times New Roman</option>
+          </select>
+          <Menu label="Text size" icon={<Type />} items={['Small','Normal','Large','Huge'].map((label,i) => ({label, onSelect: () => format('fontSize', ['2','3','5','7'][i])}))} />
           <IconButton label="Bold" onClick={() => format('bold')}><Bold /></IconButton>
           <IconButton label="Italic" onClick={() => format('italic')}><Italic /></IconButton>
           <IconButton label="Underline" onClick={() => format('underline')}><Underline /></IconButton>
-          <IconButton label="Bulleted list" onClick={() => format('insertUnorderedList')}><List /></IconButton>
+          <label className="writer-color" title="Text colour">A<input aria-label="Text colour" type="color" onChange={e => format('foreColor',e.target.value)} /></label>
+          <Menu label="Alignment" icon={<AlignLeft />} items={['Left','Center','Right','Full'].map(side => ({label:side==='Full'?'Justify':side, onSelect: () => format('justify'+side)}))} />
           <IconButton label="Numbered list" onClick={() => format('insertOrderedList')}><ListOrdered /></IconButton>
-          <IconButton label="Add link" onClick={addLink}><Link2 /></IconButton>
-        </div>
+          <IconButton label="Bulleted list" onClick={() => format('insertUnorderedList')}><List /></IconButton>
+          <IconButton label="Decrease indent" onClick={() => format('outdent')}><IndentDecrease /></IconButton>
+          <IconButton label="Increase indent" onClick={() => format('indent')}><IndentIncrease /></IconButton>
+          <IconButton label="Quote" onClick={() => format('formatBlock','blockquote')}><Quote /></IconButton>
+          <IconButton label="Strikethrough" onClick={() => format('strikeThrough')}><Strikethrough /></IconButton>
+          <IconButton label="Remove formatting" onClick={() => format('removeFormat')}><RemoveFormatting /></IconButton>
+        </div>}
+        {writing && <div className="mail-writer">
+          <div className="writer-prompt" aria-busy={busy === 'ai'}>
+            <Wand2 size={19} aria-hidden />
+            {busy === 'ai' ? <>
+              <span role="status">Generating…</span>
+              <IconButton label="Stop generating" className="writer-go" onClick={stop}><Square fill="currentColor" /></IconButton>
+            </> : <>
+              <textarea ref={promptRef} rows={1} maxLength={2000} placeholder={promptLabel} aria-label={promptLabel}
+                disabled={!!busy} value={instruction} onChange={e => setInstruction(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (instruction.trim()) void helpWrite(instruction.trim());
+                  }
+                }} />
+              {instruction.trim()
+                ? <IconButton label="Generate draft" className="writer-go" disabled={!!busy} onClick={() => void helpWrite(instruction.trim())}><ArrowUp /></IconButton>
+                : revising ? <>
+                  <button type="button" className="writer-polish" disabled={!!busy} onClick={() => void helpWrite('Polish grammar, clarity and flow.')}><Sparkles size={16} />Polish</button>
+                  <Menu label="Refine message" icon={<MoreVertical />} align="right" disabled={!!busy}
+                    items={['Formalise','Friendly','Shorten'].map(label => ({ label, onSelect: () => void helpWrite(label === 'Friendly' ? 'Make the tone friendlier.' : label + ' the email.') }))} />
+                </> : reply && <button type="button" className="writer-polish" disabled={!!busy} onClick={() => void helpWrite('')}>Draft reply</button>}
+            </>}
+          </div>
+          {busy !== 'ai' && (past.length > 0 || future.length > 0) && <div className="writer-history">
+            <IconButton label="Undo AI edit" disabled={!!busy || !past.length} onClick={() => restore(true)}><Undo2 /></IconButton>
+            <IconButton label="Redo AI edit" disabled={!!busy || !future.length} onClick={() => restore(false)}><Redo2 /></IconButton>
+          </div>}
+        </div>}
         {picking && <div className="flex flex-wrap items-center gap-2 border-t border-border-subtle bg-surface-elevated px-4 py-2.5">
           <label htmlFor="compose-when" className="text-sm font-semibold text-text-primary">Send on</label>
           <input id="compose-when" type="datetime-local" value={when} onChange={e => setWhen(e.target.value)} className="h-9 rounded-lg bg-surface px-2 text-sm text-text-primary ring-1 ring-border" />
           <button type="button" disabled={!when || Boolean(busy)} onClick={() => void schedule(new Date(when))} className="h-9 rounded-lg bg-primary px-3 text-sm font-bold text-white disabled:opacity-50">Schedule</button>
           <button type="button" onClick={() => setPicking(false)} className="h-9 rounded-lg px-3 text-sm font-semibold text-text-secondary hover:text-text-primary">Cancel</button>
         </div>}
-        <footer className="flex flex-wrap items-center gap-0.5 border-t border-border-subtle px-3 py-2.5">
+        <footer inert={busy === 'ai'} className="flex flex-wrap items-center gap-0.5 border-t border-border-subtle px-3 py-2.5">
           <div className="mr-2 flex">
             <button type="button" disabled={Boolean(busy)} onClick={() => void send()} className="inline-flex h-10 items-center gap-2 rounded-l-full bg-primary pl-5 pr-4 text-[15px] font-extrabold text-white hover:bg-primary-dark disabled:opacity-60">
               {busy === 'send' && <Spinner className="h-4 w-4" />}Send
@@ -347,11 +464,13 @@ export default function MailComposer({ orgId, start, boxes, boxId, company, onCl
                 { label: 'Pick date and time…', onSelect: () => setPicking(true) },
               ]} />
           </div>
-          {reply && <IconButton label="Help me write" disabled={Boolean(busy)} onClick={() => void helpWrite()} className="text-violet-700 dark:text-violet-300">{busy === 'ai' ? <Spinner className="h-4 w-4" /> : <Wand2 />}</IconButton>}
-          <Menu label="Templates" icon={<FileText />} disabled={!templates.length} items={templates.map(t => ({ label: t.name, hint: t.subject || '', onSelect: () => {
+          <IconButton label="Formatting options" pressed={formatting} onClick={() => setFormatting(v => !v)}><span className="text-base font-semibold">Aa</span></IconButton>
+          <IconButton label="Help me write" pressed={writing} onClick={() => { setWriting(!writing); if (!writing) requestAnimationFrame(() => promptRef.current?.focus()); }}><Wand2 /></IconButton>
+          <IconButton label="Add link" disabled={!!busy} onClick={addLink}><Link2 /></IconButton>
+          <Menu label="Templates" icon={<FileText />} disabled={!!busy || !templates.length} items={templates.map(t => ({ label: t.name, hint: t.subject || '', onSelect: () => {
             const values = { candidate_name: to[0]?.name, full_name: to[0]?.name, first_name: firstName, company };
             if (!subject.trim() && t.subject) setSubject(fillTemplate(t.subject, values).text.slice(0, 250));
-            setEditor(fillTemplate(t.body, values).text);
+            setFuture([]); setEditor(fillTemplate(t.body, values).text);
           } }))} />
           <Menu label="Insert emoji" icon={<Smile />} grid items={EMOJI.map(e => ({ label: e, onSelect: () => insert(e) }))} />
           <input ref={picker} type="file" multiple hidden onChange={e => void attach(e.target.files)} />

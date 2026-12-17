@@ -322,7 +322,7 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
     }, [key]);
     const every = state?.id === record.id ? state.actions : null;
     const onlyPosition = !!position && scope === 'position';
-    const actions = every && position && onlyPosition ? every.filter(a => a.positionId === position.id) : every;
+    const actions = every && position && onlyPosition ? every.filter(a => a.positionId === position.id || (!a.positionId && a.meta.kind === 'delivery')) : every;
 
     const add = async () => {
         const remark = text.trim();
@@ -367,8 +367,8 @@ export function ActivityTimeline({ orgId, record, nonce = 0, focusNonce = 0, pos
             ) : (
                 <Timeline className="mt-3">
                     {actions.map(a => (
-                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={labelOf(a)} when={`${formatDateTime(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
-                            {describe(a) !== labelOf(a) && <p className="text-text-primary">{describe(a)}</p>}
+                        <TimelineItem key={a.id} tone={ACTION_TONE[a.action] ?? 'neutral'} title={a.meta.kind==='delivery'?a.toValue||'Delivery':labelOf(a)} when={`${formatDateTime(a.at)}${a.byName ? ` · ${a.byName}` : ''}`} quote={a.remark}>
+                            {a.meta.kind!=='delivery' && describe(a) !== labelOf(a) && <p className="text-text-primary">{describe(a)}</p>}
                         </TimelineItem>
                     ))}
                 </Timeline>

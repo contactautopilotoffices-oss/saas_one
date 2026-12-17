@@ -3,7 +3,7 @@ import { after, NextResponse } from "next/server";
 import { RESUME_EXTRACT_BUDGET_MS, RESUME_RATE_LIMIT, RESUME_ROUTE_BUDGET_MS, RESUME_SCAN_BUDGET_MS, RESUME_TEXT_BUDGET_MS } from "@/backend/lib/candidates/config";
 import { processResumeExtraction } from "@/backend/lib/candidates/resume-extract";
 import { processResumeScans } from "@/backend/lib/candidates/resume-scan";
-import { processResumeText } from "@/backend/lib/candidates/resume-text";
+import { processResumeText, setResumeCandidate } from "@/backend/lib/candidates/resume-text";
 import { confirmResumeUploads, resumeStorage } from "@/backend/lib/candidates/resumes";
 
 import { errorResponse, rateLimited, readJson, requireCandidateAccess } from "../../_lib/auth";
@@ -13,7 +13,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 /**
- * The browser finished sending these files: { orgId, ids }. Each object is checked in storage before it counts. Then,
+ * The browser finished sending these files: { orgId, ids, candidateId?, refreshProfile? }. Each object is checked in storage before it counts. Then,
  * in the background, the new files' text is read and matched to candidates (phase 2) and their details read (phase 4);
  * the cron finishes what is left.
  */
@@ -27,6 +27,11 @@ export async function POST(request: Request) {
   try {
     const storage = resumeStorage(auth.admin);
     const result = await confirmResumeUploads(auth.admin, storage, auth.orgId, body.ids);
+    // Owner 2026-12-17: "Update resume" sends { candidateId, refreshProfile: true } with its one file. It is attached
+    // here, before the background reading starts, so it is never matched to someone else or made into a new candidate.
+    if (body.candidateId !== undefined && result.ready.length === 1) {
+      await setResumeCandidate(auth.admin, auth.orgId, result.ready[0], body.candidateId, { refreshProfile: body.refreshProfile === true });
+    }
     if (result.ready.length) {
       after(async () => {
         const started = Date.now();

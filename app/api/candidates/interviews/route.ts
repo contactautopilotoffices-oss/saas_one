@@ -1,3 +1,5 @@
+import {leadership,dispatchAlerts} from '@/backend/lib/candidates/leadership';
+import {defaultFlowDeps} from '@/backend/lib/candidates/hiring';
 import { after, NextResponse } from "next/server";
 
 import { inviteSettings } from '@/backend/lib/candidates/interview-invite';
@@ -9,7 +11,7 @@ import { ensureInterviewAnalysis, meetingLinkKnownMissing } from "@/backend/lib/
 import { listScorecardInterviews } from "@/backend/lib/candidates/hiring";
 import { defaultInterviewDeps, interviewPanelPeople, listInterviews, scheduleInterview } from "@/backend/lib/candidates/interviews";
 import { interviewsBetween } from "@/backend/lib/candidates/recruitment-dashboard";
-import { suggestInterviewSlots } from "@/backend/lib/candidates/interview-availability";
+import { describeClashes, interviewBusyTimes, suggestInterviewSlots } from "@/backend/lib/candidates/interview-availability";
 import { directoryInterviewers } from "@/backend/lib/candidates/interviewer-directory";
 import { getRecord } from "@/backend/lib/candidates/records";
 
@@ -28,6 +30,14 @@ export async function GET(request: Request) {
   const auth = await requireCandidateAccess(params.get("orgId"), "hr");
   if (auth.error) return auth.error;
   try {
+    if(params.has('leadership')){
+      const position=params.get('leadership')!;
+      if(!UUID.test(position))return NextResponse.json({error:'Invalid position.'},{status:400});
+      await requirePositionOwner(auth,position);
+      const {data,error}=await auth.admin.from('candidate_positions').select('department,title').eq('organization_id',auth.orgId).eq('id',position).single();
+      if(error)throw error;
+      return NextResponse.json({...data,people:await leadership(auth.admin,auth.orgId,data.department)},{headers:{'Cache-Control':'private, no-store'}});
+    }
     if (params.get("slots") === "1") {
       const panel = (params.get("panel") || "").split(",").filter(Boolean).map(id => id.toLowerCase());
       const from = new Date(params.get("from") || Date.now());
@@ -40,7 +50,20 @@ export async function GET(request: Request) {
       const people = panel.length ? await directoryInterviewers(auth.admin, auth.orgId, panel) : [];
       if (panel.some(id => !people.some(p => p.id === id))) return NextResponse.json({ error: "Choose panel members from the interviewer list." }, { status: 400 });
       const record = await getRecord(auth.admin, auth.orgId, applicationId);
-      return NextResponse.json({ slots: await suggestInterviewSlots(auth.admin, auth.orgId, panel, record.candidateId, from) });
+      // Owner 2026-12-17: the scheduler's planned length (minutes), and with `to` (up to 42 days on) who is busy when,
+      // named, for its calendar and time list.
+      const minutes = Number(params.get("length") || 60);
+      const length = (Number.isInteger(minutes) && minutes >= 5 && minutes <= 480 ? minutes : 60) * 60_000;
+      const slots = await suggestInterviewSlots(auth.admin, auth.orgId, panel, record.candidateId, from, new Date(), length);
+      const to = params.get("to") ? new Date(params.get("to") as string) : null;
+      if (!to || !Number.isFinite(+to) || +to <= +from || +to - +from > 42 * 86_400_000) return NextResponse.json({ slots });
+      const names = new Map(people.map(p => [p.id, p.name]));
+      const busy = (await interviewBusyTimes(auth.admin, auth.orgId, panel, record.candidateId, from, to)).map(b => ({
+        start: new Date(b.start).toISOString(), end: new Date(b.end).toISOString(),
+        who: [...(b.candidate ? [record.fullName] : []), ...b.people.map(id => names.get(id) ?? "A panel member")],
+        what: describeClashes([b], names, record.fullName),
+      }));
+      return NextResponse.json({ slots, busy });
     }
     if (["1", "organization"].includes(params.get("people") ?? "")) {
       const includeInactive = params.get("includeInactive") === "1";
@@ -101,6 +124,8 @@ export async function POST(request: Request) {
     const fields = { ...body };
     delete fields.orgId;
     const result = await scheduleInterview(auth.admin, auth.orgId, await actorFor(auth.admin, auth.user), fields, defaultInterviewDeps(new URL(request.url).origin, auth.orgId));
+    const id=result.interview?.followUpId;
+    if(id&&Array.isArray(body.leadershipIds)&&body.leadershipIds.length)after(()=>dispatchAlerts(auth.admin,org=>defaultFlowDeps(org,new URL(request.url).origin),Date.now()+30000,id));
     return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't schedule the interview");

@@ -1021,9 +1021,12 @@ export async function resumeOpen(
   storage: ResumeStorage,
   orgId: string,
   id: unknown,
+  candidateId?: string,
 ): Promise<{ kind: "redirect"; url: string } | { kind: "html"; html: string }> {
   const row = await getRow(client, orgId, id);
+  if (candidateId && (row.candidate_id !== candidateId || row.status !== "ready")) throw new CandidateActionError(404, "That resume is no longer here.");
   const ext = fileExtension(row.file_name);
+  if (candidateId && ext !== ".pdf" && ext !== ".docx") throw new CandidateActionError(422, "Download this file to open it.");
   if (ext === ".pdf") {
     const { data, error } = await storage.createSignedUrl(row.storage_path, RESUME_LINK_SECONDS);
     if (error || !data) fail("open the resume", error);
