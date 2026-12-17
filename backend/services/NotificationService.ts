@@ -1,3 +1,4 @@
+import {loadHrRules, permits} from '@/backend/lib/candidates/hr-routing';
 import { allowsChannel } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { firebaseAdmin } from '@/backend/lib/firebase';
@@ -1205,8 +1206,8 @@ export class NotificationService {
         return {};
     }
 
-    private static async hrTicketAppEnabled(payload: Omit<NotificationPayload, 'userId'>) {
-        if (!payload.organizationId || !payload.type.startsWith('HR_TICKET_')) return true;
+    private static async hrTicketRecipients(payload: Omit<NotificationPayload, 'userId'>,ids:string[]) {
+        if (!payload.organizationId || !payload.type.startsWith('HR_TICKET_')) return ids;
         const key = payload.type.toLowerCase();
         const aliases: Record<string,string> = {
             hr_ticket_created:'hr_ticket_created_submitter_v2', hr_ticket_assigned:'hr_ticket_assigned_handler_v2',
@@ -1215,12 +1216,15 @@ export class NotificationService {
         };
         const {data,error} = await supabaseAdmin.from('organization_settings').select('hrms_disabled_notifications').eq('organization_id',payload.organizationId).maybeSingle();
         if (error) throw error;
-        return allowsChannel(data?.hrms_disabled_notifications,aliases[key] ?? key,'app');
+        const event=aliases[key]??key;
+        if(!allowsChannel(data?.hrms_disabled_notifications,event,'app')) return [];
+        const rules=await loadHrRules(supabaseAdmin,payload.organizationId);
+        return ids.filter(id=>permits(rules,id,event));
     }
 
     static async send(payload: NotificationPayload) {
         try {
-            if (!await this.hrTicketAppEnabled(payload)) return;
+            if (!(await this.hrTicketRecipients(payload,[payload.userId])).length) return;
             let propertyId = (payload.propertyId && payload.propertyId.trim()) ? payload.propertyId.trim() : null;
             if (!propertyId && payload.organizationId) {
                 const { data: defaultProp } = await supabaseAdmin
@@ -1311,7 +1315,9 @@ export class NotificationService {
     }
 
     static async sendToMany(userIds: string[], payload: Omit<NotificationPayload, 'userId'>) {
-        if (!userIds.length || !await this.hrTicketAppEnabled(payload)) return;
+        if (!userIds.length) return;
+        userIds=await this.hrTicketRecipients(payload,userIds);
+        if (!userIds.length) return;
         const unique = [...new Set(userIds)];
 
         // Check Omnichannel Matrix for push channel enablement

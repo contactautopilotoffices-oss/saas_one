@@ -479,7 +479,7 @@ export async function addMembers(client: SupabaseClient, orgId: string, by: Acto
 }
 
 /** The positions this person is in (the drawer's Positions tab): each with its stage, latest first. */
-export async function listMemberships(client: SupabaseClient, orgId: string, candidateId: string): Promise<{ member: Omit<PositionMember, "record">; position: Pick<Position, "id" | "title" | "location" | "status"> }[]> {
+export async function listMemberships(client: SupabaseClient, orgId: string, candidateId: string): Promise<{ member: Omit<PositionMember, "record">; position: Pick<Position, "id" | "title" | "department" | "location" | "status"> }[]> {
   const { data, error } = await client
     .from("candidate_position_members")
     .select(MEMBER_COLUMNS)
@@ -495,7 +495,7 @@ export async function listMemberships(client: SupabaseClient, orgId: string, can
   // A deleted position no longer shows on the person (owner 2026-11-16).
   const positions = await client.from("candidate_positions").select("id, title, designation, department, location, status").eq("organization_id", orgId).in("id", ids).is("deleted_at", null);
   if (positions.error) fail("load the positions", positions.error);
-  const byId = new Map((positions.data ?? []).map((p) => [p.id as string, p as { id: string; title: string; location: string | null; status: "open" | "closed" }]));
+  const byId = new Map((positions.data ?? []).map((p) => [p.id as string, p as { id: string; title: string; department:string|null; location: string | null; status: "open" | "closed" }]));
   return rows.flatMap((row) => {
     const position = byId.get(row.position_id as string);
     if (!position) return [];

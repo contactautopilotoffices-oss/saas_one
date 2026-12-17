@@ -1,3 +1,4 @@
+import {loadHrRules, mutedEmails} from '@/backend/lib/candidates/hr-routing';
 import { allowsChannel, type DisabledNotifications } from "@/backend/lib/candidates/hrms-notifications";
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 
@@ -433,6 +434,10 @@ export const EmailRecipientResolver = {
             });
         }
 
+        if (canonicalKey.startsWith('hr_ticket_')) {
+            const muted = await mutedEmails(supabaseAdmin,await loadHrRules(supabaseAdmin,organizationId),canonicalKey);
+            for(const email of muted) recipientEmails.delete(email);
+        }
         return {
             enabled: true,
             emails: Array.from(recipientEmails),

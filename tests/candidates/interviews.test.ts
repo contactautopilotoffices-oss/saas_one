@@ -1,3 +1,4 @@
+import {dispatchAlerts} from '../../backend/lib/candidates/leadership';
 import { readFileSync } from 'node:fs';
 /**
  * Schedule interview (owner 2026-11-19; migration 20261119000002): the video meeting made for an online interview,
@@ -491,6 +492,22 @@ describe("schedule interview", () => {
     assert.equal(notices.length,3);
     await run();
     assert.equal(log.emails.length,4);
+    const eventId='00000000-0000-4000-8000-0000000000c6';
+    await db.query("update candidate_positions set department='Accounts' where id=$1",[positionId]);
+    await db.query("insert into employee_profiles(organization_id,user_id,first_name,last_name,employee_code,reporting_manager_id,department) values($1,$2,'Head','Test','HOD1',$3,'Accounts')",[ORG,head,manager]);
+    await db.query("insert into recruitment_hr_rules(organization_id,revision,muted) values($1,1,$2)",[ORG,JSON.stringify({[manager]:['leadership']})]);
+    await fileInterview(client,ORG,ME,{id:eventId,candidateId:farah.candidateId,applicationId:farah.id,positionId,round:"L3",atLocal:"2026-11-22T15:00",mode:"in_person",venue:"Mumbai",interviewers:[{id:PRIYA,name:"Priya"}],joinPath:null,leadershipIds:[head,manager]});
+    const alerts=()=>dispatchAlerts(client,()=>({...deps,scorecardLink:async()=>null,notifyInApp:async ids=>{notices.push(...ids)}}),Date.now()+30000,eventId);
+    await alerts();await alerts();
+    assert.deepEqual(notices.slice(3),[head]);
+    assert.ok(log.emails.at(-1)?.html.includes('/interview-brief/'+eventId));
+    await db.query("update recruitment_interviews set at=at+interval '1 hour',at_local='2026-11-22T16:00' where id=$1",[eventId]);
+    await alerts();
+    await db.query("update recruitment_interviews set status='cancelled' where id=$1",[eventId]);
+    await alerts();
+    assert.deepEqual(notices.slice(3),[head,head,head]);
+    const history=await db.query("select meta from candidate_actions where candidate_id=$1 and meta->>'kind'='delivery' and meta->>'event' like 'Interview cancelled%'",[farah.candidateId]);
+    assert.equal(history.rows.length,3);
   });
 
 });

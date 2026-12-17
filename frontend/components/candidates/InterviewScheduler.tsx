@@ -1,4 +1,5 @@
 'use client';
+import {leadershipCopy,type Audience} from '@/backend/lib/candidates/leadership-copy';
 import { MessagePreviewEditor } from './MessagePreviewEditor';
 import type { MessageEdits } from '@/backend/lib/candidates/message-edits';
 import { positionDesignation } from '@/backend/lib/candidates/position-designation';
@@ -121,13 +122,28 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         return q ? list.filter(p => p.name.toLowerCase().includes(q) || (p.department ?? '').toLowerCase().includes(q)) : list;
     }, [people, query]);
     const choices = stageGroups(stages).map(g => ({ ...g, stages: g.stages.filter(x => x.key !== member.stage && !x.needsRemark) })).filter(g => g.stages.length);
+    const [previewChannel,previewVia]=useState('Email');
+    const [notifyLeaders,tick]=useState(true);
+    const [audience,setAudience]=useState<{people:Audience[];department:string;title:string}|null>(null);
+    const [loadError,setLoadError]=useState('');
+    useEffect(()=>{
+        const ctrl=new AbortController();
+        setAudience(null);setLoadError('');
+        void api<NonNullable<typeof audience>>('/api/candidates/interviews'+qs({orgId,leadership:position.id}),{signal:ctrl.signal}).then(res=>{
+            if(!ctrl.signal.aborted){if(res.ok)setAudience(res.data);else setLoadError(res.error)}
+        });
+        return ()=>ctrl.abort();
+    },[orgId,position.id]);
+    const recipients=audience?.people??[];
+    const leadershipCount=notifyLeaders?recipients.reduce((n,p)=>n+1+Number(p.email)+Number(p.whatsapp),0):0;
+    const preview=leadershipCopy('Scheduled',record.fullName,audience?.title??position.title,audience?.department??'',round,at,picked.map(id=>people?.find(p=>p.id===id)?.name).filter(Boolean).join(', '),mode,venue);
     const first = record.fullName.split(' ')[0];
     const save = async () => {
         if (!at || !round.trim() || busy) return;
         setBusy(true);
         const res = await api<{ interview: Interview; sent: InterviewSend[] }>('/api/candidates/interviews', {
             json: {
-                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, durationMinutes: length, bookAnyway: anyway && !!clash, mode, edits,
+                orgId, leadershipIds:notifyLeaders?recipients.map(p=>p.id):[], applicationId: record.id, positionId: position.id, round: round.trim(), at, durationMinutes: length, bookAnyway: anyway && !!clash, mode, edits,
                 ...(venue.trim() ? { venue: venue.trim() } : {}), interviewerIds: [...picked], ...(note.trim() ? { note: note.trim() } : {}),
                 ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers, panelWhatsApp },
             },
@@ -281,13 +297,35 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
                         </div>
                     ))}
                 </div>
+                <div className="mt-3 rounded-xl border border-border p-3 text-sm">
+                    <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={notifyLeaders} onChange={e=>tick(e.target.checked)}/>Notify department leadership for this round</label>
+                    <p className="mt-1 text-xs text-text-secondary">{loadError||(!audience?'Checking recipients…':recipients.map(p=>p.name).join(', ')||'No active recipients. Check the department in HR Configs.')}</p>
+                    {notifyLeaders&&recipients.length>0&&<details className="mt-2"><summary className="cursor-pointer font-semibold">Preview leadership messages</summary>
+                      {recipients.map(p=><p key={p.id} className="text-xs mt-2">{p.name} · {['In-app',p.email&&'Email',p.whatsapp&&'WhatsApp'].filter(Boolean).join(' · ')}</p>)}
+                      <div className="mt-3 flex flex-wrap gap-2">{['Email','WhatsApp','In-app'].map(channel=><button type="button" key={channel} className={previewChannel===channel?BTN_PRIMARY:BTN_GHOST} aria-pressed={previewChannel===channel} onClick={()=>previewVia(channel)}>{channel}</button>)}</div>
+                      <div className="mt-2 space-y-1 bg-surface-elevated p-3 rounded-lg" aria-live="polite">
+                        {previewChannel==='WhatsApp'?<>
+                          <b>WhatsApp template details</b>
+                          {recipients.filter(p=>p.whatsapp).map(p=><p key={p.id}>{preview.whatsapp(p.name,'[Secure link]').join(' · ')}</p>)}
+                          {!recipients.some(p=>p.whatsapp)&&<p>No valid mobile numbers.</p>}
+                        </>:previewChannel==='Email'&&!recipients.some(p=>p.email)?'No email addresses.':<><b>{preview.title}</b>{previewChannel==='In-app'?<p>{preview.details.slice(0,500)}</p>:<>{preview.rows.map(([label,value])=><p key={label}>{label} · {value}</p>)}<strong>{preview.link}</strong><p>Sign in to view the full details, CV and job description.</p></>}</>}
+                      </div>
+                      <p className="mt-2 text-xs">The secure link is generated when scheduled. Includes rescheduling, cancellations and a report once AI analysis and all scorecards are ready.</p>
+                    </details>}
+                </div>
                 <p className="mt-1.5 text-xs text-text-secondary">
                     {(() => {
-                        const count = (toWhatsApp && canWhatsApp ? 1 : 0) + (toEmail && canEmail ? 1 : 0) + (picked.length ? ((panelWhatsApp ? 1 : 0) + (toInterviewers ? 1 : 0)) * picked.length : 0);
+                        const count = leadershipCount + (toWhatsApp && canWhatsApp ? 1 : 0) + (toEmail && canEmail ? 1 : 0) + (picked.length ? ((panelWhatsApp ? 1 : 0) + (toInterviewers ? 1 : 0)) * picked.length : 0);
                         return count ? `${count} ${count === 1 ? 'message' : 'messages'} will go out.` : 'No messages will go out.';
                     })()}
                 </p>
                 <p className="mt-1 text-xs text-text-tertiary">You also get the link to copy or share on WhatsApp once it is scheduled.</p>
+                {!!picked.length&&(panelWhatsApp||toInterviewers)&&<details className="mt-3 text-sm">
+                    <summary className="cursor-pointer font-semibold">Preview interviewer invites</summary>
+                    <p>{preview.details}</p>
+                    {toInterviewers&&<p>Email · Interview: {record.fullName} · {round} · {interviewWhen(at)} · Personal scorecard link {note&&' · '+note}</p>}
+                    {panelWhatsApp&&<p>WhatsApp · {record.fullName} · {position.title} · {round} · {interviewWhen(at)} · {mode==='online'?'[Video link]':venue}</p>}
+                </details>}
                 {settings && ((toWhatsApp && canWhatsApp) || (toEmail && canEmail)) && <details className="mt-3">
                     <summary className="cursor-pointer text-sm font-semibold">Review candidate invite</summary>
                     <MessagePreviewEditor edits={edits} onChange={setEdits} preview={{
@@ -302,7 +340,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
 
             <div className="flex justify-end gap-x-2">
                 <button type="button" onClick={onCancel} disabled={busy} className={BTN_GHOST}>Cancel</button>
-                <button type="button" onClick={() => void save()} disabled={busy || !at || !round.trim() || (mode === 'in_person' && !venue.trim()) || (!!clash && !anyway)} title={clash && !anyway ? 'Pick a free time, or use Book anyway' : undefined} className={BTN_PRIMARY}>{busy && <Spinner />}Schedule interview</button>
+                <button type="button" onClick={() => void save()} disabled={busy || (notifyLeaders&&!audience) || !at || !round.trim() || (mode === 'in_person' && !venue.trim()) || (!!clash && !anyway)} title={clash && !anyway ? 'Pick a free time, or use Book anyway' : undefined} className={BTN_PRIMARY}>{busy && <Spinner />}Schedule interview</button>
             </div>
         </div>
     );

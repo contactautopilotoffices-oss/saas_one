@@ -63,6 +63,7 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     '/api/cron/meeting-assistant': ['./node_modules/ffmpeg-static/ffmpeg'],
     '/api/task-manager/meetings/*': ['./node_modules/ffmpeg-static/ffmpeg'],
+    '/interview-brief/*/document': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/public/interview/*/jd': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/hr/onboarding': ['./node_modules/@sparticuz/chromium/bin/**/*'],
     '/api/hr/exits': ['./node_modules/@sparticuz/chromium/bin/**/*'],

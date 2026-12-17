@@ -192,6 +192,7 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     if (options.hiringFlow !== false) await db.exec(readFileSync('supabase/migrations/20261206000016_recruitment_workflow_completion.sql','utf8').replace(/^grant .* to service_role;$/gm,''));
     if (options.hrmsReview !== false) await db.exec(readFileSync("supabase/migrations/20261206000012_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
   }
+  if(options.resumeFields!==false && options.hiringFlow!==false)await db.exec(readFileSync("supabase/migrations/20261217000004_recruitment_hr_rules.sql","utf8").replace(/^grant .* to service_role;$/gm,""));
   return db;
 }
 
@@ -202,5 +203,5 @@ export async function installScreeningWorkflow(db:PGlite) {
   // The smaller recruitment fixture omits job posting sources and Supabase's service role.
   await db.exec("alter table recruitment_application_links add column if not exists posting_source text");
   const sql=readFileSync("supabase/migrations/20261206000013_recruitment_screening_and_reports.sql","utf8");
-  await db.exec(sql.replace(/^grant execute .* to service_role;$/gm,""));
+  await db.exec(sql.replace("add column screening_completed_at","add column if not exists screening_completed_at").replace(/^grant execute .* to service_role;$/gm,""));
 }

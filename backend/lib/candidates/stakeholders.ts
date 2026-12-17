@@ -1,3 +1,4 @@
+import {loadHrRules,permits,logDelivery} from './hr-routing';
 import { channelEnabled } from "./hrms-notifications";
 import { workflowEmail, textHtml } from './workflow-email';
 /**
@@ -27,9 +28,10 @@ export async function positionStakeholders(client: SupabaseClient, orgId: string
 }
 
 /** Tells them by email and in the app. */
-export async function alertPositionStakeholders(orgId: string, positionId: string, alert: { title: string; message: string; exceptUserIds: string[] }): Promise<void> {
+export async function alertPositionStakeholders(orgId: string, positionId: string, alert: { candidateId:string; title: string; message: string; exceptUserIds: string[] }): Promise<void> {
   const client = getCandidatesAdmin();
-  const ids = await positionStakeholders(client, orgId, positionId, alert.exceptUserIds);
+  const rules=await loadHrRules(client,orgId);
+  const ids = (await positionStakeholders(client, orgId, positionId, alert.exceptUserIds)).filter(id=>permits(rules,id,'stakeholder_update'));
   if (!ids.length) return;
   const { data } = await client.from("users").select("id, email").in("id", ids);
   const [{companyEmail},{NotificationService}]=await Promise.all([import("./company-email"),import("@/backend/services/NotificationService")]);
@@ -40,7 +42,9 @@ export async function alertPositionStakeholders(orgId: string, positionId: strin
       const mail = workflowEmail(outreach, 'stakeholder_update', alert.title, textHtml(alert.message),
         { url: `${process.env.NEXT_PUBLIC_APP_URL || process.env.APP_URL}/${orgId}/recruitment?view=pipeline&position=${positionId}`, label: 'Open position' });
       await companyEmail(client, orgId, u.email, mail.subject, mail.html);
+      await logDelivery(client,orgId,alert.candidateId,"email",u.email,mail.subject,true,positionId);
     } catch (e) {
+      await logDelivery(client,orgId,alert.candidateId,"email",u.email,alert.title,false,positionId);
       console.error("[candidates] stakeholder email failed", e);
     }
   }

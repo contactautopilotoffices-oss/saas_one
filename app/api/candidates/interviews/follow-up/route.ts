@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import {dispatchAlerts} from '@/backend/lib/candidates/leadership';
+import { after, NextResponse } from "next/server";
 
 import { WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
 import { defaultFlowDeps, rescheduleInterview, setInterviewStatus, shareScorecard } from "@/backend/lib/candidates/hiring";
@@ -54,8 +55,11 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ sent });
     }
     const deps = defaultFlowDeps(auth.orgId, new URL(request.url).origin);
-    if (typeof body.reschedule === "string") return NextResponse.json(await rescheduleInterview(auth.admin, auth.orgId, by, id, { at: body.reschedule, reason: body.reason, notify: body.notify }, deps));
-    return NextResponse.json(await setInterviewStatus(auth.admin, auth.orgId, by, id, { status: body.status, reason: body.reason, notify: body.notify, scorecardChannel: body.scorecardChannel, scorecardChannels: body.scorecardChannels }, deps));
+    const result = typeof body.reschedule === 'string'
+      ? await rescheduleInterview(auth.admin, auth.orgId, by, id, { at: body.reschedule, reason: body.reason, notify: body.notify }, deps)
+      : await setInterviewStatus(auth.admin, auth.orgId, by, id, { status: body.status, reason: body.reason, notify: body.notify, scorecardChannel: body.scorecardChannel, scorecardChannels: body.scorecardChannels }, deps);
+    if(typeof body.reschedule==='string'||body.status==='cancelled')after(()=>dispatchAlerts(auth.admin,()=>deps,Date.now()+30000,id));
+    return NextResponse.json(result);
   } catch (error) {
     return errorResponse(error, "Couldn't update the interview");
   }

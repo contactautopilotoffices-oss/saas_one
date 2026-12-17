@@ -270,7 +270,9 @@ export function MessageLog({ orgId, record }: { orgId: string; record: Candidate
                     <li key={m.id} className="flex flex-wrap items-baseline gap-x-2">
                         <span className="tabular-nums text-xs text-text-tertiary">{formatDate(m.at)}</span>
                         <span className="text-xs font-semibold text-text-secondary">{m.channel === 'whatsapp' ? 'WhatsApp' : 'Email'} {m.direction === 'in' ? '←' : '→'}</span>
+                        {m.to && <span className="break-all text-text-secondary">{m.to}</span>}
                         <span className="text-text-primary">{m.what}</span>{m.content&&<details className="text-xs"><summary>Message{m.templateId?` · ${m.templateId}`:''}</summary><p className="whitespace-pre-wrap break-words">{m.content}</p></details>}
+                        {m.status !== 'failed' && <span className="text-xs text-text-secondary">{m.status}</span>}
                         {m.status === 'failed' && <span className="text-xs text-error">not sent{m.error ? `: ${m.error}` : ''}</span>}
                         {m.by && <span className="text-xs text-text-tertiary">by {m.by}</span>}
                     </li>

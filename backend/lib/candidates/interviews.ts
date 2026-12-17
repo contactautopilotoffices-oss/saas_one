@@ -1,3 +1,5 @@
+import {leadership} from './leadership';
+import {logDelivery} from './hr-routing';
 import { messageEditsSchema } from "./message-edits";
 import { positionDesignation } from "./position-designation";
 import { channelEnabled } from "./hrms-notifications";
@@ -93,6 +95,7 @@ export function defaultInterviewDeps(appUrl: string, mailOrgId?: string): Interv
 }
 
 const Input = z.object({
+  leadershipIds:z.array(z.uuid()).max(100).optional(),
   edits: messageEditsSchema.optional(),
   applicationId: z.string().regex(UUID, "Pick the candidate."),
   positionId: z.string().regex(UUID, "Pick the position."),
@@ -157,6 +160,10 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   if (!pos) throw new CandidateActionError(400, "That position no longer exists.");
   const rounds=workflow?workflowInterviewRounds(workflow.steps):pos.interview_rounds?.length?interviewRoundOptions(pos.interview_rounds):null;
   if (rounds && !rounds.some(round => interviewRoundKey(round) === interviewRoundKey(input.round))) throw new CandidateActionError(400, "Choose a round from this role's interview plan.");
+  if(input.leadershipIds?.length){
+    const audience=await leadership(client,orgId,pos.department);
+    if(audience.length!==input.leadershipIds.length||audience.some(p=>!input.leadershipIds!.includes(p.id)))throw new CandidateActionError(409,'Interview recipients changed. Reopen scheduling and review the names.');
+  }
   const role = (pos as { title: string }).title;
 
   const ids = [...new Set(input.interviewerIds.map(id => id.toLowerCase()))];
@@ -204,7 +211,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   // Owner 2026-11-21 (migration 20261121000003): the interview is filed for its follow-up, with a scorecard per interviewer.
   const cards = await fileInterview(client, orgId, by, {
     id: interviewId, candidateId: record.candidateId, applicationId: record.id, positionId, round: input.round, atLocal: input.at, durationMinutes: input.durationMinutes, mode: input.mode, venue,
-    interviewers, joinPath: meeting?.joinPath ?? null, publicToken,
+    interviewers, joinPath: meeting?.joinPath ?? null, publicToken, leadershipIds:input.leadershipIds,
   });
   // The page exists only once the interview was filed with its token (migration 20261124000003).
   const { data: filed } = await client.from("recruitment_interviews").select("public_token").eq("id", interviewId).maybeSingle();
@@ -267,6 +274,7 @@ export async function scheduleInterview(client: SupabaseClient, orgId: string, b
   const [sent, interviews] = await Promise.all([
     Promise.all(deliveries), listInterviews(client, orgId, record.candidateId, deps.appUrl),
   ]);
+  await Promise.all(sent.filter(m=>m.to!=='candidate').map(m=>logDelivery(client,orgId,record.candidateId,m.channel,m.name,'Interview invitation · '+input.round,m.ok,positionId)));
   const [legacyInterview] = interviews.filter(i => i.meetingId === (meeting?.id ?? null) && i.at === input.at);
   return { interview: interviews.find(i => i.followUpId === interviewId) ?? legacyInterview, sent, screeningNoteMissing: false };
 }
@@ -352,8 +360,10 @@ export async function inviteInterviewInterviewer(client: SupabaseClient, orgId: 
       ["Scheduled by", original.data?.created_by_name ?? "HR"]],
     joinUrl, "This is your personal invitation and scorecard link.", scorecard);
   const { outreach } = await loadRecruitmentConfig(client, orgId);
-  return tryEmail(outreach, deps, { candidate_name: record.fullName, role, round, interview_time: label }, email, `Interview: ${record.fullName} · ${round} · ${label}`, html, who,
+  const result=await tryEmail(outreach, deps, { candidate_name: record.fullName, role, round, interview_time: label }, email, `Interview: ${record.fullName} · ${round} · ${label}`, html, who,
     [interviewCalendar(id, when.toISOString(), `Interview: ${role}`, joinUrl ?? where)]);
+  await logDelivery(client,orgId,record.candidateId,'email',person.name,'Interviewer invitation · '+round,result.ok,row.position_id);
+  return result;
 }
 
 async function tryEmail(settings: EmailSettings, deps: InterviewDeps, values: PlaceholderValues, to: string, subject: string, html: string, who: { to: InterviewSend["to"]; name: string },attachments?:{filename:string;content:Buffer;contentType?:string}[]): Promise<InterviewSend> {

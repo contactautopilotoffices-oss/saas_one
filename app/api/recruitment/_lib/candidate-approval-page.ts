@@ -1,3 +1,4 @@
+import {createClient} from '@/frontend/utils/supabase/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { getCandidatesAdmin } from '@/backend/lib/candidates/access';
 import { openApprovalLink, respondToApprovalLink } from '@/backend/lib/candidates/candidate-approval';
@@ -29,6 +30,15 @@ export async function candidateApprovalPage(request: NextRequest, token: string,
     if (!link) return notice('This link is closed', 'Ask HR for the current status or a new link.', 410);
     const { row } = link;
     if (kind === 'review') {
+      if(!link.test && row.details._reviewers?.length && row.state==='pending'){
+        const {data:{user}}=await (await createClient()).auth.getUser();
+        if(user && row.details._reviewers.includes(user.id)){
+          const {data,error}=await client.from('users').select('full_name').eq('id',user.id).is('deleted_at',null).single();
+          if(error)throw error;
+          row.reviewer_id=user.id;
+          row.reviewer_name=data.full_name||user.email||'Approver';
+        }
+      }
       if (!row.reviewer_id) return notice('This link is closed', 'Ask HR to assign a new reviewer.', 410);
       const blocked = await requireAssignedReviewer(request, { userId: row.reviewer_id, organizationId: row.organization_id }, 'hod');
       if (blocked) return blocked;

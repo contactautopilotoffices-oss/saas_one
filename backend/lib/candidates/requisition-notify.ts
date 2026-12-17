@@ -1,3 +1,4 @@
+import {loadHrRules,permits,mutedEmails} from './hr-routing';
 import { channelEnabled } from "./hrms-notifications";
 /** Recruitment stage notifications use the company's saved recipient and delivery rules. */
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -260,7 +261,9 @@ async function sendWorkflowNotice(
     requester: [r.raisedBy],
     approver: notice.reviewerId ? [notice.reviewerId] : [...assigned],
   });
-  for (const ids of Object.values(destinations)) for (const id of ids) if (!active.has(id)) ids.delete(id);
+  const preferences=await loadHrRules(client,orgId);
+  const eventKey="request_"+(notice.settingsKey??notice.kind);
+  for (const ids of Object.values(destinations)) for (const id of ids) if (!active.has(id)||!permits(preferences,id,eventKey)) ids.delete(id);
   const enabled = (channel: "app" | "email" | "whatsapp") => channelEnabled(config.outreach, 'request_' + (notice.settingsKey ?? notice.kind), channel);
   for (const channel of ['app','email','whatsapp'] as const) if (!enabled(channel)) destinations[channel].clear();
   const appPath = `/${orgId}/recruitment?view=requisitions&request=${encodeURIComponent(r.id)}`;
@@ -310,7 +313,8 @@ async function sendWorkflowNotice(
       }
     };
     const emails = new Map<string, string>();
-    for (const mail of enabled("email") ? extra.emails : []) emails.set(mail.toLowerCase(), "");
+    const muted=await mutedEmails(client,preferences,eventKey);
+    for (const mail of enabled("email") ? extra.emails : []) if(!muted.has(mail.toLowerCase()))emails.set(mail.toLowerCase(), "");
     for (const id of destinations.email) {
       const email = who.get(id)?.email;
       if (email) emails.set(email.toLowerCase(), id);
@@ -345,7 +349,7 @@ async function sendWorkflowNotice(
     const phones = new Map<string, Person>();
     for (const person of [...(enabled("whatsapp") ? extra.users : []), ...[...destinations.whatsapp].flatMap((id) => who.get(id) ?? [])]) {
       const phone = digits(person.phone);
-      if (phone) phones.set(phone, person);
+      if (phone && permits(preferences,person.id,eventKey)) phones.set(phone, person);
     }
     for (const [phone, person] of phones) {
       const action = assigned.has(person.id) && notice.needsDecision;

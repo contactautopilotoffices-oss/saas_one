@@ -132,6 +132,7 @@ export async function sendAssignment(client: SupabaseClient, orgId: string, by: 
   });
   try {
     await (deps.alert ?? alertPositionStakeholders)(orgId, input.positionId, {
+      candidateId: input.candidateId,
       title: `Assignment sent: ${p.fullName || "a candidate"}${p.role ? ` (${p.role})` : ""}`,
       message: `${by.name} sent the assignment "${title}" to ${p.fullName || "a candidate"} for ${p.role ?? "the position"}${due ? `, due ${istDue(due)}` : ""}.`,
       exceptUserIds: [by.id],
