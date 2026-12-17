@@ -14,6 +14,7 @@ export default function ExpenseForm({
     correction,
     existingExpenses,
     proofThreshold = 500,
+    allowBillPending = false,
     onSaved
 }: {
     context: Context;
@@ -22,6 +23,8 @@ export default function ExpenseForm({
     correction?: Expense;
     existingExpenses?: Expense[];
     proofThreshold?: number;
+    /** Property Routing switch "Allow adding the bill later". */
+    allowBillPending?: boolean;
     onSaved: () => void;
 }) {
     const [proofs, setProofs] = useState<Upload[]>([]);
@@ -40,14 +43,18 @@ export default function ExpenseForm({
     const [description, setDescription] = useState(correction?.description || '');
     const [noBillReason, setNoBillReason] = useState('');
     const [noBillMode, setNoBillMode] = useState(false);
+    // "Bill to follow": save now without the bill; accounts cannot accept it until the bill is added.
+    const [billPending, setBillPending] = useState(false);
+    const addingBill = !!correction?.bill_pending;
     const [ocrData, setOcrData] = useState<PettyCashOcrData | null>(null);
 
     const effectiveThreshold = proofThreshold ?? 500;
     const spendAmount = Number(amount) || 0;
     const requiresProof = !correction && spendAmount > effectiveThreshold;
-    const missingProof = requiresProof && proofs.length === 0;
-    const isNoBillActive = !correction && !requiresProof && noBillMode;
-    const needsNoBillReason = !correction && !requiresProof && (noBillMode || proofs.length === 0);
+    const billToFollow = !correction && allowBillPending && billPending && proofs.length === 0;
+    const missingProof = requiresProof && proofs.length === 0 && !billToFollow;
+    const isNoBillActive = !correction && !requiresProof && noBillMode && !billToFollow;
+    const needsNoBillReason = !correction && !requiresProof && !billToFollow && (noBillMode || proofs.length === 0);
     const missingNoBillReason = needsNoBillReason && noBillReason.trim().length < 10;
 
     const spendCents = Math.round(Number(amount) * 100);
@@ -110,7 +117,7 @@ export default function ExpenseForm({
                             pcJson(
                                 {
                                     organization_id: context.organization_id,
-                                    action: 'correct',
+                                    action: addingBill ? 'add_bill' : 'correct',
                                     documents: proofs,
                                     remark: description
                                 },
@@ -118,7 +125,7 @@ export default function ExpenseForm({
                             )
                         );
                     } else {
-                        const isNoBillSubmit = !correction && !requiresProof && (noBillMode || proofs.length === 0);
+                        const isNoBillSubmit = !correction && !requiresProof && !billToFollow && (noBillMode || proofs.length === 0);
                         await pcFetch(
                             `/api/petty-cash/${requestId}/expenses`,
                             pcJson({
@@ -133,6 +140,7 @@ export default function ExpenseForm({
                                 spend_mode: spendMode,
                                 documents: proofs,
                                 has_no_bill: isNoBillSubmit,
+                                ...(billToFollow ? { bill_pending: true } : {}),
                                 ...(isNoBillSubmit || noBillReason.trim() ? { no_bill_reason: noBillReason.trim() } : {}),
                                 idempotency_key: key
                             })
@@ -148,7 +156,7 @@ export default function ExpenseForm({
         >
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-[#30363d]">
                 <h3 className="font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                    {correction ? 'Correct rejected proof' : 'Record expense'}
+                    {addingBill ? 'Add bill' : correction ? 'Correct rejected proof' : 'Record expense'}
                 </h3>
                 <span className="text-xs text-text-secondary">
                     Available for this request: <strong className="text-emerald-600 dark:text-emerald-400 font-bold">{inr(balance)}</strong>
@@ -157,7 +165,7 @@ export default function ExpenseForm({
 
             {correction ? (
                 <p className="text-xs text-text-secondary">
-                    ₹{correction.amount}: {correction.description}. Replacing proof does not deduct cash again.
+                    ₹{correction.amount}: {correction.description}. {addingBill ? 'Adding the bill' : 'Replacing proof'} does not deduct cash again.
                 </p>
             ) : (
                 <>
@@ -412,8 +420,24 @@ export default function ExpenseForm({
                 </div>
             )}
 
+            {/* Bill to follow: save now, add the bill later */}
+            {!correction && allowBillPending && spendAmount > 0 && proofs.length === 0 && (
+                <label className="flex items-start gap-2 p-3 rounded-xl border border-slate-200 dark:border-[#30363d] text-xs cursor-pointer">
+                    <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={billPending}
+                        onChange={e => { setBillPending(e.target.checked); if (e.target.checked) { setNoBillMode(false); setOcrData(null); } }}
+                    />
+                    <span>
+                        <span className="font-bold text-slate-900 dark:text-white">I don&apos;t have the bill yet. I&apos;ll add it later</span>
+                        <span className="block text-[11px] text-text-secondary mt-0.5">The expense is saved as <strong>Bill pending</strong>. Use &quot;Add bill&quot; on it once you have the bill. Accounts can only accept it after that.</span>
+                    </span>
+                </label>
+            )}
+
             {/* Documentation Choice when below threshold */}
-            {!correction && spendAmount > 0 && !requiresProof && (
+            {!correction && spendAmount > 0 && !requiresProof && !billToFollow && (
                 <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-[#21262d] rounded-xl text-xs font-semibold">
                     <button
                         type="button"
@@ -440,7 +464,7 @@ export default function ExpenseForm({
                 </div>
             )}
 
-            {isNoBillActive ? (
+            {billToFollow ? null : isNoBillActive ? (
                 <div className="space-y-3 p-3.5 rounded-2xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/80 dark:border-amber-900/40">
                     <div className="text-xs text-amber-900 dark:text-amber-200">
                         <p className="font-bold flex items-center gap-1.5">
@@ -578,7 +602,7 @@ export default function ExpenseForm({
                     isBlockedDuplicate
                 }
             >
-                {busy ? 'Saving…' : correction ? 'Submit corrected proof' : 'Save expense'}
+                {busy ? 'Saving…' : addingBill ? 'Add bill' : correction ? 'Submit corrected proof' : billToFollow ? 'Save expense (bill pending)' : 'Save expense'}
             </button>
         </form>
     );

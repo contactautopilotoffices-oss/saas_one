@@ -25,6 +25,8 @@ export async function GET(request: NextRequest) {
     }
     const property = q.get('property_id');
     if (property) { if (!isUuid(property)) return NextResponse.json({ error: 'Invalid property' }, { status: 400 }); query = query.eq('property_id', property); }
+    const department = (q.get('department') || '').trim().slice(0, 100);
+    if (department) query = query.eq('department', department);
     if (q.get('status')) query = query.eq('status', q.get('status')!);
     const monthParam = (q.get('month') || '').trim();
     if (/^\d{4}-\d{2}$/.test(monthParam)) {

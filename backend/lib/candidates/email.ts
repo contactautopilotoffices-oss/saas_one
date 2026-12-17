@@ -18,7 +18,7 @@ type Mail = Pick<typeof ZohoMailService, 'listFolders' | 'listPage' | 'getMessag
 export interface RecruitmentEmail {
   work?: EmailWork | null;
   id: string; connection_id: string; candidate_id: string | null; message_id: string | null; thread_id: string | null; folder_id: string | null;
-  direction: 'incoming' | 'outgoing'; status: 'received' | 'draft' | 'sending' | 'sent' | 'failed' | 'unknown';
+  direction: 'incoming' | 'outgoing'; status: 'received' | 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed' | 'unknown';
   sender: string; recipient: string; subject: string; body: string; body_loaded: boolean; reply_to_id: string | null;
   created_by: string | null; received_at: string; attempted_at: string | null; last_error: string | null; updated_at: string;
 }
@@ -30,7 +30,10 @@ export function emailDb(error: { code?: string; message: string } | null) {
   throw new CandidateActionError(500, 'Could not save or load the email. Refresh before retrying.');
 }
 export async function emailConnections(db: SupabaseClient, orgId: string, userId: string) {
-  const result = await db.from(MAIL_CONNECTIONS).select('id, address, folder_id, folder_name, since_date, active, can_send, email_scan_start, email_auto_sync, email_last_synced_at, email_last_error, refresh_token_enc').eq('organization_id', orgId).order('created_at');
+  const cols = 'id, address, folder_id, folder_name, since_date, active, can_send, email_scan_start, email_auto_sync, email_last_synced_at, email_last_error, refresh_token_enc';
+  // can_manage arrives with 20261217000001; until then every mailbox reads as not yet reconnected.
+  let result = await db.from(MAIL_CONNECTIONS).select(`${cols}, can_manage`).eq('organization_id', orgId).order('created_at');
+  if (result.error && ['42703', 'PGRST204'].includes(result.error.code ?? '')) result = await db.from(MAIL_CONNECTIONS).select(cols).eq('organization_id', orgId).order('created_at') as typeof result;
   emailDb(result.error);
   const [access, { outreach }] = await Promise.all([requisitionAccess(db, userId, orgId), loadRecruitmentConfig(db, orgId)]);
   return { template: outreach.templates.find(t => t.id === "email_mailbox_message"), company: outreach.companyName, connections: (result.data ?? []).map(({ refresh_token_enc, ...c }) => ({ ...c, connected: Boolean(refresh_token_enc) })), canRaise: access.canRaise, userId };
@@ -41,8 +44,8 @@ async function row(db: SupabaseClient, orgId: string, id: unknown): Promise<Recr
   if (!result.data) throw new CandidateActionError(404, 'That email is no longer here.');
   return result.data as RecruitmentEmail;
 }
-export async function listEmails(db: SupabaseClient, orgId: string, connectionId: unknown, input: { page?: string | null; pageSize?: string | null; candidateId?: string | null; direction?: string | null; q?: string | null; from?: string | null; to?: string | null; scope?: string | null; state?: string | null; userId?: string }) {
-  await connection(db, orgId, connectionId);
+export async function listEmails(db: SupabaseClient, orgId: string, connectionId: unknown, input: { page?: string | null; pageSize?: string | null; candidateId?: string | null; direction?: string | null; status?: string | null; folder?: string | null; q?: string | null; from?: string | null; to?: string | null; scope?: string | null; state?: string | null; userId?: string }) {
+  const box = await connection(db, orgId, connectionId);
   const page = Number(input.page || 1);
   if (!Number.isInteger(page) || page < 1 || page > 100_000) throw new CandidateActionError(400, 'Choose a valid page.');
   const size = Number(input.pageSize || 30);
@@ -63,6 +66,7 @@ export async function listEmails(db: SupabaseClient, orgId: string, connectionId
   if(input.state==='starred')query=query.eq('starred',true);
   else if(input.state==='unread')query=query.eq('unread',true);
   else if(input.state==='important')query=query.in('priority',['urgent','important']);
+  else if(input.state==='active')query=query.in('work_state',['open','waiting']);
   else if(input.state) {
     if(!['open','waiting','done','snoozed'].includes(input.state))throw new CandidateActionError(400,'Choose an email status.');
     query=query.eq('work_state',input.state);
@@ -72,6 +76,17 @@ export async function listEmails(db: SupabaseClient, orgId: string, connectionId
     if (!['incoming', 'outgoing'].includes(input.direction)) throw new CandidateActionError(400, 'Choose incoming or outgoing mail.');
     query = query.eq('direction', input.direction);
   }
+  // Mailbox folders: Drafts are unsent outgoing emails; Sent is every outgoing email that was attempted.
+  if (input.status === 'draft' || input.status === 'scheduled') query = query.eq('status', input.status);
+  else if (input.status === 'sent') query = query.not('status', 'in', '(draft,scheduled)');
+  else if (input.status) throw new CandidateActionError(400, 'Choose sent, scheduled or draft emails.');
+  // Stage 2: a mailbox with Zoho folder sync shows Archive, Spam and Trash apart, and keeps them out of the Inbox.
+  const managed = Boolean((box as unknown as { can_manage?: boolean }).can_manage);
+  if (input.folder) {
+    if (!['archive', 'spam', 'trash'].includes(input.folder)) throw new CandidateActionError(400, 'Choose a folder.');
+    if (!managed) return { messages: [] as RecruitmentEmail[], total: 0 };
+    query = query.eq('folder_kind', input.folder);
+  } else if (managed) query = query.or('folder_kind.is.null,folder_kind.not.in.(archive,spam,trash)');
   const result = await query.order('received_at', { ascending: false }).order('id').range((page - 1) * size, page * size - 1);
   emailDb(result.error);
   return { messages: (result.data ?? []) as RecruitmentEmail[], total: result.count ?? 0 };
@@ -83,15 +98,34 @@ export async function syncEmails(db: SupabaseClient, orgId: string, id: unknown,
       const g = grant(c, db);
       const folders = await mail.listFolders({ grant: g }, c.address);
       if (!folders.some(f => f.folderId === c.folder_id)) throw new CandidateActionError(409, 'The selected folder is no longer available. Choose it again.');
+      // Stage 2: with the extra Zoho permission (so after 20261217000001) every email records its folder kind and To/Cc,
+      // and the Sent folder is read as well, so mail sent from Zoho directly shows in Sent here.
+      const managed=Boolean((c as unknown as {can_manage?:boolean}).can_manage);
+      const typed=managed?await ZohoMailService.listFoldersWithGrant(g,c.address).catch(()=>[]):[];
+      const kind=(id:string|null)=>{const t=(typed.find(f=>f.folderId===id)?.folderType??'').toLowerCase();return ['inbox','sent','drafts','spam','trash'].includes(t)?t:'other';};
+      const extra=(m:{folderId:string|null;toAddress:string[];ccAddress:string[];hasAttachment:boolean})=>managed?{folder_kind:kind(m.folderId),to_list:m.toAddress,cc_list:m.ccAddress,has_attachments:m.hasAttachment}:{};
       let added=0, complete=false, next=1;
       // shortcut: Zoho offset pages can shift; always read newest mail before continuing the historical pass.
       for(const offset of [...new Set([1,c.email_scan_start||1])]) {
         const page=await mail.listPage({grant:g},{address:c.address,folderId:c.folder_id,start:offset,limit:30});
         const items=page.items.filter(m=>m.folderId===c.folder_id&&new Date(m.sentAt)>=new Date(c.since_date!)&&z.string().email().safeParse(m.fromAddress).success&&!c.addresses.some(a=>a.toLowerCase()===m.fromAddress.toLowerCase()))
-          .map(m=>({message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:c.address,subject:m.subject.slice(0,500),body:htmlToText(m.summary,2000),received_at:m.sentAt}));
+          .map(m=>({message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:c.address,subject:m.subject.slice(0,500),body:htmlToText(m.summary,2000),received_at:m.sentAt,...extra(m)}));
         const saved=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:items});emailDb(saved.error);added+=Number(saved.data)||0;
         complete=page.fetched<30||page.items.some(m=>new Date(m.sentAt)<new Date(c.since_date!));
         next=complete?1:offset+page.fetched;
+      }
+      const sentFolder=typed.find(f=>f.folderType.toLowerCase()==='sent');
+      if(sentFolder) {
+        const page=await mail.listPage({grant:g},{address:c.address,folderId:sentFolder.folderId,start:1,limit:30});
+        const own=new Set([c.address,...c.addresses].map(a=>a.toLowerCase()));
+        const items=page.items.filter(m=>new Date(m.sentAt)>=new Date(c.since_date!)&&own.has(m.fromAddress.toLowerCase())&&m.toAddress.length)
+          .map(m=>({direction:'outgoing',message_id:m.messageId,thread_id:m.threadId,folder_id:m.folderId,sender:m.fromAddress,recipient:m.toAddress.join(', ').slice(0,5000),subject:m.subject.slice(0,500),body:htmlToText(m.summary,2000),received_at:m.sentAt,...extra(m),folder_kind:'sent'}));
+        if(items.length){
+          const out=await db.rpc('recruitment_ingest_mail',{p_org:orgId,p_connection:c.id,p_items:items});emailDb(out.error);
+          // Mail sent from Zoho is often not recruitment: it shows in Sent but does not take a place in the AI queue.
+          const rows=await db.from(TABLE).select('id').eq('organization_id',orgId).eq('connection_id',c.id).eq('direction','outgoing').in('message_id',items.map(i=>i.message_id));emailDb(rows.error);
+          if(rows.data?.length){const skip=await db.from('recruitment_mail_tasks').update({ai_status:'done'}).eq('organization_id',orgId).eq('connection_id',c.id).eq('ai_status','pending').in('latest_message_id',rows.data.map(r=>r.id));emailDb(skip.error);}
+        }
       }
       const saved=await db.from(MAIL_CONNECTIONS).update({email_scan_start:next,email_last_synced_at:new Date().toISOString(),email_last_error:null}).eq('organization_id',orgId).eq('id',c.id);emailDb(saved.error);
       return {added,complete};
@@ -120,7 +154,33 @@ export async function readEmail(db: SupabaseClient, orgId: string, id: unknown, 
   return { message: m, thread: (related.data ?? []) as RecruitmentEmail[], requisitionId: req.data?.id ?? null };
 }
 const Draft = z.object({ id: z.string().uuid(), connectionId: z.string().uuid(), candidateId: z.string().uuid().optional(), replyToId: z.string().uuid().optional(),
+  // A new email to anyone (owner 2026-12-17): up to 20 addresses, kept as one comma-separated recipient line.
+  to: z.array(z.string().trim().toLowerCase().email().max(254)).min(1).max(20).optional(),
+  // Stage 2 (owner 2026-12-17): Cc / Bcc and the formatted body the composer wrote. Need 20261217000001.
+  cc: z.array(z.string().trim().toLowerCase().email().max(254)).max(20).optional(),
+  bcc: z.array(z.string().trim().toLowerCase().email().max(254)).max(20).optional(),
+  html: z.string().max(100_000).optional(),
   subject: z.string().trim().min(1).max(250).regex(/^[^\r\n]+$/), body: z.string().trim().min(1).max(20_000) });
+/**
+ * The composer's formatted body, cut down to plain formatting. It only ever goes out in the sender's own email and
+ * is never rendered inside the app (the app shows `body`), so this is defence in depth, not the only guard.
+ */
+export function cleanEmailHtml(html: string) {
+  return html
+    .replace(/<\s*(script|style|iframe|object|embed|form|input|button|textarea|select|meta|link|base|svg|math)\b[\s\S]*?(<\s*\/\s*\1\s*>|$)/gi, '')
+    .replace(/<\s*(script|style|iframe|object|embed|form|input|button|textarea|select|meta|link|base|svg|math)\b[^>]*>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s+(style|srcset|formaction)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/(href|src)\s*=\s*("|')?\s*(javascript|vbscript|data):[^"'\s>]*\2?/gi, '$1="#"');
+}
+const stage2 = (error: { code?: string; message: string } | null) => {
+  if (error && ['42703', 'PGRST204', '42P01', 'PGRST205'].includes(error.code ?? '')) {
+    throw new CandidateActionError(503, 'Cc, Bcc, formatting, attachments and scheduling need the mailbox database update: run 20261217000001_recruitment_mailbox_stage2.sql.');
+  }
+  emailDb(error);
+};
+/** The addresses in a stored recipient line ("a@x.com, b@y.com"). */
+export const recipientList = (line: string) => line.split(',').map(a => a.trim()).filter(Boolean);
 async function candidateRecipient(db: SupabaseClient, orgId: string, candidateId: string) {
   const result = await db.from('candidates').select('id, email, blacklisted_at').eq('organization_id', orgId).eq('id', candidateId).maybeSingle();
   emailDb(result.error);
@@ -130,8 +190,11 @@ async function candidateRecipient(db: SupabaseClient, orgId: string, candidateId
   return String(result.data.email).trim().toLowerCase();
 }
 export async function saveEmailDraft(db: SupabaseClient, orgId: string, userId: string, input: unknown) {
-  const parsed = Draft.safeParse(input);
-  if (!parsed.success || Boolean(parsed.data.candidateId) === Boolean(parsed.data.replyToId)) throw new CandidateActionError(400, 'Choose a candidate or an email to reply to, and enter a subject and message.');
+  // A candidate or reply draft takes its recipient from the server only: any client "to" is ignored, as before.
+  const raw = input && typeof input === 'object' ? { ...(input as Record<string, unknown>) } : input;
+  if (raw && typeof raw === 'object' && ((raw as Record<string, unknown>).candidateId || (raw as Record<string, unknown>).replyToId)) delete (raw as Record<string, unknown>).to;
+  const parsed = Draft.safeParse(raw);
+  if (!parsed.success || [parsed.data.candidateId, parsed.data.replyToId, parsed.data.to].filter(Boolean).length !== 1) throw new CandidateActionError(400, 'Add who the email is to, and enter a subject and message.');
   const d = parsed.data;
   return locked(db, orgId, d.connectionId, async c => {
     if (!c.active || !c.can_send) throw new CandidateActionError(409, 'Connect this mailbox for sending and resume it first.');
@@ -143,8 +206,17 @@ export async function saveEmailDraft(db: SupabaseClient, orgId: string, userId: 
       recipient = incoming.sender; candidateId = incoming.candidate_id;
       threadId = incoming.thread_id || incoming.message_id;
       if (candidateId) await candidateRecipient(db, orgId, candidateId);
-    } else recipient = await candidateRecipient(db, orgId, d.candidateId!);
-    if (!z.string().email().safeParse(recipient).success) throw new CandidateActionError(400, 'The recipient address is not valid.');
+    } else if (d.to) {
+      recipient = [...new Set(d.to)].join(', ');
+      // One recipient who is a known candidate: the email joins their history, as an email started from Candidates does.
+      if (recipientList(recipient).length === 1) {
+        const matches = await db.rpc('candidate_identity_matches', { p_org: orgId, p_profile: { email: recipient } });
+        emailDb(matches.error);
+        if ((matches.data ?? []).length === 1) candidateId = String(matches.data[0]);
+      }
+    }
+    else recipient = await candidateRecipient(db, orgId, d.candidateId!);
+    if (!recipientList(recipient).every(a => z.string().email().safeParse(a).success)) throw new CandidateActionError(400, 'The recipient address is not valid.');
     const existing = await db.from(TABLE).select(COLUMNS).eq('organization_id', orgId).eq('id', d.id).maybeSingle();
     emailDb(existing.error);
     if (existing.data && (existing.data.status !== 'draft' || existing.data.created_by !== userId || existing.data.connection_id !== c.id)) throw new CandidateActionError(409, 'This draft cannot be edited. Refresh the email list.');
@@ -154,8 +226,49 @@ export async function saveEmailDraft(db: SupabaseClient, orgId: string, userId: 
       ? await db.from(TABLE).update(values).eq('organization_id', orgId).eq('id', d.id).eq('status', 'draft').select(COLUMNS).single()
       : await db.from(TABLE).insert({ ...values, id: d.id, organization_id: orgId, connection_id: c.id, direction: 'outgoing', status: 'draft', created_by: userId }).select(COLUMNS).single();
     emailDb(saved.error);
+    if (d.cc?.length || d.bcc?.length || d.html !== undefined) {
+      // Same updated_at as the save above, so the draft the sender sees is still the one they send.
+      const extra = await db.from(TABLE).update({ cc_list: [...new Set(d.cc ?? [])], bcc_list: [...new Set(d.bcc ?? [])], body_html: d.html ? cleanEmailHtml(d.html) : null, updated_at: values.updated_at })
+        .eq('organization_id', orgId).eq('id', d.id).eq('status', 'draft').select('id').single();
+      // Formatting alone is optional: before the stage 2 update the plain text is sent. Cc and Bcc are not optional.
+      if (!(extra.error && !d.cc?.length && !d.bcc?.length && ['42703', 'PGRST204'].includes(extra.error.code ?? ''))) stage2(extra.error);
+    }
     return { message: saved.data as RecruitmentEmail };
   });
+}
+/** Cc, Bcc and formatted body of a draft. Empty before the stage 2 database update. */
+async function draftExtras(db: SupabaseClient, orgId: string, id: string) {
+  const r = await db.from(TABLE).select('cc_list,bcc_list,body_html').eq('organization_id', orgId).eq('id', id).maybeSingle();
+  if (r.error && ['42703', 'PGRST204'].includes(r.error.code ?? '')) return { cc: [] as string[], bcc: [] as string[], html: null as string | null };
+  emailDb(r.error);
+  return { cc: (r.data?.cc_list ?? []) as string[], bcc: (r.data?.bcc_list ?? []) as string[], html: (r.data?.body_html ?? null) as string | null };
+}
+/** A draft's Cc, Bcc and formatting, for reopening it. Only the person who wrote it gets them. */
+export async function draftDetails(db: SupabaseClient, orgId: string, userId: string, id: unknown) {
+  const m = await row(db, orgId, id);
+  if (m.created_by !== userId || m.direction !== 'outgoing' || m.status !== 'draft') throw new CandidateActionError(403, 'Only the person who wrote this draft can open it.');
+  return draftExtras(db, orgId, m.id);
+}
+const MAIL_FILES = 'recruitment_mail_files', MAIL_BUCKET = 'recruitment-mail', MAX_SEND_BYTES = 25 * 1024 * 1024;
+async function draftFiles(db: SupabaseClient, orgId: string, draftId: string) {
+  const r = await db.from(MAIL_FILES).select('file_name,file_size,content_type,storage_path').eq('organization_id', orgId).eq('draft_id', draftId).order('created_at');
+  if (r.error && ['42P01', 'PGRST205'].includes(r.error.code ?? '')) return [];
+  emailDb(r.error);
+  const rows = r.data ?? [];
+  if (rows.reduce((t, f) => t + Number(f.file_size), 0) > MAX_SEND_BYTES) throw new CandidateActionError(413, 'Attachments add up to more than 25 MB. Remove some before sending.');
+  const files: { filename: string; content: Buffer; contentType?: string }[] = [];
+  for (const f of rows) {
+    const got = await db.storage.from(MAIL_BUCKET).download(String(f.storage_path));
+    if (got.error || !got.data) throw new CandidateActionError(409, `${f.file_name} could not be read. Remove it and attach it again.`);
+    files.push({ filename: String(f.file_name), content: Buffer.from(await got.data.arrayBuffer()), contentType: String(f.content_type) });
+  }
+  return files;
+}
+/** Removes a draft's files from storage and the table: on discard, and once the email has been sent. */
+export async function purgeDraftFiles(db: SupabaseClient, orgId: string, draftId: string) {
+  const r = await db.from(MAIL_FILES).delete().eq('organization_id', orgId).eq('draft_id', draftId).select('storage_path');
+  if (r.error) return;
+  if (r.data?.length) await db.storage.from(MAIL_BUCKET).remove(r.data.map(f => String(f.storage_path)));
 }
 export async function sendEmail(db: SupabaseClient, orgId: string, userId: string, id: unknown, reviewedAt: unknown, mail: Mail = ZohoMailService, action?: {url: string; label: string}) {
   const initial = await row(db, orgId, id);
@@ -170,20 +283,26 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
       const currentEmail = await candidateRecipient(db, orgId, m.candidate_id);
       if (!m.reply_to_id && currentEmail !== m.recipient) throw new CandidateActionError(409, 'The candidate email address changed. Create a fresh draft and review the recipient.');
     }
-    const blocked = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', m.recipient.replace(/[\\%_]/g, '\\$&')).not('blacklisted_at', 'is', null).limit(1);
-    emailDb(blocked.error);
-    if (blocked.data?.length) throw new CandidateActionError(409, 'This email address belongs to a blacklisted candidate. No email will be sent.');
-    const matches = await db.rpc('candidate_identity_matches',{p_org:orgId,p_profile:{email:m.recipient}});
-    emailDb(matches.error);
-    for (const personId of matches.data ?? []) {
-      if (!await canContactCandidate(db, orgId, personId)) throw new CandidateActionError(409, 'This candidate cannot be contacted.');
+    const extras = await draftExtras(db, orgId, m.id);
+    for (const address of [...new Set([...recipientList(m.recipient), ...extras.cc, ...extras.bcc])]) {
+      const blocked = await db.from('candidates').select('id').eq('organization_id', orgId).ilike('email', address.replace(/[\\%_]/g, '\\$&')).not('blacklisted_at', 'is', null).limit(1);
+      emailDb(blocked.error);
+      if (blocked.data?.length) throw new CandidateActionError(409, `${address} belongs to a blacklisted candidate. No email will be sent.`);
+      const matches = await db.rpc('candidate_identity_matches',{p_org:orgId,p_profile:{email:address}});
+      emailDb(matches.error);
+      for (const personId of matches.data ?? []) {
+        if (!await canContactCandidate(db, orgId, personId)) throw new CandidateActionError(409, `${address} belongs to a candidate who cannot be contacted.`);
+      }
     }
     const reply = m.reply_to_id ? await row(db, orgId, m.reply_to_id) : null;
     if (reply && (reply.connection_id !== c.id || reply.direction !== 'incoming' || reply.sender !== m.recipient)) throw new CandidateActionError(409, 'The reply destination changed. Create a fresh draft.');
     const { outreach } = await loadRecruitmentConfig(db, orgId);
     if (!action && !channelEnabled(outreach,'mailbox_message','email')) throw new CandidateActionError(409,'Mailbox emails are disabled in HR Configs.');
     const template = outreach.templates.find(t => t.id === 'email_mailbox_message');
-    const html = emailLayout(outreach.companyName, m.subject, textHtml(m.body), [action ?? { url: `mailto:${c.address}`, label: template?.buttonLabel || 'Reply to recruitment' }]);
+    // Written in the mailbox composer: goes out as an ordinary email, as written. Otherwise the recruitment layout as before.
+    const html = extras.html && !action ? cleanEmailHtml(extras.html)
+      : emailLayout(outreach.companyName, m.subject, textHtml(m.body), [action ?? { url: `mailto:${c.address}`, label: template?.buttonLabel || 'Reply to recruitment' }]);
+    const files = await draftFiles(db, orgId, m.id);
     const g = grant(c, db);
     const now = new Date().toISOString();
     const claimed = await db.from(TABLE).update({ status: 'sending', attempted_at: now, updated_at: now, last_error: null })
@@ -192,7 +311,9 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
     if (!claimed.data?.length) throw new CandidateActionError(409, 'This email is already being sent.');
     let sent: { messageId: string | null; threadId: string | null };
     try {
-      sent = await mail.sendMessageWithGrant(g, { from: c.address, to: m.recipient, subject: m.subject, body: html, html: true, ...(reply ? { replyMessageId: reply.message_id! } : {}) });
+      sent = await mail.sendMessageWithGrant(g, { from: c.address, to: m.recipient, subject: m.subject, body: html, html: true,
+        ...(extras.cc.length ? { cc: extras.cc.join(',') } : {}), ...(extras.bcc.length ? { bcc: extras.bcc.join(',') } : {}),
+        ...(files.length ? { attachments: files } : {}), ...(reply ? { replyMessageId: reply.message_id! } : {}) });
     } catch (error) {
       const rejected = error instanceof ZohoMailSendError && error.rejected;
       const result = await db.from(TABLE).update({ status: rejected ? 'failed' : 'unknown', last_error: rejected ? 'Zoho refused the email. Check the address and sending permissions.' : 'Sending was not confirmed. Check Sent in Zoho before retrying.', updated_at: new Date().toISOString() }).eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();
@@ -202,8 +323,54 @@ export async function sendEmail(db: SupabaseClient, orgId: string, userId: strin
       last_error: null, received_at: now, updated_at: new Date().toISOString() }).eq('organization_id', orgId).eq('id', m.id).select(COLUMNS).single();
     // A storage failure leaves "sending"; a repeated Send must never repeat the external POST.
     emailDb(saved.error);
+    if (files.length) await purgeDraftFiles(db, orgId, m.id);
     return { message: saved.data as RecruitmentEmail };
   });
+}
+/** Schedule send (stage 2): the draft waits as "scheduled"; the recruitment email job sends it when due. */
+export async function scheduleEmail(db: SupabaseClient, orgId: string, userId: string, id: unknown, sendAt: unknown) {
+  const at = typeof sendAt === 'string' ? Date.parse(sendAt) : NaN;
+  if (!Number.isFinite(at) || at < Date.now() + 60_000 || at > Date.now() + 60 * 86_400_000) throw new CandidateActionError(400, 'Choose a time at least a minute from now and within 60 days.');
+  const m = await row(db, orgId, id);
+  if (m.created_by !== userId || m.direction !== 'outgoing' || m.status !== 'draft') throw new CandidateActionError(409, 'Only your own unsent draft can be scheduled.');
+  const c = await connection(db, orgId, m.connection_id);
+  if (!c.active || !c.can_send) throw new CandidateActionError(409, 'Connect this mailbox for sending and resume it first.');
+  const r = await db.from(TABLE).update({ status: 'scheduled', send_at: new Date(at).toISOString(), last_error: null, updated_at: new Date().toISOString() })
+    .eq('organization_id', orgId).eq('id', m.id).eq('status', 'draft').select(COLUMNS).single();
+  stage2(r.error);
+  return { message: r.data as RecruitmentEmail };
+}
+export async function unscheduleEmail(db: SupabaseClient, orgId: string, userId: string, id: unknown) {
+  const m = await row(db, orgId, id);
+  if (m.created_by !== userId || m.status !== 'scheduled') throw new CandidateActionError(409, 'This email is not waiting to be sent.');
+  const r = await db.from(TABLE).update({ status: 'draft', send_at: null, updated_at: new Date().toISOString() })
+    .eq('organization_id', orgId).eq('id', m.id).eq('status', 'scheduled').select(COLUMNS).single();
+  stage2(r.error);
+  return { message: r.data as RecruitmentEmail };
+}
+/** Sends scheduled emails that are due, as the person who scheduled them, with every send check run again. */
+export async function sendScheduledEmails(db: SupabaseClient, mail: Mail = ZohoMailService) {
+  const due = await db.from(TABLE).select('id,organization_id,created_by').eq('status', 'scheduled').lte('send_at', new Date().toISOString()).order('send_at').limit(20);
+  if (due.error) return { sent: 0, failed: 0 };
+  let sent = 0, failed = 0;
+  for (const d of due.data ?? []) {
+    const ready = await db.from(TABLE).update({ status: 'draft', updated_at: new Date().toISOString() }).eq('organization_id', d.organization_id).eq('id', d.id).eq('status', 'scheduled').select('updated_at').maybeSingle();
+    if (ready.error || !ready.data) continue;
+    try {
+      const r = await sendEmail(db, d.organization_id, d.created_by, d.id, new Date(ready.data.updated_at).toISOString(), mail);
+      if (r.message.status === 'sent') sent++; else failed++;
+    } catch (e) {
+      if (e instanceof CandidateActionError && e.status === 409 && /busy/.test(e.message)) {
+        // The mailbox was syncing or sending: keep it scheduled and try again on the next run.
+        await db.from(TABLE).update({ status: 'scheduled', send_at: new Date(Date.now() + 4 * 60_000).toISOString() }).eq('organization_id', d.organization_id).eq('id', d.id).eq('status', 'draft');
+        continue;
+      }
+      failed++;
+      await db.from(TABLE).update({ status: 'failed', last_error: e instanceof CandidateActionError ? e.message : 'The scheduled send did not go out. Open the email and send it again.', updated_at: new Date().toISOString() })
+        .eq('organization_id', d.organization_id).eq('id', d.id).eq('status', 'draft');
+    }
+  }
+  return { sent, failed };
 }
 export async function resolveEmailSend(db: SupabaseClient, orgId: string, userId: string, id: unknown, resolution: unknown) {
   const m = await row(db, orgId, id);

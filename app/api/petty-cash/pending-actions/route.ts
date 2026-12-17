@@ -72,20 +72,22 @@ export async function GET(request: NextRequest) {
             const deepLink = `/${orgId}/petty-cash?request_id=${r.id}`;
 
             // Case A: Allocator action
+            // One person in both roles allocates and approves in this one step.
+            const direct = r.assigned_allocator_id === r.assigned_approver_id;
             if (r.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === user.id && r.requester_id !== user.id) {
                 actions.push({
                     id: `pc-alloc-${r.id}`,
                     source: 'petty_cash',
-                    title: `Petty Cash: ${r.status === 'sent_back' ? 'Reallocate' : 'Allocate'} #${r.request_no}`,
+                    title: `Petty Cash: ${r.status === 'sent_back' ? 'Reallocate' : direct ? 'Allocate & Approve' : 'Allocate'} #${r.request_no}`,
                     subtitle: `${propertyName} • Requested by ${requesterName}`,
                     description: `Amount: ₹${Number(r.amount_requested).toLocaleString('en-IN')} • Purpose: ${r.purpose}`,
-                    badgeLabel: r.status === 'sent_back' ? 'Re-allocation Pending' : 'Allocation Pending',
+                    badgeLabel: r.status === 'sent_back' ? 'Re-allocation Pending' : direct ? 'Approval Pending' : 'Allocation Pending',
                     badgeVariant: 'amber',
                     ticketNumber: r.request_no,
                     created_at: r.created_at,
                     deepLink,
                     actions: [
-                        { label: r.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', actionKey: 'allocate', variant: 'primary', isQuickAction: true },
+                        { label: r.status === 'sent_back' ? 'Reallocate Cash' : direct ? 'Allocate & Approve' : 'Allocate Cash', actionKey: 'allocate', variant: 'primary', isQuickAction: true },
                         { label: 'View', actionKey: 'view', variant: 'outline', isQuickAction: false }
                     ],
                     rawPettyCash: r
