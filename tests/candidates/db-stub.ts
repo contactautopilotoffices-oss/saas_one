@@ -192,7 +192,11 @@ export async function freshDb(options: { identity?: boolean; resumeSourcing?: bo
     if (options.hiringFlow !== false) await db.exec(readFileSync('supabase/migrations/20261206000016_recruitment_workflow_completion.sql','utf8').replace(/^grant .* to service_role;$/gm,''));
     if (options.hrmsReview !== false) await db.exec(readFileSync("supabase/migrations/20261206000012_hrms_review_workflow.sql","utf8").replace(/^grant execute .* to service_role;$/gm,""));
   }
-  if(options.resumeFields!==false && options.hiringFlow!==false)await db.exec(readFileSync("supabase/migrations/20261217000004_recruitment_hr_rules.sql","utf8").replace(/^grant .* to service_role;$/gm,""));
+  if (options.resumeFields !== false && options.hiringFlow !== false) {
+    const outbox = readFileSync("supabase/migrations/20260721000001_event_outbox.sql", "utf8");
+    await db.exec(outbox.slice(0, outbox.indexOf("-- Generic function")));
+    await db.exec(readFileSync("supabase/migrations/20261217000004_recruitment_hr_rules.sql","utf8").replace(/^grant .* to service_role;$/gm,""));
+  }
   return db;
 }
 

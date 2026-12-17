@@ -51,12 +51,14 @@ export function leaders(people: OrgPerson[], hod: string | null | undefined, ove
 }
 export async function loadHrRules(db: SupabaseClient, org: string) {
   const { data, error } = await db
-    .from('recruitment_hr_rules')
-    .select('routes,muted,revision')
+    .from('organization_settings')
+    .select('recruitment_config')
     .eq('organization_id', org)
     .maybeSingle();
   if (error) throw error;
-  return (data ?? { routes: {}, muted: {}, revision: 0 }) as HrRules & { revision: number };
+  return (data?.recruitment_config?.hrRules ?? { routes: {}, muted: {}, revision: 0 }) as HrRules & {
+    revision: number;
+  };
 }
 export async function mutedEmails(db: SupabaseClient, rules: HrRules, event: string) {
   const ids = Object.keys(rules.muted).filter((id) => !permits(rules, id, event));

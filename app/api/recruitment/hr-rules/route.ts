@@ -61,16 +61,13 @@ async function handle(request: Request) {
         Object.keys(muted).some((id) => !staff.has(id))
       )
         return NextResponse.json({ error: 'Select active employees and departments.' }, { status: 400 });
-      const table = admin.from('recruitment_hr_rules');
-      const values = { routes, muted, revision: revision + 1 };
-      const saved = await (
-        revision
-          ? table.update(values).eq('organization_id', orgId).eq('revision', revision)
-          : table.insert({ ...values, organization_id: orgId })
-      )
-        .select('revision')
-        .maybeSingle();
-      if (saved.error && saved.error.code !== '23505') throw saved.error;
+      const saved = await admin.rpc('save_recruitment_hr_rules', {
+        p_org: orgId,
+        p_revision: revision,
+        p_routes: routes,
+        p_muted: muted,
+      });
+      if (saved.error) throw saved.error;
       if (!saved.data) return NextResponse.json({ error: 'Settings changed. Reload before saving.' }, { status: 409 });
     }
     return NextResponse.json(

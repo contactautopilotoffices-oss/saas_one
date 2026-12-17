@@ -93,7 +93,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await db.query("update users set email='rushabh@worksquare.in' where id=$1", [tech.id]);
       await db.query("insert into employee_profiles(organization_id,user_id,reporting_manager_id,employee_code,first_name,last_name) values ($1,$2,$3,cast($2 as uuid)::text,'Test','Employee')", [org, manager.id, tech.id]);
       await db.query("update recruitment_requisitions set department='Operations' where position_id=$1", [position.id]);
-      await db.query('insert into recruitment_hr_rules(organization_id,revision,routes) values($1,1,$2)',[org,JSON.stringify({operations:{approvers:[manager.id,tech.id],overrides:[]}})]);
+      await db.query("select save_recruitment_hr_rules($1,0,$2,'{}')",[org,JSON.stringify({operations:{approvers:[manager.id,tech.id],overrides:[]}})]);
       const group=(await overview()).routing!;
       assert.equal(group.choose,false);
       assert.match(group.options[0].name,/Hiring/);
@@ -107,7 +107,7 @@ it('revises candidate approval, moves stages on replies, and sends the editable 
       await accept(tech);
       await assert.rejects(accept(manager));
       assert.equal((await overview()).stage,'approval_granted');
-      await db.query("delete from recruitment_hr_rules where organization_id=$1",[org]);
+      await db.query("select save_recruitment_hr_rules($1,1,'{}','{}')",[org]);
       await db.query("delete from recruitment_candidate_approvals where member_id=$1",[member.id]);
       await db.query("update candidate_position_members set stage='pending_approval' where id=$1",[member.id]);
       email.length=from;

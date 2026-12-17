@@ -130,6 +130,7 @@ class Query implements PromiseLike<Result> {
     return this;
   }
   lte(column: string, value: unknown) {
+    if (column === "payload->>due_at") column = "payload->>'due_at'";
     this.where.push(`${column} <= ${this.p(value)}`);
     return this;
   }

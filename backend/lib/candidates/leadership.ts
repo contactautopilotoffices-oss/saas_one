@@ -44,26 +44,43 @@ export async function dispatchAlerts(
   deadline: number,
   interviewId?: string,
 ) {
-  const table = 'recruitment_interview_alerts';
-  let query = db.from(table).select('*').lte('due_at', new Date().toISOString()).order('due_at').limit(20);
-  if (interviewId) query = query.eq('interview_id', interviewId);
+  const table = 'event_outbox';
+  let query = db
+    .from(table)
+    .select('id,entity_id,retry_count,payload')
+    .eq('event_type', 'RECRUITMENT_INTERVIEW_ALERT')
+    .eq('status', 'retry')
+    .lte('payload->>due_at', new Date().toISOString())
+    .order('created_at')
+    .limit(20);
+  if (interviewId) query = query.eq('entity_id', interviewId);
   const pending = await query;
   if (pending.error) throw pending.error;
   for (const alert of pending.data) {
     if (Date.now() > deadline) break;
     const lease = new Date(Date.now() + 300000).toISOString();
+    const attempt = alert.retry_count + 1;
+    const payload = { ...alert.payload, due_at: lease };
     const lock = await db
       .from(table)
-      .update({ due_at: lease, attempts: alert.attempts + 1 })
+      .update({ payload, retry_count: attempt })
       .eq('id', alert.id)
-      .eq('due_at', alert.due_at)
+      .eq('status', 'retry')
+      .eq('retry_count', alert.retry_count)
       .select('id')
       .maybeSingle();
     if (lock.error) throw lock.error;
     if (!lock.data) continue;
 
-    const save = async (values: object) => {
-      const res = await db.from(table).update(values).eq('id', alert.id).eq('due_at', lease).select('id').maybeSingle();
+    const save = async (status: 'retry' | 'completed' | 'dead' = 'retry') => {
+      const res = await db
+        .from(table)
+        .update({ status, payload })
+        .eq('id', alert.id)
+        .eq('status', 'retry')
+        .eq('retry_count', attempt)
+        .select('id')
+        .maybeSingle();
       if (res.error) throw res.error;
       return !!res.data;
     };
@@ -71,7 +88,7 @@ export async function dispatchAlerts(
       const { data: row, error } = await db
         .from('recruitment_interviews')
         .select('id,organization_id,position_id,candidate_id,at_local,round,mode,venue,leadership_ids,status')
-        .eq('id', alert.interview_id)
+        .eq('id', alert.entity_id)
         .single();
       if (error) throw error;
       const org = row.organization_id;
@@ -94,12 +111,12 @@ export async function dispatchAlerts(
       ]);
       if (pos.error || candidate.error || cards.error) throw pos.error || candidate.error || cards.error;
       if (!candidate.data || row.status === 'done') {
-        await save({ due_at: null });
+        await save('completed');
         continue;
       }
       const ids = (await leadership(db, org, pos.data.department)).filter((p) => row.leadership_ids.includes(p.id));
       if (!ids.length) {
-        await save({ due_at: null });
+        await save('completed');
         continue;
       }
       const contacts = await db
@@ -116,7 +133,7 @@ export async function dispatchAlerts(
         url = deps.appUrl + path;
       if (!deps.appUrl) throw Error('Missing application URL');
       const copy = leadershipCopy(
-        alert.event,
+        payload.event,
         candidate.data.full_name,
         pos.data.title,
         pos.data.department,
@@ -126,9 +143,10 @@ export async function dispatchAlerts(
         row.mode,
         row.venue,
       );
-      const done = new Set<string>(alert.delivered);
+      const done = new Set<string>(payload.delivered);
       if (Date.now() > deadline) {
-        await save({ due_at: new Date().toISOString() });
+        payload.due_at = '';
+        await save();
         break;
       }
       let failed = false;
@@ -137,7 +155,7 @@ export async function dispatchAlerts(
           const key = u.id + ':' + channel,
             phone = parsePhone(u.phone ?? '').key;
           if (done.has(key) || (channel === 'email' && !u.email) || (channel === 'whatsapp' && !phone)) continue;
-          if (!(await save({ delivered: [...done] }))) break;
+          if (!(await save())) break;
           let ok = false;
           try {
             if (channel === 'email') await deps.sendEmail(u.email, copy.title, leadershipEmail('Autopilot', copy, url));
@@ -164,13 +182,16 @@ export async function dispatchAlerts(
           } catch {
             failed = true;
           }
-          if (ok) await save({ delivered: [...done] });
+          if (ok) {
+            payload.delivered = [...done];
+            await save();
+          }
           await logDelivery(db, org, row.candidate_id, channel, u.full_name, copy.title, ok, row.position_id);
         }
-      await save({ delivered: [...done], due_at: failed && alert.attempts < 3 ? lease : null });
+      await save(!failed ? 'completed' : attempt >= 4 ? 'dead' : 'retry');
     } catch (e) {
       console.error('[interview alert]', alert.id, e);
-      if (alert.attempts >= 3) await save({ due_at: null });
+      if (attempt >= 4) await save('dead');
     }
   }
 }
