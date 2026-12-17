@@ -41,6 +41,10 @@ Petty Cash appears under **Management Hub** in the user's existing role dashboar
 
 Uploads accept supported PDF/image content within the size limit and record organization/uploader ownership in a private bucket. Document retrieval rechecks request visibility. Content parsing and type/size checks **do not establish invoice authenticity**.
 
+### Bill pending (add the bill later)
+
+This is a per-property switch, off by default: an admin ticks **Allow adding the bill later** in Property Routing (`properties.petty_cash_allow_bill_pending`). When it is off, the normal rule applies and `pc_expense` refuses a bill-pending save. When it is on and an expense is recorded with no file attached, the requester can tick "I don't have the bill yet". The expense saves even above the property's bill limit, with no reason needed, and shows a **Bill pending** tag. The cash is deducted once, as for any expense. The requester then uses **Add bill** on that row (`PATCH /api/petty-cash/expenses/:id` with `action: 'add_bill'` → `pc_add_bill`); the same reused-receipt check as a new expense applies. Accounts cannot accept a bill-pending expense (a trigger refuses it), so the request cannot be closed until every bill is in. A rejected bill-pending expense returns to pending review when its bill is added; a bill attached through "Replace proof" also clears the flag. Turning the switch off later does not stop existing bill-pending expenses from taking their bill. Requires `20261217000002_petty_cash_bill_pending.sql`.
+
 ## Migration prerequisites and manual order
 
 Prepare a backup and review migration state through the normal deployment process. The application schema must already contain users, organizations, properties, their membership tables, Supabase auth/storage schemas and the `service_role`/`authenticated`/`anon` roles. `public.users` is a shared profile table: it has **no organization_id column**, and this change adds none.
