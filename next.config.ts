@@ -8,8 +8,17 @@ const nextConfig: NextConfig = {
   // Optimized standalone output for Vercel deployment
   // output: 'standalone',
 
-  // Enforce strict TypeScript checks in production builds
-  typescript: { ignoreBuildErrors: false },
+  /**
+   * The build skips the TypeScript check; GitHub runs it instead.
+   *
+   * .github/workflows/typecheck.yml runs the same check on every pull request into main, and branch protection
+   * makes it required for everyone, admins included. So code with a type error cannot reach main, and checking it
+   * again here only added about 3.5 minutes to every Vercel build.
+   *
+   * Only deploy main: a deploy from any other branch is not type-checked by either side. If the GitHub check or
+   * its branch protection is ever removed, set this back to false.
+   */
+  typescript: { ignoreBuildErrors: true },
 
   // Disable x-powered-by header for security
   poweredByHeader: false,
