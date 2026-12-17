@@ -112,6 +112,23 @@ const overviewRows = (rows: Row[]): Row[] => rows.map(row => ({
     property_name: (row.property_name || 'Unnamed property').replace(/\s*\.\s*$/, '')
 }));
 
+type MoneyKey = 'requested' | 'allocated' | 'approved' | 'paid' | 'spent' | 'balance';
+
+const MONEY_CARDS: { key: MoneyKey; label: string; hint: string; tone: 'plain' | 'green' | 'sky' }[] = [
+    { key: 'requested', label: 'Requested', hint: 'Baseline demand', tone: 'plain' },
+    { key: 'allocated', label: 'Allocated', hint: 'Stage 1 approved', tone: 'plain' },
+    { key: 'approved', label: 'Approved', hint: 'Stage 2 approved', tone: 'plain' },
+    { key: 'paid', label: 'Disbursed (Paid)', hint: 'Transferred to staff', tone: 'green' },
+    { key: 'spent', label: 'Verified Spent', hint: 'Utilized', tone: 'green' },
+    { key: 'balance', label: 'Remaining Float', hint: 'Cash in hand', tone: 'sky' },
+];
+
+const TONES = {
+    plain: { box: 'bg-slate-50/70 dark:bg-[#1c2128] border-slate-100 dark:border-[#30363d]', label: 'text-slate-400 dark:text-slate-500', value: 'text-slate-900 dark:text-white', hint: 'text-slate-400', ring: 'ring-slate-400' },
+    green: { box: 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-100 dark:border-emerald-900/40', label: 'text-emerald-700 dark:text-emerald-400', value: 'text-emerald-800 dark:text-emerald-300', hint: 'text-emerald-600 dark:text-emerald-400', ring: 'ring-emerald-500' },
+    sky: { box: 'bg-sky-50/60 dark:bg-sky-950/20 border-sky-100 dark:border-sky-900/40', label: 'text-sky-700 dark:text-sky-400', value: 'text-sky-800 dark:text-sky-300', hint: 'text-sky-600 dark:text-sky-400', ring: 'ring-sky-500' },
+};
+
 export default function ConsolidatedOverview({
     org,
     onOpen,
@@ -125,6 +142,8 @@ export default function ConsolidatedOverview({
 }) {
     const [period, setPeriod] = useState('all');
     const [attention, setAttention] = useState<AttentionKey | null>(null);
+    // Which Treasury box was clicked: the ledger then lists only the requests that have money at that stage.
+    const [money, setMoney] = useState<MoneyKey | null>(null);
     // A visit already loaded this tab: show the kept rows at once (cleared after any petty cash change or Refresh).
     const [initial] = useState(() => pcCached<{ rows: Row[] }>(`/api/petty-cash/tracker?org_id=${org}`));
     const [loading, setLoading] = useState(!initial);
@@ -309,7 +328,9 @@ export default function ConsolidatedOverview({
     }, [rows, property, requester, status, actor, from, to, search]);
 
     const notes = useMemo(() => overviewAttention(baseFiltered), [baseFiltered]);
-    const filtered = useMemo(() => baseFiltered.filter(row => matchesAttention(row, attention)), [baseFiltered, attention]);
+    // The Treasury boxes are summed before their own filter, so their figures stay put while one is selected.
+    const scoped = useMemo(() => baseFiltered.filter(row => matchesAttention(row, attention)), [baseFiltered, attention]);
+    const filtered = useMemo(() => (money ? scoped.filter(row => Number(row[money] || 0) > 0) : scoped), [scoped, money]);
     const properties = useMemo(() => overviewGroups(filtered, 'property'), [filtered]);
     const requesters = useMemo(() => overviewGroups(filtered, 'requester'), [filtered]);
 
@@ -323,6 +344,7 @@ export default function ConsolidatedOverview({
         setRequester('');
         setPeriod('all');
         setAttention(null);
+        setMoney(null);
         setAnalyzedProperty('');
         setAnalyzedRequester('');
         setPage(1);
@@ -335,7 +357,8 @@ export default function ConsolidatedOverview({
         (status ? 1 : 0) +
         (actor ? 1 : 0) +
         (period !== 'all' || from || to ? 1 : 0) +
-        (attention ? 1 : 0);
+        (attention ? 1 : 0) +
+        (money ? 1 : 0);
 
     const hasActiveFilters = activeFilterCount > 0;
 
@@ -367,6 +390,12 @@ export default function ConsolidatedOverview({
         setPage(1);
     };
 
+    const toggleMoney = (key: MoneyKey) => {
+        setMoney(current => (current === key ? null : key));
+        setPage(1);
+        if (money !== key) document.getElementById('pc-requests-ledger')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
     const dateError = Boolean(from && to && from > to);
     const pages = Math.max(1, Math.ceil(filtered.length / 50));
     const currentPage = Math.min(page, pages);
@@ -374,21 +403,21 @@ export default function ConsolidatedOverview({
     // Financial calculations
     const totals = useMemo(() => {
         const getSum = (key: keyof Row) =>
-            filtered.reduce((sum, r) => sum + Math.round(Number(r[key] || 0) * 100), 0) / 100;
+            scoped.reduce((sum, r) => sum + Math.round(Number(r[key] || 0) * 100), 0) / 100;
         const requested = getSum('requested');
         const allocated = getSum('allocated');
         const approved = getSum('approved');
         const paid = getSum('paid');
         const spent = getSum('spent');
         const balance = getSum('balance');
-        const proofs = filtered.reduce((sum, r) => sum + Number(r.unresolved_proofs || 0), 0);
+        const proofs = scoped.reduce((sum, r) => sum + Number(r.unresolved_proofs || 0), 0);
 
         const spentPct = paid > 0 ? Math.min(100, Math.round((spent / paid) * 100)) : 0;
         const balancePct = paid > 0 ? Math.min(100 - spentPct, Math.round((balance / paid) * 100)) : 0;
         const pendingPct = Math.max(0, 100 - spentPct - balancePct);
 
         return { requested, allocated, approved, paid, spent, balance, proofs, spentPct, balancePct, pendingPct };
-    }, [filtered]);
+    }, [scoped]);
 
     return (
         <div className="space-y-6 min-w-0">
@@ -696,67 +725,28 @@ export default function ConsolidatedOverview({
                     </div>
                 </div>
 
-                {/* Financial KPI Cards */}
+                {/* Financial KPI Cards: click one to list the requests that have money at that stage */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
-                    <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-[#1c2128] border border-slate-100 dark:border-[#30363d]">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
-                            Requested
-                        </span>
-                        <div className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
-                            {inr(totals.requested)}
-                        </div>
-                        <span className="text-[10px] text-slate-400 block mt-0.5">Baseline demand</span>
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-[#1c2128] border border-slate-100 dark:border-[#30363d]">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
-                            Allocated
-                        </span>
-                        <div className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
-                            {inr(totals.allocated)}
-                        </div>
-                        <span className="text-[10px] text-slate-400 block mt-0.5">Stage 1 approved</span>
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-[#1c2128] border border-slate-100 dark:border-[#30363d]">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
-                            Approved
-                        </span>
-                        <div className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
-                            {inr(totals.approved)}
-                        </div>
-                        <span className="text-[10px] text-slate-400 block mt-0.5">Stage 2 approved</span>
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/40">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-                            Disbursed (Paid)
-                        </span>
-                        <div className="text-lg font-black text-emerald-800 dark:text-emerald-300 tabular-nums mt-1">
-                            {inr(totals.paid)}
-                        </div>
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block mt-0.5">Transferred to staff</span>
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/20 border border-emerald-100 dark:border-emerald-900/40">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">
-                            Verified Spent
-                        </span>
-                        <div className="text-lg font-black text-emerald-800 dark:text-emerald-300 tabular-nums mt-1">
-                            {inr(totals.spent)}
-                        </div>
-                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 block mt-0.5">{totals.spentPct}% utilized</span>
-                    </div>
-
-                    <div className="p-4 rounded-2xl bg-sky-50/60 dark:bg-sky-950/20 border border-sky-100 dark:border-sky-900/40">
-                        <span className="text-[10px] font-black uppercase tracking-wider text-sky-700 dark:text-sky-400 block">
-                            Remaining Float
-                        </span>
-                        <div className="text-lg font-black text-sky-800 dark:text-sky-300 tabular-nums mt-1">
-                            {inr(totals.balance)}
-                        </div>
-                        <span className="text-[10px] text-sky-600 dark:text-sky-400 block mt-0.5">Cash in hand</span>
-                    </div>
+                    {MONEY_CARDS.map(card => {
+                        const active = money === card.key;
+                        const tone = TONES[card.tone];
+                        return (
+                            <button
+                                key={card.key}
+                                type="button"
+                                onClick={() => toggleMoney(card.key)}
+                                aria-pressed={active}
+                                title={active ? 'Show all requests again' : `Show requests with ${card.label.toLowerCase()} money`}
+                                className={`p-4 rounded-2xl border text-left transition-all hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${tone.box} ${active ? `ring-2 ${tone.ring}` : ''}`}
+                            >
+                                <span className={`text-[10px] font-black uppercase tracking-wider block ${tone.label}`}>{card.label}</span>
+                                <div className={`text-lg font-black tabular-nums mt-1 ${tone.value}`}>{inr(totals[card.key])}</div>
+                                <span className={`text-[10px] block mt-0.5 ${tone.hint}`}>
+                                    {active ? 'Showing these requests · click to clear' : card.key === 'spent' ? `${totals.spentPct}% utilized` : card.hint}
+                                </span>
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
 
@@ -1002,6 +992,15 @@ export default function ConsolidatedOverview({
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                                 Date: {period}
                                 <button onClick={() => { setPeriod('all'); setFrom(''); setTo(''); }} className="hover:opacity-75">
+                                    <X size={12} />
+                                </button>
+                            </span>
+                        )}
+
+                        {money && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-sky-500/10 text-sky-700 dark:text-sky-300">
+                                Treasury: {MONEY_CARDS.find(c => c.key === money)?.label}
+                                <button onClick={() => setMoney(null)} className="hover:opacity-75" aria-label="Clear Treasury filter">
                                     <X size={12} />
                                 </button>
                             </span>
@@ -1469,7 +1468,7 @@ export default function ConsolidatedOverview({
             </div>
 
             {/* Main Interactive Requests Table */}
-            <div className="space-y-3">
+            <div id="pc-requests-ledger" className="space-y-3 scroll-mt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1">
                     <div className="flex items-center gap-2">
                         <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 dark:text-slate-500">
