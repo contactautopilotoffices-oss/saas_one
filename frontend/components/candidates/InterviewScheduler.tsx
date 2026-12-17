@@ -22,6 +22,7 @@ import { REMARK_MAX } from './Remarks';
 import { StageOptions } from './stage-ui';
 import { BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, INPUT, LABEL, Spinner, Tag, useUi, WELL } from './ui';
 import { FormGroup, K_FORM_LABEL } from './page-kit';
+import { InterviewWhenPicker } from './InterviewWhenPicker';
 
 // The Meeting Assistant's call and recorder, loaded only when opened (they bring the video library with them).
 const VideoCall = dynamic(() => import('@/frontend/components/task-manager/meetings/VideoCall'), { ssr: false });
@@ -90,8 +91,10 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
     const [toWhatsApp, setToWhatsApp, clearToWhatsApp] = useDraftState(`${orgId}:interview:${member.id}:toWhatsApp`, canWhatsApp);
     const [toEmail, setToEmail, clearToEmail] = useDraftState(`${orgId}:interview:${member.id}:toEmail`, canEmail);
     const [panelWhatsApp, setPanelWhatsApp, clearPanelWhatsApp] = useDraftState(`${orgId}:interview:${member.id}:panelWhatsApp`, true);
-    const [managerEmail, setManagerEmail, clearManagerEmail] = useDraftState(`${orgId}:interview:${member.id}:managerEmail`, true);
-    const [managerWhatsApp, setManagerWhatsApp, clearManagerWhatsApp] = useDraftState(`${orgId}:interview:${member.id}:managerWhatsApp`, true);
+    // Owner 2026-12-17: the planned length (minutes), linked to the start and end in the picker; a clash can be booked anyway.
+    const [length, setLength, clearLength] = useDraftState(`${orgId}:interview:${member.id}:length`, 60);
+    const [anyway, setAnyway] = useState(false);
+    const [clash, setClash] = useState<string | null>(null);
     const [toInterviewers, setToInterviewers, clearToInterviewers] = useDraftState(`${orgId}:interview:${member.id}:toInterviewers`, true);
     const [saving, setBusy] = useState(false);
     const [done, setDone] = useState<{ interview: Interview; sent: InterviewSend[]; moved: string | null } | null>(null);
@@ -124,15 +127,15 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         setBusy(true);
         const res = await api<{ interview: Interview; sent: InterviewSend[] }>('/api/candidates/interviews', {
             json: {
-                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, mode, edits,
+                orgId, applicationId: record.id, positionId: position.id, round: round.trim(), at, durationMinutes: length, bookAnyway: anyway && !!clash, mode, edits,
                 ...(venue.trim() ? { venue: venue.trim() } : {}), interviewerIds: [...picked], ...(note.trim() ? { note: note.trim() } : {}),
-                ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers, panelWhatsApp, managerEmail, managerWhatsApp },
+                ...(moveTo ? { moveTo } : {}), notify: { whatsapp: toWhatsApp && canWhatsApp, email: toEmail && canEmail, interviewers: toInterviewers, panelWhatsApp },
             },
         });
         setBusy(false);
         if (!res.ok) { notify(res.error, 'error'); if (res.noAccess) reportError(res); return; }
         const moved = moveTo ? findStage(stages, moveTo)?.name ?? null : null;
-        clearPicked(); clearToWhatsApp(); clearToEmail(); clearPanelWhatsApp(); clearManagerEmail(); clearManagerWhatsApp(); clearToInterviewers();
+        clearPicked(); clearToWhatsApp(); clearToEmail(); clearPanelWhatsApp(); clearToInterviewers(); clearLength(); setAnyway(false);
         clearround();clearat();clearmode();clearvenue();clearnote();clearmoveTo();
         setDone({ ...res.data, moved });
         onSaved(moved);
@@ -171,16 +174,15 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
         <div className="mt-3 space-y-3 rounded-2xl bg-surface px-4 py-4 ring-1 ring-inset ring-border-subtle">
             <p className="flex items-center gap-x-2 text-[15px] font-semibold text-text-primary"><CalendarClock className="h-4 w-4 text-primary" aria-hidden />Schedule an interview</p>
             <FormGroup step={1} title="When and how">
-            <div className="grid gap-2 sm:grid-cols-2">
-                <label className="block"><span className={K_FORM_LABEL}>Round</span>
+            <div className="grid gap-2">
+                <label className="block sm:max-w-[calc(50%-0.25rem)]"><span className={K_FORM_LABEL}>Round</span>
                     {workflowRounds || position.interviewRounds?.length ? <select value={round} onChange={e => setRound(e.target.value)} className={`${INPUT} mt-1`}>{roundOptions.map(r => <option key={r}>{r}</option>)}</select> : <>
                         <input list={roundListId} value={round} onChange={e => setRound(e.target.value)} maxLength={60} placeholder="L1" className={`${INPUT} mt-1`} />
                         <datalist id={roundListId}>{roundOptions.map(r => <option key={r} value={r} />)}</datalist>
                     </>}
                 </label>
-                <label className="block"><span className={K_FORM_LABEL}>When (India time)</span>
-                    <input type="datetime-local" value={at} onChange={e => setAt(e.target.value)} className={`${INPUT} mt-1`} />
-                </label>
+                <InterviewWhenPicker orgId={orgId} applicationId={record.id} positionId={position.id} panel={picked} holidays={settings?.holidays ?? []}
+                    at={at} onAt={setAt} length={length} onLength={setLength} anyway={anyway} onAnyway={setAnyway} onClash={setClash} />
             </div>
             <div role="radiogroup" aria-label="How" className="mt-2 grid gap-1.5 sm:grid-cols-2">
                 {INTERVIEW_MODES.map(m => (
@@ -255,24 +257,36 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
 
             <fieldset className="mt-3">
                 <legend className={K_FORM_LABEL}>Send the invite</legend>
-                <div className="mt-1.5 space-y-1">
-                    <label className={`flex items-center gap-x-2 text-sm ${canWhatsApp ? 'text-text-primary' : 'text-text-tertiary'}`}>
-                        <input type="checkbox" checked={toWhatsApp && canWhatsApp} disabled={!canWhatsApp} onChange={e => setToWhatsApp(e.target.checked)} className="h-4 w-4 accent-primary" />
-                        {first} on WhatsApp{!canWhatsApp && <span className="text-xs">· {record.blacklisted ? 'blacklisted' : 'no mobile number'}</span>}
-                    </label>
-                    <label className={`flex items-center gap-x-2 text-sm ${canEmail ? 'text-text-primary' : 'text-text-tertiary'}`}>
-                        <input type="checkbox" checked={toEmail && canEmail} disabled={!canEmail} onChange={e => setToEmail(e.target.checked)} className="h-4 w-4 accent-primary" />
-                        {first} by email{!canEmail && <span className="text-xs">· {record.blacklisted ? 'blacklisted' : 'no email address'}</span>}
-                    </label>
-                    <label className={`flex items-center gap-x-2 text-sm ${picked.length ? 'text-text-primary' : 'text-text-tertiary'}`}>
-                        <input type="checkbox" checked={toInterviewers && picked.length > 0} disabled={!picked.length} onChange={e => setToInterviewers(e.target.checked)} className="h-4 w-4 accent-primary" />
-                        The interviewers by email{!picked.length && <span className="text-xs">· pick them above</span>}
-                    </label>
-                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={panelWhatsApp && !!picked.length} disabled={!picked.length} onChange={e=>setPanelWhatsApp(e.target.checked)}/>The interviewers on WhatsApp</label>
-                    <p className="pt-2 text-sm font-semibold">Hiring manager · when outside the panel</p>
-                    <label className="inline-flex items-center gap-2 pr-4 text-sm"><input type="checkbox" checked={managerEmail} onChange={e=>setManagerEmail(e.target.checked)}/>Email</label>
-                    <label className="inline-flex items-center gap-2 text-sm"><input type="checkbox" checked={managerWhatsApp} onChange={e=>setManagerWhatsApp(e.target.checked)}/>WhatsApp</label>
+                {/* Owner 2026-12-17: one row per recipient, one pill per channel (filled when on, greyed with the reason when not possible). */}
+                <div className="mt-1.5 space-y-1.5">
+                    {[
+                        { who: first, hint: 'the candidate', pills: [
+                            { label: 'WhatsApp', on: toWhatsApp && canWhatsApp, set: setToWhatsApp, off: canWhatsApp ? null : record.blacklisted ? 'Blacklisted' : 'No mobile number' },
+                            { label: 'Email', on: toEmail && canEmail, set: setToEmail, off: canEmail ? null : record.blacklisted ? 'Blacklisted' : 'No email address' },
+                        ] },
+                        { who: 'Interviewers', hint: picked.length ? `${picked.length} on the panel` : 'pick them above', pills: [
+                            { label: 'WhatsApp', on: panelWhatsApp && picked.length > 0, set: setPanelWhatsApp, off: picked.length ? null : 'Pick interviewers above' },
+                            { label: 'Email', on: toInterviewers && picked.length > 0, set: setToInterviewers, off: picked.length ? null : 'Pick interviewers above' },
+                        ] },
+                    ].map(row => (
+                        <div key={row.who} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-xl bg-surface-elevated px-3 py-2">
+                            <span className="min-w-0 flex-1 text-sm font-semibold text-text-primary">{row.who} <span className="text-xs font-normal text-text-tertiary">· {row.hint}</span></span>
+                            {row.pills.map(p => (
+                                <button key={p.label} type="button" disabled={!!p.off} aria-pressed={p.on} title={p.off ?? undefined} onClick={() => p.set(!p.on)}
+                                    className={`inline-flex h-8 items-center gap-x-1 rounded-full px-3 text-xs font-semibold ${p.off ? 'cursor-not-allowed bg-muted text-text-tertiary ring-1 ring-dashed ring-border'
+                                        : p.on ? 'bg-primary text-white' : 'bg-surface text-text-primary ring-1 ring-inset ring-border'}`}>
+                                    {p.on && <Check className="h-3.5 w-3.5" aria-hidden />}{p.label}{p.off && <span className="font-normal">· {p.off}</span>}
+                                </button>
+                            ))}
+                        </div>
+                    ))}
                 </div>
+                <p className="mt-1.5 text-xs text-text-secondary">
+                    {(() => {
+                        const count = (toWhatsApp && canWhatsApp ? 1 : 0) + (toEmail && canEmail ? 1 : 0) + (picked.length ? ((panelWhatsApp ? 1 : 0) + (toInterviewers ? 1 : 0)) * picked.length : 0);
+                        return count ? `${count} ${count === 1 ? 'message' : 'messages'} will go out.` : 'No messages will go out.';
+                    })()}
+                </p>
                 <p className="mt-1 text-xs text-text-tertiary">You also get the link to copy or share on WhatsApp once it is scheduled.</p>
                 {settings && ((toWhatsApp && canWhatsApp) || (toEmail && canEmail)) && <details className="mt-3">
                     <summary className="cursor-pointer text-sm font-semibold">Review candidate invite</summary>
@@ -288,7 +302,7 @@ export function ScheduleInterviewForm({ orgId, record, position, member, stages,
 
             <div className="flex justify-end gap-x-2">
                 <button type="button" onClick={onCancel} disabled={busy} className={BTN_GHOST}>Cancel</button>
-                <button type="button" onClick={() => void save()} disabled={busy || !at || !round.trim() || (mode === 'in_person' && !venue.trim())} className={BTN_PRIMARY}>{busy && <Spinner />}Schedule interview</button>
+                <button type="button" onClick={() => void save()} disabled={busy || !at || !round.trim() || (mode === 'in_person' && !venue.trim()) || (!!clash && !anyway)} title={clash && !anyway ? 'Pick a free time, or use Book anyway' : undefined} className={BTN_PRIMARY}>{busy && <Spinner />}Schedule interview</button>
             </div>
         </div>
     );

@@ -218,6 +218,8 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
   interviewers: { id: string; name: string; guest?: boolean }[]; joinPath: string | null;
   /** Owner 2026-11-24 (migration 20261124000003): the interview page's key; left out before the migration. */
   publicToken?: string | null;
+  /** Owner 2026-12-17 (migration 20261217000002): the planned length; left out before the migration. */
+  durationMinutes?: number;
 }): Promise<Map<string, string>> {
   const cards = new Map<string, string>();
   const values: Record<string, unknown> = {
@@ -225,7 +227,9 @@ export async function fileInterview(client: SupabaseClient, orgId: string, by: A
     at: istToInstant(row.atLocal).toISOString(), at_local: row.atLocal, mode: row.mode, venue: row.venue, interviewer_ids: row.interviewers.map((p) => p.id),
     join_path: row.joinPath, created_by: by.id,
   };
-  let { error } = await client.from(INTERVIEWS).insert(row.publicToken ? { ...values, public_token: row.publicToken } : values);
+  const withLength = row.durationMinutes ? { ...values, duration_minutes: row.durationMinutes } : values;
+  let { error } = await client.from(INTERVIEWS).insert(row.publicToken ? { ...withLength, public_token: row.publicToken } : withLength);
+  if (error && row.durationMinutes && /duration_minutes/.test(error.message ?? "")) ({ error } = await client.from(INTERVIEWS).insert(row.publicToken ? { ...values, public_token: row.publicToken } : values));
   if (error && row.publicToken && /public_token/.test(error.message ?? "")) ({ error } = await client.from(INTERVIEWS).insert(values));
   if (error) {
     if (!missingFlow(error)) console.error("[candidates] hiring: the interview was not filed", error);

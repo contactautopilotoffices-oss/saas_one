@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { RESUME_RATE_LIMIT, WRITE_RATE_LIMIT } from "@/backend/lib/candidates/config";
-import { confirmExtraction } from "@/backend/lib/candidates/resume-extract";
+import { confirmExtraction, refreshProfileFromResume } from "@/backend/lib/candidates/resume-extract";
 import { setResumeCandidate } from "@/backend/lib/candidates/resume-text";
 import { requireAudit } from "@/backend/lib/candidates/audit";
 import { cancelResumeReading, deleteResumeFile, resumeFileText, resumeLink, resumeOpen, resumeStorage, updateResumeMetadata } from "@/backend/lib/candidates/resumes";
@@ -70,6 +70,11 @@ export async function PATCH(request: Request, { params }: Params) {
     if(body.confirmExtraction===true) await confirmExtraction(auth.admin,auth.orgId,id,auth.user.id);
     else if (body.cancelReading === true) await cancelResumeReading(auth.admin, auth.orgId, id);
     else if ('metadata' in body) await updateResumeMetadata(auth.admin, auth.orgId, id, body.metadata);
+    else if (body.refreshProfile === true) {
+      // Owner 2026-12-17: "Update resume" with a CV that was already stored: attach it and refresh the profile from it.
+      await setResumeCandidate(auth.admin, auth.orgId, id, body.candidateId ?? null, { refreshProfile: true });
+      await refreshProfileFromResume(auth.admin, auth.orgId, id, auth.user.id);
+    }
     else await setResumeCandidate(auth.admin, auth.orgId, id, body.candidateId ?? null);
     return NextResponse.json({ ok: true });
   } catch (error) {

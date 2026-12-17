@@ -24,9 +24,10 @@ import RecordForm from './RecordForm';
 import ScreeningQuestionsDialog from './ScreeningQuestionsDialog';
 import SourcingDialog from './SourcingDialog';
 import { RemarkDialog } from './Remarks';
+import { pendingStepFor, type PendingStep } from './pending-step';
 import { JobApplicationTag } from './ResultCard';
 import { retryStages, StageChip, StageOptions, stagesFailed, TONE_CHIP, TONE_DOT, useRejectionReasons, useStages } from './stage-ui';
-import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD,  EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
+import { Avatar, BTN_GHOST, BTN_PRIMARY, BTN_SECONDARY, CARD, Dialog, EmptyState, INPUT, LABEL, NUM_SM, OVERLAY, ScoreTag, Spinner, Tag, useUi, WELL } from './ui';
 
 /*
  * The pipeline per position (owner 2026-11-15, to the mockup). One position at a time: the numbers a recruiter acts
@@ -257,6 +258,7 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
     const savedMoveVersions = useRef(new Map<string, number>());
     const [busy, setBusy] = useState(false);
     const [pendingMove, setPendingMove] = useState<{ member: PositionMember; stage: StageDef } | null>(null);
+    const [blocked, setBlocked] = useState<{ member: PositionMember; stageName: string; detail: string; step: PendingStep } | null>(null);
     const [moving, setMoving] = useState<PositionMember | null>(null);
     const [outreach, setOutreach] = useState<{ record: CandidateRecord; positionId: string; positionTitle: string; stage: StageDef; remark: string | null; notification: StageNotification } | null>(null);
     // Owner 2026-11-25: the position's own screening questions, drafted by the AI from its JD.
@@ -368,7 +370,10 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         if (!stage || stage.hidden || stageKey === member.stage || !position || busy) return;
         if (!connectedMove(stageList?.stages ?? [], member.stage, stageKey)) { notify('Choose a connected stage.', 'info'); return; }
         if (!canManuallyMoveStage(member.stage, stageKey)) {
-            notify(STAGE_MOVE_HINTS[stageKey] ?? `Complete the previous step before moving to ${stage.name}.`, 'info');
+            const hint = STAGE_MOVE_HINTS[stageKey] ?? `Complete the previous step before moving to ${stage.name}.`;
+            const step = pendingStepFor(hint, stageKey);
+            if (step) setBlocked({ member, stageName: stage.name, detail: hint, step });
+            else notify(hint, 'info');
             setMemberAttempt(n => n + 1);
             return;
         }
@@ -380,7 +385,10 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
         setBusy(false);
         setMoving(null);
         if (!res.ok) {
-            notify(res.error, 'error');
+            // Owner 2026-12-17: a step still pending opens a popup that takes HR to it, instead of an error.
+            const step = res.status === 409 ? pendingStepFor(res.error, stageKey) : null;
+            if (step) setBlocked({ member, stageName: stage.name, detail: res.error, step });
+            else notify(res.error, 'error');
             if (res.status === 0 || res.status === 409 || res.status >= 500 || res.noAccess) {
                 setPendingMove(null);
                 setMemberAttempt(n => n + 1);
@@ -496,6 +504,25 @@ export default function PipelineView({ orgId, dataVersion, onDataChanged, select
                 onClose={() => { if (!busy) setPendingMove(null); }}
                 onSubmit={remark => { if (pendingMove) void move(pendingMove.member, pendingMove.stage.key, remark); }}
             />
+            <Dialog
+                open={!!blocked} onClose={() => setBlocked(null)} size="sm" labelId="pipe-pending-title"
+                title={blocked ? `Heads up: ${blocked.step.title.charAt(0).toLowerCase()}${blocked.step.title.slice(1)}` : ''}
+                description={blocked ? `${blocked.member.record?.fullName ?? 'This candidate'} can't move to ${blocked.stageName} yet.` : undefined}
+                footer={blocked && (
+                    <>
+                        <button type="button" onClick={() => setBlocked(null)} className={BTN_SECONDARY}>Not now</button>
+                        <button type="button" autoFocus className={BTN_PRIMARY} onClick={() => {
+                            const { member: m, step } = blocked;
+                            setBlocked(null);
+                            if (step.go.kind === 'activities' && applied && positionId) { setReview({ id: m.id, position: positionId, stage: m.stage, workflow: applied.id }); return; }
+                            openMember(m, inStage(m.stage).map(x => x.id), stageOf(m).name);
+                            if (step.go.kind === 'tab') { const tab = step.go.tab; setShowTab(t => ({ tab, nonce: (t?.nonce ?? 0) + 1 })); }
+                        }}>{blocked.step.go.label}</button>
+                    </>
+                )}
+            >
+                {blocked && <p className="text-sm text-text-primary">{blocked.detail}</p>}
+            </Dialog>
             {outreach && <OutreachDialog orgId={orgId} {...outreach} onClose={() => setOutreach(null)}
                 onSent={() => { setOutreach(null); refresh(); }} />}
 

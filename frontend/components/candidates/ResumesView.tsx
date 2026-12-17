@@ -12,6 +12,7 @@ import {
 import { daysSince, PICK_LABELS, pickVerdict, RESUME_BATCH, RESUME_LINK_BATCH, RESUME_REMIND_AFTER_DAYS, thisYearRange, type PickVerdict } from '@/backend/lib/candidates/resume-pick';
 import { resumeSourceLabel, sourceFromResumeName } from '@/backend/lib/candidates/resume-source';
 import Skeleton from '@/frontend/components/ui/Skeleton';
+import { putFile, sha256Hex } from './resume-upload';
 import { api, qs } from './api';
 import CandidatePicker from './CandidatePicker';
 import { useCandidateProfile } from './useCandidateProfile';
@@ -554,11 +555,6 @@ function endOfDay(day: string): number | null {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-async function sha256Hex(file: File): Promise<string> {
-    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
-}
-
 /** Runs `worker` over `items`, at most `size` at a time. */
 async function pool<T>(items: T[], size: number, worker: (item: T) => Promise<void>): Promise<void> {
     let next = 0;
@@ -570,35 +566,6 @@ async function pool<T>(items: T[], size: number, worker: (item: T) => Promise<vo
         }
     };
     await Promise.all(Array.from({ length: Math.min(size, items.length) }, lane));
-}
-
-/** PUT the bytes to a one-time upload link (the request supabase-js makes, by hand so the progress bar can move). */
-function putFile(
-    signedUrl: string, file: File, contentType: string, onProgress: (sent: number) => void, register: (xhr: XMLHttpRequest | null) => void,
-): Promise<'ok' | 'cancelled' | string> {
-    return new Promise(resolve => {
-        const xhr = new XMLHttpRequest();
-        register(xhr);
-        xhr.open('PUT', signedUrl);
-        xhr.setRequestHeader('x-upsert', 'true');
-        const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-        if (anon) { xhr.setRequestHeader('apikey', anon); xhr.setRequestHeader('Authorization', `Bearer ${anon}`); }
-        xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress(Math.min(e.loaded, file.size)); };
-        xhr.onload = () => {
-            register(null);
-            resolve(xhr.status >= 200 && xhr.status < 300 ? 'ok'
-                : xhr.status === 413 ? 'Larger than storage allows'
-                : xhr.status === 415 ? 'Storage refused this file type'
-                : `Upload failed (${xhr.status})`);
-        };
-        xhr.onerror = () => { register(null); resolve('The connection dropped'); };
-        xhr.onabort = () => { register(null); resolve('cancelled'); };
-        const body = new FormData();
-        body.append('cacheControl', '3600');
-        // The stored type comes from the extension (the server decided it); a laptop may report no type for .doc files.
-        body.append('', new File([file], file.name, { type: contentType }));
-        xhr.send(body);
-    });
 }
 
 function saveBlob(blob: Blob, name: string) {
