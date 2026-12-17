@@ -11,7 +11,7 @@ import type { JsonCaller } from "../../backend/lib/candidates/models";
 import { placeScore } from "../../backend/lib/candidates/places";
 import {
   CHECK_JSON_SCHEMA, CHECK_SYSTEM, CHECKLIST_SYSTEM, checkFindings, ChecklistSchema, checkUserPrompt, compareFinalists, experienceScore,
-  extractChecklist, parseCheckReply, recordLine, requirementScore, rerank, scrubResume,
+  extractChecklist, jdFit, parseCheckReply, recordLine, requirementScore, rerank, scrubResume,
 } from "../../backend/lib/candidates/rerank";
 import type { CandidateRecord, JobChecklist, SearchResult } from "../../backend/lib/candidates/types";
 import { applyFinalOrder } from "../../frontend/components/candidates/ranked";
@@ -199,5 +199,28 @@ describe("the final comparison", () => {
     const out = applyFinalOrder(list, ["c", "a", "b", "zz"]);
     assert.deepEqual(out.map((r) => [r.record.id, r.matchPercent, r.rank]), [["c", 90, 1], ["a", 85, 2], ["b", 80, 3], ["d", 70, 4]]);
     assert.equal(applyFinalOrder(list, ["a"]), list);
+  });
+});
+
+describe("jdFit (owner 2026-12-17: the card's boxes and the quick view's breakdown)", () => {
+  it("lists every requirement in checklist order, an unchecked one as 'no' with no quote", () => {
+    const fit = jdFit(CHECKLIST, [
+      { req: "r2", met: "partly", evidence: " title searches " },
+      { req: "r1", met: "yes", evidence: "drafted leave and license agreements" },
+    ], 1.24, " Strong on drafting. ");
+    assert.deepEqual(fit.checks.map((c) => [c.id, c.met, c.evidence, c.must]), [
+      ["r1", "yes", "drafted leave and license agreements", true],
+      ["r2", "partly", "title searches", true],
+      ["r3", "no", "", false],
+    ]);
+    assert.equal(fit.relevantYears, 1.2);
+    assert.equal(fit.verdict, "Strong on drafting.");
+    assert.equal(fit.minYears, CHECKLIST.minYears);
+  });
+
+  it("drops the quote of a 'no' and keeps unknown years as null", () => {
+    const fit = jdFit(CHECKLIST, [{ req: "r3", met: "no", evidence: "nothing" }], null, "");
+    assert.equal(fit.checks[2].evidence, "");
+    assert.equal(fit.relevantYears, null);
   });
 });

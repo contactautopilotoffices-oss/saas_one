@@ -6,7 +6,7 @@ import { EDUCATION_TYPES, NO_QUALIFICATION } from '@/backend/lib/candidates/filt
 import type { CandidateRecord, RecordStatus, SearchResult } from '@/backend/lib/candidates/types';
 import { telHref, whatsappHref } from './export-csv';
 import { formatDate, formatInr, formatMonths, formatNotice } from './format';
-import { CHIP, FOCUS_IN, MARK_TINT, MatchDetails, MatchRing, OriginTag, Pill, RoundAvatar, SECTION_TITLE, STATUS_PILL, WorkedOut } from './ResultCard';
+import { CHIP, FOCUS_IN, MARK_TINT, MatchRing, OriginTag, Pill, RoundAvatar, SECTION_TITLE, STATUS_PILL, WhyThisMatch, WorkedOut } from './ResultCard';
 import { BlacklistedTag } from './Remarks';
 import { BTN_PRIMARY, CopyButton, Dropdown, Marked, Spinner, STATUS_OPTIONS } from './ui';
 
@@ -76,7 +76,7 @@ export default function QuickView({ result, onOpen, onStatus, statusBusy, onClos
     const r = result.record;
     const x = r.extras;
     const ranked = result.matchPercent !== null;
-    const hasMatch = result.criteria.length > 0 || result.reasons.length > 0 || result.missing.length > 0;
+    const hasMatch = result.criteria.length > 0 || result.reasons.length > 0 || result.missing.length > 0 || !!result.fit;
     const qualifications = x ? [x.ugQualification, x.pgQualification, x.ppgQualification].filter(q => q && q.toLowerCase() !== NO_QUALIFICATION) : [];
     const education = [qualifications.join(', '), x?.institute, x?.degreeYear, EDUCATION_TYPES.find(t => t.id === x?.educationType)?.label].filter(Boolean).join(' · ');
     const role = [r.currentDesignation, r.currentOrganization].filter(Boolean).join(' at ');
@@ -128,7 +128,7 @@ export default function QuickView({ result, onOpen, onStatus, statusBusy, onClos
                 {ranked && hasMatch && (
                     <section aria-label="Why this match">
                         <p className={`${SECTION_TITLE} mb-2 flex items-center gap-x-1.5`}><Sparkles className="h-3.5 w-3.5 text-accent-dark dark:text-accent" aria-hidden />Why this match</p>
-                        <MatchDetails result={result} stacked />
+                        <WhyThisMatch result={result} stacked />
                     </section>
                 )}
 

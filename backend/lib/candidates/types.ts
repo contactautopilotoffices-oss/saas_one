@@ -653,6 +653,29 @@ export interface CriterionScore {
   weight: number;
 }
 
+/** One JD requirement as the ranker found it in the resume (owner 2026-12-17: the card shows these as small boxes). */
+export interface RequirementCheck {
+  id: string;
+  text: string;
+  must: boolean;
+  met: "yes" | "partly" | "no";
+  /** A short quote from the resume for "yes" or "partly"; "" for "no". */
+  evidence: string;
+}
+
+/** What a ranking against a JD found for one candidate, for the card and the quick view. */
+export interface JdFit {
+  /** Every requirement of the checklist, in its order. */
+  checks: RequirementCheck[];
+  /** Years of the kind of work the JD asks for, read from the resume dates (null when the resume gives none). */
+  relevantYears: number | null;
+  minYears: number | null;
+  maxYears: number | null;
+  experienceIn: string;
+  /** The AI's one sentence on the fit. */
+  verdict: string;
+}
+
 export interface SearchResult {
   rank: number;
   record: CandidateRecord;
@@ -665,6 +688,8 @@ export interface SearchResult {
   missing: string[];
   /** One sentence. */
   summary: string;
+  /** Only when ranked against a JD: each requirement checked, the relevant years and the AI's sentence. */
+  fit?: JdFit;
 }
 
 export type ChipKind = "must" | "prefer" | "keyword";
