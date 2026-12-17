@@ -48,7 +48,7 @@ interface Property {
 }
 
 const SecurityDashboard = () => {
-    const { dashboardContent, dashboardPropertyId, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, dashboardPropertyId, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const params = useParams();
     const router = useRouter();
@@ -337,7 +337,7 @@ const SecurityDashboard = () => {
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
-                    title={TAB_TITLES[activeTab] ?? 'Security Portal'}
+                    title={dashboardContent !== undefined ? dashboardTitle : (TAB_TITLES[activeTab] ?? 'Security Portal')}
                     subtitle={activeTab === 'overview' ? 'Security Monitoring Hub' : undefined}
                     onOpenMenu={() => setSidebarOpen(true)}
                     actions={

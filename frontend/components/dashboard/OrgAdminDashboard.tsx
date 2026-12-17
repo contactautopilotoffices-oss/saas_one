@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { resolveOrgDashboardTab, pushDashboardNavigation, type OrgDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
 import { useDashboardContent } from '@/frontend/components/layout/DashboardContentSlot';
 import PettyCashNavLink from '@/frontend/components/pettyCash/PettyCashNavLink';
@@ -12,7 +13,7 @@ import {
     Coffee, IndianRupee, FileDown, ChevronDown, Fuel, Upload, FileBarChart, Zap, Package, ClipboardCheck, Scan,
     Key, GitBranch, DoorOpen, MessageCircle, Send, Loader2, CalendarDays, Wrench, ShoppingCart, Sun, Moon, Droplets,
     TrendingUp, Smartphone, MessageSquarePlus, Bot, Gauge, Cpu, FolderLock, Layers, ShieldCheck, ClipboardList,
-    FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target
+    FlaskConical, PhoneCall, AlertCircle, CheckCircle2, Clock, Calendar, Mic, BookOpen, FileCheck2, Target, ArrowUpRight
 } from 'lucide-react';
 import SatejConsole from '@/frontend/components/satej/SatejConsole';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -62,6 +63,8 @@ const PPMModule = dynamic(() => import('@/frontend/components/ppm/PPMModule'), {
 const AssetsModule = dynamic(() => import('@/frontend/components/assets/AssetsModule'), { loading: TabLoading });
 const DocumentBank = dynamic(() => import('@/frontend/components/audit/DocumentBank'), { loading: TabLoading });
 const MeetingsHome = dynamic(() => import('@/frontend/components/meetings/MeetingsHome'), { loading: TabLoading });
+// The director's Recruitment overview inside the console (owner 2026-12-17: no app reload between modules).
+const DirectorDashboard = dynamic(() => import('@/frontend/components/recruitment/DirectorDashboard'), { loading: TabLoading });
 const MeetingAssistantTab = dynamic(() => import('@/frontend/components/task-manager/meetings/MeetingsTab'), { loading: TabLoading });
 const WikiHome = dynamic(() => import('@/frontend/components/wiki/WikiHome'), { loading: TabLoading });
 const VendorManagement = dynamic(() => import('@/frontend/components/vendors/VendorManagement'), { loading: TabLoading });
@@ -181,7 +184,7 @@ interface Organization {
 
 const OrgAdminDashboard = () => {
     usePreloadTabs(TAB_PRELOADS);
-    const { dashboardContent, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const routeParams = useParams();
     const router = useRouter();
@@ -1061,7 +1064,7 @@ const OrgAdminDashboard = () => {
                     { id: 'escalation', label: 'Escalation', group: 'admin', icon: GitBranch, active: activeTab === 'escalation', onSelect: () => handleTabChange('escalation') },
                     { id: 'rooms', label: 'Meeting Rooms', group: 'ops', icon: DoorOpen, active: activeTab === 'rooms', onSelect: () => handleTabChange('rooms') },
                     { id: 'crm', label: 'Business Development', group: 'work', icon: TrendingUp, onSelect: () => router.push(`/${org?.id}/crm`) },
-                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, onSelect: () => router.push(`/${org.id}/recruitment?view=director`) }]
+                    ...(org?.id && ['org_super_admin','director'].includes(rawOrgRole) ? [{ id: 'recruitment', label: 'Recruitment', beta: true, group: 'work' as const, icon: Users, badge: <DirectorApprovalBadge orgId={org.id} />, active: activeTab === 'recruitment', onSelect: () => handleTabChange('recruitment') }]
                         : [{ id: 'recruitment', label: 'Recruitment', group: 'people' as const, icon: Users, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> }]),
                     { id: 'tasks', label: 'Task Manager', group: 'work', icon: ClipboardList, active: activeTab === 'tasks', onSelect: () => handleTabChange('tasks') },
                     { id: 'ai_tickets', label: 'AI Automation', family: 'AI & Agents', familyIcon: Bot, group: 'insights', icon: Bot, active: activeTab === 'ai_tickets', onSelect: () => handleTabChange('ai_tickets') },
@@ -1096,7 +1099,7 @@ const OrgAdminDashboard = () => {
                     two the bar is shown on phones and tablets only, where it carries the menu button. */}
                 <AppHeader
                     className={showCommandCenter || dashboardContent !== undefined ? 'lg:hidden' : ''}
-                    title={dashboardContent !== undefined ? (searchParams.get('tab') === 'reimbursements' ? 'Reimbursements' : 'Petty Cash') : showCommandCenter ? 'Dashboard' : (
+                    title={dashboardContent !== undefined ? dashboardTitle : showCommandCenter ? 'Dashboard' : (
                         <span className="capitalize">{activeTab === 'ppm' ? 'Planned Preventive Maintenance' : activeTab.replace(/_/g, ' ')}</span>
                     )}
                     subtitle={showCommandCenter || dashboardContent !== undefined ? undefined : <span className="hidden md:inline">Manage your organization&apos;s resources.</span>}
@@ -1502,6 +1505,18 @@ const OrgAdminDashboard = () => {
                         {activeTab === 'meetings' && org && (
                             <div className="w-full min-h-screen bg-white">
                                 <MeetingsHome orgId={org.id} embedded />
+                            </div>
+                        )}
+
+                        {activeTab === 'recruitment' && org && (
+                            <div className="w-full space-y-4">
+                                <div className="flex flex-wrap items-center justify-end">
+                                    <Link href={`/${org.id}/recruitment?view=director`}
+                                        className="inline-flex items-center gap-1.5 rounded-full border border-border px-3.5 py-2 text-xs font-bold text-text-primary transition-colors hover:bg-muted">
+                                        Open Recruitment workspace <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
+                                    </Link>
+                                </div>
+                                <DirectorDashboard orgId={org.id} refreshVersion={0} />
                             </div>
                         )}
 

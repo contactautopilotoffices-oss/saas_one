@@ -39,6 +39,8 @@ import TabLoading from './TabLoading';
 // dashboard itself downloads sooner and they arrive right after it, before anyone clicks (performance plan Phase 8).
 // FeedbackModal stays a normal import: the always-loaded sidebar uses it too, so moving it would save nothing.
 const VendorExportModal = dynamic(() => import('@/frontend/components/vendor/VendorExportModal'), { loading: () => null });
+// Meetings (Ira) inside the console (owner 2026-12-17: no app reload when moving between modules).
+const MeetingsHome = dynamic(() => import('@/frontend/components/meetings/MeetingsHome'), { loading: () => <p role="status" className="p-6 text-sm text-text-secondary">Loading meetings…</p> });
 const TicketCreateModal = dynamic(() => import('@/frontend/components/tickets/TicketCreateModal'), { loading: () => null });
 const AddMemberModal = dynamic(() => import('./InviteMemberModal'), { loading: () => null });
 const StockMovementModal = dynamic(() => import('@/frontend/components/stock/StockMovementModal'), { loading: () => null });
@@ -102,7 +104,7 @@ const TAB_PRELOADS = [
 ];
 
 // Types
-type Tab = 'overview' | 'requests' | 'guest_experience' | 'reports' | 'users' | 'visitors' | 'rooms' | 'diesel' | 'diesel_analytics' | 'electricity' | 'electricity_analytics' | 'cafeteria' | 'settings' | 'profile' | 'units' | 'vendor_revenue' | 'stock' | 'checklist' | 'escalation' | 'ppm' | 'procurement' | 'roster' | 'water' | 'water_analytics' | 'ai_tickets' | 'grievance' | 'assets' | 'tasks' | 'meeting_assistant' | 'petty-cash';
+type Tab = 'overview' | 'meetings' | 'requests' | 'guest_experience' | 'reports' | 'users' | 'visitors' | 'rooms' | 'diesel' | 'diesel_analytics' | 'electricity' | 'electricity_analytics' | 'cafeteria' | 'settings' | 'profile' | 'units' | 'vendor_revenue' | 'stock' | 'checklist' | 'escalation' | 'ppm' | 'procurement' | 'roster' | 'water' | 'water_analytics' | 'ai_tickets' | 'grievance' | 'assets' | 'tasks' | 'meeting_assistant' | 'petty-cash';
 
 const VALID_PROPERTY_TABS: readonly Tab[] = [
     'overview', 'requests', 'guest_experience', 'reports', 'users', 'visitors',
@@ -110,7 +112,7 @@ const VALID_PROPERTY_TABS: readonly Tab[] = [
     'cafeteria', 'settings', 'profile', 'units', 'vendor_revenue', 'stock',
     'checklist', 'escalation', 'ppm', 'procurement', 'roster', 'water',
     'water_analytics', 'ai_tickets', 'grievance', 'assets', 'tasks',
-    'petty-cash', 'meeting_assistant'
+    'petty-cash', 'meeting_assistant', 'meetings'
 ] as const;
 
 interface Property {
@@ -346,7 +348,7 @@ const PropertySelectorDropdown = memo(function PropertySelectorDropdown({
 
 const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDashboardProps = {}) => {
     usePreloadTabs(TAB_PRELOADS);
-    const { dashboardContent, dashboardPropertyId, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, dashboardPropertyId, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const { theme, toggleTheme } = useTheme();
     const params = useParams();
@@ -704,7 +706,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
 
     const userName = user?.user_metadata?.full_name || user?.email || (isOpsSuperAdmin ? 'Ops Super Admin' : 'Property Admin');
     const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
-    const headerTitle = dashboardContent !== undefined && searchParams.get('tab') === 'reimbursements' ? 'Reimbursements'
+    const headerTitle = dashboardContent !== undefined ? (dashboardTitle || 'Petty Cash')
         : openTab === 'ppm' ? 'Planned Preventive Maintenance'
         : openTab === 'rooms' ? 'Meeting Rooms'
         : openTab === 'tasks' ? 'Task Manager'
@@ -720,7 +722,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
         tabItem('guest_experience', 'Client Support', 'work', Smartphone),
         tabItem('tasks', 'Task Manager', 'work', ClipboardList),
         ...(isElevatedRole && shellOrgId
-            ? [{ id: 'meetings-ira', label: 'Meetings (Ira)', group: 'work' as const, family: 'Meetings', icon: Mic, onSelect: () => router.push(`/${shellOrgId}/meetings`) }]
+            ? [{ ...tabItem('meetings', 'Meetings (Ira)', 'work', Mic), family: 'Meetings' }]
             : []),
         ...(isOpsSuperAdmin ? [{ ...tabItem('meeting_assistant', 'Meeting Assistant', 'work', Mic), family: 'Meetings' }] : []),
         tabItem('visitors', 'Visitor Management', 'ops', UsersRound),
@@ -868,6 +870,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
                                 <PettyCashDashboard orgId={property?.organization_id || membership?.org_id || undefined} />
                             </div>
                         )}
+                        {openTab === 'meetings' && shellOrgId && <MeetingsHome orgId={shellOrgId} embedded />}
 
                         {openTab === 'water_analytics' && property && <WaterAnalyticsDashboard propertyId={property.id} />}
                         {openTab === 'guest_experience' && property && <GuestExperienceDashboard propertyId={property.id} />}

@@ -127,7 +127,7 @@ interface Ticket {
 
 const MstDashboard = () => {
     usePreloadTabs(TAB_PRELOADS);
-    const { dashboardContent, dashboardPropertyId, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, dashboardPropertyId, navigateDashboard } = useDashboardContent();
     const { user, signOut, membership } = useAuth();
     const params = useParams();
     const router = useRouter();
@@ -731,7 +731,7 @@ const MstDashboard = () => {
             <div data-shell-content className={`flex-1 w-full min-w-0 max-w-full overflow-x-hidden flex flex-col bg-background relative ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
-                    title={TAB_LABELS[activeTab] ?? 'Maintenance Portal'}
+                    title={dashboardContent !== undefined ? dashboardTitle : (TAB_LABELS[activeTab] ?? 'Maintenance Portal')}
                     onOpenMenu={() => setSidebarOpen(true)}
                     showPendingBell
                     actions={

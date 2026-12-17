@@ -104,7 +104,7 @@ interface SystemUser {
 }
 
 const MasterAdminDashboard = () => {
-    const { dashboardContent, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const { user, signOut } = useAuth();
     const { theme, toggleTheme } = useTheme();
     const router = useRouter();
@@ -501,7 +501,7 @@ const MasterAdminDashboard = () => {
 
     const fullName = (user?.user_metadata?.full_name as string | undefined) || 'Master Admin';
     const photo = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
-    const tabLabel = dashboardContent !== undefined ? 'Petty Cash' : (navItems.find(item => item.id === activeTab)?.label || 'Console');
+    const tabLabel = dashboardContent !== undefined ? (dashboardTitle || 'Petty Cash') : (navItems.find(item => item.id === activeTab)?.label || 'Console');
     const fullBleed = activeTab === 'ai-assistant' || activeTab === 'council';
 
     return (

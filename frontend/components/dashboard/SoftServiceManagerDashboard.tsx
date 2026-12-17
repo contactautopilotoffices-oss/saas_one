@@ -65,7 +65,7 @@ interface SoftServiceManagerDashboardProps {
 }
 
 const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = ({ propertyId, userRole = '' }) => {
-    const { dashboardContent, navigateDashboard } = useDashboardContent();
+    const { dashboardContent, dashboardTitle, navigateDashboard } = useDashboardContent();
     const searchParams = useSearchParams();
     const router = useRouter();
     const { user, signOut, membership } = useAuth();
@@ -220,7 +220,7 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
-                    title={TAB_LABELS[activeTab] ?? 'Service Hub'}
+                    title={dashboardContent !== undefined ? dashboardTitle : (TAB_LABELS[activeTab] ?? 'Service Hub')}
                     subtitle={property?.name || 'Property Dashboard'}
                     onOpenMenu={() => setSidebarOpen(true)}
                     showPendingBell

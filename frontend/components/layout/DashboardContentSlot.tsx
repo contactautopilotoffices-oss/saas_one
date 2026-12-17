@@ -48,6 +48,7 @@ export function useDashboardContent() {
     };
     // Header title for the swapped-in screen: /reimbursements and ?tab=reimbursements are Reimbursements, the rest Petty Cash.
     const dashboardTitle = content === undefined ? undefined
+        : searchParams?.get('tab') === 'hiring-requests' ? 'Hiring requests'
         : (/\/reimbursements(\/|$)/.test(pathname || '') || searchParams?.get('tab') === 'reimbursements') ? 'Reimbursements' : 'Petty Cash';
     return { dashboardContent: content, dashboardTitle, dashboardPropertyId: propertyId || '', dashboardRole, dashboardOrgId: orgId, navigateDashboard: navigate };
 }

@@ -13,9 +13,12 @@ const PettyCashDashboard = dynamic(() => import('@/frontend/components/pettyCash
 const ReimbursementsDashboard = dynamic(() => import('@/frontend/components/reimbursements/ReimbursementsDashboard'), {
     loading: () => <p role="status" className="p-4 sm:p-6 lg:p-8">Loading reimbursements…</p>,
 });
+const HiringRequestsPanel = dynamic(() => import('@/frontend/components/recruitment/HiringRequestsPanel'), {
+    loading: () => <p role="status" className="p-4 sm:p-6 lg:p-8">Loading hiring requests…</p>,
+});
 
 /**
- * Petty Cash and Reimbursements inside the property consoles (owner 2026-12-17: "when I move from one module to
+ * Petty Cash, Reimbursements and Hiring requests inside the property consoles (owner 2026-12-17: "when I move from one module to
  * another from the sidebar, like Petty Cash, the whole app reloads; it should be instant").
  *
  * The Staff, Maintenance, Security and Soft Service consoles live under /property/<id>/…, but Petty Cash and
@@ -29,11 +32,15 @@ export default function PropertyFinanceSlot({ children }: { children: ReactNode 
     const searchParams = useSearchParams();
     const { membership } = useAuth();
     const tab = searchParams?.get('tab');
-    if (tab !== 'petty-cash' && tab !== 'reimbursements') return <>{children}</>;
+    if (tab !== 'petty-cash' && tab !== 'reimbursements' && tab !== 'hiring-requests') return <>{children}</>;
 
     const propertyId = typeof params?.propertyId === 'string' ? params.propertyId : '';
     const orgId = membership?.properties?.find(p => p.id === propertyId)?.organization_id || membership?.org_id || undefined;
-    const content = !pettyCashCaps(membership, orgId).canSee
+    if (tab === 'hiring-requests' && !orgId) return <>{children}</>;
+    // Hiring requests make their own access check (HiringRequestsPanel); Petty Cash and Reimbursements use petty cash's.
+    const content = tab === 'hiring-requests' && orgId
+        ? <HiringRequestsPanel orgId={orgId} />
+        : !pettyCashCaps(membership, orgId).canSee
         ? <div role="alert" className="p-10">This workspace is restricted to internal members of this organization.</div>
         : tab === 'reimbursements'
             ? <ReimbursementsDashboard organizationId={orgId} />
