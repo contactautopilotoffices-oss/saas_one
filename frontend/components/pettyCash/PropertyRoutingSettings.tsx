@@ -16,6 +16,7 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
     const [users, setUsers] = useState<Candidate[]>([]);
     const [allocator, setAllocator] = useState(''); const [approver, setApprover] = useState('');
     const [proofThreshold, setProofThreshold] = useState('500');
+    const [allowBillPending, setAllowBillPending] = useState(false);
     const [error, setError] = useState(''); const [message, setMessage] = useState('');
     const [busy, setBusy] = useState(false); const [loading, setLoading] = useState(true); const [retry, setRetry] = useState(0);
     // Saving reloads the context; reading it here keeps that reload from clearing the form or its saved message.
@@ -26,6 +27,7 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
         if (!property && !department) { setLoading(false); return; }
         const initialThreshold = configured.current.find(p => p.id === property)?.petty_cash_proof_threshold;
         if (initialThreshold !== undefined) setProofThreshold(String(initialThreshold));
+        setAllowBillPending(!!configured.current.find(p => p.id === property)?.petty_cash_allow_bill_pending);
         // Kept for the visit, so re-opening this tab shows the routing at once (cleared after a save or Refresh).
         const candidatesUrl = `/api/petty-cash/candidates?org_id=${context.organization_id}${property ? `&property_id=${property}` : '&scope=organization'}`;
         const assignmentsUrl = `/api/petty-cash/assignments?org_id=${context.organization_id}`;
@@ -90,14 +92,18 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
                 approver_id: approver,
                 allocator_backups: [],
                 approver_backups: [],
-                proof_threshold: Number(proofThreshold) >= 0 ? Number(proofThreshold) : 500
+                proof_threshold: Number(proofThreshold) >= 0 ? Number(proofThreshold) : 500,
+                ...(department ? {} : { allow_bill_pending: allowBillPending })
             }, 'PUT'));
             if (department) {
                 const person = (userId: string) => { const user = users.find(item => item.id === userId); return user ? { id: user.id, full_name: user.full_name, email: user.email } : null; };
                 setDepartmentRows(rows => [...rows.filter(row => row.department_id !== department || (row.property_id || '') !== property),
                     { department_id: department, property_id: property || null, allocator_id: allocator, approver_id: approver, allocator: person(allocator), approver: person(approver) }]);
+            } else {
+                // Re-opening this property before the context reload finishes must show the value just saved.
+                configured.current = configured.current.map(item => item.id === property ? { ...item, petty_cash_allow_bill_pending: allowBillPending } : item);
             }
-            setMessage(department ? `${departmentName} routing saved for ${propertyName(property || null)}. New requests will use it.` : 'Routing and proof threshold saved. New requests and expenses will use these rules.'); onSaved();
+            setMessage(department ? `${departmentName} routing saved for ${propertyName(property || null)}. New requests will use it.` : 'Routing and bill rules saved. New requests and expenses will use these rules.'); onSaved();
         } catch (reason) { setError(reason instanceof Error ? reason.message : 'Save failed'); } finally { setBusy(false); }
     }}>
         <div className="pc-panel-heading p-6 border-b border-slate-100 dark:border-[#30363d] flex items-center gap-3.5"><div className="pc-icon-tile w-11 h-11 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary shrink-0"><Building2 size={20} /></div><div><h2 className="text-xl font-black text-slate-900 dark:text-white tracking-tight">Department & Property Routing</h2><p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Set the allocator and approver for a department, then for the properties under it. A department without its own setup uses the property routing.</p></div></div>
@@ -128,6 +134,19 @@ export default function PropertyRoutingSettings({ context, revision, onSaved }: 
                         <p className="pc-help text-[11px] text-slate-500 dark:text-slate-400 mt-1">Expenses exceeding this amount require bills/receipts. Expenses up to this amount only require purpose.</p>
                     </div>}
                 </div>
+                {!department && <label className="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-[#30363d] text-xs cursor-pointer">
+                    <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={allowBillPending}
+                        onChange={e => setAllowBillPending(e.target.checked)}
+                        disabled={busy || loading}
+                    />
+                    <span>
+                        <span className="font-bold text-slate-900 dark:text-white">Allow adding the bill later</span>
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Ticked: staff can save an expense without a bill (tagged Bill pending) and upload it later. Accounts can accept it only after the bill is added. Not ticked: the normal rule, bills over the limit must be uploaded when saving.</span>
+                    </span>
+                </label>}
                 <div className="grid md:grid-cols-2 gap-4">
                     <div className="pc-routing-stage"><div className="flex items-center gap-2 text-primary mb-3"><UserRound size={18} /><span className="text-xs font-semibold uppercase tracking-wider">1 · Allocation</span></div><SearchableSelect label="Allocator" value={allocator} options={options} onChange={setAllocator} disabled={busy || loading || !!error} emptyMessage="No eligible users match your search." /><p className="pc-help">Reviews the request and decides the cash amount.</p></div>
                     <div className="pc-routing-stage"><div className="flex items-center gap-2 text-primary mb-3"><ShieldCheck size={18} /><span className="text-xs font-semibold uppercase tracking-wider">2 · Approval</span></div><SearchableSelect label="Approver" value={approver} options={options} onChange={setApprover} disabled={busy || loading || !!error} emptyMessage="No eligible users match your search." /><p className="pc-help">Approves the allocation before Accounts makes payment.</p></div>

@@ -822,7 +822,7 @@ export default function WorkflowRequestDetail({
                             <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                                     <Sparkles size={16} className="text-primary" />
-                                    {correction ? 'Correct Existing Expense' : 'Record Expense with Vision AI Verification'}
+                                    {correction?.bill_pending ? 'Add Bill to Expense' : correction ? 'Correct Existing Expense' : 'Record Expense with Vision AI Verification'}
                                 </h3>
                                 <button
                                     type="button"
@@ -840,6 +840,7 @@ export default function WorkflowRequestDetail({
                                 correction={correction}
                                 existingExpenses={detail.expenses}
                                 proofThreshold={context.properties.find(p => p.id === r?.property_id)?.petty_cash_proof_threshold ?? 500}
+                                allowBillPending={!!context.properties.find(p => p.id === r?.property_id)?.petty_cash_allow_bill_pending}
                                 onSaved={() => { void changed(); }}
                             />
                         </div>
@@ -946,7 +947,9 @@ export default function WorkflowRequestDetail({
 
                     {/* Expenses and Bills Section */}
                     {(() => {
-                        const reqExpenses = detail.expenses || [];
+                        // A withdrawn expense no longer counts: leave it out of the list, the count, the Op/Client totals and the export.
+                        // It stays in the database and in the request's activity history.
+                        const reqExpenses = (detail.expenses || []).filter(e => e.review_status !== 'withdrawn');
                         const opTotal = reqExpenses.filter(e => (e.spend_mode || 'Operation') === 'Operation').reduce((s, e) => s + Number(e.amount || 0), 0);
                         const clientTotal = reqExpenses.filter(e => e.spend_mode === 'Client').reduce((s, e) => s + Number(e.amount || 0), 0);
                         const filtered = reqExpenses.filter(e => requestModeFilter === 'all' || (e.spend_mode || 'Operation') === requestModeFilter);
@@ -1045,6 +1048,7 @@ export default function WorkflowRequestDetail({
                                         setEditDescription(entry.description);
                                     } : undefined}
                                     onCorrect={(owner || isWalletHolder) ? entry => { setCorrection(entry); setExpense(false); } : undefined}
+                                    onAddBill={(owner || isWalletHolder) ? entry => { setCorrection(entry); setExpense(false); } : undefined}
                                     onWithdraw={canManageExpenses ? async entry => {
                                         const isPending = entry.review_status === 'pending';
                                         const confirmText = isPending

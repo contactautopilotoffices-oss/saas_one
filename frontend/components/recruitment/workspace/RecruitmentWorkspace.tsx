@@ -403,7 +403,8 @@ export default function RecruitmentWorkspace({ orgId }: { orgId: string }) {
                         <button type="button" onClick={() => { if (theme !== 'light') toggleTheme(); }} aria-label="Switch to light theme" aria-pressed={theme === 'light'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'light' ? 'bg-[#f5b81e] text-[#262626]' : 'text-text-secondary hover:text-text-primary'}`}><Sun className="h-[18px] w-[18px]" aria-hidden /></button>
                         <button type="button" onClick={() => { if (theme !== 'dark') toggleTheme(); }} aria-label="Switch to dark theme" aria-pressed={theme === 'dark'} className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${theme === 'dark' ? 'bg-primary text-white' : 'text-text-secondary hover:text-text-primary'}`}><Moon className="h-[18px] w-[18px]" aria-hidden /></button>
                     </div>
-                    {canRaise && shown !== 'requisitions' && shown !== 'onboarding' && !exitView && (
+                    {/* Not on Email (owner 2026-12-17): the mailbox has its own New email button. */}
+                    {canRaise && shown !== 'requisitions' && shown !== 'onboarding' && shown !== 'email' && !exitView && (
                         <button type="button"
                             onClick={() => go('requisitions')}
                             className="recruitment-primary inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-primary px-4 text-sm font-bold text-white"

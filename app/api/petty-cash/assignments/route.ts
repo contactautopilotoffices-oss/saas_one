@@ -42,7 +42,15 @@ export async function PUT(request: NextRequest) {
         approver_backups: approverBackups,
         proof_threshold: proofThreshold
     });
-    return error ? pcError(error) : NextResponse.json({ routing: data });
+    if (error) return pcError(error);
+    // "Bill pending" switch: lets staff at this property save an expense now and add the bill later.
+    if (typeof body.allow_bill_pending === 'boolean') {
+        const { error: switchError } = await supabaseAdmin.from('properties')
+            .update({ petty_cash_allow_bill_pending: body.allow_bill_pending })
+            .eq('id', body.property_id).eq('organization_id', access.organizationId);
+        if (switchError) return NextResponse.json({ error: `Routing saved, but the "add bill later" setting was not: ${switchError.message}` }, { status: /does not exist|schema cache/i.test(switchError.message) ? 503 : 400 });
+    }
+    return NextResponse.json({ routing: data });
 }
 /** Removes one department setup; new requests then use the next routing that applies. */
 export async function DELETE(request: NextRequest) {

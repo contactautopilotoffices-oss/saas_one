@@ -2,7 +2,7 @@ import type { WalletTotals } from '@/backend/lib/pettyCash/wallet';
 import { PC_DEPARTMENTS, type PettyCashRequest } from '@/frontend/lib/pettyCash/roles';
 import { registerSessionCache } from '@/frontend/lib/dashboard/sessionCaches';
 export type { PettyCashRequest };
-export interface Property { id: string; name: string; code?: string; petty_cash_proof_threshold?: number }
+export interface Property { id: string; name: string; code?: string; petty_cash_proof_threshold?: number; petty_cash_allow_bill_pending?: boolean }
 export interface Upload { upload_id: string; file_name: string; file_type: string }
 export interface Route { property_id: string; kind: 'allocator' | 'approver'; user_id: string; user: { id: string; full_name: string; email: string } }
 export interface Department { id: string; name: string }
@@ -30,7 +30,7 @@ export function departmentNames(departments: Department[] | undefined, current?:
 /** One person in both roles: allocating also approves. */
 export const isDirectApproval = (r?: Pick<PettyCashRequest, 'assigned_allocator_id' | 'assigned_approver_id'> | null) => !!r?.assigned_allocator_id && r.assigned_allocator_id === r.assigned_approver_id;
 export interface ExpenseBill { id: string; file_name: string; file_type?: string | null; superseded_by?: string | null }
-export interface Expense { request?: { id?: string; request_no: string } | null; property?: { id: string; name: string } | null; documents?: ExpenseBill[]; id: string; request_id: string; requester_id?: string; amount: number; description: string; category: string; vendor: string; expense_date: string; payment_mode: string; payment_ref?: string; spend_mode?: 'Operation' | 'Client'; no_bill_reason?: string | null; review_status: string; review_remarks?: string }
+export interface Expense { request?: { id?: string; request_no: string } | null; property?: { id: string; name: string } | null; documents?: ExpenseBill[]; id: string; request_id: string; requester_id?: string; amount: number; description: string; category: string; vendor: string; expense_date: string; payment_mode: string; payment_ref?: string; spend_mode?: 'Operation' | 'Client'; no_bill_reason?: string | null; bill_pending?: boolean; review_status: string; review_remarks?: string }
 export interface Document { id: string; request_id: string; expense_id?: string; superseded_by?: string; stage: string; file_name: string; review_status?: string; amount?: number; review_remarks?: string }
 export interface Detail { request: PettyCashRequest; documents: Document[]; expenses: Expense[]; balance: number; wallet?: WalletTotals; requester_wallet?: WalletTotals; activity: { id: string; action: string; remark?: string; created_at: string; actor?: { full_name: string }; metadata?: { direct_approval?: boolean; after?: { allocated_amount?: number; approved_amount?: number; paid_amount?: number } } }[]; reconciliation?: { unaccounted: number; bills_pending_review: number; bills_rejected: number } }
 export async function pcFetch<T>(url: string, options?: RequestInit): Promise<T> {

@@ -11,6 +11,7 @@ const LATER_MIGRATIONS = [
     '20261030000002_petty_cash_cancel_after_payout.sql', '20261113000005_petty_cash_chat_proof_no_bill.sql',
     '20261116000001_petty_cash_edit_and_withdraw_pending.sql', '20261207000002_petty_cash_allocator_reallocate.sql',
     '20261211000001_petty_cash_org_member_properties.sql', '20261216000003_petty_cash_allow_backdated_bills.sql',
+    '20261217000002_petty_cash_bill_pending.sql',
     '../../sql/petty_cash_department_routing.sql', // what production runs; its guard must accept the previous versions
     '20261217000003_petty_cash_department_routing.sql', // safe to run twice
 ];

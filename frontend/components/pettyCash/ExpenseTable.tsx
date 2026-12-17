@@ -1,10 +1,12 @@
 'use client';
-import { FileText, ReceiptText, MessageSquareText, Pencil, RotateCcw, Check, X, Upload, Trash2 } from 'lucide-react';
+import { FileText, ReceiptText, MessageSquareText, Pencil, RotateCcw, Check, X, Upload, Trash2, Clock } from 'lucide-react';
 import { inr } from '@/frontend/lib/pettyCash/roles';
 import { pettyCashDate, type Expense } from './workflowTypes';
-export default function ExpenseTable({ expenses, org, showRequest = true, onOpen, onReview, onCorrect, onWithdraw, onEdit, busy = false }: {
+export default function ExpenseTable({ expenses, org, showRequest = true, onOpen, onReview, onCorrect, onAddBill, onWithdraw, onEdit, busy = false }: {
     expenses: Expense[]; org: string; showRequest?: boolean; onOpen?: (id: string) => void;
     onReview?: (id: string, status: 'accepted' | 'rejected') => void; onCorrect?: (expense: Expense) => void;
+    /** Opens the add-bill form for an expense saved as "bill pending". */
+    onAddBill?: (expense: Expense) => void;
     onWithdraw?: (expense: Expense) => void; onEdit?: (expense: Expense) => void; busy?: boolean;
 }) {
     if (!expenses.length) return <div className="pc-empty"><ReceiptText size={24} /><h3>No expenses recorded</h3><p>Record any amount up to the remaining cash. Add bills or receipts if available.</p></div>;
@@ -53,7 +55,12 @@ export default function ExpenseTable({ expenses, org, showRequest = true, onOpen
             <td><p>{expense.payment_mode}</p>{expense.payment_ref && <p className="text-xs text-text-secondary mt-1 break-words">{expense.payment_ref}</p>}</td>
             <td className="min-w-36 max-w-56">
                 <div className="space-y-1.5">
-                    {expense.no_bill_reason && (
+                    {expense.bill_pending && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20">
+                            <Clock size={11} /> Bill pending
+                        </span>
+                    )}
+                    {expense.no_bill_reason && !expense.bill_pending && (
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
                             expense.documents?.length
                                 ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20'
@@ -79,7 +86,7 @@ export default function ExpenseTable({ expenses, org, showRequest = true, onOpen
                                 <span className="break-all">{bill.file_name}{bill.superseded_by ? ' (replaced)' : ''}</span>
                             </a>
                         ))
-                    ) : !expense.no_bill_reason ? (
+                    ) : !expense.no_bill_reason && !expense.bill_pending ? (
                         <span className="text-xs text-text-secondary">No bill attached</span>
                     ) : null}
                     {expense.no_bill_reason && (
@@ -94,7 +101,10 @@ export default function ExpenseTable({ expenses, org, showRequest = true, onOpen
                 {expense.review_remarks && <p className="text-xs text-text-secondary mt-1 max-w-48 break-words leading-snug">{expense.review_remarks}</p>}
                 {onReview && expense.review_status !== 'withdrawn' && (
                     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                        {expense.review_status !== 'accepted' && (
+                        {expense.review_status !== 'accepted' && expense.bill_pending && (
+                            <span className="text-[11px] text-amber-700 dark:text-amber-400" title="Accept once the bill is added">Waiting for bill</span>
+                        )}
+                        {expense.review_status !== 'accepted' && !expense.bill_pending && (
                             <button
                                 type="button"
                                 disabled={busy}
@@ -120,7 +130,21 @@ export default function ExpenseTable({ expenses, org, showRequest = true, onOpen
                         )}
                     </div>
                 )}
-                {onCorrect && expense.review_status === 'rejected' && (
+                {onAddBill && expense.bill_pending && (expense.review_status === 'pending' || expense.review_status === 'rejected') && (
+                    <div className="mt-1">
+                        <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => onAddBill(expense)}
+                            className="pc-tlink inline-flex items-center gap-1 disabled:opacity-40"
+                            title="Upload the bill for this expense"
+                        >
+                            <Upload size={11} className="shrink-0" />
+                            <span>Add bill</span>
+                        </button>
+                    </div>
+                )}
+                {onCorrect && expense.review_status === 'rejected' && !expense.bill_pending && (
                     <div className="mt-1">
                         <button
                             type="button"
