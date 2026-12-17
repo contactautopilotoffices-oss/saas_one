@@ -37,7 +37,9 @@ export function useDashboardContent() {
             if (value === undefined) search.delete(key); else search.set(key, value);
         }
         const { pathname, hash } = window.location;
-        if (pathname.endsWith('/dashboard')) {
+        // A property console (/property/<id>/…) shows Petty Cash in place, so going back to a module stays in place too
+        // (leaving that route tree rebuilt the whole console: owner 2026-12-17, "the whole app reloads").
+        if (pathname.endsWith('/dashboard') || pathname.startsWith('/property/')) {
             pushDashboardNavigation(`${pathname}?${search}${hash}`);
         } else {
             const targetPath = typeof params?.orgId === 'string' ? `/${orgId}/dashboard` : '/dashboard';

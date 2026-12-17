@@ -19,7 +19,10 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     if (!org || !pettyCashCaps(membership, org).canSee) return null;
 
     const isDashboard = !!pathname && (pathname.includes('/dashboard') || pathname === '/dashboard');
-    const isTabActive = isDashboard && searchParams?.get('tab') === 'petty-cash';
+    // Property consoles (/property/<id>/staff, /mst, …) show Petty Cash and Reimbursements in place (PropertyFinanceSlot),
+    // so the link only changes ?tab= instead of leaving for /<org>/petty-cash and rebuilding the whole console.
+    const inPropertyConsole = !!pathname && /^\/property\/[^/]+\/(dashboard|staff|mst|security|soft-service-manager)\/?$/.test(pathname);
+    const isTabActive = (isDashboard || inPropertyConsole) && searchParams?.get('tab') === 'petty-cash';
     const isPathActive = !!pathname && /\/petty-cash(\/|$)/.test(pathname);
     const active = isPathActive || isTabActive;
 
@@ -30,6 +33,12 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
 
     const handleClick = (e: React.MouseEvent) => {
         onNavigate?.();
+        if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (inPropertyConsole) {
+            e.preventDefault();
+            pushDashboardTab('petty-cash');
+            return;
+        }
         if (isDashboard && typeof window !== 'undefined') {
             e.preventDefault();
             const search = new URLSearchParams(window.location.search);
@@ -43,7 +52,7 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
     const reimbHref = `/${org}/reimbursements${inCrm ? '?from=crm' : ''}`;
     // Only /dashboard and /<org>/dashboard swap the screen in place (app/(dashboard)/layout.tsx wraps them in PettyCashShell).
     // Consoles under /property/<id>/… have no such layout, so there the link opens /<org>/reimbursements instead.
-    const reimbursementsTab = !!pathname && /^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/') && !inCrm;
+    const reimbursementsTab = !!pathname && !inCrm && (inPropertyConsole || (/^\/(?:[^/]+\/)?dashboard$/.test(pathname) && !pathname.startsWith('/property/')));
     const reimbActive = !!pathname && (/\/reimbursements(\/|$)/.test(pathname) ||
         (reimbursementsTab && searchParams?.get('tab') === 'reimbursements'));
 
