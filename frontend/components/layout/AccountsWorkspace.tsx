@@ -127,7 +127,7 @@ export default function AccountsWorkspace({ children }: { children: React.ReactN
             <SignOutModal isOpen={showSignOut} onClose={() => setShowSignOut(false)} onConfirm={() => signOut?.()} />
 
             {/* Main content. overflow-x-clip (not hidden) so the sticky header still sticks to the page scroll. */}
-            <main className={`flex-1 min-w-0 overflow-x-clip transition-[margin] duration-300 ${collapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main className={`flex-1 min-w-0 overflow-x-clip ${collapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
                     title={title}

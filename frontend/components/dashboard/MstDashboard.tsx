@@ -728,7 +728,7 @@ const MstDashboard = () => {
             />
 
             {/* Main Content */}
-            <div className={`flex-1 w-full min-w-0 max-w-full overflow-x-hidden flex flex-col bg-background relative transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <div className={`flex-1 w-full min-w-0 max-w-full overflow-x-hidden flex flex-col bg-background relative ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
                     title={TAB_LABELS[activeTab] ?? 'Maintenance Portal'}

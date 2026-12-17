@@ -924,7 +924,7 @@ const SuperTenantDashboard = () => {
             />
 
             {/* Main Area */}
-            <div id="main-scroll-container" className={`flex-1 flex flex-col min-w-0 overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <div id="main-scroll-container" className={`flex-1 flex flex-col min-w-0 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader

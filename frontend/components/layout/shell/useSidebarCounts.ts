@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { createClient } from '@/frontend/utils/supabase/client';
 import { useAuth } from '@/frontend/context/AuthContext';
@@ -22,6 +22,8 @@ export const NEEDS_HREF: Record<string, (orgId: string) => string> = {
 };
 
 const REFRESH_MS = 120_000;
+/** Coming back to the tab refreshes the numbers, but not more than once in this window. */
+const FOCUS_MIN_GAP_MS = 30_000;
 const DONE_STATUSES = '(resolved,closed,pending_validation)';
 
 export function useSidebarCounts(): { counts: SidebarCounts; orgId: string } {
@@ -31,12 +33,14 @@ export function useSidebarCounts(): { counts: SidebarCounts; orgId: string } {
     const userId = user?.id || '';
     const supabase = useMemo(() => createClient(), []);
     const [counts, setCounts] = useState<SidebarCounts>({});
+    const lastLoad = useRef(0);
 
     useEffect(() => {
         if (!userId) return;
         let cancelled = false;
 
         const load = async () => {
+            lastLoad.current = Date.now();
             const next: SidebarCounts = {};
             const [inbox, tickets, petty] = await Promise.allSettled([
                 fetch('/api/pending-actions').then(r => (r.ok ? r.json() : null)),
@@ -59,12 +63,13 @@ export function useSidebarCounts(): { counts: SidebarCounts; orgId: string } {
             if (petty.status === 'fulfilled' && Array.isArray(petty.value?.actions)) {
                 next.petty_cash = petty.value.actions.length;
             }
-            if (!cancelled) setCounts(next);
+            // Keep the same object when nothing changed, so the sidebar does not redraw for nothing.
+            if (!cancelled) setCounts(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
         };
 
         load();
         const timer = window.setInterval(load, REFRESH_MS);
-        const onFocus = () => { load(); };
+        const onFocus = () => { if (Date.now() - lastLoad.current > FOCUS_MIN_GAP_MS) load(); };
         window.addEventListener('focus', onFocus);
         return () => {
             cancelled = true;

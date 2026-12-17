@@ -1,9 +1,13 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, ChevronRight, ChevronsUpDown, LogOut, Pin, Search, UserCircle, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import {
+    BellDot, Building2, ChevronRight, ChevronsUpDown, ClipboardList, LayoutDashboard, LogOut, Pin, Search,
+    SlidersHorizontal, UserCircle, Users, Wallet, X, Zap,
+} from 'lucide-react';
 import PanelToggle from '@/frontend/components/ui/PanelToggle';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { createClient } from '@/frontend/utils/supabase/client';
@@ -99,6 +103,14 @@ export interface AppSidebarProps {
 
 const MAX_PINS = 5;
 
+/** One icon per section in the collapsed rail; hovering it opens the section's pages beside the rail. */
+const SECTION_ICONS: Record<ShellSectionId, IconType> = {
+    overview: LayoutDashboard, work: ClipboardList, facilities: Building2, utilities: Zap,
+    finance: Wallet, people: Users, admin: SlidersHorizontal,
+};
+/** How long the rail's flyout waits before closing, so the pointer can cross the gap into it. */
+const FLY_CLOSE_MS = 160;
+
 type MenuNode =
     | { kind: 'item'; item: ShellNavItem }
     | { kind: 'family'; name: string; icon: IconType; items: ShellNavItem[] };
@@ -181,6 +193,20 @@ export default function AppSidebar({
     const [query, setQuery] = useState('');
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
+    const reduceMotion = useReducedMotion();
+
+    // ---- Collapsed rail: hover, focus or click a section icon to see its pages beside the rail ----
+    const [fly, setFly] = useState<{ id: string; top: number; bottom: number; left: number } | null>(null);
+    const flyTimer = useRef<number | null>(null);
+    const clearFlyTimer = () => { if (flyTimer.current !== null) { window.clearTimeout(flyTimer.current); flyTimer.current = null; } };
+    const openFly = (id: string, el: HTMLElement) => {
+        clearFlyTimer();
+        const r = el.getBoundingClientRect();
+        setFly({ id, top: r.top, bottom: r.bottom, left: r.right + 10 });
+    };
+    const closeFlySoon = () => { clearFlyTimer(); flyTimer.current = window.setTimeout(() => setFly(null), FLY_CLOSE_MS); };
+    const closeFly = () => { clearFlyTimer(); setFly(null); };
+    useEffect(() => () => { if (flyTimer.current !== null) window.clearTimeout(flyTimer.current); }, []);
 
     // ---- Pins: saved on the account, so they survive a refresh and follow the person to another device ----
     const savedPinsKey = useMemo(() => {
@@ -269,12 +295,130 @@ export default function AppSidebar({
         ? <Link key={a.id} href={a.href} title={a.title || a.label} aria-label={a.title || a.label} onClick={() => { a.onSelect?.(); close(); }} className={className}>{body}</Link>
         : <button key={a.id} type="button" title={a.title || a.label} aria-label={a.title || a.label} onClick={() => { a.onSelect?.(); close(); }} className={className}>{body}</button>;
 
-    const pinFor = (item: ShellNavItem) => (isPinnable(item) && !rail
+    const pinFor = (item: ShellNavItem) => (isPinnable(item)
         ? { pinned: pins.includes(item.id), toggle: () => { void togglePin(item.id); } }
         : undefined);
 
+    const needsRow = ({ item, count }: { item: ShellNavItem; count: number }, onNavigate: () => void) => {
+        const keys = Array.isArray(item.countKey) ? item.countKey : item.countKey ? [item.countKey] : [];
+        const fallbackHref = keys.map(k => NEEDS_HREF[k]).find(Boolean);
+        const href = item.href || (item.render && fallbackHref && orgId ? fallbackHref(orgId) : undefined);
+        if (item.render && !href) return null;
+        const Icon = item.icon;
+        const body = (
+            <>
+                <Icon className={`${SHELL_ICON_CLASS} text-[#AA895F]`} />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                <span className={shellCountClass(false)}>{count}</span>
+            </>
+        );
+        const cls = `${shellItemClass(false)} !font-semibold`;
+        const row = href
+            ? <Link key={`need-${item.id}`} href={href} onClick={() => { if (!item.render) item.onSelect?.(); onNavigate(); }} className={cls}>{body}</Link>
+            : <button key={`need-${item.id}`} type="button" onClick={() => { item.onSelect?.(); onNavigate(); }} className={cls}>{body}</button>;
+        return item.wrap ? <React.Fragment key={`need-${item.id}`}>{item.wrap(row)}</React.Fragment> : row;
+    };
+
+    /** The collapsed rail (desktop): Needs you, Pinned, then one icon per section. */
+    const renderRailIcons = () => {
+        const needTotal = needs.reduce((sum, n) => sum + n.count, 0);
+        const entries: Array<{ id: string; label: string; icon: IconType; active: boolean; count: number; dot: boolean }> = [];
+        if (needs.length) entries.push({ id: 'needs', label: 'Needs you', icon: BellDot, active: false, count: needTotal, dot: false });
+        if (pinnedItems.length) entries.push({ id: 'pinned', label: 'Pinned', icon: Pin, active: false, count: 0, dot: false });
+        for (const s of sections) {
+            const all = s.nodes.flatMap(n => (n.kind === 'item' ? [n.item] : n.items));
+            entries.push({
+                id: s.id, label: s.label, icon: SECTION_ICONS[s.id], count: 0,
+                active: all.some(i => i.active), dot: all.some(i => countOf(i) > 0),
+            });
+        }
+        // A short line between the shortcuts (Needs you, Pinned) and the sections.
+        const firstSection = entries.findIndex(e => e.id !== 'needs' && e.id !== 'pinned');
+        return (
+            <div className="hidden flex-col items-center gap-1 pt-3 lg:flex">
+                {entries.map((e, i) => {
+                    const Icon = e.icon;
+                    const open = fly?.id === e.id;
+                    return (
+                        <React.Fragment key={e.id}>
+                            {i > 0 && i === firstSection && <span className="my-1 h-px w-8 bg-border" aria-hidden />}
+                            <button type="button" aria-label={e.label} aria-expanded={open} aria-haspopup="true"
+                                onMouseEnter={ev => openFly(e.id, ev.currentTarget)}
+                                onMouseLeave={() => closeFlySoon()}
+                                onFocus={ev => openFly(e.id, ev.currentTarget)}
+                                onClick={ev => (open ? closeFly() : openFly(e.id, ev.currentTarget))}
+                                onKeyDown={ev => { if (ev.key === 'Escape') closeFly(); }}
+                                className={`relative flex h-11 w-11 items-center justify-center rounded-full transition-[background-color,color,transform] duration-150 ease-out active:scale-95 motion-reduce:transition-none ${
+                                    open ? 'bg-[#E3EBEC] text-[#3F5559]' : e.active ? 'bg-[#EDF2F3] text-[#3F5559]' : 'text-slate-500 hover:bg-[#EDF2F3] hover:text-[#3F5559]'
+                                }`}>
+                                <Icon className="h-[18px] w-[18px]" />
+                                {e.count > 0 && (
+                                    <span className="absolute -right-0.5 -top-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#806645] px-1 text-[10px] font-extrabold text-white ring-2 ring-white">{e.count}</span>
+                                )}
+                                {e.dot && !open && <span className="absolute right-2 top-2 h-[7px] w-[7px] rounded-full bg-[#AA895F] ring-2 ring-white" aria-hidden />}
+                            </button>
+                        </React.Fragment>
+                    );
+                })}
+            </div>
+        );
+    };
+
+    /** The rail's flyout: drawn in document.body so the sidebar's rounded, clipped edge does not cut it off. */
+    const renderFlyout = () => {
+        if (!rail || !fly || typeof document === 'undefined') return null;
+        // Picking a page closes the flyout at once (a pending close timer then does nothing).
+        const done = () => { setFly(null); close(); };
+        let title = '';
+        let body: React.ReactNode = null;
+        if (fly.id === 'needs') {
+            title = 'Needs you';
+            body = needs.map(n => needsRow(n, done));
+        } else if (fly.id === 'pinned') {
+            title = 'Pinned';
+            body = pinnedItems.map(item => <Row key={`fly-pin-${item.id}`} item={item} rail={false} onNavigate={done} count={countOf(item)} />);
+        } else {
+            const section = sections.find(s => s.id === fly.id);
+            if (!section) return null;
+            title = section.label;
+            body = section.nodes.map(node => {
+                if (node.kind === 'item') return <Row key={node.item.id} item={node.item} rail={false} onNavigate={done} count={countOf(node.item)} />;
+                const FamIcon = node.icon;
+                return (
+                    <div key={`fly-fam-${node.name}`} className="pt-0.5">
+                        <p className="flex min-h-9 items-center gap-2.5 px-3 text-[13px] font-bold text-slate-800 dark:text-slate-200">
+                            <FamIcon className={`${SHELL_ICON_CLASS} text-[#708F96]`} />{node.name}
+                        </p>
+                        <div className="mb-1 ml-[19px] space-y-0.5 border-l-2 border-[#D3DEE0] pl-2.5 dark:border-white/10">
+                            {node.items.map(item => (
+                                <Row key={item.id} item={item} rail={false} onNavigate={done} count={countOf(item)} label={item.childLabel || item.label} />
+                            ))}
+                        </div>
+                    </div>
+                );
+            });
+        }
+        const below = fly.top < window.innerHeight * 0.55;
+        const style: React.CSSProperties = below
+            ? { left: fly.left, top: Math.max(12, fly.top - 6), maxHeight: window.innerHeight - Math.max(12, fly.top - 6) - 12, fontFamily: SHELL_FONT }
+            : { left: fly.left, bottom: Math.max(12, window.innerHeight - fly.bottom - 6), maxHeight: fly.bottom - 6, fontFamily: SHELL_FONT };
+        return createPortal(
+            <motion.nav aria-label={`${title} pages`} style={style}
+                initial={reduceMotion ? false : { opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: reduceMotion ? 0 : 0.14, ease: 'easeOut' }}
+                onMouseEnter={() => clearFlyTimer()} onMouseLeave={() => closeFlySoon()}
+                onKeyDown={e => { if (e.key === 'Escape') closeFly(); }}
+                className="fixed z-[70] w-64 overflow-y-auto rounded-2xl border border-border bg-white p-2 shadow-[0_16px_40px_rgba(15,23,42,0.16)] dark:bg-sidebar">
+                <p className={`${SHELL_SECTION_HEADING} mt-1`}><span className="h-3 w-[3px] rounded-full bg-[#708F96]" />{title}</p>
+                <div className="space-y-0.5">{body}</div>
+            </motion.nav>,
+            document.body,
+        );
+    };
+
     return (
         <>
+            {renderFlyout()}
             <AnimatePresence>
                 {mobileOpen && (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }}
@@ -283,7 +427,7 @@ export default function AppSidebar({
             </AnimatePresence>
 
             <aside aria-label={ariaLabel} style={{ fontFamily: SHELL_FONT }}
-                className={`fixed inset-y-0 left-0 ${zClass} flex h-dvh w-72 flex-col overflow-hidden rounded-r-3xl border-r border-border bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_12px_32px_rgba(15,23,42,0.06)] dark:bg-sidebar transition-all duration-300
+                className={`fixed inset-y-0 left-0 ${zClass} flex h-dvh w-72 flex-col overflow-hidden rounded-r-3xl border-r border-border bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_12px_32px_rgba(15,23,42,0.06)] dark:bg-sidebar transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none
                     ${rail ? 'lg:w-20' : 'lg:w-72'}
                     ${mobileOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}`}>
 
@@ -341,8 +485,10 @@ export default function AppSidebar({
                     </div>
                 )}
 
-                <nav className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden border-t border-slate-100 px-3 pb-4 pt-1 custom-scrollbar dark:border-white/5 ${rail ? 'lg:px-3' : ''}`}>
-                    {q && !rail ? (
+                <nav className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden border-t border-slate-100 px-3 pb-4 pt-1 custom-scrollbar dark:border-white/5 ${rail ? 'lg:px-2' : ''}`}>
+                    {rail && renderRailIcons()}
+                    <div className={rail ? 'lg:hidden' : ''}>
+                    {q ? (
                         <div className="pt-2.5">
                             <p className={SHELL_SECTION_HEADING}>{results.length ? `Pages matching “${query.trim()}”` : `No page matches “${query.trim()}”`}</p>
                             <div className="space-y-0.5">
@@ -358,37 +504,19 @@ export default function AppSidebar({
                         <>
                             {/* Needs you */}
                             {needs.length > 0 && (
-                                <div className={`pt-3 ${hideInRail}`}>
+                                <div className="pt-3">
                                     <p className={`${SHELL_SECTION_HEADING} !text-[#6E5536]`}>
                                         <span className="h-[7px] w-[7px] rounded-full bg-[#AA895F]" />Needs you
                                     </p>
                                     <div className="space-y-0.5">
-                                        {needs.map(({ item, count }) => {
-                                            const keys = Array.isArray(item.countKey) ? item.countKey : item.countKey ? [item.countKey] : [];
-                                            const fallbackHref = keys.map(k => NEEDS_HREF[k]).find(Boolean);
-                                            const href = item.href || (item.render && fallbackHref && orgId ? fallbackHref(orgId) : undefined);
-                                            if (item.render && !href) return null;
-                                            const Icon = item.icon;
-                                            const body = (
-                                                <>
-                                                    <Icon className={`${SHELL_ICON_CLASS} text-[#AA895F]`} />
-                                                    <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                                                    <span className={shellCountClass(false)}>{count}</span>
-                                                </>
-                                            );
-                                            const cls = `${shellItemClass(false)} !font-semibold`;
-                                            const row = href
-                                                ? <Link key={`need-${item.id}`} href={href} onClick={() => { if (!item.render) item.onSelect?.(); close(); }} className={cls}>{body}</Link>
-                                                : <button key={`need-${item.id}`} type="button" onClick={() => { item.onSelect?.(); close(); }} className={cls}>{body}</button>;
-                                            return item.wrap ? <React.Fragment key={`need-${item.id}`}>{item.wrap(row)}</React.Fragment> : row;
-                                        })}
+                                        {needs.map(n => needsRow(n, close))}
                                     </div>
                                 </div>
                             )}
 
                             {/* Pinned */}
                             {pinnedItems.length > 0 && (
-                                <div className={`pt-4 ${hideInRail}`}>
+                                <div className="pt-4">
                                     <p className={SHELL_SECTION_HEADING}><Pin className="h-3 w-3 text-[#AA895F]" aria-hidden />Pinned</p>
                                     <div className="space-y-0.5">
                                         {pinnedItems.map(item => (
@@ -399,46 +527,48 @@ export default function AppSidebar({
                             )}
 
                             {/* Sections by job; related modules open under one row */}
-                            {sections.map((section, si) => (
+                            {sections.map(section => (
                                 <div key={section.id} className="pt-4">
-                                    <p className={`${SHELL_SECTION_HEADING} ${hideInRail}`}>
+                                    <p className={SHELL_SECTION_HEADING}>
                                         <span className="h-3 w-[3px] rounded-full bg-[#708F96]" />
                                         {section.label}
                                     </p>
-                                    {rail && si > 0 && <div className="hidden lg:block mx-2 mb-2 h-px bg-border" />}
                                     <div className="space-y-0.5">
                                         {section.nodes.map(node => {
                                             if (node.kind === 'item') {
                                                 const item = node.item;
-                                                return <Row key={item.id} item={item} rail={rail} onNavigate={close} count={countOf(item)}
+                                                return <Row key={item.id} item={item} rail={false} onNavigate={close} count={countOf(item)}
                                                     soft={pins.includes(item.id)} pin={pinFor(item)} />;
                                             }
                                             const hasActive = node.items.some(i => i.active);
-                                            const open = rail || (openChoice[node.name] ?? hasActive);
+                                            const open = openChoice[node.name] ?? hasActive;
                                             const total = node.items.reduce((sum, i) => sum + countOf(i), 0);
                                             const FamIcon = node.icon;
                                             return (
                                                 <div key={`fam-${node.name}`}>
                                                     <button type="button" aria-expanded={open}
                                                         onClick={() => setFamilyOpen(node.name, !open)}
-                                                        className={`${shellItemClass(false)} ${hasActive ? '!font-bold !text-[#3F5559]' : ''} ${hideInRail}`}>
+                                                        className={`${shellItemClass(false)} ${hasActive ? '!font-bold !text-[#3F5559]' : ''}`}>
                                                         <FamIcon className={`${SHELL_ICON_CLASS} ${hasActive ? 'text-[#5A737A]' : 'text-[#708F96]'}`} />
                                                         <span className="min-w-0 flex-1 truncate">{node.name}</span>
-                                                        {!open && total > 0 && <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-[#AA895F]" title="Something here needs you" />}
+                                                        {!open && total > 0 && <><span className="h-[7px] w-[7px] shrink-0 rounded-full bg-[#AA895F]" aria-hidden /><span className="sr-only">, needs attention</span></>}
                                                         {!open && <span className="text-[11px] font-bold text-slate-500">{node.items.length}</span>}
-                                                        {open
-                                                            ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#708F96]" aria-hidden />
-                                                            : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#708F96]" aria-hidden />}
+                                                        <ChevronRight aria-hidden
+                                                            className={`h-3.5 w-3.5 shrink-0 text-[#708F96] transition-transform duration-200 ease-out motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
                                                     </button>
-                                                    {open && (
-                                                        <div className={rail ? 'space-y-0.5' : 'mb-1.5 ml-[19px] mt-0.5 space-y-0.5 border-l-2 border-[#D3DEE0] pl-2.5 dark:border-white/10'}>
-                                                            {node.items.map(item => (
-                                                                <Row key={item.id} item={item} rail={rail} onNavigate={close} count={countOf(item)}
-                                                                    label={rail ? item.label : (item.childLabel || item.label)}
-                                                                    soft={pins.includes(item.id)} pin={pinFor(item)} />
-                                                            ))}
+                                                    {/* Opens and closes smoothly (rows 0fr -> 1fr); closed rows stay out of the tab order. */}
+                                                    <div inert={!open}
+                                                        className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none ${open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'}`}>
+                                                        <div className="min-h-0 overflow-hidden">
+                                                            <div className="mb-1.5 ml-[19px] mt-0.5 space-y-0.5 border-l-2 border-[#D3DEE0] pl-2.5 dark:border-white/10">
+                                                                {node.items.map(item => (
+                                                                    <Row key={item.id} item={item} rail={false} onNavigate={close} count={countOf(item)}
+                                                                        label={item.childLabel || item.label}
+                                                                        soft={pins.includes(item.id)} pin={pinFor(item)} />
+                                                                ))}
+                                                            </div>
                                                         </div>
-                                                    )}
+                                                    </div>
                                                 </div>
                                             );
                                         })}
@@ -447,6 +577,7 @@ export default function AppSidebar({
                             ))}
                         </>
                     )}
+                    </div>
                 </nav>
 
                 {/* Account: Settings, Profile, Feedback and Sign out behind the user's name */}

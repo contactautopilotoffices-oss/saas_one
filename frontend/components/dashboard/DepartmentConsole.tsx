@@ -269,7 +269,7 @@ export default function DepartmentConsole({ department }: { department: ConsoleD
             )}
 
             {/* Main */}
-            <main className={`w-full min-w-0 flex-1 bg-white transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main className={`w-full min-w-0 flex-1 bg-white ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
                     title={tabLabel}

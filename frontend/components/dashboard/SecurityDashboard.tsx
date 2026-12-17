@@ -333,7 +333,7 @@ const SecurityDashboard = () => {
             />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 flex flex-col bg-white relative overflow-y-auto transition-[margin] duration-300 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main id="main-scroll-container" className={`flex-1 min-w-0 flex flex-col bg-white relative overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader
