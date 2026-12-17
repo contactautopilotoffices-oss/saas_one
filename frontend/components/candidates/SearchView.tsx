@@ -425,7 +425,8 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
      * groups go RANK_AT_ONCE at a time.
      *
      * Owner 2026-12-16: against a JD, group 1 also reads the JD into a checklist that every other group is scored on,
-     * anyone with any of the starred keywords is ranked, and once every group is in, the best FINAL_COMPARE are compared
+     * only the candidates the list shows are ranked (owner 2026-12-17: the starred keywords are no longer loosened, so
+     * "Ranked x of y" counts the same people as the list), and once every group is in, the best FINAL_COMPARE are compared
      * with each other. Nothing is shown until all of that is done ("do all the rankings and only then show all the
      * results"); the button counts the progress, and Stop shows what is ranked so far.
      */
@@ -440,7 +441,6 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
         const controller = new AbortController();
         rankRequest.current = controller;
         const { signal } = controller;
-        const jd = jobText.trim();
         setRanking(true);
         setRanked(null);
         setRankProgress(null);
@@ -458,7 +458,7 @@ export default function SearchView({ orgId, dataVersion, onDataChanged, collapse
             }
         };
         const fetchGroup = (group: number, checklist: SearchResponse['checklist']) =>
-            post<SearchResponse>({ filters, prefer, group, widen: !!jd, checklist: checklist ?? undefined }, group > 1, d => d.aiRanked);
+            post<SearchResponse>({ filters, prefer, group, checklist: checklist ?? undefined }, group > 1, d => d.aiRanked);
 
         const first = await fetchGroup(1, null);
         if (signal.aborted) return;
