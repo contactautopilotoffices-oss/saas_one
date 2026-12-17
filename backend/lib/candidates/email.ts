@@ -17,6 +17,7 @@ const COLUMNS = 'id, connection_id, candidate_id, message_id, thread_id, folder_
 type Mail = Pick<typeof ZohoMailService, 'listFolders' | 'listPage' | 'getMessageContentWithGrant' | 'sendMessageWithGrant'>;
 export interface RecruitmentEmail {
   work?: EmailWork | null;
+  has_attachments?: boolean;
   id: string; connection_id: string; candidate_id: string | null; message_id: string | null; thread_id: string | null; folder_id: string | null;
   direction: 'incoming' | 'outgoing'; status: 'received' | 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed' | 'unknown';
   sender: string; recipient: string; subject: string; body: string; body_loaded: boolean; reply_to_id: string | null;
@@ -50,7 +51,12 @@ export async function listEmails(db: SupabaseClient, orgId: string, connectionId
   if (!Number.isInteger(page) || page < 1 || page > 100_000) throw new CandidateActionError(400, 'Choose a valid page.');
   const size = Number(input.pageSize || 30);
   if (![30,50,100].includes(size)) throw new CandidateActionError(400,'Choose 30, 50 or 100 emails per page.');
-  let query = db.from('recruitment_mail_inbox').select(`${COLUMNS},work`, { count: 'exact' }).eq('organization_id', orgId).eq('connection_id', connectionId);
+  const managed = Boolean((box as unknown as { can_manage?: boolean }).can_manage);
+  const inbox = db.from('recruitment_mail_inbox');
+  let query = (managed
+    ? inbox.select(`${COLUMNS},work,has_attachments`, { count: 'exact' })
+    : inbox.select(`${COLUMNS},work`, { count: 'exact' })
+  ).eq('organization_id', orgId).eq('connection_id', connectionId);
   if(input.q?.trim()) {
     const q=input.q.trim();if(q.length>200)throw new CandidateActionError(400,'Use a shorter search.');
     const pattern='"%'+q.replace(/[\\%_"]/g,'\\$&')+'%"';
@@ -81,7 +87,6 @@ export async function listEmails(db: SupabaseClient, orgId: string, connectionId
   else if (input.status === 'sent') query = query.not('status', 'in', '(draft,scheduled)');
   else if (input.status) throw new CandidateActionError(400, 'Choose sent, scheduled or draft emails.');
   // Stage 2: a mailbox with Zoho folder sync shows Archive, Spam and Trash apart, and keeps them out of the Inbox.
-  const managed = Boolean((box as unknown as { can_manage?: boolean }).can_manage);
   if (input.folder) {
     if (!['archive', 'spam', 'trash'].includes(input.folder)) throw new CandidateActionError(400, 'Choose a folder.');
     if (!managed) return { messages: [] as RecruitmentEmail[], total: 0 };

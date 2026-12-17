@@ -10,7 +10,7 @@ import { ZohoMailSendError, type ZohoMailListItem } from '../../backend/services
 import { emailConnections, emailToRequisition, listEmails, readEmail, resolveEmailSend, saveEmailDraft, sendEmail, syncEmails } from '../../backend/lib/candidates/email';
 import { connectRecruitmentMailbox, finishResumeMailOAuth, startResumeMailOAuth } from '../../backend/lib/candidates/resume-mail-oauth';
 import { saveRaisers } from '../../backend/lib/candidates/requisitions';
-import {analyseMail,extractMailProfiles,mailWorkDetails,publishMailProfile,replyDraft,updateMailWork,parseMailTriage} from '../../backend/lib/candidates/email-work';
+import {analyseMail,extractMailProfiles,mailWorkDetails,publishMailProfile,replyDraft,writeEmail,updateMailWork,parseMailTriage} from '../../backend/lib/candidates/email-work';
 import {emailAlerts} from '../../backend/lib/candidates/email-alerts';
 import { freshDb } from './db-stub';
 import { pgliteSupabase } from './pglite-supabase';
@@ -200,6 +200,18 @@ describe('Recruitment email sending, replies and hiring drafts', () => {
     await updateMailWork(client,ORG,{id:work!.id,version:work!.version,state:'snoozed',snoozedUntil:new Date(Date.now()+3600_000).toISOString()});
     assert.equal((await emailAlerts(client,ORG)).some(m=>m.id===id),false);
     const draft=await replyDraft(client,ORG,id,async()=>({model:'test',text:JSON.stringify({body:'Hello Asha,\n\nThank you for your email. We will review your question.\n\nKind regards,\nHR team'})}));
+    const prompt = { instruction: 'Ask for availability', subject: '', body: '' };
+    const generated = { subject: 'Availability', body: 'When would you be available?' };
+    const model = async () => ({model:'test',text:JSON.stringify(generated)});
+    assert.deepEqual(await writeEmail(client, ORG, prompt, model), generated);
+    const revision = await writeEmail(client, ORG, { ...prompt, body: generated.body, subject:'Re: Interview', replyToId:id }, async request => {
+      assert.ok(JSON.parse(request.user).original);
+      assert.equal(JSON.parse(request.user).body, generated.body);
+      return model();
+    });
+    assert.equal(revision.subject, 'Re: Interview');
+    await assert.rejects(writeEmail(client, ORG, { ...prompt, instruction:' ' }, model), /Describe/);
+    await assert.rejects(writeEmail(client, ORG, prompt, async () => ({model:'test',text:'{}'})), /complete email/);
     assert.ok(draft.body.includes('\n\n'));assert.equal(sends.length,count);
     assert.throws(()=>parseMailTriage(JSON.stringify({priority:'urgent',category:'other',summary:'x',reason:'x',evidence:'invented',waiting:'hr',dueAt:''}),'actual'),/evidence/);
   });
