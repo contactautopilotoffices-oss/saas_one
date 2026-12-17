@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { withSentryConfig } from "@sentry/nextjs/config";
 
 const nextConfig: NextConfig = {
   // Allow localtunnel domains in dev
@@ -94,4 +95,22 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * Sentry build step. Adds Sentry's instrumentation and, when SENTRY_AUTH_TOKEN is set (Vercel and CI only, never
+ * committed), uploads source maps so production stack traces show the real file and line. Without the token the
+ * build still works; it just skips the upload. Client source maps are removed from the deployed output either way.
+ */
+export default withSentryConfig(nextConfig, {
+  org: "sahil-gorde",
+  project: "saas-one",
+  authToken: process.env.SENTRY_AUTH_TOKEN,
+
+  // Only print source map upload logs in CI.
+  silent: !process.env.CI,
+
+  // Upload a larger set of client source maps so more frames are readable.
+  widenClientFileUpload: true,
+
+  // Upload once after all webpack builds finish instead of once per build (faster).
+  useRunAfterProductionCompileHook: true,
+});
