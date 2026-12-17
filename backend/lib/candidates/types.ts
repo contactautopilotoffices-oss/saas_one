@@ -1126,6 +1126,19 @@ export interface AlreadyKnown {
   sourcedBy: string | null;
   /** The CV on file before this one (the latest earlier upload). */
   previous: { id: string; fileName: string; uploadedAt: string | null; uploadedBy: string | null } | null;
+  /** The two CVs side by side and which one to keep (owner 2026-12-17); null when there is no CV on file to compare. */
+  compare?: DuplicateCompare | null;
+}
+
+/** Which CV to keep for a second CV, worked out in code from what both files say (no AI call). */
+export interface DuplicateCompare {
+  /** "new": use the new CV; "old": keep the CV on file; "check": HR should look first. */
+  suggestion: "new" | "old" | "check";
+  /** One sentence in HR's words. */
+  reason: string;
+  /** Short words on the row ("Adds 1 job · new phone"). */
+  summary: string;
+  facts: { label: string; old: string; new: string; changed: boolean }[];
 }
 
 /** One attempt (GET /api/candidates/outreach, newest first). */

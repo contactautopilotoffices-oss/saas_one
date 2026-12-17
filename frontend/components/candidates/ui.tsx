@@ -240,10 +240,10 @@ export function Dialog({
     open, onClose, title, description, children, footer, size = 'md', labelId,
 }: {
     open: boolean; onClose: () => void; title: React.ReactNode; description?: React.ReactNode; children?: React.ReactNode;
-    footer?: React.ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl'; labelId: string;
+    footer?: React.ReactNode; size?: 'sm' | 'md' | 'lg' | 'xl' | 'xxl'; labelId: string;
 }) {
     const panel = useEscape<HTMLDivElement>(open, onClose);
-    const width = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl' }[size];
+    const width = { sm: 'sm:max-w-sm', md: 'sm:max-w-lg', lg: 'sm:max-w-2xl', xl: 'sm:max-w-4xl', xxl: 'sm:max-w-6xl' }[size];
     return (
         <ModalPortal>
             <AnimatePresence>

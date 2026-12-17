@@ -21,6 +21,7 @@ import {
   MAX_RESUME_BYTES, RESUME_BATCH, RESUME_BUCKET, RESUME_DELETE_BATCH, RESUME_EXPORT_MAX, RESUME_LINK_BATCH, RESUME_LINK_SECONDS,
   RESUME_LIST_PAGE_SIZE, RESUME_TYPES,
 } from "./config";
+import { compareCvs, type CvSide } from "./duplicate-compare";
 import { firstSourcing, flagKnownPeople, sourceColumnsMissing } from "./known";
 import { CandidateActionError } from "./records";
 import { loadRecruitmentConfig } from "./requisitions";
@@ -157,6 +158,43 @@ async function attachAlreadyKnown(client: SupabaseClient, orgId: string, files: 
   } catch (error) {
     console.error("[candidates] already-known lookup failed", error);
   }
+  await attachCompare(client, orgId, known);
+}
+
+/**
+ * The new CV beside the one on file, with which to keep (owner 2026-12-17): read from what both rows already hold
+ * (contacts from the text, the details the model read), so no file is opened and no AI is called. Never fails the list.
+ */
+async function attachCompare(client: SupabaseClient, orgId: string, files: ResumeFile[]): Promise<void> {
+  const pairs = files.filter((f) => f.alreadyKnown?.previous);
+  if (!pairs.length) return;
+  const ids = [...new Set(pairs.flatMap((f) => [f.id, f.alreadyKnown!.previous!.id]))];
+  try {
+    const { data, error } = await client.from(TABLE).select("id, text_status, phones, emails, extracted, downloaded_at, created_at").eq("organization_id", orgId).in("id", ids);
+    if (error) throw error;
+    const sides = new Map<string, CvSide>();
+    for (const row of (data ?? []) as { id: string; text_status: string | null; phones: string[] | null; emails: string[] | null; extracted: Record<string, unknown> | null; downloaded_at: unknown; created_at: unknown }[]) {
+      const x = row.extracted ?? null;
+      const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+      sides.set(row.id, {
+        readable: row.text_status === "ready",
+        phones: row.phones ?? [],
+        emails: row.emails ?? [],
+        fileDate: iso(row.downloaded_at) ?? iso(row.created_at),
+        designation: x ? str(x.currentDesignation) : null,
+        company: x ? str(x.currentCompany) : null,
+        experienceMonths: x && typeof x.totalExperienceMonths === "number" ? x.totalExperienceMonths : null,
+        jobs: x && Array.isArray(x.pastCompanies) ? x.pastCompanies.length : null,
+      });
+    }
+    for (const f of pairs) {
+      const now = sides.get(f.id);
+      const old = sides.get(f.alreadyKnown!.previous!.id);
+      f.alreadyKnown!.compare = now && old ? compareCvs(old, now) : null;
+    }
+  } catch (error) {
+    console.error("[candidates] duplicate comparison failed", error);
+  }
 }
 
 /**
@@ -184,6 +222,66 @@ export async function resolveDuplicate(client: SupabaseClient, storage: ResumeSt
   }
   await deleteResumeFile(client, storage, orgId, file.id);
   if (file.candidate_id) await recordAction(client, orgId, by, { candidateId: file.candidate_id, action: "remark", remark: `Second CV deleted (${file.file_name}); the CV on file was kept.`, meta: { fileId: file.id, duplicate: "deleted" } });
+}
+
+/** Most second CVs one "Update all" changes in a request. */
+export const DUPLICATE_UPDATE_MAX = 1000;
+
+/**
+ * "Update the CV" for many second CVs at once (owner 2026-12-17): { ids } for the ones ticked, or { all: true } for
+ * every one still waiting. Each becomes the person's CV, the earlier one stays as an older version, and each person's
+ * history says so, as with one. Ones already decided are skipped. Returns how many were updated.
+ */
+export async function updateDuplicates(client: SupabaseClient, orgId: string, by: { id: string; name: string | null }, input: { ids?: unknown; all?: unknown }): Promise<{ updated: number }> {
+  let query = client.from(TABLE).select("id, candidate_id, file_name").eq("organization_id", orgId).eq("duplicate_state", "pending").is("duplicate_resolved_at", null);
+  if (input.all !== true) query = query.in("id", parseIds(input.ids, DUPLICATE_UPDATE_MAX));
+  const { data, error } = await query.order("created_at", { ascending: true }).limit(DUPLICATE_UPDATE_MAX);
+  if (error) {
+    if (sourceColumnsMissing(error)) throw new CandidateActionError(503, "This needs a database update first: run 20261116000004_sourcing_duplicates.sql in Supabase.");
+    fail("load the files", error);
+  }
+  const files = (data ?? []) as { id: string; candidate_id: string | null; file_name: string }[];
+  if (!files.length) return { updated: 0 };
+  const now = new Date().toISOString();
+  const updated: typeof files = [];
+  for (let i = 0; i < files.length; i += 200) {
+    const part = files.slice(i, i + 200);
+    // Only rows still waiting, so a file someone decided a moment ago is not changed twice.
+    const { data: rows, error: upErr } = await client.from(TABLE)
+      .update({ duplicate_state: "updated", duplicate_resolved_by: by.id, duplicate_resolved_at: now, updated_at: now })
+      .eq("organization_id", orgId).eq("duplicate_state", "pending").is("duplicate_resolved_at", null).in("id", part.map((f) => f.id)).select("id");
+    if (upErr) fail("update the CVs", upErr);
+    const done = new Set((rows ?? []).map((r) => r.id as string));
+    updated.push(...part.filter((f) => done.has(f.id)));
+  }
+  const { recordAction } = await import("./actions");
+  const withPerson = updated.filter((f) => f.candidate_id);
+  for (let i = 0; i < withPerson.length; i += 10) {
+    await Promise.all(withPerson.slice(i, i + 10).map((f) =>
+      recordAction(client, orgId, by, { candidateId: f.candidate_id as string, action: "resume_attached", toValue: `CV updated: ${f.file_name}`, meta: { fileId: f.id, duplicate: "updated" } })));
+  }
+  return { updated: updated.length };
+}
+
+/** Most second CVs one "Keep old CV" deletes in a request. */
+export const DUPLICATE_DELETE_MAX = 200;
+
+/**
+ * "Keep old CV" for the ticked second CVs (owner 2026-12-17): each new copy is deleted and the CV on file stays, as
+ * with one. Ones already decided are skipped. Returns how many were deleted.
+ */
+export async function deleteDuplicates(client: SupabaseClient, storage: ResumeStorage, orgId: string, by: { id: string; name: string | null }, ids: unknown): Promise<{ deleted: number }> {
+  let deleted = 0;
+  for (const id of parseIds(ids, DUPLICATE_DELETE_MAX)) {
+    try {
+      await resolveDuplicate(client, storage, orgId, by, id, "delete");
+      deleted++;
+    } catch (error) {
+      if (error instanceof CandidateActionError && (error.status === 409 || error.status === 404)) continue;
+      throw error;
+    }
+  }
+  return { deleted };
 }
 
 /** The names of these candidates, for the list and the Excel. */
@@ -555,6 +653,15 @@ export async function clearDuplicateReview(client: SupabaseClient, orgId: string
   ]);
   const error = duplicates.error ?? repeats.error;
   if (error) fail("clear the review lists", error);
+}
+
+/** "Dismiss all" on the Uploaded again tab (owner 2026-12-17): every open repeat leaves the list; history stays. */
+export async function dismissAllRepeats(client: SupabaseClient, orgId: string, userId: string): Promise<void> {
+  const { error } = await client.from(REPEATS).update({ dismissed_at: new Date().toISOString(), dismissed_by: userId }).eq("organization_id", orgId).is("dismissed_at", null);
+  if (error) {
+    if (repeatsMissing(error)) throw new CandidateActionError(503, "This needs a database update first: run 20261116000004_sourcing_duplicates.sql in Supabase.");
+    fail("dismiss the entries", error);
+  }
 }
 
 /** HR has seen the repeat: it leaves the section (the history entry stays). */

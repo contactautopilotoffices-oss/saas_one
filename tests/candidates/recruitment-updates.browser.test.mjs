@@ -215,10 +215,11 @@ createRoot(document.getElementById('root')).render(<Harness/>);`, loader: 'tsx',
         const dupe = page.getByRole('dialog', { name: 'Resume duplicate review' });
         await dupe.getByRole('button', { name: 'Next', exact: true }).click();
         await dupe.getByText('Later duplicate.pdf').waitFor();
-        await dupe.getByRole('button', { name: 'Clear lists', exact: true }).click();
+        await dupe.getByRole('button', { name: 'More actions', exact: true }).click();
+        await dupe.getByRole('button', { name: 'Clear lists without deciding', exact: true }).click();
         await dupe.getByRole('button', { name: 'Clear both lists', exact: true }).click();
         await dupe.getByText('No new CVs waiting for review.').waitFor();
-        await dupe.getByRole('button', { name: 'Close', exact: true }).last().click();
+        await dupe.getByRole('button', { name: 'Done', exact: true }).click();
         await page.getByRole('button', { name: 'Resume library', exact: true }).click();
         await page.getByRole('button', { name: 'Asha Rao', exact: true }).click();
         const profile = page.getByRole('dialog', { name: 'Asha Rao' });
