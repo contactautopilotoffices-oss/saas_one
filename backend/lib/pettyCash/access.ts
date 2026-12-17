@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@/frontend/utils/supabase/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
+import { departmentStagesFor } from './departments';
 
 export const isInternalPettyCashRole = (role: string | null | undefined) => Boolean(role && !/tenant|vendor/i.test(role) && !['client', 'resident'].includes(role.toLowerCase()));
 export interface PettyCashAccess {
@@ -13,6 +14,8 @@ export interface PettyCashAccess {
     canAllocate: boolean;
     canApprove: boolean;
     canDisburse: boolean;
+    /** Every allocation this person handles is also theirs to approve, so it takes one step. */
+    allocatesAndApproves: boolean;
     propertyIds: string[];
     roles: string[];
 }
@@ -69,15 +72,31 @@ export async function resolvePettyCashAccessForUser(user: { id: string; email?: 
         propertyIds = [...new Set((pm.data || []).filter(m => m.organization_id === organizationId && isInternalPettyCashRole(m.role)).map(m => m.property_id))];
     }
 
-    const [assignments, assigned] = await Promise.all([
-        supabaseAdmin.from('petty_cash_property_assignments').select('kind').eq('organization_id', organizationId).eq('user_id', user.id).eq('is_active', true),
-        supabaseAdmin.from('petty_cash_requests').select('assigned_allocator_id,assigned_approver_id').eq('organization_id', organizationId).or(`assigned_allocator_id.eq.${user.id},assigned_approver_id.eq.${user.id}`).limit(1),
+    const [assignments, assigned, departmentStages] = await Promise.all([
+        supabaseAdmin.from('petty_cash_property_assignments').select('kind,property_id,is_primary').eq('organization_id', organizationId).eq('user_id', user.id).eq('is_active', true),
+        supabaseAdmin.from('petty_cash_requests').select('assigned_allocator_id,assigned_approver_id,status').eq('organization_id', organizationId).or(`assigned_allocator_id.eq.${user.id},assigned_approver_id.eq.${user.id}`).order('created_at', { ascending: false }).limit(200),
+        departmentStagesFor(organizationId, user.id),
     ]);
-    if (assignments.error || assigned.error) return NextResponse.json({ error: 'Petty cash workflow migration must be applied before using this module' }, { status: 503 });
+    if (assignments.error || assigned.error || departmentStages.error) return NextResponse.json({ error: 'Petty cash workflow migration must be applied before using this module' }, { status: 503 });
+    // One person in both roles decides once, at allocation, so those pairs never give a separate approval stage.
+    const routed = assignments.data || [];
+    const allocatesProperty = (propertyId: string) => routed.some(a => a.kind === 'allocator' && a.is_primary && a.property_id === propertyId);
+    const history = (assigned.data || []).map(a => ({ allocates: a.assigned_allocator_id === user.id, approves: a.assigned_approver_id === user.id, open: ['submitted', 'pending_approval', 'sent_back'].includes(a.status) }));
+    // Live work only: today's routing plus requests still waiting. Finished requests keep the history tab but not an empty queue.
+    const pairs = [
+        ...history.filter(a => a.open),
+        ...(departmentStages.data || []).map(a => ({ allocates: a.allocator_id === user.id, approves: a.approver_id === user.id })),
+        ...routed.map(a => a.kind === 'allocator'
+            ? { allocates: true, approves: a.is_primary && routed.some(b => b.kind === 'approver' && b.is_primary && b.property_id === a.property_id) }
+            : { allocates: a.is_primary && allocatesProperty(a.property_id), approves: true }),
+    ];
+    const allocations = pairs.filter(pair => pair.allocates);
+    const canAllocate = allocations.length > 0 || history.some(a => a.allocates);
     return {
         user, organizationId, roles, propertyIds, isMasterAdmin: master, isAdmin, isOrganizationSuperAdmin, canManageRouting,
-        canAllocate: Boolean(assignments.data?.some(a => a.kind === 'allocator') || assigned.data?.some(a => a.assigned_allocator_id === user.id)),
-        canApprove: Boolean(assignments.data?.some(a => a.kind === 'approver') || assigned.data?.some(a => a.assigned_approver_id === user.id)),
+        canAllocate,
+        canApprove: pairs.some(pair => pair.approves && !pair.allocates) || (!canAllocate && history.some(a => a.approves)),
+        allocatesAndApproves: allocations.length > 0 && allocations.every(pair => pair.approves),
         canDisburse: roles.includes('accounts'),
     };
 }

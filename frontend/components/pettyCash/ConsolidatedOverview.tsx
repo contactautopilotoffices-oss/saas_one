@@ -43,6 +43,7 @@ interface Row {
     requester_name: string;
     property_id: string;
     property_name: string;
+    department?: string | null;
     status: string;
     request_type: string;
     paid: number;
@@ -152,6 +153,7 @@ export default function ConsolidatedOverview({
     const [error, setError] = useState('');
     const [search, setSearch] = useState('');
     const [property, setProperty] = useState('');
+    const [department, setDepartment] = useState('');
     const [status, setStatus] = useState('');
     const [from, setFrom] = useState('');
     const [to, setTo] = useState('');
@@ -313,19 +315,22 @@ export default function ConsolidatedOverview({
             .sort((a, b) => a.label.localeCompare(b.label));
     }, [contextProp, rows]);
 
+    const allDepartments = useMemo(() => [...new Set([...(contextProp?.departments || []).map(d => d.name), ...rows.map(r => r.department || '').filter(Boolean)])].sort((a, b) => a.localeCompare(b)), [contextProp, rows]);
+
     const baseFiltered = useMemo(() => {
         const q = search.trim().toLowerCase();
         return rows.filter(
             r =>
+                (!department || department === r.department) &&
                 (!property || property === r.property_id) &&
                 (!requester || requester === r.requester_id) &&
                 (!status || status === r.status) &&
                 (!actor || actor === r.assigned_allocator_id || actor === r.assigned_approver_id) &&
                 (!from || calendarDate(new Date(r.created_at)) >= from) &&
                 (!to || calendarDate(new Date(r.created_at)) <= to) &&
-                (!q || `${r.requester_name || ''} ${(r as any).requester_email || ''} ${r.request_no || ''} ${r.property_name || ''} ${(r as any).property_code || ''} ${(r as any).purpose || ''} ${r.assigned_allocator_name || ''} ${r.assigned_approver_name || ''} ${r.status || ''}`.toLowerCase().includes(q))
+                (!q || `${r.requester_name || ''} ${(r as any).requester_email || ''} ${r.request_no || ''} ${r.property_name || ''} ${r.department || ''} ${(r as any).property_code || ''} ${(r as any).purpose || ''} ${r.assigned_allocator_name || ''} ${r.assigned_approver_name || ''} ${r.status || ''}`.toLowerCase().includes(q))
         );
-    }, [rows, property, requester, status, actor, from, to, search]);
+    }, [rows, department, property, requester, status, actor, from, to, search]);
 
     const notes = useMemo(() => overviewAttention(baseFiltered), [baseFiltered]);
     // The Treasury boxes are summed before their own filter, so their figures stay put while one is selected.
@@ -336,6 +341,7 @@ export default function ConsolidatedOverview({
 
     const clearFilters = () => {
         setSearch('');
+        setDepartment('');
         setProperty('');
         setStatus('');
         setFrom('');
@@ -352,6 +358,7 @@ export default function ConsolidatedOverview({
 
     const activeFilterCount =
         (search ? 1 : 0) +
+        (department ? 1 : 0) +
         (property ? 1 : 0) +
         (requester ? 1 : 0) +
         (status ? 1 : 0) +
@@ -879,7 +886,20 @@ export default function ConsolidatedOverview({
                 )}
 
                 {/* Dedicated Dropdown Selectors with Full Organization Options */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-1">
+                    {/* Department Filter */}
+                    <div className="min-w-0">
+                        <SearchableSelect
+                            label="Department"
+                            value={department}
+                            options={[
+                                { value: '', label: `All departments (${allDepartments.length})` },
+                                ...allDepartments.map(name => ({ value: name, label: name }))
+                            ]}
+                            onChange={pick(setDepartment)}
+                        />
+                    </div>
+
                     {/* Property Filter */}
                     <div className="min-w-0">
                         <SearchableSelect
@@ -947,6 +967,15 @@ export default function ConsolidatedOverview({
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-primary/10 text-primary">
                                 Search: &quot;{search}&quot;
                                 <button onClick={() => pick(setSearch)('')} className="hover:opacity-75">
+                                    <X size={12} />
+                                </button>
+                            </span>
+                        )}
+
+                        {department && (
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-teal-500/10 text-teal-700 dark:text-teal-400">
+                                Department: {department}
+                                <button onClick={() => pick(setDepartment)('')} className="hover:opacity-75">
                                     <X size={12} />
                                 </button>
                             </span>

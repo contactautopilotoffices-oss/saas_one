@@ -13,7 +13,7 @@ import ExpenseHistory from './ExpenseHistory';
 import { createClient } from '@/frontend/utils/supabase/client';
 import ConsolidatedOverview from './ConsolidatedOverview';
 import VisionUsageAudit from './VisionUsageAudit';
-import { clearPettyCashCache, pcCached, pcFetch, pcJson, pcLoad, pettyCashDate, pettyCashToday, type Context, type PettyCashRequest } from './workflowTypes';
+import { clearPettyCashCache, departmentNames, isDirectApproval, pcCached, pcFetch, pcJson, pcLoad, pettyCashDate, pettyCashToday, type Context, type PettyCashRequest } from './workflowTypes';
 type RequestsPage = { requests: PettyCashRequest[]; pagination: { total_pages: number } };
 const DONE: Record<string, string> = { allocate: 'allocated', approve: 'approved', pay: 'marked paid', send_back: 'sent back', reject: 'rejected' };
 // Tabs whose queue can hold more than one status; the others are fixed to a single stage.
@@ -38,6 +38,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [monthFilter, setMonthFilter] = useState('all');
     const [statusFilter, setStatusFilter] = useState('all');
+    const [departmentFilter, setDepartmentFilter] = useState('all');
     const monthOptions = useMemo(() => {
         const out: { value: string; label: string }[] = [];
         const d = new Date();
@@ -59,7 +60,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
     const contextSequence=useRef(0);const requestSequence=useRef(0);const lastMutationAt=useRef(0);
     const loadContext=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++contextSequence.current;if(!silent)setContextLoading(true);setContextError('');try{const data=await pcFetch<Context>(`/api/petty-cash/context?org_id=${orgId}`,{signal});if(!signal?.aborted&&sequence===contextSequence.current)setContext(data);}catch(reason){if(!signal?.aborted&&sequence===contextSequence.current&&!silent){setContext(undefined);setContextError(reason instanceof Error?reason.message:'Could not load wallet and permissions');}}finally{if(!signal?.aborted&&sequence===contextSequence.current&&!silent)setContextLoading(false);}},[orgId]);
     // Visited tabs keep their rows (pcCached) until a petty cash change, Refresh or an org change empties the cache.
-    const requestsUrl=useCallback((forTab:string,forPage:number)=>`/api/petty-cash?org_id=${orgId}&tab=${forTab}&page=${forPage}${debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:''}${monthFilter!=='all'?`&month=${encodeURIComponent(monthFilter)}`:''}${statusFilter!=='all'&&STATUS_FILTER_TABS.includes(forTab)?`&status=${encodeURIComponent(statusFilter)}`:''}`,[orgId,debouncedSearch,monthFilter,statusFilter]);
+    const requestsUrl=useCallback((forTab:string,forPage:number)=>`/api/petty-cash?org_id=${orgId}&tab=${forTab}&page=${forPage}${debouncedSearch?`&search=${encodeURIComponent(debouncedSearch)}`:''}${monthFilter!=='all'?`&month=${encodeURIComponent(monthFilter)}`:''}${statusFilter!=='all'&&STATUS_FILTER_TABS.includes(forTab)?`&status=${encodeURIComponent(statusFilter)}`:''}${departmentFilter!=='all'?`&department=${encodeURIComponent(departmentFilter)}`:''}`,[orgId,debouncedSearch,monthFilter,statusFilter,departmentFilter]);
     const loadRequests=useCallback(async(signal?:AbortSignal, silent = false)=>{const sequence=++requestSequence.current;setRequestError('');if(!context || ['routing','overview','expenses','vision_usage'].includes(tab)){setLoading(false);return;}if(!silent)setLoading(true);const url=requestsUrl(tab,page);const cached=pcCached<RequestsPage>(url);if(cached){setRequests(cached.requests);setRequestsOrg(orgId);setPages(Math.max(1,cached.pagination.total_pages));setLoading(false);return;}try{const data=await pcLoad<RequestsPage>(url,{signal});if(!signal?.aborted&&sequence===requestSequence.current){setRequests(data.requests);setRequestsOrg(orgId);setPages(Math.max(1,data.pagination.total_pages));}}catch(reason){if(!signal?.aborted&&sequence===requestSequence.current&&!silent){setRequests([]);setRequestsOrg('');setRequestError(reason instanceof Error?reason.message:'Could not load requests');}}finally{if(!signal?.aborted&&sequence===requestSequence.current&&!silent)setLoading(false);}},[orgId,tab,page,requestsUrl,Boolean(context)]);
     useEffect(()=>{const controller=new AbortController();clearPettyCashCache();setContext(undefined);setError('');setRequests([]);setRequestsOrg('');setSelected([]);setTab(null);setPage(1);void loadContext(controller.signal);return()=>{controller.abort();contextSequence.current++;};},[loadContext]);
     useEffect(()=>{const controller=new AbortController();void loadRequests(controller.signal);return()=>{controller.abort();requestSequence.current++;};},[loadRequests]);
@@ -76,12 +77,12 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
         return () => {clearTimeout(timer);void client.removeChannel(channel);};
     }, [orgId]);
     const tabs = [...(context?.caps.isAdmin ? [{key:'overview',label:'Overview'}] : []),{ key: 'mine', label: 'My Wallet & Requests' }, { key: 'expenses', label: 'My Expenses' },
-        ...(context?.caps.canAllocate ? [{ key: 'allocations', label: 'To Allocate' }] : []),
+        ...(context?.caps.canAllocate ? [{ key: 'allocations', label: context.caps.allocatesAndApproves ? 'To Allocate & Approve' : 'To Allocate' }] : []),
         ...(context?.caps.canApprove ? [{ key: 'approvals', label: 'To Approve' }] : []),
         ...(context?.caps.canAllocate || context?.caps.canApprove ? [{ key: 'assigned', label: 'Assigned Requests & Spends' }] : []),
         ...(context?.caps.canDisburse ? [{ key: 'disbursements', label: 'To Pay' }, { key: 'reconciliation', label: 'Reconciliation' }] : []),
         ...(context?.caps.isAdmin ? [{ key: 'all', label: 'All Requests' }, { key: 'vision_usage', label: 'Vision AI Usage' }] : []),
-        ...(context?.caps.canManageRouting ? [{ key: 'routing', label: 'Property Routing' }] : []),
+        ...(context?.caps.canManageRouting ? [{ key: 'routing', label: 'Department & Property Routing' }] : []),
     ];
     const isBulk = tab === 'allocations' || tab === 'approvals' || tab === 'disbursements';
     const bulkAction = tab === 'allocations' ? 'allocate' : tab === 'approvals' ? 'approve' : 'pay';
@@ -117,9 +118,10 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
         setBusy(true); setError(''); setMessage('');
         try {
             await pcFetch(`/api/petty-cash/${r.id}`, pcJson({ organization_id: orgId, action, expected_version: r.version, ...extra }, 'PATCH'));
-            setMessage(`${r.request_no} ${DONE[action] || 'updated'}.`); setSelected(prev => prev.filter(id => id !== r.id)); await refresh(true);
+            setMessage(`${r.request_no} ${action === 'allocate' && isDirectApproval(r) ? 'allocated and approved' : DONE[action] || 'updated'}.`); setSelected(prev => prev.filter(id => id !== r.id)); await refresh(true);
         } catch (e) { setError(`${r.request_no}: ${e instanceof Error ? e.message : 'Action failed'}`); } finally { setBusy(false); }
     };
+    const selectedDirect = bulkAction === 'allocate' && !!selected.length && requests.filter(r => selected.includes(r.id)).every(isDirectApproval);
     const askReason = (r: PettyCashRequest, action: 'send_back' | 'reject') => {
         const reason = window.prompt(`${action === 'reject' ? 'Reason for rejecting' : 'Reason for sending back'} ${r.request_no} (required)`);
         if (reason?.trim()) void actOnRow(r, action, { remark: reason.trim() });
@@ -191,11 +193,11 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                 {context.wallet.blocker && <p role="status" className="pc-notice"><span aria-hidden="true" className="font-bold">!</span><span><b>Next request unavailable:</b> {context.wallet.blocker}</span></p>}
                 {!context.properties.length && <p className="pc-notice"><span aria-hidden="true" className="font-bold">!</span>An active property assignment is needed to request cash.</p>}
             </>}
-            {tab === 'routing' && context ? <PropertyRoutingSettings context={context} onSaved={() => { clearPettyCashCache(); void loadContext(); }} /> : tab === 'expenses' ? <ExpenseHistory key={revision} org={orgId} onOpen={setDetailId} /> : tab === 'overview' ? <ConsolidatedOverview key={revision} countsIssue={context?.counts_error||undefined} org={orgId} onOpen={setDetailId} context={context} /> : tab === 'vision_usage' ? <VisionUsageAudit key={revision} org={orgId} onOpenRequest={setDetailId} /> : <>
+            {tab === 'routing' && context ? <PropertyRoutingSettings context={context} revision={revision} onSaved={() => { clearPettyCashCache(); void loadContext(); }} /> : tab === 'expenses' ? <ExpenseHistory key={revision} org={orgId} onOpen={setDetailId} /> : tab === 'overview' ? <ConsolidatedOverview key={revision} countsIssue={context?.counts_error||undefined} org={orgId} onOpen={setDetailId} context={context} /> : tab === 'vision_usage' ? <VisionUsageAudit key={revision} org={orgId} onOpenRequest={setDetailId} /> : <>
                 {message && <p role="status" className="pc-success"><CheckCircle2 size={18} />{message}</p>}
                 <section className="pc-panel overflow-hidden" aria-busy={loading}>
                     <div className="pc-list-head">
-                        <h2>{tab === 'mine' ? 'My requests' : tabs.find(t => t.key === tab)?.label || 'Requests'}<span className="font-normal text-text-secondary"> · {visibleRequests.length}{(searchQuery || monthFilter !== 'all' || (statusFilter !== 'all' && STATUS_FILTER_TABS.includes(tab))) ? ' matching filter' : ''}</span></h2>
+                        <h2>{tab === 'mine' ? 'My requests' : tabs.find(t => t.key === tab)?.label || 'Requests'}<span className="font-normal text-text-secondary"> · {visibleRequests.length}{(searchQuery || monthFilter !== 'all' || departmentFilter !== 'all' || (statusFilter !== 'all' && STATUS_FILTER_TABS.includes(tab))) ? ' matching filter' : ''}</span></h2>
                         <div className="flex flex-wrap items-center gap-2 flex-1 justify-end">
                             <div className="relative flex-1 min-w-[220px] sm:min-w-[320px] max-w-[400px]">
                                 <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
@@ -218,6 +220,17 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                     </button>
                                 )}
                             </div>
+                            <select
+                                aria-label="Filter by department"
+                                value={departmentFilter}
+                                onChange={e => { setDepartmentFilter(e.target.value); setSelected([]); setPage(1); }}
+                                className="pc-input !mt-0 !min-h-9 !py-1.5 !w-auto min-w-[170px] !text-sm cursor-pointer"
+                            >
+                                <option value="all">All Departments</option>
+                                {departmentNames(context?.departments, departmentFilter === 'all' ? null : departmentFilter).map(name => (
+                                    <option key={name} value={name}>{name}</option>
+                                ))}
+                            </select>
                             <select
                                 aria-label="Filter by month"
                                 value={monthFilter}
@@ -242,10 +255,10 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                     ))}
                                 </select>
                             )}
-                            {(monthFilter !== 'all' || (statusFilter !== 'all' && STATUS_FILTER_TABS.includes(tab))) && (
+                            {(monthFilter !== 'all' || departmentFilter !== 'all' || (statusFilter !== 'all' && STATUS_FILTER_TABS.includes(tab))) && (
                                 <button
                                     type="button"
-                                    onClick={() => { setMonthFilter('all'); setStatusFilter('all'); setPage(1); }}
+                                    onClick={() => { setMonthFilter('all'); setDepartmentFilter('all'); setStatusFilter('all'); setPage(1); }}
                                     className="pc-tlink pc-bad"
                                 >
                                     Clear
@@ -264,8 +277,9 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                             const rows = requests.filter(r => selected.includes(r.id));
                             if (bulkAction === 'pay') { const missing = missingRefs(rows); if (missing.length) { setError(`Enter the ${payMode} reference for ${missing.join(', ')}`); return; } }
                             const total = rows.reduce((sum, r) => sum + Number(bulkAction === 'allocate' ? allocationOf(r) : bulkAction === 'approve' ? r.allocated_amount || r.amount_requested : payableOf(r)), 0);
-                            const verb = bulkAction === 'allocate' ? 'Allocate' : bulkAction === 'approve' ? 'Approve' : `Pay (${payMode})`;
-                            if (!window.confirm(`${verb} ${rows.length} requests totalling ${inr(total)}?`)) return;
+                            const directCount = bulkAction === 'allocate' ? rows.filter(isDirectApproval).length : 0;
+                            const verb = bulkAction === 'allocate' ? selectedDirect ? 'Allocate and approve' : 'Allocate' : bulkAction === 'approve' ? 'Approve' : `Pay (${payMode})`;
+                            if (!window.confirm(`${verb} ${rows.length} requests totalling ${inr(total)}?${directCount && !selectedDirect ? ` ${directCount} of them will also be approved, because you are the approver too.` : ''}`)) return;
                             setBusy(true); setMessage(''); setError(''); try {
                                 const data = await pcFetch<{ results: { id: string; ok: boolean; error?: string }[] }>('/api/petty-cash/bulk', pcJson({
                                     organization_id: orgId, action: bulkAction, remark: bulkRemark,
@@ -275,10 +289,10 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                 const numberOf = (id: string) => rows.find(r => r.id === id)?.request_no || id;
                                 const failed = data.results.filter(r => !r.ok);
                                 setSelected(failed.map(r => r.id));
-                                setMessage(`${data.results.length - failed.length} of ${data.results.length} ${DONE[bulkAction]}.${failed.length ? ` Not done: ${failed.map(r => `${numberOf(r.id)} (${r.error})`).join('; ')}` : ''}`);
+                                setMessage(`${data.results.length - failed.length} of ${data.results.length} ${selectedDirect ? 'allocated and approved' : DONE[bulkAction]}.${failed.length ? ` Not done: ${failed.map(r => `${numberOf(r.id)} (${r.error})`).join('; ')}` : ''}`);
                                 await refresh(true);
                             } catch (e) { setError(e instanceof Error ? e.message : 'Bulk action failed'); } finally { setBusy(false); }
-                        }}>{bulkAction === 'allocate' ? 'Allocate' : bulkAction === 'approve' ? 'Approve' : 'Pay'} selected ({selected.length})</button>
+                        }}>{bulkAction === 'allocate' ? selectedDirect ? 'Allocate & Approve' : 'Allocate' : bulkAction === 'approve' ? 'Approve' : 'Pay'} selected ({selected.length})</button>
                     </div>}
                     <div className="pc-table-wrap !rounded-none !border-0 !shadow-none">
                     <table className={`pc-list-table w-full min-w-[960px]${isBulk ? ' pc-list-tight' : ''}`}>
@@ -299,8 +313,8 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                 const availAmt = isPaidStage ? Math.max(0, advancePaid - spentAmt - returnedAmt) : 0;
                                 const percentSpent = advancePaid > 0 ? Math.min(100, Math.round((spentAmt / advancePaid) * 100)) : 0;
                                 const can = rowCan(r);
-                                const stepHint = r.status === 'submitted' ? 'Step 1/4: With Allocator' : r.status === 'pending_approval' ? 'Step 2/4: With Approver' : r.status === 'approved' ? 'Step 3/4: Ready for Payment' : r.status === 'paid' ? 'Step 4/4: Cash Active' : r.status === 'settlement_submitted' ? 'Reviewing Bills' : '';
-                                const actor = r.status === 'submitted' ? { role: 'Allocator', name: r.assigned_allocator?.full_name || 'Assigned Allocator' }
+                                const stepHint = r.status === 'submitted' ? isDirectApproval(r) ? 'Step 1/4: Allocate & approve' : 'Step 1/4: With Allocator' : r.status === 'pending_approval' ? 'Step 2/4: With Approver' : r.status === 'approved' ? 'Step 3/4: Ready for Payment' : r.status === 'paid' ? 'Step 4/4: Cash Active' : r.status === 'settlement_submitted' ? 'Reviewing Bills' : '';
+                                const actor = r.status === 'submitted' ? { role: isDirectApproval(r) ? 'Allocator & Approver' : 'Allocator', name: r.assigned_allocator?.full_name || 'Assigned Allocator' }
                                     : r.status === 'pending_approval' ? { role: 'Approver', name: r.assigned_approver?.full_name || 'Assigned Approver' }
                                     : r.status === 'approved' ? { role: 'Disbursement', name: 'Treasury / Finance' }
                                     : r.status === 'paid' ? { role: 'Custodian', name: r.requester?.full_name || 'Requester' }
@@ -374,7 +388,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                                     {/* Pinned so the row buttons stay visible while the wide table scrolls. */}
                                     <td className="whitespace-nowrap text-right sticky right-0 z-10 bg-white dark:bg-[#161b22] shadow-[-10px_0_12px_-12px_rgba(15,23,42,0.35)]">
                                         <div className="flex flex-col items-end gap-1">
-                                        {can.allocate && <button type="button" className="pc-sm-btn" title={`Allocate ${inr(Number(allocationOf(r)))}`} disabled={busy} onClick={() => { if (window.confirm(`Allocate ${inr(Number(allocationOf(r)))} to ${r.request_no}?`)) void actOnRow(r, 'allocate', { allocated_amount: allocationOf(r), remark: bulkRemark }); }}>{r.status === 'sent_back' ? 'Reallocate' : 'Allocate'}</button>}
+                                        {can.allocate && <button type="button" className="pc-sm-btn" title={`${isDirectApproval(r) ? 'Allocate and approve' : 'Allocate'} ${inr(Number(allocationOf(r)))}`} disabled={busy} onClick={() => { if (window.confirm(`${isDirectApproval(r) ? 'Allocate and approve' : 'Allocate'} ${inr(Number(allocationOf(r)))} to ${r.request_no}?`)) void actOnRow(r, 'allocate', { allocated_amount: allocationOf(r), remark: bulkRemark }); }}>{isDirectApproval(r) ? 'Allocate & Approve' : r.status === 'sent_back' ? 'Reallocate' : 'Allocate'}</button>}
                                         {can.approve && <button type="button" className="pc-sm-btn" title={`Approve ${inr(r.allocated_amount || r.amount_requested)}`} disabled={busy} onClick={() => { if (window.confirm(`Approve ${inr(r.allocated_amount || r.amount_requested)} for ${r.request_no}?`)) void actOnRow(r, 'approve', { remark: bulkRemark }); }}>Approve</button>}
                                         {can.pay && <button type="button" className="pc-sm-btn" title={`Pay ${inr(payableOf(r))} by ${payMode}`} disabled={busy} onClick={() => { if (missingRefs([r]).length) { setError(`Enter the ${payMode} reference for ${r.request_no}`); return; } if (window.confirm(`Pay ${inr(payableOf(r))} to ${r.requester?.full_name || r.request_no} by ${payMode}?`)) void actOnRow(r, 'pay', { paid_mode: payMode, payment_ref: (refs[r.id] || '').trim(), payment_date: payDate, remark: bulkRemark, documents: [] }); }}>Pay</button>}
                                         <span className="flex items-center gap-1">
@@ -401,7 +415,7 @@ export default function PettyCashDashboard({ orgId: propOrgId }: { orgId?: strin
                     </div>
                 </section>
             </>}
-            {showNew && context && <NewRequestModal open properties={context.properties} organizationId={orgId} routes={context.routes} canSubmit={context.wallet.can_request} blocker={context.wallet.blocker} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void refresh(); }} />}
+            {showNew && context && <NewRequestModal open properties={context.properties} organizationId={orgId} routes={context.routes} departments={context.departments} departmentRoutes={context.department_routes} canSubmit={context.wallet.can_request} blocker={context.wallet.blocker} onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); void refresh(); }} />}
         </>}
         </>
         )}

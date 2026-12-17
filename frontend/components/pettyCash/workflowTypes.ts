@@ -1,20 +1,38 @@
 import type { WalletTotals } from '@/backend/lib/pettyCash/wallet';
-import type { PettyCashRequest } from '@/frontend/lib/pettyCash/roles';
+import { PC_DEPARTMENTS, type PettyCashRequest } from '@/frontend/lib/pettyCash/roles';
 import { registerSessionCache } from '@/frontend/lib/dashboard/sessionCaches';
 export type { PettyCashRequest };
 export interface Property { id: string; name: string; code?: string; petty_cash_proof_threshold?: number; petty_cash_allow_bill_pending?: boolean }
 export interface Upload { upload_id: string; file_name: string; file_type: string }
 export interface Route { property_id: string; kind: 'allocator' | 'approver'; user_id: string; user: { id: string; full_name: string; email: string } }
+export interface Department { id: string; name: string }
+type Person = { id: string; full_name: string; email: string };
+/** property_id null = all properties. */
+export interface DepartmentRoute { department_id: string; property_id: string | null; allocator_id: string; approver_id: string; allocator?: Person | null; approver?: Person | null }
 export interface Context {
+    departments?: Department[]; department_routes?: DepartmentRoute[];
     counts?: Partial<Record<'mine'|'expenses'|'allocations'|'approvals'|'assigned'|'disbursements'|'reconciliation'|'all',number>> | null; counts_error?: string | null;
     organization_id: string; user_id: string; properties: Property[]; configuration_properties: Property[]; routes: Route[];
-    caps: { isAdmin: boolean; canManageRouting: boolean; canAllocate: boolean; canApprove: boolean; canDisburse: boolean };
+    caps: { isAdmin: boolean; canManageRouting: boolean; canAllocate: boolean; canApprove: boolean; canDisburse: boolean; allocatesAndApproves?: boolean };
     wallet: { balance: number; received: number; spent: number; returned: number; can_request: boolean; blocker: string | null };
 }
+/** The department setup a request would use: this property first, then all properties. Mirrors pc_resolve_routing. */
+export function departmentRouteFor(context: Pick<Context, 'departments' | 'department_routes'>, department: string, propertyId: string): DepartmentRoute | undefined {
+    const id = context.departments?.find(d => d.name.trim().toLowerCase() === department.trim().toLowerCase())?.id;
+    const rows = (context.department_routes || []).filter(r => !!id && r.department_id === id);
+    return rows.find(r => r.property_id === propertyId) || rows.find(r => !r.property_id);
+}
+/** Names for a department dropdown. A request's older department stays selectable so editing never drops it. */
+export function departmentNames(departments: Department[] | undefined, current?: string | null): string[] {
+    const names = departments?.length ? departments.map(d => d.name) : PC_DEPARTMENTS;
+    return current && !names.includes(current) ? [current, ...names] : names;
+}
+/** One person in both roles: allocating also approves. */
+export const isDirectApproval = (r?: Pick<PettyCashRequest, 'assigned_allocator_id' | 'assigned_approver_id'> | null) => !!r?.assigned_allocator_id && r.assigned_allocator_id === r.assigned_approver_id;
 export interface ExpenseBill { id: string; file_name: string; file_type?: string | null; superseded_by?: string | null }
 export interface Expense { request?: { id?: string; request_no: string } | null; property?: { id: string; name: string } | null; documents?: ExpenseBill[]; id: string; request_id: string; requester_id?: string; amount: number; description: string; category: string; vendor: string; expense_date: string; payment_mode: string; payment_ref?: string; spend_mode?: 'Operation' | 'Client'; no_bill_reason?: string | null; bill_pending?: boolean; review_status: string; review_remarks?: string }
 export interface Document { id: string; request_id: string; expense_id?: string; superseded_by?: string; stage: string; file_name: string; review_status?: string; amount?: number; review_remarks?: string }
-export interface Detail { request: PettyCashRequest; documents: Document[]; expenses: Expense[]; balance: number; wallet?: WalletTotals; requester_wallet?: WalletTotals; activity: { id: string; action: string; remark?: string; created_at: string; actor?: { full_name: string }; metadata?: { after?: { allocated_amount?: number; approved_amount?: number; paid_amount?: number } } }[]; reconciliation?: { unaccounted: number; bills_pending_review: number; bills_rejected: number } }
+export interface Detail { request: PettyCashRequest; documents: Document[]; expenses: Expense[]; balance: number; wallet?: WalletTotals; requester_wallet?: WalletTotals; activity: { id: string; action: string; remark?: string; created_at: string; actor?: { full_name: string }; metadata?: { direct_approval?: boolean; after?: { allocated_amount?: number; approved_amount?: number; paid_amount?: number } } }[]; reconciliation?: { unaccounted: number; bills_pending_review: number; bills_rejected: number } }
 export async function pcFetch<T>(url: string, options?: RequestInit): Promise<T> {
     const response = await fetch(url, options);
     const data = await response.json();

@@ -1,16 +1,17 @@
 'use client';
 
 import { useState } from 'react';
-import { PC_DEPARTMENTS } from '@/frontend/lib/pettyCash/roles';
 import WorkflowModal from './WorkflowModal';
 import ProofUpload from './ProofUpload';
-import { pcFetch, pcJson, type Property, type Route, type Upload } from './workflowTypes';
+import { departmentNames, departmentRouteFor, pcFetch, pcJson, type Department, type DepartmentRoute, type Property, type Route, type Upload } from './workflowTypes';
 
 export default function NewRequestModal({
     open,
     properties,
     organizationId,
     routes = [],
+    departments = [],
+    departmentRoutes = [],
     canSubmit = true,
     blocker,
     onClose,
@@ -20,12 +21,15 @@ export default function NewRequestModal({
     properties: Property[];
     organizationId?: string;
     routes?: Route[];
+    departments?: Department[];
+    departmentRoutes?: DepartmentRoute[];
     canSubmit?: boolean;
     blocker?: string | null;
     onClose: () => void;
     onCreated: () => void;
 }) {
     const [property, setProperty] = useState(properties.length === 1 ? properties[0].id : '');
+    const [department, setDepartment] = useState('');
     const [proofs, setProofs] = useState<Upload[]>([]);
     const [uploading, setUploading] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -33,8 +37,15 @@ export default function NewRequestModal({
 
     if (!open) return null;
 
-    const actors = routes.filter(r => r.property_id === property);
-    const configured = actors.some(r => r.kind === 'allocator') && actors.some(r => r.kind === 'approver');
+    // The department's own people first; otherwise the property's.
+    const departmentRoute = departmentRouteFor({ departments, department_routes: departmentRoutes }, department, property);
+    const propertyActors = routes.filter(r => r.property_id === property);
+    const allocator = departmentRoute ? departmentRoute.allocator : propertyActors.find(r => r.kind === 'allocator')?.user;
+    const approver = departmentRoute ? departmentRoute.approver : propertyActors.find(r => r.kind === 'approver')?.user;
+    const configured = !!allocator && !!approver;
+    const actors = configured && allocator.id === approver.id
+        ? [{ role: 'Allocates & approves', user: allocator }]
+        : [{ role: 'Allocator', user: allocator }, { role: 'Approver', user: approver }].filter(a => a.user);
 
     return (
         <WorkflowModal title="Request Petty Cash" onClose={onClose} busy={busy || uploading} maxWidth="max-w-2xl">
@@ -55,7 +66,7 @@ export default function NewRequestModal({
                                 property_id: property,
                                 amount_requested: form.get('amount'),
                                 purpose: form.get('purpose'),
-                                department: form.get('department'),
+                                department,
                                 category: 'Multi-purpose',
                                 payment_mode: 'Cash',
                                 documents: proofs,
@@ -70,6 +81,24 @@ export default function NewRequestModal({
                     }
                 }}
             >
+                <label className="block">
+                    Department
+                    <select
+                        aria-label="Department"
+                        required
+                        className="pc-input"
+                        name="department"
+                        value={department}
+                        onChange={e => setDepartment(e.target.value)}
+                    >
+                        <option value="">Select department</option>
+                        {departmentNames(departments).map(name => (
+                            <option key={name} value={name}>
+                                {name}
+                            </option>
+                        ))}
+                    </select>
+                </label>
                 {properties.length === 1 ? (
                     <p>
                         Property: <strong>{properties[0].name}</strong>
@@ -94,33 +123,21 @@ export default function NewRequestModal({
                     </label>
                 )}
                 {!properties.length && <p role="alert">An active property assignment is needed to request cash.</p>}
-                {property && (
+                {property && department && (
                     <div className="rounded-[10px] border border-[#D5E6E7] bg-[rgba(47,111,115,0.06)] dark:border-[#30363d] dark:bg-transparent px-4 py-3 grid gap-3 sm:grid-cols-2">
                         {actors.map(r => (
-                            <p key={r.kind} className="text-sm">
-                                <span className="block text-xs text-text-secondary">{r.kind === 'allocator' ? 'Allocator' : 'Approver'}</span>
+                            <p key={r.role} className="text-sm">
+                                <span className="block text-xs text-text-secondary">{r.role}</span>
                                 <strong className="font-semibold">{r.user?.full_name || r.user?.email}</strong>
                             </p>
                         ))}
-                        {!configured && <p role="alert" className="sm:col-span-2 text-sm">Ask an org or ops super admin to configure routing for this property.</p>}
+                        {!configured && <p role="alert" className="sm:col-span-2 text-sm">Ask an org or ops super admin to configure routing for this department or property.</p>}
                     </div>
                 )}
-                <div className="grid gap-4 sm:grid-cols-2">
-                    <label className="block">
-                        Amount (₹)
-                        <input className="pc-input" name="amount" type="number" min="0.01" step="0.01" required />
-                    </label>
-                    <label className="block">
-                        Department
-                        <select className="pc-input" name="department">
-                            {PC_DEPARTMENTS.map(c => (
-                                <option key={c} value={c}>
-                                    {c}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
-                </div>
+                <label className="block">
+                    Amount (₹)
+                    <input className="pc-input" name="amount" type="number" min="0.01" step="0.01" required />
+                </label>
                 <label className="block">
                     Purpose
                     <textarea className="pc-input" name="purpose" required maxLength={2000} />
@@ -155,7 +172,7 @@ export default function NewRequestModal({
                 <div className="flex flex-row-reverse flex-wrap justify-start gap-3 border-t border-border pt-4">
                     <button
                         className="pc-button"
-                        disabled={busy || uploading || !property || !configured || !canSubmit}
+                        disabled={busy || uploading || !property || !department || !configured || !canSubmit}
                     >
                         {busy ? 'Saving…' : 'Submit request'}
                     </button>
