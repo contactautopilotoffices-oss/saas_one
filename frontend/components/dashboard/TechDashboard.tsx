@@ -72,31 +72,31 @@ type TechTab =
     | 'org_progress' | 'org_efficiency' | 'visitors' | 'escalation'
     | 'profile' | 'settings' | 'grievance' | 'petty-cash';
 
-interface NavItem { id: TechTab; label: string; icon: React.ComponentType<{ className?: string }>; group: ShellGroupId }
+interface NavItem { id: TechTab; label: string; icon: React.ComponentType<{ className?: string }>; group: ShellGroupId; family?: string; childLabel?: string; countKey?: string }
 
 // Owner 2026-11-30: sorted into the unified app shell's module groups (same place as in every other console).
 // Profile and Settings are the shell's pinned account rows, not part of this list's groups.
 const NAV: NavItem[] = [
-    { id: 'requests', label: 'Requests', icon: Ticket, group: 'work' },
+    { id: 'requests', label: 'Requests', countKey: 'tickets:mine', icon: Ticket, group: 'work' },
     { id: 'tasks', label: 'Task Manager', icon: ClipboardList, group: 'work' },
     // Owner 2026-10-29: Meeting Assistant (record a meeting, review the task list, send the tasks)
-    { id: 'meetings', label: 'Meeting Assistant', icon: Mic, group: 'work' },
+    { id: 'meetings', label: 'Meeting Assistant', family: 'Meetings', icon: Mic, group: 'work' },
     { id: 'files', label: 'Files', icon: FolderOpen, group: 'work' },
     { id: 'meeting_room', label: 'Meeting Room', icon: DoorOpen, group: 'ops' },
-    { id: 'visitors', label: 'Visitors', icon: Users, group: 'ops' },
-    { id: 'vms_face', label: 'VMS Face (Testing)', icon: ScanFace, group: 'ops' },
+    { id: 'visitors', label: 'Visitors', family: 'Visitors', icon: Users, group: 'ops' },
+    { id: 'vms_face', label: 'VMS Face (Testing)', family: 'Visitors', icon: ScanFace, group: 'ops' },
     { id: 'ppm', label: 'PPM', icon: Wrench, group: 'ops' },
-    { id: 'water_logger', label: 'Water Logger', icon: Droplets, group: 'util' },
-    { id: 'water', label: 'Water Analytics', icon: Droplets, group: 'util' },
-    { id: 'diesel_logger', label: 'Diesel Logger', icon: Fuel, group: 'util' },
-    { id: 'diesel', label: 'Diesel Analytics', icon: Fuel, group: 'util' },
-    { id: 'electricity_logger', label: 'Electricity Logger', icon: Zap, group: 'util' },
+    { id: 'water_logger', label: 'Water Logger', family: 'Water', childLabel: 'Logger', icon: Droplets, group: 'util' },
+    { id: 'water', label: 'Water Analytics', family: 'Water', childLabel: 'Analytics', icon: Droplets, group: 'util' },
+    { id: 'diesel_logger', label: 'Diesel Logger', family: 'Diesel', childLabel: 'Logger', icon: Fuel, group: 'util' },
+    { id: 'diesel', label: 'Diesel Analytics', family: 'Diesel', childLabel: 'Analytics', icon: Fuel, group: 'util' },
+    { id: 'electricity_logger', label: 'Electricity Logger', family: 'Electricity', childLabel: 'Logger', countKey: 'pa:electricity_dispute', icon: Zap, group: 'util' },
     { id: 'candidates', label: 'Recruitment', icon: UserSearch, group: 'people' },
     { id: 'escalation', label: 'Escalation', icon: GitBranch, group: 'people' },
     { id: 'grievance', label: 'My Grievances', icon: ShieldCheck, group: 'people' },
-    { id: 'org_progress', label: 'Org Progress', icon: TrendingUp, group: 'insights' },
-    { id: 'org_efficiency', label: 'Org Efficiency', icon: Gauge, group: 'insights' },
-    { id: 'brain', label: 'Brain', icon: BrainCircuit, group: 'insights' },
+    { id: 'org_progress', label: 'Org Progress', family: 'Org performance', icon: TrendingUp, group: 'insights' },
+    { id: 'org_efficiency', label: 'Org Efficiency', family: 'Org performance', icon: Gauge, group: 'insights' },
+    { id: 'brain', label: 'Brain', family: 'AI & Agents', icon: BrainCircuit, group: 'insights' },
     { id: 'control_centre', label: 'Control Centre', icon: FlaskConical, group: 'admin' },
     // Owner 2026-11-20: HR settings the Tech team owns (who can raise hiring requests)
     { id: 'hr_configs', label: 'HR Configs', icon: SlidersHorizontal, group: 'admin' },
@@ -260,9 +260,9 @@ export default function TechDashboard() {
                 ariaLabel="Tech console"
                 quickActions={[{ id: 'new', label: 'New', icon: Plus, title: 'Create New Ticket', onSelect: () => setShowTicketCreate(true) }]}
                 items={[
-                    ...NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
+                    ...NAV.map(item => ({ id: item.id, label: item.label, group: item.group, icon: item.icon, family: item.family, childLabel: item.childLabel, countKey: item.countKey, active: activeTab === item.id, onSelect: () => openTab(item.id) })),
                     // Draws both Petty Cash and Reimbursements, and hides itself for anyone without petty cash access
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin' as const, icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                 ]}
                 accountItems={[
                     ...ACCOUNT_NAV.map(item => ({ id: item.id, label: item.label, icon: item.icon, active: activeTab === item.id, onSelect: () => openTab(item.id) })),

@@ -616,17 +616,18 @@ export default function ProcurementDashboard() {
         tabItem('tasks', 'Tasks', 'work', ClipboardList),
         // A page of its own, not a tab: the meeting room needs the whole screen.
         ...(user?.user_metadata?.organization_id ? [{
-            id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic,
+            id: 'meetings', label: 'Meetings (Ira)', group: 'work' as const, family: 'Meetings', icon: Mic,
             onSelect: () => router.push(`/${user.user_metadata.organization_id}/meetings`),
         }] : []),
-        ...(canUseMeetingAssistant ? [tabItem('meeting-assistant', 'Meeting Assistant', 'work', Mic)] : []),
+        ...(canUseMeetingAssistant ? [{ ...tabItem('meeting-assistant', 'Meeting Assistant', 'work', Mic), family: 'Meetings' }] : []),
         tabItem('vendor-discovery', 'Vendor Discovery (Meera)', 'fin', PhoneCall),
         tabItem('payment-tracker', 'Payment Tracker', 'fin', IndianRupee),
-        tabItem('invoice-control', 'Invoice Control', 'fin', FileCheck2),
-        tabItem('bounty', 'AOP Bounty', 'fin', Target),
-        tabItem('requests', 'Active Orders', 'fin', Package, activeOrdersCount),
-        tabItem('vendor_tickets', 'Vendor Requests', 'fin', ShoppingBag, sidebarCounts.vendorTickets),
-        tabItem('monthly-requisitions', 'Monthly Requisitions', 'fin', FileSpreadsheet, sidebarCounts.monthlyRequisitions),
+        { ...tabItem('invoice-control', 'Invoice Control', 'fin', FileCheck2), countKey: 'pa:invoice_control' },
+        { ...tabItem('bounty', 'AOP Bounty', 'fin', Target), countKey: 'pa:aop_bounty' },
+        // Owner 2026-12-17: "Active Orders" is called Material Requests. Pending queues feed the sidebar's "Needs you".
+        { ...tabItem('requests', 'Material Requests', 'fin', Package), count: activeOrdersCount },
+        { ...tabItem('vendor_tickets', 'Vendor Requests', 'fin', ShoppingBag), count: sidebarCounts.vendorTickets },
+        { ...tabItem('monthly-requisitions', 'Monthly Requisitions', 'fin', FileSpreadsheet), count: sidebarCounts.monthlyRequisitions },
         tabItem('site-budgets', 'Property Budgets', 'fin', IndianRupee),
         tabItem('requisition-vendors', 'Requisition Vendors', 'fin', Truck),
         // Per-property rates — superseded by the standard item master (see procurementFeatureFlags)
@@ -640,13 +641,13 @@ export default function ProcurementDashboard() {
             badge: <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-text-secondary">Coming Soon</span>,
         },
         // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
-        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
         tabItem('grievance', 'My Grievances', 'people', ShieldCheck),
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
         tabItem('monthly-feedback', 'Monthly Feedback Reports', 'insights', MessageSquarePlus),
         tabItem('stock-settings', 'Stock Settings', 'admin', Box),
     ];
-    const headerTitle = activeTab === 'requests' ? 'Active Orders' : activeTab.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const headerTitle = activeTab === 'requests' ? 'Material Requests' : activeTab.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
     const userName: string = user?.user_metadata?.full_name || 'Procurement User';
     const userPhoto = (user?.user_metadata?.user_photo_url || user?.user_metadata?.avatar_url) as string | undefined;
 
@@ -660,7 +661,7 @@ export default function ProcurementDashboard() {
                 // Owner 2026-11-30: the same three quick-action tiles every console has (same handlers as the header / nav)
                 quickActions={[
                     { id: 'grievance', label: 'Grievance', icon: Plus, title: 'Raise HR Request / Grievance', onSelect: raiseGrievance },
-                    { id: 'orders', label: 'Orders', icon: Package, title: 'Active Orders', onSelect: () => navItems.find(i => i.id === 'requests')?.onSelect?.() },
+                    { id: 'orders', label: 'Requests', icon: Package, title: 'Material Requests', onSelect: () => navItems.find(i => i.id === 'requests')?.onSelect?.() },
                     { id: 'requisitions', label: 'Requisitions', icon: FileSpreadsheet, title: 'Monthly Requisitions', onSelect: () => navItems.find(i => i.id === 'monthly-requisitions')?.onSelect?.() },
                 ]}
                 items={navItems}

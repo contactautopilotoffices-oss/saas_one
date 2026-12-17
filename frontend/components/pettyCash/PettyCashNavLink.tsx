@@ -5,10 +5,11 @@ import { Wallet, Receipt } from 'lucide-react';
 import { useAuth } from '@/frontend/context/AuthContext';
 import { pettyCashCaps } from '@/frontend/lib/pettyCash/roles';
 import { pushDashboardNavigation, pushDashboardTab } from '@/frontend/lib/dashboard/orgTabs';
-import { SHELL_ICON_CLASS, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
+import { SHELL_ICON_CLASS, shellCountClass, shellItemClass, shellLabelClass } from '@/frontend/components/layout/shell/shellLook';
 
 // shell / rail: drawn as a row of the unified app shell (AppSidebar), owner 2026-11-30.
-export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=false, shell=false, rail=false }: { onNavigate?: () => void; compact?: boolean; fromCrm?: boolean; shell?: boolean; rail?: boolean } = {}) {
+// count: petty cash items waiting on this person (the shell's "needs you" number, owner 2026-12-17).
+export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=false, shell=false, rail=false, count=0 }: { onNavigate?: () => void; compact?: boolean; fromCrm?: boolean; shell?: boolean; rail?: boolean; count?: number } = {}) {
     const pathname = usePathname();
     const params = useParams();
     const searchParams = useSearchParams();
@@ -57,6 +58,7 @@ export default function PettyCashNavLink({ onNavigate, compact=false, fromCrm=fa
             >
                 <Wallet className={shell ? SHELL_ICON_CLASS : 'w-4 h-4 shrink-0'} />
                 <span className={shell ? shellLabelClass(rail) : undefined}>Petty Cash</span>
+                {count > 0 && <span className={`${shellCountClass(active)} ${rail ? 'lg:hidden' : ''}`}>{count}</span>}
             </Link>
             <Link
                 onClick={event => {

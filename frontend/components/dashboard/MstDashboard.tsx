@@ -699,9 +699,8 @@ const MstDashboard = () => {
                 ]}
                 items={[
                     tab('dashboard', 'Overview', 'home', LayoutDashboard),
-                    tab('requests', 'Requests', 'work', Ticket),
+                    { ...tab('requests', 'Requests', 'work', Ticket), countKey: 'tickets:mine' },
                     tab('guest_experience', 'Client Support', 'work', Ticket),
-                    tab('flow-map', 'Live Flow Map', 'work', Activity),
                     // Hidden until feature complete: Projects
                     tab('visitors', 'Visitors', 'ops', UsersRound),
                     tab('checklist', 'Checklists', 'ops', ClipboardCheck),
@@ -711,7 +710,7 @@ const MstDashboard = () => {
                     tab('diesel', 'Diesel Logger', 'util', Fuel),
                     tab('electricity', 'Electricity Logger', 'util', Zap),
                     tab('water', 'Water Logger', 'util', Droplets),
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     tab('grievance', 'My Grievances', 'people', ShieldCheck),
                 ]}

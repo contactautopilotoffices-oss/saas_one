@@ -716,36 +716,36 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
     const shellOrgId = property?.organization_id || membership?.org_id;
     const navItems: ShellNavItem[] = [
         tabItem('overview', 'Dashboard', 'home', LayoutDashboard),
-        tabItem('requests', 'Requests', 'work', Ticket),
+        { ...tabItem('requests', 'Requests', 'work', Ticket), countKey: 'tickets:mine' },
         tabItem('guest_experience', 'Client Support', 'work', Smartphone),
         tabItem('tasks', 'Task Manager', 'work', ClipboardList),
         ...(isElevatedRole && shellOrgId
-            ? [{ id: 'meetings-ira', label: 'Meetings (Ira)', group: 'work' as const, icon: Mic, onSelect: () => router.push(`/${shellOrgId}/meetings`) }]
+            ? [{ id: 'meetings-ira', label: 'Meetings (Ira)', group: 'work' as const, family: 'Meetings', icon: Mic, onSelect: () => router.push(`/${shellOrgId}/meetings`) }]
             : []),
-        ...(isOpsSuperAdmin ? [tabItem('meeting_assistant', 'Meeting Assistant', 'work', Mic)] : []),
+        ...(isOpsSuperAdmin ? [{ ...tabItem('meeting_assistant', 'Meeting Assistant', 'work', Mic), family: 'Meetings' }] : []),
         tabItem('visitors', 'Visitor Management', 'ops', UsersRound),
         tabItem('rooms', 'Meeting Rooms', 'ops', Calendar),
         tabItem('roster', 'Roster Management', 'ops', CalendarDays),
         tabItem('stock', 'Stock Management', 'ops', Package),
-        tabItem('checklist', 'Checklists', 'ops', ClipboardCheck),
-        tabItem('ppm', 'PPM', 'ops', CalendarDays),
-        tabItem('assets', 'Assets', 'ops', QrCode),
+        { ...tabItem('checklist', 'Checklists', 'ops', ClipboardCheck), family: 'Maintenance' },
+        { ...tabItem('ppm', 'PPM', 'ops', CalendarDays), family: 'Maintenance' },
+        { ...tabItem('assets', 'Assets', 'ops', QrCode), family: 'Maintenance' },
         tabItem('vendor_revenue', 'Cafeteria Revenue', 'ops', Coffee),
-        tabItem('diesel', 'Diesel Logger', 'util', Fuel),
-        tabItem('diesel_analytics', 'Diesel Analytics', 'util', Fuel),
-        tabItem('electricity', 'Electricity Logger', 'util', Zap),
-        tabItem('electricity_analytics', 'Electricity Analytics', 'util', Zap),
-        tabItem('water', 'Water Logger', 'util', Droplets),
-        tabItem('water_analytics', 'Water Analytics', 'util', Droplets),
+        { ...tabItem('diesel', 'Diesel Logger', 'util', Fuel), family: 'Diesel', childLabel: 'Logger' },
+        { ...tabItem('diesel_analytics', 'Diesel Analytics', 'util', Fuel), family: 'Diesel', childLabel: 'Analytics' },
+        { ...tabItem('electricity', 'Electricity Logger', 'util', Zap), family: 'Electricity', childLabel: 'Logger', countKey: 'pa:electricity_dispute' },
+        { ...tabItem('electricity_analytics', 'Electricity Analytics', 'util', Zap), family: 'Electricity', childLabel: 'Analytics', countKey: 'pa:electricity_payment' },
+        { ...tabItem('water', 'Water Logger', 'util', Droplets), family: 'Water', childLabel: 'Logger' },
+        { ...tabItem('water_analytics', 'Water Analytics', 'util', Droplets), family: 'Water', childLabel: 'Analytics' },
         // Petty Cash and Hiring requests draw themselves and decide on their own whether to show
-        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+        { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
         tabItem('procurement', 'Procurement', 'fin', ShoppingCart),
         { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
-        tabItem('users', 'User Management', 'people', Users),
-        tabItem('escalation', 'Escalation', 'people', GitBranch),
+        tabItem('users', 'User Management', 'admin', Users),
+        tabItem('escalation', 'Escalation', 'admin', GitBranch),
         tabItem('grievance', 'Grievances & Tickets', 'people', ShieldCheck),
         tabItem('reports', 'Reports', 'insights', FileBarChart),
-        tabItem('ai_tickets', 'AI Automation', 'insights', Bot),
+        { ...tabItem('ai_tickets', 'AI Automation', 'insights', Bot), family: 'AI & Agents' },
     ];
 
     return (

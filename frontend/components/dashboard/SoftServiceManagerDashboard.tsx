@@ -150,11 +150,11 @@ const SoftServiceManagerDashboard: React.FC<SoftServiceManagerDashboardProps> = 
                     // (quick action above). Supervisors and managers only, like Stock and Scanner.
                     ...(isManager ? [
                         { id: 'stock', label: 'Stock Management', group: 'ops' as const, icon: Package, active: activeTab === 'stock', onSelect: () => handleTabChange('stock') },
-                        { id: 'requests', label: 'Requests', group: 'work' as const, icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
+                        { id: 'requests', label: 'Requests', countKey: 'tickets:mine', group: 'work' as const, icon: Ticket, active: activeTab === 'requests', onSelect: () => handleTabChange('requests') },
                     ] : []),
                     { id: 'checklist', label: 'Checklists', group: 'ops', icon: ClipboardCheck, active: activeTab === 'checklist', onSelect: () => handleTabChange('checklist') },
                     { id: 'guest_experience', label: 'Client Support', group: 'work', icon: Smartphone, active: activeTab === 'guest_experience', onSelect: () => handleTabChange('guest_experience') },
-                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} /> },
+                    { id: 'petty-cash', label: 'Petty Cash', group: 'fin', icon: Wallet, countKey: 'petty_cash', render: ({ rail, onNavigate, count }: { rail: boolean; onNavigate: () => void; count: number }) => <PettyCashNavLink shell rail={rail} onNavigate={onNavigate} count={count} /> },
                     { id: 'hiring-requests', label: 'Hiring requests', group: 'people', icon: Briefcase, render: ({ rail, onNavigate }: { rail: boolean; onNavigate: () => void }) => <HiringRequestsNavLink shell rail={rail} onNavigate={onNavigate} /> },
                     { id: 'grievance', label: 'My Grievances', group: 'people', icon: ShieldCheck, active: activeTab === 'grievance', onSelect: () => handleTabChange('grievance') },
                 ]}
