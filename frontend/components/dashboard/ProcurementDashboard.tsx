@@ -728,7 +728,7 @@ export default function ProcurementDashboard() {
           }}
         />
 
-            <main className={`flex-1 min-w-0 min-h-screen flex flex-col bg-slate-50 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`flex-1 min-w-0 min-h-screen flex flex-col bg-slate-50 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
                 <AppHeader

@@ -519,6 +519,7 @@ const TenantDashboard: React.FC<TenantDashboardProps> = ({ initialPropertyId, as
 
             {/* Main Content */}
             <main
+                data-shell-content
                 id="main-scroll-container"
                 className={`flex-1 flex flex-col bg-background relative min-w-0 overflow-x-hidden overflow-y-auto h-screen ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}
             >

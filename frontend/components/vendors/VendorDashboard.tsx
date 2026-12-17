@@ -195,7 +195,7 @@ export default function VendorDashboard() {
                 onMobileClose={() => setSidebarOpen(false)}
             />
 
-            <main className={`min-w-0 flex-1 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`min-w-0 flex-1 overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
             {/* Header: the unified app shell's top bar (owner 2026-11-30) */}
             <AppHeader
                 title={activeTab === 'tasks' ? 'My Tasks' : 'KYC Documents'}

@@ -803,7 +803,7 @@ const PropertyAdminDashboard = ({ propertyId: propPropertyId }: PropertyAdminDas
             }
 
             {/* Main Content */}
-            <main className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-white relative z-10 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content className={`flex-1 min-w-0 overflow-x-hidden flex flex-col bg-white relative z-10 ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
 
                 {/* Header: the unified app shell's top bar (owner 2026-11-30). The overview draws its own title row. */}
                 {openTab !== 'overview' && (

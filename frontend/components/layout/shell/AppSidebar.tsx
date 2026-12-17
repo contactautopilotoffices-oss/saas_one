@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -182,8 +182,53 @@ export default function AppSidebar({
     caption, quickActions = [], items, accountItems = [], sectionLabels = {}, user, showUser = true, onSignOut,
     collapsed, onToggleCollapsed, mobileOpen, onMobileClose, ariaLabel = 'Main', zClass = 'z-50', pinScope,
 }: AppSidebarProps) {
+    const reduceMotion = useReducedMotion();
+
+    // ---- Collapse / expand without jank (owner 2026-12-17: "not smooth as we want") ----
+    // Toggling `collapsed` re-renders the whole console and re-lays-out its page, which froze the screen for as long as
+    // the animation lasted, so the sidebar seemed to jump. Now:
+    //   1. on click only this component redraws: the sidebar animates its width (its contents keep a fixed width and are
+    //      clipped instead of re-wrapping every frame) and the page slides by the same amount with a GPU transform,
+    //   2. when the slide ends the console is told (a low-priority transition) and lays its page out once, exactly where
+    //      the slide left it, so the transform is dropped with nothing visibly moving.
+    const [shown, setShown] = useState(collapsed);          // width the sidebar is drawn at
+    const [railDrawn, setRailDrawn] = useState(collapsed);  // rail icons drawn (after the collapse slide ends)
+    const [seen, setSeen] = useState(collapsed);
+    if (seen !== collapsed) {
+        // The console changed it itself (a saved setting, its own button): follow at once.
+        setSeen(collapsed);
+        setShown(collapsed);
+        setRailDrawn(collapsed);
+    }
+    const pageSlide = useRef<Animation | null>(null);
+    const toggleCollapsed = () => {
+        const next = !shown;
+        setShown(next);
+        if (!next) setRailDrawn(false);
+        if (reduceMotion) { setRailDrawn(next); startTransition(() => onToggleCollapsed()); return; }
+        // Slide the page along with the sidebar: from wherever it is now to where the new layout will put it.
+        const page = typeof window !== 'undefined' && window.innerWidth >= 1024
+            ? document.querySelector<HTMLElement>('[data-shell-content]') : null;
+        if (!page) return;
+        const from = new DOMMatrixReadOnly(getComputedStyle(page).transform).m41;
+        const to = (next ? 80 : 288) - (collapsed ? 80 : 288); // w-20 / w-72, against the layout the page has now
+        pageSlide.current?.cancel();
+        pageSlide.current = page.animate([{ transform: `translateX(${from}px)` }, { transform: `translateX(${to}px)` }],
+            { duration: 200, easing: 'cubic-bezier(0, 0, 0.2, 1)', fill: 'forwards' });
+    };
+    const onAsideTransitionEnd = (e: React.TransitionEvent<HTMLElement>) => {
+        if (e.target !== e.currentTarget || e.propertyName !== 'width') return;
+        if (shown) setRailDrawn(true);
+        if (shown !== collapsed) startTransition(() => onToggleCollapsed());
+    };
+    // The console has laid the page out at its new place: the slide is no longer needed (same spot, so no jump).
+    useLayoutEffect(() => {
+        pageSlide.current?.cancel();
+        pageSlide.current = null;
+    }, [collapsed]);
+
     // The rail is desktop only: in the phone drawer the full menu always shows.
-    const rail = collapsed;
+    const rail = railDrawn;
     const hideInRail = rail ? 'lg:hidden' : '';
     const close = () => onMobileClose();
     const scope = pinScope || caption;
@@ -193,7 +238,6 @@ export default function AppSidebar({
     const [query, setQuery] = useState('');
     const [menuOpen, setMenuOpen] = useState(false);
     const menuRef = useRef<HTMLDivElement>(null);
-    const reduceMotion = useReducedMotion();
 
     // ---- Collapsed rail: hover, focus or click a section icon to see its pages beside the rail ----
     const [fly, setFly] = useState<{ id: string; top: number; bottom: number; left: number } | null>(null);
@@ -335,7 +379,8 @@ export default function AppSidebar({
         // A short line between the shortcuts (Needs you, Pinned) and the sections.
         const firstSection = entries.findIndex(e => e.id !== 'needs' && e.id !== 'pinned');
         return (
-            <div className="hidden flex-col items-center gap-1 pt-3 lg:flex">
+            <motion.div className="hidden flex-col items-center gap-1 pt-3 lg:flex"
+                initial={reduceMotion ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15, ease: 'easeOut' }}>
                 {entries.map((e, i) => {
                     const Icon = e.icon;
                     const open = fly?.id === e.id;
@@ -360,7 +405,7 @@ export default function AppSidebar({
                         </React.Fragment>
                     );
                 })}
-            </div>
+            </motion.div>
         );
     };
 
@@ -426,10 +471,11 @@ export default function AppSidebar({
                 )}
             </AnimatePresence>
 
-            <aside aria-label={ariaLabel} style={{ fontFamily: SHELL_FONT }}
+            <aside aria-label={ariaLabel} style={{ fontFamily: SHELL_FONT }} onTransitionEnd={onAsideTransitionEnd}
                 className={`fixed inset-y-0 left-0 ${zClass} flex h-dvh w-72 flex-col overflow-hidden rounded-r-3xl border-r border-border bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04),0_12px_32px_rgba(15,23,42,0.06)] dark:bg-sidebar transition-[width,transform,opacity] duration-200 ease-out motion-reduce:transition-none
-                    ${rail ? 'lg:w-20' : 'lg:w-72'}
+                    ${shown ? 'lg:w-20' : 'lg:w-72'}
                     ${mobileOpen ? 'translate-x-0 opacity-100' : '-translate-x-full opacity-0 lg:translate-x-0 lg:opacity-100'}`}>
+                <div className={`relative flex h-full w-72 shrink-0 flex-col ${rail ? 'lg:w-20' : ''}`}>
 
                 {/* Mobile close button */}
                 <button type="button" onClick={close} aria-label="Close menu" className="absolute top-4 right-4 lg:hidden p-2 rounded-lg hover:bg-surface-elevated transition-colors">
@@ -438,7 +484,7 @@ export default function AppSidebar({
 
                 {/* Logo + console name */}
                 <div className={`relative flex-shrink-0 px-5 pt-5 pb-3 ${rail ? 'lg:px-2' : ''}`}>
-                    <PanelToggle collapsed={rail} onToggle={onToggleCollapsed} label={rail ? 'Expand sidebar' : 'Collapse sidebar'}
+                    <PanelToggle collapsed={shown} onToggle={toggleCollapsed} label={shown ? 'Expand sidebar' : 'Collapse sidebar'}
                         className={`hidden lg:inline-flex ${rail ? 'lg:mx-auto lg:mb-2 lg:flex' : 'lg:absolute lg:right-3 lg:top-4'}`} />
                     <div className={`flex flex-col items-start gap-1.5 ${hideInRail}`}>
                         <img src="/autopilot-logo-new.png" alt="Autopilot" className="h-8 w-auto object-contain -ml-1" />
@@ -607,6 +653,7 @@ export default function AppSidebar({
                         </span>
                         <ChevronsUpDown className={`h-4 w-4 shrink-0 text-slate-500 ${hideInRail}`} aria-hidden />
                     </button>
+                </div>
                 </div>
             </aside>
         </>

@@ -1090,7 +1090,7 @@ const OrgAdminDashboard = () => {
             />
 
             {/* Main Content */}
-            <main id="main-scroll-container" className={`flex-1 min-w-0 w-full bg-white overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
+            <main data-shell-content id="main-scroll-container" className={`flex-1 min-w-0 w-full bg-white overflow-y-auto ${sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-72'}`}>
                 {/* Header: the unified app shell's top bar (owner 2026-11-30). Overview keeps its own title row (with the
                     property selector) on desktop, and Petty Cash (shared content slot) draws its own page header, so on those
                     two the bar is shown on phones and tablets only, where it carries the menu button. */}
