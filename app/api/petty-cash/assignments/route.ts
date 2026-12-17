@@ -2,17 +2,26 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/backend/lib/supabase/admin';
 import { resolvePettyCashAccess, isPettyCashAccessError, readOrgId } from '@/backend/lib/pettyCash/access';
 import { pcError, isUuid } from '@/backend/lib/pettyCash/api';
+import { departmentRoutes } from '@/backend/lib/pettyCash/departments';
 export async function GET(request: NextRequest) {
     const access = await resolvePettyCashAccess(request, readOrgId(request));
     if (isPettyCashAccessError(access)) return access;
     if (!access.canManageRouting) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-    const { data, error } = await supabaseAdmin.from('petty_cash_property_assignments').select('*,user:users!user_id(id,full_name,email),property:properties(name,petty_cash_proof_threshold)').eq('organization_id', access.organizationId).eq('is_active', true).order('updated_at');
-    return error ? pcError(error) : NextResponse.json({ assignments: data });
+    const [{ data, error }, departments] = await Promise.all([supabaseAdmin.from('petty_cash_property_assignments').select('*,user:users!user_id(id,full_name,email),property:properties(name,petty_cash_proof_threshold)').eq('organization_id', access.organizationId).eq('is_active', true).order('updated_at'), departmentRoutes(access.organizationId)]);
+    if (error || departments.error) return pcError((error || departments.error)!);
+    return NextResponse.json({ assignments: data, department_assignments: departments.data });
 }
 export async function PUT(request: NextRequest) {
     const body = await request.json().catch(() => null);
     const access = await resolvePettyCashAccess(request, readOrgId(request, body));
     if (isPettyCashAccessError(access)) return access;
+    if (body?.department_id) {
+        // Department routing: one property, or every property when property_id is empty.
+        const propertyId = body.property_id || null;
+        if (!access.canManageRouting || ![body.department_id, body.allocator_id, body.approver_id].every(isUuid) || (propertyId && !isUuid(propertyId))) return NextResponse.json({ error: 'Forbidden or invalid routing' }, { status: 403 });
+        const { data, error } = await supabaseAdmin.rpc('pc_set_department_routing', { actor: access.user.id, org: access.organizationId, dept: body.department_id, prop: propertyId, allocator: body.allocator_id, approver: body.approver_id });
+        return error ? pcError(error) : NextResponse.json({ routing: data });
+    }
     if (!access.canManageRouting || !body || ![body.property_id, body.allocator_id, body.approver_id].every(isUuid)) return NextResponse.json({ error: 'Forbidden or invalid routing' }, { status: 403 });
     const { data: property } = await supabaseAdmin.from('properties').select('id').eq('id', body.property_id).eq('organization_id', access.organizationId).maybeSingle();
     if (!property) return NextResponse.json({ error: 'Forbidden property' }, { status: 403 });
@@ -33,5 +42,15 @@ export async function PUT(request: NextRequest) {
         approver_backups: approverBackups,
         proof_threshold: proofThreshold
     });
+    return error ? pcError(error) : NextResponse.json({ routing: data });
+}
+/** Removes one department setup; new requests then use the next routing that applies. */
+export async function DELETE(request: NextRequest) {
+    const body = await request.json().catch(() => null);
+    const access = await resolvePettyCashAccess(request, readOrgId(request, body));
+    if (isPettyCashAccessError(access)) return access;
+    const propertyId = body?.property_id || null;
+    if (!access.canManageRouting || !isUuid(body?.department_id) || (propertyId && !isUuid(propertyId))) return NextResponse.json({ error: 'Forbidden or invalid routing' }, { status: 403 });
+    const { data, error } = await supabaseAdmin.rpc('pc_remove_department_routing', { actor: access.user.id, org: access.organizationId, dept: body.department_id, prop: propertyId });
     return error ? pcError(error) : NextResponse.json({ routing: data });
 }

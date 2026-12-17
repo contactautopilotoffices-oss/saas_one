@@ -7,7 +7,7 @@ import ProofUpload from './ProofUpload';
 import ExpenseForm from './ExpenseForm';
 import ExpenseTable from './ExpenseTable';
 import ReassignmentFields from './ReassignmentFields';
-import { pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
+import { departmentNames, isDirectApproval, pcFetch, pcJson, pettyCashDate, pettyCashStampDate, pettyCashToday, type Context, type Detail, type Upload, type Expense } from './workflowTypes';
 import {
     Clock,
     CreditCard,
@@ -131,6 +131,7 @@ export default function WorkflowRequestDetail({
     const owner = r?.requester_id === context.user_id;
     const canAllocate = r?.workflow_version === 2 && (r.status === 'submitted' || (r.status === 'sent_back' && r.sent_back_stage === 'approval')) && r.assigned_allocator_id === context.user_id && !owner;
     const canApprove = r?.workflow_version === 2 && r.status === 'pending_approval' && r?.assigned_approver_id === context.user_id && !owner;
+    const direct = isDirectApproval(r); // one person allocates and approves in one step
     const finance = (context.caps.canDisburse || context.caps.isAdmin) && r && !owner;
     const isWalletHolder = (context.wallet?.balance ?? 0) > 0 || (context.wallet?.received ?? 0) > 0;
     const canManageExpenses = (owner || finance || context.caps.isAdmin || isWalletHolder || (detail?.expenses || []).some(entry => entry.requester_id === context.user_id)) && r?.status !== 'closed';
@@ -140,7 +141,7 @@ export default function WorkflowRequestDetail({
     const nothingSpent = !(detail?.expenses || []).some(entry => entry.review_status !== 'withdrawn');
 
     const actions: { key: string; label: string; primary?: boolean; danger?: boolean }[] = [];
-    if (canAllocate) actions.push({ key: 'allocate', label: r?.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', primary: true });
+    if (canAllocate) actions.push({ key: 'allocate', label: direct ? 'Allocate & Approve' : r?.status === 'sent_back' ? 'Reallocate Cash' : 'Allocate Cash', primary: true });
     if (canApprove) actions.push({ key: 'approve', label: 'Approve Allocation', primary: true });
     if (canAllocate || canApprove) {
         actions.push({ key: 'send_back', label: 'Send Back' }, { key: 'reject', label: 'Reject', danger: true });
@@ -354,7 +355,7 @@ export default function WorkflowRequestDetail({
                                         {status === 'paid' ? (currentBalance > 0 ? 'Active Float' : 'Spent & Reconciling') : status.replace('_', ' ').toUpperCase()}
                                     </span>
                                     <span className="text-xs font-bold text-slate-900 dark:text-white">
-                                        {status === 'submitted' && `Waiting for ${r?.assigned_allocator?.full_name || 'Allocator'} to assign limit`}
+                                        {status === 'submitted' && `Waiting for ${r?.assigned_allocator?.full_name || 'Allocator'} ${direct ? 'to allocate and approve' : 'to assign limit'}`}
                                         {status === 'pending_approval' && `Waiting for ${r?.assigned_approver?.full_name || 'Approver'} to approve ${inr(r?.allocated_amount)}`}
                                         {status === 'approved' && 'Sanctioned · Waiting for Disbursal'}
                                         {status === 'paid' && currentBalance > 0 && `${inr(currentBalance)} Remaining to Spend`}
@@ -367,7 +368,7 @@ export default function WorkflowRequestDetail({
                                 </div>
                                 <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                                     {status === 'submitted' && (
-                                        <>Request submitted for <strong>{inr(requestedAmt)}</strong>. Allocator will review and assign approved budget limit.</>
+                                        <>Request submitted for <strong>{inr(requestedAmt)}</strong>. {direct ? 'The amount is allocated and approved in one step.' : 'Allocator will review and assign approved budget limit.'}</>
                                     )}
                                     {status === 'pending_approval' && (
                                         <>Allocated at <strong>{inr(r?.allocated_amount)}</strong>. Awaiting final approval before funds can be released.</>
@@ -460,8 +461,8 @@ export default function WorkflowRequestDetail({
                             <dd className="break-words">{r?.purpose || 'No purpose description provided.'}</dd>
                             {r?.category && <><dt className="text-text-secondary">Category</dt><dd>{r.category}</dd></>}
                             {r?.department && <><dt className="text-text-secondary">Department</dt><dd>{r.department}</dd></>}
-                            {r?.assigned_allocator?.full_name && <><dt className="text-text-secondary">Allocator</dt><dd>{r.assigned_allocator.full_name}</dd></>}
-                            {r?.assigned_approver?.full_name && <><dt className="text-text-secondary">Approver</dt><dd>{r.assigned_approver.full_name}</dd></>}
+                            {r?.assigned_allocator?.full_name && <><dt className="text-text-secondary">{direct ? 'Allocates & approves' : 'Allocator'}</dt><dd>{r.assigned_allocator.full_name}</dd></>}
+                            {!direct && r?.assigned_approver?.full_name && <><dt className="text-text-secondary">Approver</dt><dd>{r.assigned_approver.full_name}</dd></>}
                             {r?.payment_ref && <><dt className="text-text-secondary">Payment Ref</dt><dd className="pc-mono break-all">{r.payment_ref}</dd></>}
                         </dl>
                     </section>
@@ -554,6 +555,7 @@ export default function WorkflowRequestDetail({
                                     body.amount_requested = form.get('amount');
                                     body.purpose = form.get('purpose');
                                     body.property_id = form.get('property_id') || context.properties[0]?.id;
+                                    body.department = form.get('department');
                                 }
                                 if (action === 'reassign') {
                                     body.reassign_allocator_id = form.get('reassign_allocator_id');
@@ -645,6 +647,15 @@ export default function WorkflowRequestDetail({
                                         <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Purpose</span>
                                         <textarea name="purpose" className="pc-input mt-1" defaultValue={r?.purpose} required />
                                     </label>
+                                    <label className="block">
+                                        <span className="text-xs font-bold text-slate-700 dark:text-slate-300">Department</span>
+                                        <select aria-label="Department" name="department" className="pc-input mt-1" required defaultValue={r?.department || ''}>
+                                            <option value="">Select department</option>
+                                            {departmentNames(context.departments, r?.department).map(name => (
+                                                <option key={name} value={name}>{name}</option>
+                                            ))}
+                                        </select>
+                                    </label>
                                     {context.properties.length === 1 ? (
                                         <p className="text-xs font-medium text-slate-600 dark:text-slate-400">Property: <strong>{context.properties[0].name}</strong></p>
                                     ) : (
@@ -663,7 +674,13 @@ export default function WorkflowRequestDetail({
                             )}
 
                             {action === 'reassign' && (
-                                <ReassignmentFields org={context.organization_id} propertyId={r!.property_id} requesterId={r!.requester_id} />
+                                <ReassignmentFields org={context.organization_id} propertyId={r!.property_id} requesterId={r!.requester_id} department={r!.department || ''} departments={context.departments} />
+                            )}
+
+                            {action === 'allocate' && direct && (
+                                <p className="text-sm text-slate-600 dark:text-slate-300">
+                                    You hold both roles for this request, so confirming allocates and approves this amount. It then goes to Accounts for payment.
+                                </p>
                             )}
 
                             {action === 'approve' && (
@@ -1135,7 +1152,7 @@ export default function WorkflowRequestDetail({
                                             <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
                                                 <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
                                                     {a.action === 'vision_ocr_scan' && <Sparkles size={13} className="text-indigo-600 dark:text-indigo-400" />}
-                                                    <span className="capitalize">{a.action === 'vision_ocr_scan' ? 'Vision AI Receipt OCR' : a.action.replace(/_/g, ' ')}</span>
+                                                    <span className="capitalize">{a.action === 'vision_ocr_scan' ? 'Vision AI Receipt OCR' : a.metadata?.direct_approval ? 'Allocated & Approved' : a.action.replace(/_/g, ' ')}</span>
                                                     {amount != null && (
                                                         <span className="px-1.5 py-0.5 rounded bg-primary/10 text-primary text-[11px] font-black tabular-nums">
                                                             {inr(amount)}
