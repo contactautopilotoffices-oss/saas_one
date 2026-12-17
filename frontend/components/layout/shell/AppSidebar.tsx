@@ -155,7 +155,7 @@ function Row({ item, rail, onNavigate, count, label, soft, pin }: {
                 aria-pressed={pin.pinned}
                 aria-label={pin.pinned ? `Unpin ${item.label}` : `Pin ${item.label}`}
                 title={pin.pinned ? 'Unpin' : 'Pin to top'}
-                className={`absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg transition-opacity focus-visible:opacity-100 ${
+                className={`absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full transition-opacity focus-visible:opacity-100 ${
                     pin.pinned ? 'opacity-100' : 'opacity-0 group-hover/row:opacity-100'
                 } ${active && !soft ? 'text-white hover:bg-white/15' : 'text-[#AA895F] hover:bg-[#F5EEE4]'}`}
             >
@@ -457,7 +457,7 @@ export default function AppSidebar({
                                 <Row key={item.id} item={item} rail={false} onNavigate={() => { setMenuOpen(false); close(); }} count={0} />
                             ))}
                             <button type="button" onClick={() => { setMenuOpen(false); onSignOut(); }}
-                                className="flex min-h-10 w-full items-center gap-2.5 rounded-[10px] px-3 text-left text-[13px] font-semibold text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10">
+                                className="flex min-h-10 w-full items-center gap-2.5 rounded-full px-3 text-left text-[13px] font-semibold text-red-700 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10">
                                 <LogOut className="h-4 w-4 shrink-0" />Sign out
                             </button>
                         </div>

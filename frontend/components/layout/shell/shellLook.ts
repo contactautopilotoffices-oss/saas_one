@@ -29,7 +29,7 @@ export const SHELL_FONT = "'Inter', system-ui, -apple-system, 'Segoe UI', Roboto
 /** One sidebar row. Links that render themselves (Petty Cash, Hiring requests) use it too. */
 export function shellItemClass(active: boolean, rail = false): string {
     return [
-        'w-full flex items-center gap-2.5 px-3 min-h-10 py-2 rounded-[10px] transition-colors duration-150 text-[13px] text-left',
+        'w-full flex items-center gap-2.5 px-3 min-h-10 py-2 rounded-full transition-colors duration-150 text-[13px] text-left',
         rail ? 'lg:justify-center lg:px-0' : '',
         active
             ? 'bg-primary-dark text-white font-bold shadow-[0_4px_12px_rgba(112,143,150,0.35)]'
