@@ -77,6 +77,9 @@ function loadRoute(path, records, actor, sent = [], failId = '', uuid = '6666666
             if (name.endsWith('/server')) return { createClient: async () => ({ auth: { getUser: async () =>
                 ({ data: { user: actor ? { id: actor, user_metadata: { full_name: 'Logged-in actor' } } : null }, error: null }) } }) };
             if (name.endsWith('/admin')) return { createAdminClient: () => admin };
+            if (name === '@/backend/lib/storage/protectedBuckets') return {
+                signStorageUrl: async path => 'https://files.test/signed/' + encodeURIComponent(path),
+            };
             if (name.endsWith('requisition-approval.mjs')) return approval;
             if (name.endsWith('WhatsAppEventProcessor')) return { WhatsAppEventProcessor: { dispatch: async message => { if (failId === 'dispatch') throw new Error('Queue unavailable'); sent.push(message); } } };
             // Tests that set records.__emails see every email; others run with email switched off.
