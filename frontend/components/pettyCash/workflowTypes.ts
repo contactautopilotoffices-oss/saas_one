@@ -1,5 +1,6 @@
 import type { WalletTotals } from '@/backend/lib/pettyCash/wallet';
 import type { PettyCashRequest } from '@/frontend/lib/pettyCash/roles';
+import { registerSessionCache } from '@/frontend/lib/dashboard/sessionCaches';
 export type { PettyCashRequest };
 export interface Property { id: string; name: string; code?: string; petty_cash_proof_threshold?: number }
 export interface Upload { upload_id: string; file_name: string; file_type: string }
@@ -19,6 +20,21 @@ export async function pcFetch<T>(url: string, options?: RequestInit): Promise<T>
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Could not complete petty cash action');
     return data as T;
+}
+// Petty cash reads kept for the rest of the visit, so going back to a sub-tab shows its data at once with no re-fetch.
+// Keyed by URL (org, tab, page and filters are in it). Emptied by clearPettyCashCache() after any petty cash change,
+// the Refresh button or an org change, and by the session cache registry when the signed-in user changes.
+const pcCache = new Map<string, unknown>();
+let pcCacheGeneration = 0;
+export function clearPettyCashCache() { pcCache.clear(); pcCacheGeneration++; }
+registerSessionCache(clearPettyCashCache);
+export const pcCached = <T>(url: string) => pcCache.get(url) as T | undefined;
+/** pcFetch for a read, remembering the answer. An answer that started before the cache was emptied is not kept. */
+export async function pcLoad<T>(url: string, options?: RequestInit): Promise<T> {
+    const generation = pcCacheGeneration;
+    const data = await pcFetch<T>(url, options);
+    if (generation === pcCacheGeneration) pcCache.set(url, data);
+    return data;
 }
 export const pcJson = (body: object, method = 'POST'): RequestInit => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 export const pettyCashToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });

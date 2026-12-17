@@ -34,7 +34,7 @@ import {
     matchesAttention,
     type AttentionKey
 } from '@/frontend/lib/pettyCash/overviewAnalysis';
-import { pcFetch, type Context } from './workflowTypes';
+import { pcCached, pcLoad, type Context } from './workflowTypes';
 
 interface Row {
     id: string;
@@ -106,6 +106,12 @@ const STAGE_CONFIG = {
     }
 } as const;
 
+const overviewRows = (rows: Row[]): Row[] => rows.map(row => ({
+    ...row,
+    requester_name: row.requester_name || 'Unnamed user',
+    property_name: (row.property_name || 'Unnamed property').replace(/\s*\.\s*$/, '')
+}));
+
 export default function ConsolidatedOverview({
     org,
     onOpen,
@@ -119,9 +125,11 @@ export default function ConsolidatedOverview({
 }) {
     const [period, setPeriod] = useState('all');
     const [attention, setAttention] = useState<AttentionKey | null>(null);
-    const [loading, setLoading] = useState(true);
+    // A visit already loaded this tab: show the kept rows at once (cleared after any petty cash change or Refresh).
+    const [initial] = useState(() => pcCached<{ rows: Row[] }>(`/api/petty-cash/tracker?org_id=${org}`));
+    const [loading, setLoading] = useState(!initial);
     const [retry, setRetry] = useState(0);
-    const [rows, setRows] = useState<Row[]>([]);
+    const [rows, setRows] = useState<Row[]>(() => initial ? overviewRows(initial.rows) : []);
     const [error, setError] = useState('');
     const [search, setSearch] = useState('');
     const [property, setProperty] = useState('');
@@ -142,33 +150,33 @@ export default function ConsolidatedOverview({
     // Fetch tracker requests and all organization members & properties
     useEffect(() => {
         let active = true;
-        setLoading(true);
-        setRows([]);
         setError('');
 
-        // 1. Fetch tracker requests
-        pcFetch<{ rows: Row[] }>(`/api/petty-cash/tracker?org_id=${org}`)
-            .then(data => {
-                if (active) {
-                    setRows(
-                        data.rows.map(row => ({
-                            ...row,
-                            requester_name: row.requester_name || 'Unnamed user',
-                            property_name: (row.property_name || 'Unnamed property').replace(/\s*\.\s*$/, '')
-                        }))
-                    );
-                }
-            })
-            .catch(e => {
-                if (active) setError(e.message);
-            })
-            .finally(() => {
-                if (active) setLoading(false);
-            });
+        // 1. Fetch tracker requests (kept for the visit; a re-opened tab uses the kept copy)
+        const trackerUrl = `/api/petty-cash/tracker?org_id=${org}`;
+        const cachedTracker = pcCached<{ rows: Row[] }>(trackerUrl);
+        if (cachedTracker) {
+            setRows(overviewRows(cachedTracker.rows));
+            setLoading(false);
+        } else {
+            setLoading(true);
+            setRows([]);
+            pcLoad<{ rows: Row[] }>(trackerUrl)
+                .then(data => {
+                    if (active) setRows(overviewRows(data.rows));
+                })
+                .catch(e => {
+                    if (active) setError(e.message);
+                })
+                .finally(() => {
+                    if (active) setLoading(false);
+                });
+        }
 
         // 2. Fetch all organization users to populate dropdown
-        fetch(`/api/users/list?orgId=${org}`)
-            .then(r => (r.ok ? r.json() : null))
+        const usersUrl = `/api/users/list?orgId=${org}`;
+        const cachedUsers = pcCached<unknown[] | { users?: unknown[] }>(usersUrl);
+        (cachedUsers ? Promise.resolve(cachedUsers) : pcLoad<unknown[] | { users?: unknown[] }>(usersUrl))
             .then(data => {
                 if (!active || !data) return;
                 const list = Array.isArray(data) ? data : Array.isArray(data.users) ? data.users : [];
@@ -185,7 +193,9 @@ export default function ConsolidatedOverview({
 
         // 3. If context was not provided, fetch context to get configuration properties
         if (!contextProp) {
-            pcFetch<Context>(`/api/petty-cash/context?org_id=${org}`)
+            const contextUrl = `/api/petty-cash/context?org_id=${org}`;
+            const cachedContext = pcCached<Context>(contextUrl);
+            (cachedContext ? Promise.resolve(cachedContext) : pcLoad<Context>(contextUrl))
                 .then(data => {
                     if (!active || !data) return;
                     const props = [

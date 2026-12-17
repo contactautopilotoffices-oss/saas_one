@@ -4,16 +4,20 @@ import { useEffect, useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, ReceiptText, Building2, Users, Download, FileSpreadsheet, Pencil, Search, X } from 'lucide-react';
 import { Button } from '@/frontend/components/ui/button';
 import ExpenseTable from './ExpenseTable';
-import { pcFetch, pcJson, type Expense } from './workflowTypes';
+import { clearPettyCashCache, pcCached, pcFetch, pcJson, pcLoad, type Expense } from './workflowTypes';
+type ExpensesPage = { expenses: Expense[]; total_pages: number };
+const expensesUrl = (org: string, page: number, mode: string) => `/api/petty-cash/expenses?org_id=${org}&page=${page}${mode !== 'all' ? `&spend_mode=${mode}` : ''}`;
 import { inr, PC_CATEGORIES } from '@/frontend/lib/pettyCash/roles';
 import { exportExpensesToCsv, exportExpensesToExcel } from '@/frontend/lib/pettyCash/exportExpenses';
 
 export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (id: string) => void }) {
-    const [rows, setRows] = useState<Expense[]>([]);
+    // A visit already loaded this tab: show the kept rows at once (cleared after any petty cash change or Refresh).
+    const [initial] = useState(() => pcCached<ExpensesPage>(expensesUrl(org, 1, 'all')));
+    const [rows, setRows] = useState<Expense[]>(initial?.expenses ?? []);
     const [error, setError] = useState('');
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(!initial);
     const [page, setPage] = useState(1);
-    const [pages, setPages] = useState(1);
+    const [pages, setPages] = useState(Math.max(1, initial?.total_pages ?? 1));
     const [retry, setRetry] = useState(0);
     const [modeFilter, setModeFilter] = useState<'all' | 'Operation' | 'Client'>('all');
     const [searchQuery, setSearchQuery] = useState('');
@@ -33,10 +37,17 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
 
     useEffect(() => {
         let active = true;
-        setLoading(true);
         setError('');
-        const modeParam = modeFilter !== 'all' ? `&spend_mode=${modeFilter}` : '';
-        pcFetch<{ expenses: typeof rows; total_pages: number }>(`/api/petty-cash/expenses?org_id=${org}&page=${page}${modeParam}`)
+        const url = expensesUrl(org, page, modeFilter);
+        const cached = pcCached<ExpensesPage>(url);
+        if (cached) {
+            setRows(cached.expenses);
+            setPages(Math.max(1, cached.total_pages));
+            setLoading(false);
+            return;
+        }
+        setLoading(true);
+        pcLoad<ExpensesPage>(url)
             .then(data => {
                 if (active) {
                     setRows(data.expenses);
@@ -211,6 +222,7 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
                                     action: 'withdraw',
                                     remark: remark.trim()
                                 }, 'PATCH'));
+                                clearPettyCashCache();
                                 setRetry(v => v + 1);
                             } catch (reason) {
                                 setError(reason instanceof Error ? reason.message : 'Withdraw failed');
@@ -320,6 +332,7 @@ export default function ExpenseHistory({ org, onOpen }: { org: string; onOpen: (
                                             description: editDescription.trim()
                                         }, 'PATCH'));
                                         setEditingExpense(null);
+                                        clearPettyCashCache();
                                         setRetry(v => v + 1);
                                     } catch (err) {
                                         setError(err instanceof Error ? err.message : 'Failed to update expense');

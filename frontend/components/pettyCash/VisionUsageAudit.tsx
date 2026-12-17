@@ -15,7 +15,7 @@ import {
     ArrowUpRight
 } from 'lucide-react';
 import { inr } from '@/frontend/lib/pettyCash/roles';
-import { pcFetch } from './workflowTypes';
+import { pcCached, pcLoad } from './workflowTypes';
 
 interface ScanItem {
     id: string;
@@ -75,17 +75,25 @@ export default function VisionUsageAudit({
     org: string;
     onOpenRequest: (id: string) => void;
 }) {
-    const [data, setData] = useState<VisionUsageResponse | null>(null);
-    const [loading, setLoading] = useState(true);
+    // A visit already loaded this tab: show the kept metrics at once (cleared after any petty cash change or Refresh).
+    const url = `/api/petty-cash/vision-usage?org_id=${org}`;
+    const [data, setData] = useState<VisionUsageResponse | null>(() => pcCached<VisionUsageResponse>(url) ?? null);
+    const [loading, setLoading] = useState(() => !pcCached(url));
     const [error, setError] = useState('');
     const [search, setSearch] = useState('');
     const [expandedRequest, setExpandedRequest] = useState<string | null>(null);
 
-    const loadMetrics = async () => {
+    const loadMetrics = async (force = false) => {
+        const cached = force ? undefined : pcCached<VisionUsageResponse>(url);
+        if (cached) {
+            setData(cached);
+            setLoading(false);
+            return;
+        }
         setLoading(true);
         setError('');
         try {
-            const res = await pcFetch<VisionUsageResponse>(`/api/petty-cash/vision-usage?org_id=${org}`);
+            const res = await pcLoad<VisionUsageResponse>(url);
             setData(res);
         } catch (e) {
             setError(e instanceof Error ? e.message : 'Failed to load Vision usage metrics');
@@ -127,7 +135,7 @@ export default function VisionUsageAudit({
                     type="button"
                     aria-label="Refresh metrics"
                     disabled={loading}
-                    onClick={() => void loadMetrics()}
+                    onClick={() => void loadMetrics(true)}
                     className="pc-icon-btn"
                 >
                     <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
