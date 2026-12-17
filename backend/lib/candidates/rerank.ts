@@ -19,7 +19,7 @@ import { placeScore } from "./places";
 import type { SearchSpec } from "./query-spec";
 import { formatRupees, formatYears } from "./query-spec";
 import { maskContacts } from "./resume-extract";
-import { STATUS_LABELS, type CandidateRecord, type CriterionKey, type CriterionScore, type JobChecklist, type SearchResult } from "./types";
+import { STATUS_LABELS, type CandidateRecord, type CriterionKey, type CriterionScore, type JdFit, type JobChecklist, type SearchResult } from "./types";
 
 const AiItem = z.object({
   id: z.string(),
@@ -441,6 +441,26 @@ export function checkFindings(checklist: JobChecklist, checks: CheckScore["check
   return { reasons, missing };
 }
 
+/**
+ * The checks as the card and the quick view show them (owner 2026-12-17): every requirement in the checklist's order
+ * with yes / partly / no and its resume quote, the relevant years, and the AI's own sentence. An unchecked one is "no".
+ */
+export function jdFit(checklist: JobChecklist, checks: CheckScore["checks"], relevantYears: number | null, summary: string): JdFit {
+  const met = new Map(checks.map((c) => [c.req, c]));
+  return {
+    checks: checklist.requirements.map((r) => {
+      const c = met.get(r.id);
+      const value = c?.met ?? "no";
+      return { id: r.id, text: r.text, must: r.must, met: value, evidence: value === "no" ? "" : c?.evidence.trim() ?? "" };
+    }),
+    relevantYears: relevantYears === null ? null : Math.round(relevantYears * 10) / 10,
+    minYears: checklist.minYears,
+    maxYears: checklist.maxYears,
+    experienceIn: checklist.experienceIn,
+    verdict: summary.trim(),
+  };
+}
+
 /** The JD's experience range in words: "1-4", "at least 2", "up to 5", or "" when it gives none. */
 function rangeWords(min: number | null, max: number | null): string {
   if (min !== null && max !== null) return `${min}–${max}`;
@@ -621,7 +641,9 @@ export async function rerank(
     const scores: Partial<Record<CriterionKey, number>> = { ...fixed };
     let reasons: string[] = [];
     let missing: string[] = [];
+    let fit: JdFit | undefined;
     if (fromAi && checklist && "checks" in fromAi) {
+      fit = jdFit(checklist, fromAi.checks, fromAi.relevant_years, fromAi.summary);
       scores.requirements = requirementScore(checklist, fromAi.checks);
       const exp = experienceScore(fromAi.relevant_years, checklist.minYears, checklist.maxYears);
       if (exp !== undefined) scores.experience = exp;
@@ -653,6 +675,7 @@ export async function rerank(
         reasons,
         missing,
         summary,
+        ...(fit ? { fit } : {}),
       } satisfies SearchResult,
     };
   });

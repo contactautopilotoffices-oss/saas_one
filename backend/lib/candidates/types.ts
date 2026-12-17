@@ -653,6 +653,29 @@ export interface CriterionScore {
   weight: number;
 }
 
+/** One JD requirement as the ranker found it in the resume (owner 2026-12-17: the card shows these as small boxes). */
+export interface RequirementCheck {
+  id: string;
+  text: string;
+  must: boolean;
+  met: "yes" | "partly" | "no";
+  /** A short quote from the resume for "yes" or "partly"; "" for "no". */
+  evidence: string;
+}
+
+/** What a ranking against a JD found for one candidate, for the card and the quick view. */
+export interface JdFit {
+  /** Every requirement of the checklist, in its order. */
+  checks: RequirementCheck[];
+  /** Years of the kind of work the JD asks for, read from the resume dates (null when the resume gives none). */
+  relevantYears: number | null;
+  minYears: number | null;
+  maxYears: number | null;
+  experienceIn: string;
+  /** The AI's one sentence on the fit. */
+  verdict: string;
+}
+
 export interface SearchResult {
   rank: number;
   record: CandidateRecord;
@@ -665,6 +688,8 @@ export interface SearchResult {
   missing: string[];
   /** One sentence. */
   summary: string;
+  /** Only when ranked against a JD: each requirement checked, the relevant years and the AI's sentence. */
+  fit?: JdFit;
 }
 
 export type ChipKind = "must" | "prefer" | "keyword";
@@ -1101,6 +1126,19 @@ export interface AlreadyKnown {
   sourcedBy: string | null;
   /** The CV on file before this one (the latest earlier upload). */
   previous: { id: string; fileName: string; uploadedAt: string | null; uploadedBy: string | null } | null;
+  /** The two CVs side by side and which one to keep (owner 2026-12-17); null when there is no CV on file to compare. */
+  compare?: DuplicateCompare | null;
+}
+
+/** Which CV to keep for a second CV, worked out in code from what both files say (no AI call). */
+export interface DuplicateCompare {
+  /** "new": use the new CV; "old": keep the CV on file; "check": HR should look first. */
+  suggestion: "new" | "old" | "check";
+  /** One sentence in HR's words. */
+  reason: string;
+  /** Short words on the row ("Adds 1 job · new phone"). */
+  summary: string;
+  facts: { label: string; old: string; new: string; changed: boolean }[];
 }
 
 /** One attempt (GET /api/candidates/outreach, newest first). */
