@@ -50,7 +50,7 @@ export async function startResumeMailOAuth(db: SupabaseClient, orgId: string, us
   if (allowSend && result.error && /requested_send/.test(result.error.message)) throw new CandidateActionError(503, 'Sending email needs the Stage 3 database update: run 20261122000003_recruitment_email.sql.');
   mailDb(result.error);
   const url = new URL(`${server}/oauth/v2/auth`);
-  url.search = new URLSearchParams({ response_type: 'code', client_id: clientId, scope: ZOHO_MAIL_SCOPES + (allowSend ? ',ZohoMail.messages.CREATE' : ''),
+  url.search = new URLSearchParams({ response_type: 'code', client_id: clientId, scope: ZOHO_MAIL_SCOPES + (allowSend ? ',ZohoMail.messages.CREATE,ZohoMail.messages.UPDATE,ZohoMail.messages.DELETE' : ''),
     redirect_uri: redirectUri, access_type: 'offline', prompt: 'consent', state }).toString();
   return { url: url.toString() };
 }
@@ -91,11 +91,20 @@ export async function finishResumeMailOAuth(db: SupabaseClient, state: string, u
     mailDb(existing.error);
     const values = { oauth_client_id: clientId, refresh_token_enc: encryptToken(token.refresh_token), dc, addresses,
       ...(st.requested_send !== undefined ? { can_send: st.requested_send && (!token.scope || /ZohoMail\.messages\.(CREATE|ALL)(?:\s|,|$)/.test(String(token.scope))) } : {}),
+      ...(st.requested_send !== undefined ? { can_manage: st.requested_send && (!token.scope || /ZohoMail\.messages\.ALL(?:\s|,|$)/.test(String(token.scope))
+        || (/ZohoMail\.messages\.UPDATE(?:\s|,|$)/.test(String(token.scope)) && /ZohoMail\.messages\.DELETE(?:\s|,|$)/.test(String(token.scope)))) } : {}),
       connected_by: user.id, connected_email: user.email, last_error: null };
-    const saved = existing.data
-      ? await db.from(MAIL_CONNECTIONS).update({ ...values, ...(!existing.data.refresh_token_enc ? { active: true } : {}) }).eq('id', existing.data.id).eq('organization_id', st.organization_id)
+    const write = async (v: Record<string, unknown>) => existing.data
+      ? await db.from(MAIL_CONNECTIONS).update({ ...v, ...(!existing.data.refresh_token_enc ? { active: true } : {}) }).eq('id', existing.data.id).eq('organization_id', st.organization_id)
         .or(`lock_until.is.null,lock_until.lt.${new Date().toISOString()}`).select('id')
-      : await db.from(MAIL_CONNECTIONS).insert({ ...values, organization_id: st.organization_id, address }).select('id');
+      : await db.from(MAIL_CONNECTIONS).insert({ ...v, organization_id: st.organization_id, address }).select('id');
+    let saved = await write(values);
+    // Before 20261217000001_recruitment_mailbox_stage2.sql runs there is no can_manage column: save without it.
+    if (saved.error && /can_manage/.test(saved.error.message)) {
+      const { can_manage: _skip, ...rest } = values as Record<string, unknown>;
+      void _skip;
+      saved = await write(rest);
+    }
     mailDb(saved.error);
     if (!saved.data?.length) throw new CandidateActionError(409, 'This mailbox is importing. Wait for it to finish and connect again.');
   }

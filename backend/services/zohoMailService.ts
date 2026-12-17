@@ -496,6 +496,52 @@ export class ZohoMailService {
         return data;
     }
 
+    /**
+     * Change emails in Zoho itself (recruitment mailbox, stage 2): mark read / unread, flag, move to a folder,
+     * archive, spam. Needs ZohoMail.messages.UPDATE on the grant. `body` is Zoho's updatemessage body without
+     * messageId, e.g. { mode: 'moveMessage', destfolderId } or { mode: 'setFlag', flagid: 'important' }.
+     */
+    static async updateMessagesWithGrant(grant: ZohoMailGrant, address: string, messageIds: string[], body: Record<string, unknown>): Promise<void> {
+        const { token, apiDomain } = await this.tokenFromGrant(grant);
+        const acct = await this.accountIdFor(token, apiDomain, address);
+        const res = await fetch(`${apiDomain}/api/accounts/${acct}/updatemessage`, {
+            method: 'PUT',
+            headers: { 'Authorization': `Zoho-oauthtoken ${token}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...body, messageId: messageIds }),
+            signal: AbortSignal.timeout(15_000),
+        });
+        const data = await res.json().catch(() => null) as { data?: { errorCode?: string }; status?: { code?: number; description?: string } } | null;
+        if (!res.ok || Number(data?.status?.code ?? 200) >= 400) {
+            throw new Error(`Zoho ${data?.status?.code ?? res.status}: ${data?.data?.errorCode ?? data?.status?.description ?? 'update failed'}`);
+        }
+    }
+
+    /** Delete one email in Zoho (it goes to Zoho's Trash). Needs ZohoMail.messages.DELETE on the grant. */
+    static async deleteMessageWithGrant(grant: ZohoMailGrant, address: string, folderId: string, messageId: string): Promise<void> {
+        const { token, apiDomain } = await this.tokenFromGrant(grant);
+        const acct = await this.accountIdFor(token, apiDomain, address);
+        const res = await fetch(`${apiDomain}/api/accounts/${acct}/folders/${encodeURIComponent(folderId)}/messages/${encodeURIComponent(messageId)}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Zoho-oauthtoken ${token}`, Accept: 'application/json' },
+            signal: AbortSignal.timeout(15_000),
+        });
+        const data = await res.json().catch(() => null) as { data?: { errorCode?: string }; status?: { code?: number; description?: string } } | null;
+        if (!res.ok || Number(data?.status?.code ?? 200) >= 400) {
+            throw new Error(`Zoho ${data?.status?.code ?? res.status}: ${data?.data?.errorCode ?? data?.status?.description ?? 'delete failed'}`);
+        }
+    }
+
+    /** The mailbox's folders with their kind (Inbox, Sent, Spam, Trash, ...), through a caller-supplied grant. */
+    static async listFoldersWithGrant(grant: ZohoMailGrant, address: string): Promise<Array<{ folderId: string; folderName: string; folderType: string }>> {
+        const { token, apiDomain } = await this.tokenFromGrant(grant);
+        const acct = await this.accountIdFor(token, apiDomain, address);
+        const res = await fetch(`${apiDomain}/api/accounts/${acct}/folders`, { headers: { 'Authorization': `Zoho-oauthtoken ${token}` }, signal: AbortSignal.timeout(15_000) });
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !Array.isArray(data?.data)) throw new Error(`HTTP ${res.status}: ${data?.data?.errorCode || data?.status?.description || 'Failed to list folders'}`);
+        return (data.data as Array<{ folderId?: string; folderName?: string; folderType?: string }>).filter(f => f.folderId)
+            .map(f => ({ folderId: String(f.folderId), folderName: String(f.folderName ?? ''), folderType: String(f.folderType ?? '') }));
+    }
+
     /** Addresses reachable on a caller-supplied grant — a console connection. */
     static async listAddressesWithGrant(grant: ZohoMailGrant): Promise<string[]> {
         const t = await this.tokenFromGrant(grant);
@@ -646,7 +692,7 @@ export class ZohoMailService {
     /** A single reviewed message; no automatic retry after the provider may have accepted it. */
     static async sendMessageWithGrant(
         grant: ZohoMailGrant,
-        input: { from: string; to: string; subject: string; body: string; replyMessageId?: string; html?: boolean; attachments?: {filename:string;content:Buffer;contentType?:string}[] },
+        input: { from: string; to: string; cc?: string; bcc?: string; subject: string; body: string; replyMessageId?: string; html?: boolean; attachments?: {filename:string;content:Buffer;contentType?:string}[] },
     ): Promise<{ messageId: string | null; threadId: string | null }> {
         let token: string; let apiDomain: string; let acct: string;
         try {
@@ -667,7 +713,7 @@ export class ZohoMailService {
             res = await fetch(`${apiDomain}/api/accounts/${acct}/messages${suffix}`, {
                 method: 'POST', signal: AbortSignal.timeout(25_000), redirect: 'error',
                 headers: { Authorization: `Zoho-oauthtoken ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ fromAddress: input.from, toAddress: input.to, subject: input.subject, content: input.body,
+                body: JSON.stringify({ fromAddress: input.from, toAddress: input.to, ...(input.cc ? { ccAddress: input.cc } : {}), ...(input.bcc ? { bccAddress: input.bcc } : {}), subject: input.subject, content: input.body,
                     mailFormat: input.html?'html':'plaintext', encoding: 'UTF-8', attachments, ...(input.replyMessageId ? { action: 'reply' } : {}) }),
             });
         } catch { throw new ZohoMailSendError('Zoho did not confirm the send. Check Sent in Zoho before trying again.', false); }
